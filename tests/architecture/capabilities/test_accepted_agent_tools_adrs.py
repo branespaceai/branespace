@@ -5,7 +5,11 @@ import hashlib
 import json
 import re
 import unittest
+from dataclasses import MISSING, fields
 
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunFunctionToolPresetDocument,
+)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
@@ -40,6 +44,22 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_saved_execution_profile_is_explicit_and_has_no_implicit_mode_switch(self) -> None:
+        field = next(
+            item
+            for item in fields(SequentialAgentRunFunctionToolPresetDocument)
+            if item.name == "execution_profile"
+        )
+        self.assertIs(field.default, MISSING)
+        self.assertIs(field.default_factory, MISSING)
+        text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("Clarification on 2026-09-06", text)
+        self.assertIn("cannot switch contracts, rewrite saved bindings", text)
+        self.assertIn(
+            "Create and complete-replace\nrequests explicitly supply this selection", companion(159)
+        )
+        self.assertIn("field remains required with an empty binding set", companion(159))
+
     def test_joint_acceptance_is_bounded_and_has_no_unfrozen_placeholders(self) -> None:
         for number in COMPANIONS:
             with self.subTest(adr=number):

@@ -36,7 +36,10 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
-from branespace.kernel.domain.models.model_inference_tools import MODEL_INFER_TOOLS_CONTRACT_DIGEST
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
+    MODEL_INFER_TOOLS_CONTRACT_DIGEST,
+)
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetService,
 )
@@ -135,6 +138,7 @@ def register(context):
             for contract_id, digest in (
                 ("model.infer.v1", MODEL_INFER_CONTRACT_DIGEST),
                 ("model.infer.tools.v1", MODEL_INFER_TOOLS_CONTRACT_DIGEST),
+                ("model.infer.contextual_tools.v1", MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST),
             )
         ]
         model_manifest = base_manifest_data(
@@ -173,11 +177,12 @@ def register(context):
     context.declare_model_inference_authority(provider_id={MODEL_PROVIDER!r}, provider_class="deterministic_test",
         data_egress_class="none", connection_type_id=None)
     context.declare_model_provider_options(provider_id={MODEL_PROVIDER!r}, resolver=options)
-    context.declare_model_tool_contract_compatibility(facet=ModelToolContractCompatibility({{
-        "schema_id": "model.infer.tool_contract_compatibility.v1", "schema_version": 1,
-        "provider_id": {MODEL_PROVIDER!r},
-        "model_id": {MODEL_ID!r}, "contract_steward_plugin_id": "ai.branespace.core.models",
-        "contract_id": "model.infer.tools.v1", "contract_digest": {MODEL_INFER_TOOLS_CONTRACT_DIGEST!r}}}))
+    for reference in {refs[1:]!r}:
+        context.declare_model_tool_contract_compatibility(facet=ModelToolContractCompatibility({{
+            "schema_id": "model.infer.tool_contract_compatibility.v1", "schema_version": 1,
+            "provider_id": {MODEL_PROVIDER!r}, "model_id": {MODEL_ID!r},
+            "contract_steward_plugin_id": reference["steward_plugin_id"],
+            "contract_id": reference["contract_id"], "contract_digest": reference["contract_digest"]}}))
 """,
         )
         runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))

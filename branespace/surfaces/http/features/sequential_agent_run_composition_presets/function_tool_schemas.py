@@ -23,9 +23,14 @@ OpaqueId = Annotated[
 PresetId = Annotated[str, Field(pattern=r"^preset_[0-9a-f]{32}$")]
 PresetRevision = Annotated[str, Field(pattern=r"^rev_[0-9a-f]{32}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+FunctionToolExecutionProfile = Literal[
+    "agent.run.sequential.conversation_function_tools_trusted_host.v1",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
+]
 
 
 class FunctionToolPresetCreateRequest(SequentialAgentRunCompositionPresetDocumentRequest):
+    execution_profile: FunctionToolExecutionProfile
     tool_options_snapshot_id: OpaqueId
     tool_binding_ids: list[OpaqueId] = Field(max_length=32)
 
@@ -53,6 +58,7 @@ class FunctionToolOptionsQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     model_provider_id: str = Field(min_length=1, max_length=255)
     model_id: str = Field(min_length=1, max_length=255)
+    execution_profile: FunctionToolExecutionProfile
     preset_id: PresetId | None = None
     preset_revision: PresetRevision | None = None
 
@@ -92,7 +98,7 @@ class FunctionToolOptionsResponse(BaseModel):
     tool_options_snapshot_id: OpaqueId
     model_provider_id: str
     model_id: str
-    model_contract_id: Literal["model.infer.tools.v1"]
+    model_contract_id: Literal["model.infer.tools.v1", "model.infer.contextual_tools.v1"]
     preset_id: PresetId | None
     preset_revision: PresetRevision | None
     options: list[FunctionToolOptionResponse] = Field(max_length=256)
@@ -106,7 +112,7 @@ class FunctionToolSelectionResponse(FunctionToolOptionResponse):
 class FunctionToolPresetResponse(SequentialAgentRunCompositionPresetResponseV5):
     model_config = ConfigDict(extra="forbid", strict=True)
     family: Literal["agent.run.composition_preset.sequential_function_tools_trusted_host.v1"]
-    execution_profile: Literal["agent.run.sequential.conversation_function_tools_trusted_host.v1"]
+    execution_profile: FunctionToolExecutionProfile
     function_tool_bindings: list[FunctionToolSelectionResponse] = Field(max_length=32)
     function_tool_binding_set_digest: Digest
 

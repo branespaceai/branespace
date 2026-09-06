@@ -47,6 +47,10 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
     sequential_preset_family,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.ports.transactions import TransactionScopeError
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetDeleted,
@@ -65,12 +69,13 @@ LATER = "2026-09-06T12:01:00.000Z"
 ORIGIN = {"command_origin": "local.http", "actor_id": "local.node.operator"}
 
 
-def document(*, empty=False):
+def document(*, empty=False, execution_profile=FUNCTION_TOOLS_PROFILE):
     base = _document_v5(display_name="Notes tools", selection_digit="a")
     bindings = () if empty else (SavedToolBinding(typed_binding_payload()),)
     return SequentialAgentRunFunctionToolPresetDocument(
         **{field.name: getattr(base, field.name) for field in fields(base)},
         function_tool_bindings=SavedToolBindingSet(bindings),
+        execution_profile=execution_profile,
     )
 
 
@@ -151,6 +156,56 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             projected.function_tool_binding_set_digest, document().function_tool_bindings.digest
         )
         self.assertEqual(projected.computer_selection_id, document().computer_selection_id.value)
+
+    def test_empty_contextual_profile_survives_replace_reopen_and_canonical_rebuild(self):
+        created = self.create(document(empty=True))
+        replaced = self.service.replace(
+            preset_id=PRESET,
+            expected_revision=created.revision,
+            document=document(empty=True, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
+            timestamp=LATER,
+            **ORIGIN,
+        ).record
+        self.assertEqual(
+            [event.payload["execution_profile"] for event in self.events.list_events()],
+            [FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE],
+        )
+        with closing(connect_database(self.path)) as reopened:
+            self.assertEqual(
+                SQLiteSequentialAgentRunCompositionPresetStore(reopened).get(PRESET), replaced
+            )
+        # The projection is repairable; the canonical selection, even when no
+        # binding exists from which to infer a mode, controls reconstruction.
+        self.connection.execute(
+            "UPDATE agent_run_sequential_composition_presets SET function_tool_execution_profile = ?",
+            (FUNCTION_TOOLS_PROFILE,),
+        )
+        self.assertEqual(self.rebuild(), replaced)
+        self.assertEqual(
+            preset_result(self.store.get(PRESET)).execution_profile,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        )
+
+    def test_missing_foreign_or_invalid_execution_profile_is_never_inferred(self):
+        for value in (
+            None,
+            True,
+            [],
+            "model.infer.tools.v1",
+            "agent.run.sequential.trusted_host.v1",
+        ):
+            with (
+                self.subTest(profile=value),
+                self.assertRaises(SequentialAgentRunCompositionPresetValidationError),
+            ):
+                document(execution_profile=value)
+        created = self.create()
+        self.connection.execute(
+            "UPDATE agent_run_sequential_composition_presets SET function_tool_execution_profile = NULL"
+        )
+        with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
+            self.store.get(PRESET)
+        self.assertEqual(self.rebuild(), created)
 
     def test_complete_replace_can_explicitly_clear_tools_without_changing_legacy_default(self):
         legacy = self.service.create(

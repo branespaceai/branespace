@@ -89,6 +89,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_plugin_id,
                 web_search_model_id,
                 function_tool_binding_set_digest,
+                function_tool_execution_profile,
                 revision,
                 status,
                 created_at,
@@ -96,7 +97,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 deleted_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'active', ?, ?, NULL
             )
             """,
@@ -151,6 +152,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_plugin_id = ?,
                 web_search_model_id = ?,
                 function_tool_binding_set_digest = ?,
+                function_tool_execution_profile = ?,
                 revision = ?,
                 status = 'active',
                 updated_at = ?,
@@ -237,6 +239,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_plugin_id = ?,
                 web_search_model_id = ?,
                 function_tool_binding_set_digest = ?,
+                function_tool_execution_profile = ?,
                 revision = ?,
                 status = 'active',
                 updated_at = ?,
@@ -244,7 +247,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             WHERE preset_id = ? AND revision = ? AND status = 'active'
             """,
             (
-                *values[1:22],
+                *values[1:23],
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -485,6 +488,7 @@ SELECT
     web_search_provider_plugin_id,
     web_search_model_id,
     function_tool_binding_set_digest,
+    function_tool_execution_profile,
     revision,
     status,
     created_at,
@@ -611,7 +615,10 @@ def _record_from_row(
             web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
             web_search_model_id=row["web_search_model_id"],
             **(
-                {"function_tool_bindings": read_function_tool_bindings(connection, row)}
+                {
+                    "function_tool_bindings": read_function_tool_bindings(connection, row),
+                    "execution_profile": row["function_tool_execution_profile"],
+                }
                 if function_tools
                 else {}
             ),
@@ -676,9 +683,7 @@ def _computer_selection_write_values(
     )
 
 
-def _function_tool_write_values(document) -> tuple[str | None]:
-    return (
-        document.function_tool_bindings.digest
-        if type(document) is SequentialAgentRunFunctionToolPresetDocument
-        else None,
-    )
+def _function_tool_write_values(document) -> tuple[str | None, str | None]:
+    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
+        return document.function_tool_bindings.digest, document.execution_profile
+    return None, None

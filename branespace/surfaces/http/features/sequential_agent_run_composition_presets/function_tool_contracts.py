@@ -65,6 +65,7 @@ class FunctionToolPresetEndpoint(Protocol):
         *,
         model_provider_id: str,
         model_id: str,
+        execution_profile: str,
         preset_id: str | None,
         preset_revision: str | None,
     ) -> FunctionToolOptionsProjection: ...

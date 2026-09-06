@@ -40,6 +40,10 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunFunctionToolPresetDocument,
 )
+from branespace.kernel.domain.agents.sequential_requirements import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
@@ -65,7 +69,11 @@ _COMMAND_POLICY = CommandPolicy(
 _DOCUMENT_FIELDS = (
     {field.name for field in fields(SequentialAgentRunCompositionPresetDocumentV5)}
     - {"computer_selection_id"}
-) | {"computer_resource_reference"}
+) | {"computer_resource_reference", "execution_profile"}
+_MODEL_CONTRACTS = {
+    FUNCTION_TOOLS_PROFILE: "model.infer.tools.v1",
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v1",
+}
 
 
 class FunctionToolPresetError(RuntimeError):
@@ -112,15 +120,17 @@ class FunctionToolPresetService:
         *,
         model_provider_id: str,
         model_id: str,
+        execution_profile: str,
         preset_id: str | None = None,
         preset_revision: str | None = None,
     ) -> FunctionToolOptionsResult:
         with _errors():
+            model_contract = _model_contract(execution_profile)
             self._require_mounted()
             return self._catalog.issue(
                 model_provider_id=model_provider_id,
                 model_id=model_id,
-                model_contract_id="model.infer.tools.v1",
+                model_contract_id=model_contract,
                 preset_id=preset_id,
                 preset_revision=preset_revision,
             )
@@ -211,6 +221,7 @@ class FunctionToolPresetService:
             self._require_mounted()
             if not isinstance(document, Mapping) or set(document) != _DOCUMENT_FIELDS:
                 raise ValueError
+            _model_contract(document["execution_profile"])
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
                     lambda: self._save_current(
@@ -258,7 +269,7 @@ class FunctionToolPresetService:
                     binding_ids=binding_ids,
                     model_provider_id=values["model_provider_id"],
                     model_id=values["model_id"],
-                    model_contract_id="model.infer.tools.v1",
+                    model_contract_id=_model_contract(values["execution_profile"]),
                     preset_id=preset_id,
                     preset_revision=expected_revision,
                 )
@@ -352,6 +363,12 @@ class FunctionToolPresetService:
     def close(self) -> None:
         if self._catalog is not None:
             self._catalog.close()
+
+
+def _model_contract(execution_profile: object) -> str:
+    if type(execution_profile) is not str or execution_profile not in _MODEL_CONTRACTS:
+        raise ValueError("function_tool_preset_execution_profile_invalid")
+    return _MODEL_CONTRACTS[execution_profile]
 
 
 class _SelectionTransactions:

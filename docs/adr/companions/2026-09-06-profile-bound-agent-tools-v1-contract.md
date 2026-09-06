@@ -3857,6 +3857,21 @@ new exact family; no released v5 preset or Agent request is mutated. New API
 leaves are the eight flat versioned paths in Exact Plugin API Leaves above;
 parent packages have no convenience reexports.
 
+The preset's existing canonical `execution_profile` field is one exact saved
+selection: `agent.run.sequential.conversation_function_tools_trusted_host.v1`
+pairs only with `model.infer.tools.v1`, and
+`agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1`
+pairs only with `model.infer.contextual_tools.v1`. Create and complete-replace
+requests explicitly supply this selection; the host derives the model contract
+for the whole options snapshot and every selected compatibility record. The
+field remains required with an empty binding set. Replay restores that exact
+selection. Existing text-profile events already carry it and remain exact;
+legacy preset families acquire no new field or execution meaning. Profile
+replacement can change the mode only with a fresh matching selection snapshot
+and the ordinary revision/nonterminal fence. A submitted turn must satisfy its
+selected profile's existing text/artifact request contract; it never implicitly
+changes the saved profile or its authority.
+
 ## Frozen conformance vectors
 
 These golden values are independent fixtures, not permission to accept a

@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8201)
+        self.assertEqual(manifest.test_count, 8206)
         self.assertEqual(
             manifest.test_id_sha256,
-            "9f6946c9b0f2310716c00816a378bfbdedf89a695cd7fd74cbd77553be63662e",
+            "3bffe81e3336448525cfc832d6461b665dc3f27430a55eb0ea43a4b6b7aa839c",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -81,18 +81,18 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     "cab4d0d94c362686c6c7584ee5e6976ea1c5b0aacf9649f791aff584405b5e9b",
                 ),
                 "architecture": (
-                    426,
-                    "0e27459e07430bbb2e25b0bf769811ccfd159b8a2c8cea8097996a9e8552a11a",
+                    427,
+                    "19d66620371dd68de43ec39eae0f0ee498d61b779bf20ef7d11b7493577e2bd9",
                 ),
-                "fast": (3159, "ff50ebc43b43bec3480611b389e5bb6bb591e660c735dfc088a26d57efa5ae19"),
+                "fast": (3160, "589d236eb44c7c9d33653997984eeb9bdc130849c087528431c6beb6ad6605db"),
                 "integration": (
-                    4292,
-                    "d9e0d10bfad128ae6d13bbefb9dc060e2d805064e7cef135a75e8b207c54ca63",
+                    4295,
+                    "b78532b12eaf9ca5fb4ff9be632fe9860051ea973a0a11f156c375fc1418b7c5",
                 ),
-                "system": (749, "de00ba721e15dff96dc1cf1613ef1a329af3b45ef62f56211a86279ec17e3d98"),
+                "system": (750, "2404d9c3574a8dd9d2f185e6e9ec01e1a4cc68a5d3e3674da6e551604dfce6f6"),
                 "extended": (
-                    5041,
-                    "cbb6cee4ab7fbb3de17944a3bc0866781cf34e19a4483bebdde4f3624b8fb251",
+                    5045,
+                    "9780e2bfff3e29edca9aa121ead3b17d2b2ecaa265752be5a0a05def9be9eb1d",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

@@ -238,6 +238,9 @@ Job/Run/Move unclosed and terminalize the turn as outcome_unknown without replay
 The exact companion closes scope-free saved bindings, Run consumer requirements,
 and content-free approval records. Approval transition events carry that closed
 metadata and its digest so current approval state remains replayable.
+Its 2026-09-06 clarification makes the saved execution-profile selection
+explicit: one text or contextual model contract, matching catalog snapshot and
+compatibility, with no automatic switching for a differently shaped turn.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

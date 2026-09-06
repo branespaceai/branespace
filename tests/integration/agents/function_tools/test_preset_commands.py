@@ -27,6 +27,7 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 )
 from tests.integration.agents.function_tools import test_tool_options as options_fixture
 from tests.integration.agents.function_tools.test_saved_presets import (
+    FUNCTION_TOOLS_PROFILE,
     LEGACY,
     ORIGIN,
     TIME,
@@ -95,10 +96,11 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
             "model_id": MODEL_ID,
         }
 
-    def options(self, current=None):
+    def options(self, current=None, *, execution_profile=FUNCTION_TOOLS_PROFILE):
         return self.service.tool_options(
             model_provider_id=MODEL_PROVIDER,
             model_id=MODEL_ID,
+            execution_profile=execution_profile,
             **(
                 {"preset_id": current.preset_id, "preset_revision": current.revision}
                 if current

@@ -16,12 +16,12 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_timestamp,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
-    FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -327,9 +327,17 @@ class SequentialAgentRunFunctionToolPresetDocument(SequentialAgentRunComposition
     """Host-owned selection intent; bindings carry no Run, grant, or approval."""
 
     function_tool_bindings: SavedToolBindingSet
+    execution_profile: str
 
     def __post_init__(self) -> None:
         SequentialAgentRunCompositionPresetDocumentV5.__post_init__(self)
+        if (
+            type(self.execution_profile) is not str
+            or self.execution_profile not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+        ):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "function tools require an exact text or contextual execution profile."
+            )
         if type(self.function_tool_bindings) is not SavedToolBindingSet:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "function tools require one exact saved binding set."
@@ -709,7 +717,7 @@ def sequential_preset_execution_profile(
     if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V5
     if type(document) is SequentialAgentRunFunctionToolPresetDocument:
-        return FUNCTION_TOOLS_PROFILE
+        return document.execution_profile
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )

@@ -68,6 +68,14 @@ change ADR-146's legacy global default nor rewrite old presets. ADR-162's live
 presenter rules and ADR-164's controlled runtime rollover remain applicable;
 a restarted or renewed browser does not resurrect operation approval.
 
+Clarification on 2026-09-06: each saved function-tool Profile pins exactly one
+of the two execution profiles and its corresponding model contract. Its entire
+selection snapshot and compatibility record use that contract, including an
+explicit empty tool set. A turn with incompatible artifact requirements is
+unavailable; it cannot switch contracts, rewrite saved bindings, or borrow the
+other profile's grants. Changing this selection requires a complete Profile
+replacement from a fresh matching snapshot under the existing revision fence.
+
 ### Two contribution lanes
 
 A typed tool projects one exact registered capability package. Independent

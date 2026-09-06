@@ -21,6 +21,10 @@ from branespace.app.server.features.sequential_agent_run_composition_presets.fun
     AppFunctionToolPresetEndpoint,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.domain.agents.sequential_requirements import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -61,7 +65,12 @@ def services(endpoint, *, verifier=None, legacy=None):
 
 
 def body():
-    return {**document_body(), "tool_options_snapshot_id": OPAQUE, "tool_binding_ids": []}
+    return {
+        **document_body(),
+        "execution_profile": FUNCTION_TOOLS_PROFILE,
+        "tool_options_snapshot_id": OPAQUE,
+        "tool_binding_ids": [],
+    }
 
 
 class FunctionToolHttpLifecycleTests(unittest.TestCase):
@@ -85,10 +94,11 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         )
         self.addCleanup(self.client.close)
 
-    def options(self, current=None):
+    def options(self, current=None, *, execution_profile=FUNCTION_TOOLS_PROFILE):
         params = {
             "model_provider_id": command_fixture.MODEL_PROVIDER,
             "model_id": command_fixture.MODEL_ID,
+            "execution_profile": execution_profile,
         }
         if current:
             params.update(preset_id=current["preset_id"], preset_revision=current["revision"])
@@ -166,6 +176,58 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 3)
         self.assertFalse(self.fixture.computer_calls.exists())
 
+    def test_contextual_selection_requires_matching_snapshot_and_explicit_replacement(self):
+        text_options = self.options()
+        contextual_body = self.fixture.body() | {
+            "execution_profile": CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            "tool_options_snapshot_id": text_options["tool_options_snapshot_id"],
+            "tool_binding_ids": [text_options["options"][0]["binding_id"]],
+        }
+        for ids in (contextual_body["tool_binding_ids"], []):
+            response = self.client.post(PATH, json=contextual_body | {"tool_binding_ids": ids})
+            self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.fixture.events(), self.fixture.before)
+        contextual = self.options(execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+        self.assertEqual(contextual["model_contract_id"], "model.infer.contextual_tools.v1")
+        response = self.client.post(
+            PATH,
+            json=contextual_body
+            | {
+                "tool_options_snapshot_id": contextual["tool_options_snapshot_id"],
+                "tool_binding_ids": [contextual["options"][0]["binding_id"]],
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        created = response.json()["preset"]
+        self.assertEqual(created["execution_profile"], CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+        self.assertEqual(
+            self.fixture.events()[-1].payload["execution_profile"],
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        )
+
+        # Changing modes is a complete replacement. The old revision's
+        # contextual snapshot cannot authorize text selection, even when empty.
+        stale_mode = self.options(created, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+        replacement = self.fixture.body() | {
+            "expected_revision": created["revision"],
+            "tool_options_snapshot_id": stale_mode["tool_options_snapshot_id"],
+            "tool_binding_ids": [],
+        }
+        response = self.client.put(f"{PATH}/{created['preset_id']}", json=replacement)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
+        fresh_mode = self.options(created)
+        response = self.client.put(
+            f"{PATH}/{created['preset_id']}",
+            json=replacement | {"tool_options_snapshot_id": fresh_mode["tool_options_snapshot_id"]},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        replaced = response.json()["preset"]
+        self.assertEqual(replaced["execution_profile"], FUNCTION_TOOLS_PROFILE)
+        self.assertEqual(replaced["function_tool_bindings"], [])
+        self.assertNotEqual(replaced["revision"], created["revision"])
+
     def test_snapshot_and_revision_conflicts_leave_durable_profile_unchanged(self):
         created = self.create()
         options = self.options()  # A create snapshot cannot replace an existing profile.
@@ -213,6 +275,7 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
                 params={
                     "model_provider_id": command_fixture.MODEL_PROVIDER,
                     "model_id": command_fixture.MODEL_ID,
+                    "execution_profile": FUNCTION_TOOLS_PROFILE,
                 },
             ).status_code,
             503,
@@ -275,6 +338,9 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
             body() | {"tool_binding_ids": [OPAQUE] * 33},
             body() | {"tool_binding_ids": OPAQUE},
             body() | {"model_id": 123},
+            body() | {"execution_profile": "agent.run.sequential.trusted_host.v1"},
+            body() | {"execution_profile": None},
+            {key: value for key, value in body().items() if key != "execution_profile"},
         ):
             response = self.client.post(PATH, json=invalid)
             self.assertEqual(response.status_code, 422, response.text)
@@ -345,6 +411,7 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
         declared = FunctionToolPresetCreateRequest.model_json_schema()
         self.assertFalse(declared["additionalProperties"])
         self.assertIn("tool_binding_ids", declared["required"])
+        self.assertIn("execution_profile", declared["required"])
         self.assertNotIn("function_tool_bindings", declared["properties"])
 
 

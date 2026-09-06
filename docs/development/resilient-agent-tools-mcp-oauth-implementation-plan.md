@@ -278,6 +278,26 @@ checkout and installed homes available for session/embedding retests.
   whitespace pass. The inventory discovers 8,201 tests in 862 modules.
   These checks use disposable databases, without model calls or credential
   access. Shell profile controls and full Run admission remain pending.
+- Each new function-tool preset now explicitly saves its text or contextual
+  execution profile. The host derives the corresponding model contract for
+  catalog issuance and selection resolution, including an empty tool set.
+  Complete-replace can change modes only with a fresh matching snapshot and
+  the existing revision/nonterminal fence. The canonical event already carries
+  this field; migration 0046 adds its projection and preserves pre-0046 text
+  events, bindings, stable computer selections, and legacy defaults. Reopening
+  and event rebuild preserve the exact selected mode. This implements the
+  dated ADR-159 clarification without changing either model/Agent package or
+  the old preset families.
+- Contextual selection R&D checks pass: 26 profile-store, migration, and HTTP
+  guard tests (34.094 seconds); 19 contract/ADR/repository/schema checks (20.011
+  seconds). The 16 service/HTTP/CLI scenarios passed except for one stale test
+  query missing the now-required mode; that fixture was corrected and its exact
+  scenario plus the legacy v5 store regression passed (two tests, 17.733 seconds).
+  The initial real contextual save/replace and event rebuild scenarios also
+  passed; a negative store-read test initially expected the wrong exception
+  class and passed after matching the existing adapter contract. Changed-file
+  Ruff, formatting, and whitespace pass. Discovery now finds 8,206 tests in
+  862 modules; no installed home or live provider was used.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated
@@ -3445,7 +3465,8 @@ and revokes one through
 `POST /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}/grant-requirements/{requirement_id}/revoke`.
 It never sends the new discriminator to an old strict preset route.
 
-The Shell submits only selected binding ids, the aggregate
+The Shell explicitly selects the text or contextual execution profile and
+submits only selected binding ids, the aggregate
 `tool_options_snapshot_id`, and the expected preset revision. Unready items are
 disabled with an exact safe reason and `Manage in Connections`.
 For a remote tool, that opaque binding id commits the exact independently
