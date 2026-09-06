@@ -21,6 +21,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetRecord,
+    SequentialAgentRunFunctionToolPresetDocument,
     sequential_preset_execution_profile,
     sequential_preset_family,
 )
@@ -32,6 +33,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetResult,
     SequentialAgentRunCompositionPresetResultV2,
     SequentialAgentRunCompositionPresetResultV5,
+    SequentialAgentRunFunctionToolPresetResult,
 )
 
 
@@ -110,11 +112,7 @@ def list_sequential_agent_run_composition_presets(
 
 def preset_result(
     record: SequentialAgentRunCompositionPresetRecord,
-) -> (
-    SequentialAgentRunCompositionPresetResult
-    | SequentialAgentRunCompositionPresetResultV2
-    | SequentialAgentRunCompositionPresetResultV5
-):
+) -> SequentialAgentRunCompositionPresetAnyResult:
     document = record.document
     common = dict(
         family=sequential_preset_family(document),
@@ -137,8 +135,17 @@ def preset_result(
         updated_at=record.updated_at,
         deleted_at=record.deleted_at,
     )
-    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
-        return SequentialAgentRunCompositionPresetResultV5(
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV5,
+        SequentialAgentRunFunctionToolPresetDocument,
+    }:
+        function_tools = type(document) is SequentialAgentRunFunctionToolPresetDocument
+        constructor = (
+            SequentialAgentRunFunctionToolPresetResult
+            if function_tools
+            else SequentialAgentRunCompositionPresetResultV5
+        )
+        return constructor(
             **common,
             computer_selection_id=document.computer_selection_id.value,
             image_generation_provider_id=document.image_generation_provider_id,
@@ -147,6 +154,16 @@ def preset_result(
             web_search_provider_id=document.web_search_provider_id,
             web_search_provider_plugin_id=document.web_search_provider_plugin_id,
             web_search_model_id=document.web_search_model_id,
+            **(
+                {
+                    "function_tool_bindings": tuple(
+                        item.payload for item in document.function_tool_bindings.bindings
+                    ),
+                    "function_tool_binding_set_digest": document.function_tool_bindings.digest,
+                }
+                if function_tools
+                else {}
+            ),
         )
     common["computer_resource_reference"] = document.computer_resource_reference
     if type(document) in {

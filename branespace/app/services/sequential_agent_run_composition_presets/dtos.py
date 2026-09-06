@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE = "available"
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE = "unavailable"
@@ -71,10 +73,17 @@ class SequentialAgentRunCompositionPresetResultV5:
     deleted_at: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunFunctionToolPresetResult(SequentialAgentRunCompositionPresetResultV5):
+    function_tool_bindings: tuple[Mapping[str, Any], ...]
+    function_tool_binding_set_digest: str
+
+
 SequentialAgentRunCompositionPresetAnyResult = (
     SequentialAgentRunCompositionPresetResult
     | SequentialAgentRunCompositionPresetResultV2
     | SequentialAgentRunCompositionPresetResultV5
+    | SequentialAgentRunFunctionToolPresetResult
 )
 
 

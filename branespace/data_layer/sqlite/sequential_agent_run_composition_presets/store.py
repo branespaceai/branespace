@@ -4,6 +4,11 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.function_tool_bindings import (
+    atomic_preset_write,
+    read_function_tool_bindings,
+    write_function_tool_bindings,
+)
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,
@@ -17,6 +22,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV2,
@@ -25,6 +31,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
+    SequentialAgentRunFunctionToolPresetDocument,
     sequential_preset_family,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
@@ -37,9 +44,11 @@ class SequentialAgentRunCompositionPresetReadError(RuntimeError):
 
 
 class SQLiteSequentialAgentRunCompositionPresetStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, legacy_only: bool = False) -> None:
         self._connection = connection
+        self._legacy_only = legacy_only
 
+    @atomic_preset_write
     def create(
         self,
         *,
@@ -79,6 +88,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_id,
                 web_search_provider_plugin_id,
                 web_search_model_id,
+                function_tool_binding_set_digest,
                 revision,
                 status,
                 created_at,
@@ -86,14 +96,16 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 deleted_at
             )
             VALUES (
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                 'active', ?, ?, NULL
             )
             """,
             _record_write_values(record),
         )
+        write_function_tool_bindings(self._connection, record)
         return self._required_record(record.preset_id)
 
+    @atomic_preset_write
     def replace(
         self,
         *,
@@ -138,6 +150,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_id = ?,
                 web_search_provider_plugin_id = ?,
                 web_search_model_id = ?,
+                function_tool_binding_set_digest = ?,
                 revision = ?,
                 status = 'active',
                 updated_at = ?,
@@ -158,6 +171,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 document.memory_scope_id,
                 *_computer_selection_write_values(document),
                 *_tool_selection_write_values(document),
+                *_function_tool_write_values(document),
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -167,8 +181,10 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "active sequential composition preset was not replaced."
             )
+        write_function_tool_bindings(self._connection, record)
         return self._required_record(record.preset_id)
 
+    @atomic_preset_write
     def replace_family(
         self,
         *,
@@ -220,6 +236,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
                 web_search_provider_id = ?,
                 web_search_provider_plugin_id = ?,
                 web_search_model_id = ?,
+                function_tool_binding_set_digest = ?,
                 revision = ?,
                 status = 'active',
                 updated_at = ?,
@@ -227,7 +244,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             WHERE preset_id = ? AND revision = ? AND status = 'active'
             """,
             (
-                *values[1:21],
+                *values[1:22],
                 record.revision,
                 record.updated_at,
                 record.preset_id,
@@ -238,8 +255,10 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "active sequential composition preset family was not replaced."
             )
+        write_function_tool_bindings(self._connection, record)
         return self._required_record(record.preset_id)
 
+    @atomic_preset_write
     def mark_deleted(
         self,
         *,
@@ -248,6 +267,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         timestamp: str,
     ) -> SequentialAgentRunCompositionPresetRecord:
         preset_id = validate_preset_id(preset_id)
+        self._required_record(preset_id)
         revision = validate_preset_revision(revision)
         timestamp = validate_timestamp(timestamp)
         cursor = self._connection.execute(
@@ -267,10 +287,10 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
     def get(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord | None:
         preset_id = validate_preset_id(preset_id)
         row = self._connection.execute(
-            _PRESET_SELECT + " WHERE preset_id = ?",
-            (preset_id,),
+            _PRESET_SELECT + " WHERE preset_id = ? AND (? = 0 OR family != ?)",
+            (preset_id, self._legacy_only, SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY),
         ).fetchone()
-        return None if row is None else _record_from_row(row)
+        return None if row is None else _record_from_row(row, connection=self._connection)
 
     def list_records(
         self,
@@ -286,6 +306,9 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         after = None if after_preset_id is None else validate_preset_id(after_preset_id)
         clauses = []
         values: list[object] = []
+        if self._legacy_only:
+            clauses.append("family != ?")
+            values.append(SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY)
         if not include_deleted:
             clauses.append("status = 'active'")
         if after is not None:
@@ -296,7 +319,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             _PRESET_SELECT + where + " ORDER BY preset_id LIMIT ?",
             (*values, limit),
         ).fetchall()
-        return tuple(_record_from_row(row) for row in rows)
+        return tuple(_record_from_row(row, connection=self._connection) for row in rows)
 
     def set_default(
         self,
@@ -314,6 +337,7 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         if (
             preset.status is not AgentRunCompositionPresetStatus.ACTIVE
             or preset.revision != default.preset_revision
+            or type(preset.document) is SequentialAgentRunFunctionToolPresetDocument
         ):
             raise SequentialAgentRunCompositionPresetValidationError(
                 "default sequential composition preset is not current and active."
@@ -418,7 +442,9 @@ def _read(path: Path, operation, message: str):
     try:
         connection = connect_readonly_database(path)
         try:
-            return operation(SQLiteSequentialAgentRunCompositionPresetStore(connection))
+            return operation(
+                SQLiteSequentialAgentRunCompositionPresetStore(connection, legacy_only=True)
+            )
         finally:
             connection.close()
     except (
@@ -454,6 +480,7 @@ SELECT
     web_search_provider_id,
     web_search_provider_plugin_id,
     web_search_model_id,
+    function_tool_binding_set_digest,
     revision,
     status,
     created_at,
@@ -499,13 +526,16 @@ def _record_write_values(record: SequentialAgentRunCompositionPresetRecord) -> t
         document.memory_scope_id,
         *_computer_selection_write_values(document),
         *_tool_selection_write_values(document),
+        *_function_tool_write_values(document),
         record.revision,
         record.created_at,
         record.updated_at,
     )
 
 
-def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRecord:
+def _record_from_row(
+    row: sqlite3.Row, *, connection: sqlite3.Connection
+) -> SequentialAgentRunCompositionPresetRecord:
     common = {
         "display_name": row["display_name"],
         "agent_provider_id": row["agent_provider_id"],
@@ -557,8 +587,17 @@ def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRec
             web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
             web_search_model_id=row["web_search_model_id"],
         )
-    elif row["family"] == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
-        document = SequentialAgentRunCompositionPresetDocumentV5(
+    elif row["family"] in {
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+        SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+    }:
+        function_tools = row["family"] == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+        constructor = (
+            SequentialAgentRunFunctionToolPresetDocument
+            if function_tools
+            else SequentialAgentRunCompositionPresetDocumentV5
+        )
+        document = constructor(
             **common,
             computer_selection_id=ComputerSelectionId(value=row["computer_selection_id"]),
             image_generation_provider_id=row["image_generation_provider_id"],
@@ -567,6 +606,11 @@ def _record_from_row(row: sqlite3.Row) -> SequentialAgentRunCompositionPresetRec
             web_search_provider_id=row["web_search_provider_id"],
             web_search_provider_plugin_id=row["web_search_provider_plugin_id"],
             web_search_model_id=row["web_search_model_id"],
+            **(
+                {"function_tool_bindings": read_function_tool_bindings(connection, row)}
+                if function_tools
+                else {}
+            ),
         )
     else:
         raise SequentialAgentRunCompositionPresetValidationError(
@@ -593,6 +637,7 @@ def _tool_selection_write_values(
         SequentialAgentRunCompositionPresetDocumentV3,
         SequentialAgentRunCompositionPresetDocumentV4,
         SequentialAgentRunCompositionPresetDocumentV5,
+        SequentialAgentRunFunctionToolPresetDocument,
     }:
         return (
             document.image_generation_provider_id,
@@ -610,7 +655,10 @@ def _tool_selection_write_values(
 def _computer_selection_write_values(
     document: SequentialAgentRunCompositionPresetAnyDocument,
 ) -> tuple[str | None, str | None]:
-    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV5,
+        SequentialAgentRunFunctionToolPresetDocument,
+    }:
         return (None, document.computer_selection_id.value)
     if type(document) in {
         SequentialAgentRunCompositionPresetDocument,
@@ -621,4 +669,12 @@ def _computer_selection_write_values(
         return (document.computer_resource_reference, None)
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
+    )
+
+
+def _function_tool_write_values(document) -> tuple[str | None]:
+    return (
+        document.function_tool_bindings.digest
+        if type(document) is SequentialAgentRunFunctionToolPresetDocument
+        else None,
     )

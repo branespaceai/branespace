@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 from typing import Any
 
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,
@@ -20,6 +21,7 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V3,
+    FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -60,6 +62,9 @@ SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CONTEXTUAL_EXECUTION_PROFILE_V4 = (
 )
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5 = (
     "agent.run.composition_preset.sequential_trusted_host.v5"
+)
+SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY = (
+    "agent.run.composition_preset.sequential_function_tools_trusted_host.v1"
 )
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V5 = (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
@@ -317,12 +322,27 @@ class SequentialAgentRunCompositionPresetDocumentV5:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class SequentialAgentRunFunctionToolPresetDocument(SequentialAgentRunCompositionPresetDocumentV5):
+    """Host-owned selection intent; bindings carry no Run, grant, or approval."""
+
+    function_tool_bindings: SavedToolBindingSet
+
+    def __post_init__(self) -> None:
+        SequentialAgentRunCompositionPresetDocumentV5.__post_init__(self)
+        if type(self.function_tool_bindings) is not SavedToolBindingSet:
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "function tools require one exact saved binding set."
+            )
+
+
 SequentialAgentRunCompositionPresetAnyDocument = (
     SequentialAgentRunCompositionPresetDocument
     | SequentialAgentRunCompositionPresetDocumentV2
     | SequentialAgentRunCompositionPresetDocumentV3
     | SequentialAgentRunCompositionPresetDocumentV4
     | SequentialAgentRunCompositionPresetDocumentV5
+    | SequentialAgentRunFunctionToolPresetDocument
 )
 
 
@@ -350,6 +370,7 @@ class SequentialAgentRunCompositionPresetRecord:
             SequentialAgentRunCompositionPresetDocumentV3,
             SequentialAgentRunCompositionPresetDocumentV4,
             SequentialAgentRunCompositionPresetDocumentV5,
+            SequentialAgentRunFunctionToolPresetDocument,
         }:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "document must be a supported sequential composition preset document."
@@ -380,6 +401,86 @@ class SequentialAgentRunCompositionPresetRecord:
         object.__setattr__(self, "deleted_at", deleted_at)
 
 
+def replay_function_tool_preset_transition(
+    current: SequentialAgentRunCompositionPresetRecord | None,
+    *,
+    event_type: str,
+    payload: Mapping[str, Any],
+) -> SequentialAgentRunCompositionPresetRecord:
+    """Recover exact saved intent from one closed event, without consulting runtime state."""
+    try:
+        if current is not None and (
+            type(current.document) is not SequentialAgentRunFunctionToolPresetDocument
+            or current.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or payload["preset_id"] != current.preset_id
+            or payload["revision"] == current.revision
+        ):
+            raise ValueError
+        if event_type == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE:
+            if current is None:
+                raise ValueError
+            result = replace(
+                current,
+                revision=payload["revision"],
+                status=AgentRunCompositionPresetStatus.DELETED,
+                updated_at=payload["deleted_at"],
+                deleted_at=payload["deleted_at"],
+            )
+            expected = sequential_preset_deleted_payload(
+                result,
+                previous_revision=current.revision,
+                command_origin=payload["command_origin"],
+            )
+        else:
+            expected_type = (
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE
+                if current is None
+                else SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE
+            )
+            raw = payload["function_tool_bindings"]
+            if event_type != expected_type or (
+                not isinstance(raw, Sequence) or isinstance(raw, str | bytes) or len(raw) > 32
+            ):
+                raise ValueError
+            document_fields = {
+                field.name: payload[field.name]
+                for field in fields(SequentialAgentRunFunctionToolPresetDocument)
+                if field.name not in {"computer_selection_id", "function_tool_bindings"}
+            }
+            result = SequentialAgentRunCompositionPresetRecord(
+                document=SequentialAgentRunFunctionToolPresetDocument(
+                    **document_fields,
+                    computer_selection_id=ComputerSelectionId(payload["computer_selection_id"]),
+                    function_tool_bindings=SavedToolBindingSet(
+                        tuple(SavedToolBinding(item) for item in raw)
+                    ),
+                ),
+                **{
+                    key: payload[key]
+                    for key in (
+                        "preset_id",
+                        "revision",
+                        "status",
+                        "created_at",
+                        "updated_at",
+                        "deleted_at",
+                    )
+                },
+            )
+            if result.created_at != (current.created_at if current else result.updated_at):
+                raise ValueError
+            expected = sequential_preset_snapshot_payload(
+                result, command_origin=payload["command_origin"]
+            )
+        if payload != expected:
+            raise ValueError
+        return result
+    except KeyError, TypeError, ValueError:
+        raise SequentialAgentRunCompositionPresetValidationError(
+            "function tool preset event lineage is invalid."
+        ) from None
+
+
 def sequential_preset_snapshot_payload(
     record: SequentialAgentRunCompositionPresetRecord,
     *,
@@ -390,7 +491,10 @@ def sequential_preset_snapshot_payload(
             "snapshot event requires an active preset."
         )
     document = record.document
-    if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
+    if type(document) in {
+        SequentialAgentRunCompositionPresetDocumentV5,
+        SequentialAgentRunFunctionToolPresetDocument,
+    }:
         return _event_payload(
             {
                 "family": sequential_preset_family(document),
@@ -423,6 +527,16 @@ def sequential_preset_snapshot_payload(
                 "deleted_at": None,
                 "command_origin": validate_command_origin(command_origin),
             }
+            | (
+                {
+                    "function_tool_bindings": [
+                        item.payload for item in document.function_tool_bindings.bindings
+                    ],
+                    "function_tool_binding_set_digest": document.function_tool_bindings.digest,
+                }
+                if type(document) is SequentialAgentRunFunctionToolPresetDocument
+                else {}
+            )
         )
     if type(document) in {
         SequentialAgentRunCompositionPresetDocumentV2,
@@ -559,6 +673,8 @@ def sequential_preset_family(
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4
     if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
+    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
+        return SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )
@@ -571,6 +687,7 @@ def validate_sequential_preset_family(value: Any) -> str:
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V3,
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
         SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+        SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     }:
         raise SequentialAgentRunCompositionPresetValidationError(
             "sequential composition preset family is invalid."
@@ -591,6 +708,8 @@ def sequential_preset_execution_profile(
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V4
     if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
         return SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE_V5
+    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
+        return FUNCTION_TOOLS_PROFILE
     raise SequentialAgentRunCompositionPresetValidationError(
         "sequential composition preset document family is invalid."
     )

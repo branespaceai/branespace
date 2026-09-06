@@ -175,6 +175,27 @@ checkout and installed homes available for session/embedding retests.
   and their exact scenarios rerun. No live model, account credential, installed
   daemon, or release verifier was used. Provider checkpoints are Ollama
   `2a11789` and OpenAI `e47195e`; their frozen release inventories are deferred.
+- The additive function-tool preset family now has an event-backed lifecycle
+  and a normalized ordered binding projection keyed by preset, revision, and
+  ordinal. Migration 0045 retains every old row, stable computer selection, and
+  legacy default without inventing selections. Each complete saved binding and
+  the binding-set root are revalidated on read. Empty selections are explicit;
+  replacement and deletion retain the nonterminal-turn revision fence. A
+  targeted replay reconstructs active records and tombstones from closed event
+  histories without granting authority or consulting provider availability.
+  Parent, child, and event writes roll back together, including replay failure
+  inside a caller's transaction. Legacy application reads filter the new family
+  before pagination; old mutation composition cannot address it, and neither
+  store nor service can make it the legacy default.
+- Preset R&D checks passed: 16 focused lifecycle/replay/compatibility tests
+  (9.010 seconds), 11 existing storage, HTTP, CLI, and migration checks (84.984
+  seconds), and 11 repository/accepted-ADR architecture checks (10.694 seconds).
+  The complete initialized-schema assertion also passes (one test, 8.480
+  seconds). Changed-file Ruff, formatting, and whitespace checks pass.
+  The new test inventory discovers 8,170 tests in 858 modules; this is discovery,
+  not an exhaustive run. Mounted-option snapshot admission, new-family public
+  commands and readiness, and conversation dispatch are still pending. These
+  checks used disposable databases and did not change an installed home.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated

@@ -40,6 +40,7 @@ class DatabaseSchemaTests(unittest.TestCase):
                 tables,
                 {
                     MIGRATION_TABLE,
+                    "agent_run_function_tool_preset_bindings",
                     "agent_run_model_only_composition_preset_default",
                     "agent_run_model_only_composition_presets",
                     "agent_run_sequential_composition_preset_default",

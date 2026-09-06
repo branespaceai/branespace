@@ -21,6 +21,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetRecord,
     sequential_preset_default_cleared_payload,
@@ -93,7 +94,10 @@ class SequentialAgentRunCompositionPresetService:
         preset_id = validate_preset_id(preset_id)
         timestamp = validate_timestamp(timestamp)
         command_origin = validate_command_origin(command_origin)
-        if sequential_preset_family(document) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+        if sequential_preset_family(document) not in {
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+            SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+        }:
             raise SequentialAgentRunCompositionPresetRevisionConflict(
                 "historical sequential composition presets cannot be created."
             )
@@ -159,7 +163,10 @@ class SequentialAgentRunCompositionPresetService:
         expected_revision = validate_preset_revision(expected_revision)
         timestamp = validate_timestamp(timestamp)
         command_origin = validate_command_origin(command_origin)
-        if sequential_preset_family(document) != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+        if sequential_preset_family(document) not in {
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+            SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+        }:
             raise SequentialAgentRunCompositionPresetRevisionConflict(
                 "historical sequential composition presets cannot be replaced."
             )
@@ -194,7 +201,10 @@ class SequentialAgentRunCompositionPresetService:
                     record=existing,
                     changed=False,
                 )
-            if family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5 and (
+            if family in {
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+                SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+            } and (
                 self._revision_use is None
                 or self._revision_use.has_nonterminal_for_preset_revision(
                     preset_id=preset_id,

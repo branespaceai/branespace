@@ -1022,8 +1022,7 @@ def _require_command(
 
 class _composition:
     def __init__(self, home: Path | None) -> None:
-        app_home = resolve_home(home)
-        path = database_path(app_home)
+        path = database_path(resolve_home(home))
         if not path.is_file():
             raise SequentialAgentRunCompositionPresetCommandUnavailable(
                 "Branespace home is not initialized; run `branespace init` first."
@@ -1031,11 +1030,12 @@ class _composition:
         self._connection = connect_database(path)
 
     def __enter__(self) -> SequentialAgentRunCompositionPresetService:
+        connection = self._connection
         return SequentialAgentRunCompositionPresetService(
-            presets=SQLiteSequentialAgentRunCompositionPresetStore(self._connection),
-            revision_use=SQLiteAgentSessionTurnStore(self._connection),
-            events=SQLiteEventStore(self._connection),
-            transactions=SQLiteUnitOfWork(self._connection),
+            presets=SQLiteSequentialAgentRunCompositionPresetStore(connection, legacy_only=True),
+            revision_use=SQLiteAgentSessionTurnStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
         )
 
     def __exit__(self, *_args: object) -> None:
