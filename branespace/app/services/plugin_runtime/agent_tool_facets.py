@@ -3,14 +3,33 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from branespace.kernel.domain.agent_tools.facets import (
+    AgentToolContractFamily,
+    AgentToolProjection,
+    ModelToolContractCompatibility,
+    validate_agent_tool_projection_declaration,
+)
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.policy import (
+    RISK_ORDER,
+    AgentToolProviderPolicy,
+    combine_agent_tool_policy,
+)
+from branespace.kernel.domain.agent_tools.primitives import (
+    AgentToolContractValidationError,
+    require_digest,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
     MODEL_INFER_PROVIDER_CLASSES,
+)
+from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+    ImageGenerationAuthorityScope,
 )
 from branespace.kernel.domain.tools.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
@@ -20,9 +39,12 @@ from branespace.kernel.domain.tools.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
 )
+from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
+    CapabilityRegistrationError,
 )
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 
 from .dtos import ProviderContractSidecarResult, ProviderHandlerReference, require_non_empty
 
@@ -303,3 +325,376 @@ def _validate_resolver(resolver: object) -> None:
         for parameter in parameters
     ):
         raise TypeError("agent tool provider options resolver must accept query and context.")
+
+
+@dataclass(frozen=True)
+class AgentToolRuntimeRegistration:
+    """Finite staging only. Publication independently validates every contribution."""
+
+    plugin_id: str
+    _function_tool_contracts: list[AgentToolContractFamily] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _function_tool_projections: list[Mapping[str, Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _function_tool_policies: list[Mapping[str, Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _model_tool_compatibilities: list[ModelToolContractCompatibility] = field(
+        default_factory=list, init=False, repr=False
+    )
+
+    def declare_agent_tool_contract(self, *, family: AgentToolContractFamily) -> None:
+        if (
+            type(family) is not AgentToolContractFamily
+            or family.policy.payload["contract_steward_plugin_id"] != self.plugin_id
+        ):
+            raise CapabilityRegistrationError("agent tool contract must belong to its steward.")
+        self._stage_tool_value(self._function_tool_contracts, family)
+
+    def declare_agent_tool_projection(self, *, declaration: Mapping[str, Any]) -> None:
+        try:
+            declaration = validate_agent_tool_projection_declaration(declaration)
+        except AgentToolContractValidationError:
+            raise CapabilityRegistrationError(
+                "agent tool projection declaration is invalid."
+            ) from None
+        self._stage_tool_value(self._function_tool_projections, declaration)
+
+    def declare_agent_tool_policy(self, *, declaration: Mapping[str, Any]) -> None:
+        try:
+            parsed = AgentToolProviderPolicy.from_registration(
+                declaration,
+                activated_manifest_digest="sha256:" + "0" * 64,
+                runtime_artifact_revision="sha256:" + "0" * 64,
+            )
+            if parsed.payload["provider_plugin_id"] != self.plugin_id:
+                raise AgentToolContractValidationError("tool_policy_invalid")
+            declaration = bounded_json_value(declaration, maximum_bytes=16_384)
+        except AgentToolContractValidationError:
+            raise CapabilityRegistrationError("agent tool policy declaration is invalid.") from None
+        self._stage_tool_value(self._function_tool_policies, declaration)
+
+    def declare_model_tool_contract_compatibility(
+        self, *, facet: ModelToolContractCompatibility
+    ) -> None:
+        if type(facet) is not ModelToolContractCompatibility:
+            raise CapabilityRegistrationError("model tool compatibility declaration is invalid.")
+        self._stage_tool_value(self._model_tool_compatibilities, facet)
+
+    @staticmethod
+    def _stage_tool_value(collection: list, value: object) -> None:
+        if len(collection) >= 256:
+            raise CapabilityRegistrationError("agent tool contribution limit exceeded.")
+        collection.append(value)
+
+    def declare_agent_tool_authority(
+        self,
+        *,
+        provider_id: str,
+        capability_name: str,
+        provider_class: str,
+        data_egress_class: str,
+        connection_type_id: str | None = None,
+    ) -> None:
+        normalized_provider_id = require_non_empty("provider_id", provider_id)
+        normalized_capability = require_non_empty("capability_name", capability_name)
+        if normalized_capability not in AGENT_TOOL_CAPABILITIES:
+            raise CapabilityRegistrationError("agent tool capability is unsupported.")
+        matching = tuple(
+            provider
+            for provider in self._provider_descriptors
+            if provider.provider_id == normalized_provider_id
+            and provider.provider_plugin_id == self.plugin_id
+        )
+        if (
+            len(matching) != 1
+            or matching[0].capability_name != normalized_capability
+            or matching[0].risk_class is not AGENT_TOOL_REQUIRED_RISK_CLASS
+        ):
+            raise CapabilityRegistrationError(
+                "agent tool authority must match one exact high-risk provider."
+            )
+        if any(
+            item.provider_id == normalized_provider_id
+            and item.capability_name == normalized_capability
+            for item in self._agent_tool_authorities
+        ):
+            raise CapabilityRegistrationError("agent tool authority is already declared.")
+        try:
+            authority_type = (
+                ImageGenerationAuthorityScope
+                if normalized_capability == "image.generate"
+                else WebSearchAuthorityScope
+            )
+            authority_type.from_parts(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                provider_class=provider_class,
+                model_id="runtime-authority-validation",
+                data_egress_class=data_egress_class,
+                connection_type_id=connection_type_id,
+            )
+            descriptor = AgentToolProviderAuthorityDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                capability_name=normalized_capability,
+                provider_class=provider_class,
+                data_egress_class=data_egress_class,
+                connection_type_id=connection_type_id,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._agent_tool_authorities.append(descriptor)
+
+    def declare_agent_tool_provider_options(
+        self,
+        *,
+        provider_id: str,
+        capability_name: str,
+        resolver: Callable[[Any, Any], Any],
+    ) -> None:
+        normalized_provider_id = require_non_empty("provider_id", provider_id)
+        normalized_capability = require_non_empty("capability_name", capability_name)
+        matching = tuple(
+            provider
+            for provider in self._provider_descriptors
+            if provider.provider_id == normalized_provider_id
+            and provider.provider_plugin_id == self.plugin_id
+        )
+        if (
+            len(matching) != 1
+            or matching[0].capability_name != normalized_capability
+            or normalized_capability not in AGENT_TOOL_CAPABILITIES
+        ):
+            raise CapabilityRegistrationError(
+                "agent tool provider options must match one exact provider."
+            )
+        if any(
+            item.provider_id == normalized_provider_id
+            and item.capability_name == normalized_capability
+            for item in self._agent_tool_provider_option_resolvers
+        ):
+            raise CapabilityRegistrationError("agent tool provider options are already declared.")
+        try:
+            reference = AgentToolProviderOptionsResolverReference(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                capability_name=normalized_capability,
+                resolver=resolver,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._agent_tool_provider_option_resolvers.append(reference)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolRuntimeContribution:
+    plugin_id: str
+    activated_manifest_digest: str
+    runtime_artifact_revision: str
+    contract_families: tuple[AgentToolContractFamily, ...]
+    projections: tuple[AgentToolProjection, ...]
+    policies: tuple[AgentToolProviderPolicy, ...]
+    model_compatibilities: tuple[ModelToolContractCompatibility, ...]
+
+
+def materialize_function_tool_contributions(
+    activated: ActivatedPluginManifest,
+    *,
+    context: object,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+    sidecars: Iterable[ProviderContractSidecarResult],
+) -> tuple[FunctionToolRuntimeContribution, ...]:
+    """Atomic release-local checks. Cross-steward eligibility is a later exact join."""
+
+    def invalid():
+        raise AgentToolContractValidationError("agent_tool_runtime_contribution_invalid")
+
+    def staged(name):
+        value = getattr(context, name, ())
+        if not isinstance(value, list | tuple) or len(value) > 256:
+            invalid()
+        return tuple(value)
+
+    families = staged("_function_tool_contracts")
+    declarations = staged("_function_tool_projections")
+    policy_declarations = staged("_function_tool_policies")
+    compatibilities = staged("_model_tool_compatibilities")
+    if not any((families, declarations, policy_declarations, compatibilities)):
+        return ()
+    require_digest(activated.manifest_digest)
+    require_digest(activated.runtime_artifact_revision)
+    providers, handlers, sidecars = tuple(providers), tuple(handlers), tuple(sidecars)
+
+    def exact_provider(provider_id, capability):
+        matches = [
+            item
+            for item in providers
+            if (item.provider_id, item.provider_plugin_id, item.capability_name)
+            == (provider_id, activated.plugin_id, capability)
+        ]
+        matching_handlers = [
+            item
+            for item in handlers
+            if (item.provider_id, item.provider_plugin_id, item.capability_name)
+            == (provider_id, activated.plugin_id, capability)
+        ]
+        if len(matches) != 1 or len(matching_handlers) != 1:
+            invalid()
+        return matches[0]
+
+    def exact_sidecar(provider_id, capability, steward, contract_id, digest):
+        matches = [
+            item
+            for item in sidecars
+            if (
+                item.provider_id,
+                item.provider_plugin_id,
+                item.capability_name,
+                item.steward_plugin_id,
+                item.contract_id,
+                item.contract_digest,
+                item.activated_manifest_digest,
+                item.runtime_artifact_revision,
+            )
+            == (
+                provider_id,
+                activated.plugin_id,
+                capability,
+                steward,
+                contract_id,
+                digest,
+                activated.manifest_digest,
+                activated.runtime_artifact_revision,
+            )
+        ]
+        if len(matches) != 1:
+            invalid()
+
+    seen = set()
+    for family in families:
+        if type(family) is not AgentToolContractFamily:
+            invalid()
+        identity = family.policy.payload
+        if (
+            identity["contract_steward_plugin_id"] != activated.plugin_id
+            or family.request_projection.package not in activated.manifest.capabilities.contracts
+        ):
+            invalid()
+        key = identity["contract_id"]
+        if key in seen:
+            invalid()
+        seen.add(key)
+    policies = []
+    policy_by_key = {}
+    for declaration in policy_declarations:
+        policy = AgentToolProviderPolicy.from_registration(
+            declaration,
+            activated_manifest_digest=activated.manifest_digest,
+            runtime_artifact_revision=activated.runtime_artifact_revision,
+        )
+        value = policy.payload
+        if value["provider_plugin_id"] != activated.plugin_id:
+            invalid()
+        provider = exact_provider(value["provider_id"], value["capability_name"])
+        exact_sidecar(
+            value["provider_id"],
+            value["capability_name"],
+            value["contract_steward_plugin_id"],
+            value["contract_id"],
+            value["contract_digest"],
+        )
+        if provider.risk_class not in RISK_ORDER or RISK_ORDER.index(
+            value["risk_floor"]
+        ) < RISK_ORDER.index(provider.risk_class):
+            invalid()
+        if value["source_class"] == "remote_mcp":
+            combine_agent_tool_policy(
+                policy, active_provider_risk=provider.risk_class, contract=None
+            )
+        key = (
+            value["provider_id"],
+            value["contract_steward_plugin_id"],
+            value["contract_id"],
+            value["contract_digest"],
+        )
+        if key in policy_by_key:
+            invalid()
+        policy_by_key[key] = policy
+        policies.append(policy)
+    projections = []
+    seen.clear()
+    for declaration in declarations:
+        declaration = validate_agent_tool_projection_declaration(declaration)
+        key = tuple(
+            declaration[name]
+            for name in (
+                "provider_id",
+                "contract_steward_plugin_id",
+                "contract_id",
+                "contract_digest",
+            )
+        )
+        policy = policy_by_key.get(key)
+        if (
+            policy is None
+            or policy.payload["source_class"] != "typed_capability"
+            or policy.payload["contract_policy_digest"]
+            != declaration["agent_tool_contract_policy_digest"]
+            or policy.payload["capability_name"] != declaration["capability_name"]
+        ):
+            invalid()
+        projection = AgentToolProjection(
+            dict(declaration) | {"agent_tool_policy_digest": policy.digest}
+        )
+        if declaration["projection_id"] in seen:
+            invalid()
+        seen.add(declaration["projection_id"])
+        projections.append(projection)
+    # A typed policy cannot publish without its matching projection.
+    projection_keys = {
+        (
+            p.payload["provider_id"],
+            p.payload["contract_steward_plugin_id"],
+            p.payload["contract_id"],
+            p.payload["contract_digest"],
+        )
+        for p in projections
+    }
+    if any(
+        key not in projection_keys
+        for key, policy in policy_by_key.items()
+        if policy.payload["source_class"] == "typed_capability"
+    ):
+        invalid()
+    seen.clear()
+    for compatibility in compatibilities:
+        if type(compatibility) is not ModelToolContractCompatibility:
+            invalid()
+        value = compatibility.payload
+        exact_provider(value["provider_id"], "model.infer")
+        exact_sidecar(
+            value["provider_id"],
+            "model.infer",
+            value["contract_steward_plugin_id"],
+            value["contract_id"],
+            value["contract_digest"],
+        )
+        key = (value["provider_id"], value["model_id"], value["contract_id"])
+        if key in seen:
+            invalid()
+        seen.add(key)
+    return (
+        FunctionToolRuntimeContribution(
+            plugin_id=activated.plugin_id,
+            activated_manifest_digest=activated.manifest_digest,
+            runtime_artifact_revision=activated.runtime_artifact_revision,
+            contract_families=families,
+            projections=tuple(projections),
+            policies=tuple(policies),
+            model_compatibilities=compatibilities,
+        ),
+    )

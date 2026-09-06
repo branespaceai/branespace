@@ -667,7 +667,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/plugin_runtime/registration.py"
-ceiling = 1182
+ceiling = 1078
 owner = "ADR-117/ADR-133/ADR-147/ADR-148/ADR-153/ADR-154/ADR-158"
 reason = "Keep exact runtime registration of versioned capabilities, onboarding, native tools, installed views, external domain-record authority descriptors, and the plugin-local specialized-context fence in one admission transaction while the extended facet set stabilizes."
 review_by = 2026-10-31
@@ -827,7 +827,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/contract/agents/runs/test_sequential_agent_capability_contract_package.py"
-ceiling = 1014
+ceiling = 1016
 owner = "ADR-117/ADR-123/ADR-147/ADR-148"
 reason = "Keep the exact sequential capability package, challenge-plan, native-tool, schema, digest, bounds, and malformed-vector contract matrix together while the versioned package stabilizes."
 review_by = 2026-10-31

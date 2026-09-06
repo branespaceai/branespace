@@ -90,6 +90,13 @@ _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
         RELEVANCE_QUERY_CAPABILITY_NAME,
         IMAGE_GENERATE_CAPABILITY_NAME,
         WEB_SEARCH_CAPABILITY_NAME,
+        "agent.run.tool_use",
+        "mcp.catalog.read",
+        "mcp.tool.invoke",
+        "connection.authorization.oauth.metadata.read",
+        "connection.authorization.oauth.browser.launch",
+        "connection.authorization.oauth.code.exchange",
+        "connection.authorization.oauth.token.refresh",
     )
 )
 

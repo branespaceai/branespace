@@ -27,6 +27,7 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 from .agent_tool_facets import (
+    materialize_function_tool_contributions,
     typed_agent_tool_contributions_from_context,
     validate_agent_tool_runtime_facets,
 )
@@ -666,6 +667,19 @@ def materialize_runtime_contribution(
     except ComputerProviderRuntimeFacetValidationError as exc:
         return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
+    try:
+        function_tool_contributions = materialize_function_tool_contributions(
+            activated,
+            context=context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+            sidecars=provider_contract_sidecars,
+        )
+    except ValueError:
+        return _failed_runtime_contribution(
+            activated.plugin_id, "agent tool runtime contribution is invalid."
+        )
+
     active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
         required_capabilities=activated.manifest.capabilities.requires,
@@ -696,6 +710,7 @@ def materialize_runtime_contribution(
             _agent_run_sequential_worker_facets=agent_run_sequential_worker_facets,
             _model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
             _agent_tool_authorities=agent_tool_authorities,
+            _function_tool_contributions=function_tool_contributions,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
             _domain_record_external_authorities=domain_record_external_authorities,
             _relevance_provider_runtime_facets=relevance_provider_runtime_facets,

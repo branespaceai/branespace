@@ -33,6 +33,11 @@ SOURCE_SUFFIXES: Final = frozenset(
 STRUCTURAL_PYTHON_MODULES: Final = frozenset({"__init__.py", "__main__.py"})
 PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
     {
+        "branespace.plugin_api.contracts.agent_tools_v1",
+        "branespace.plugin_api.runtime.agent_tool_contributions_v1",
+        "branespace.plugin_api.contracts.model_infer_tools_v1",
+        "branespace.plugin_api.contracts.mcp_catalog_read_v1",
+        "branespace.plugin_api.contracts.mcp_tool_invoke_v1",
         "branespace.plugin_api.contracts.computer.trusted_host_v1",
         "branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1",
         "branespace.plugin_api.contracts.models.embed_v1",

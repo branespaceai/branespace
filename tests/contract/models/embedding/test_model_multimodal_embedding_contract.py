@@ -184,7 +184,7 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
             for record in self.discovery.records
             if record.manifest.id == CORE_MODELS_PLUGIN_ID
         )
-        self.assertEqual(core_models.version, "0.1.4")
+        self.assertEqual(core_models.version, "0.1.5")
         self.assertIs(
             public_contract.ModelMultimodalEmbeddingRequest,
             ModelMultimodalEmbeddingRequest,

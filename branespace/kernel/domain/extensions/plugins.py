@@ -227,12 +227,18 @@ class PluginCapabilities:
             field_name="capabilities.requires",
             value=value.get("requires", ()),
         )
+        if "agent.run.tool_use" in requires:
+            raise PluginManifestValidationError("agent.run.tool_use is a providerless host gate.")
         try:
             contracts = parse_capability_contract_packages(value.get("contracts", ()))
             provides = validate_provided_capabilities(
                 value.get("provides", ()),
                 maximum_contract_references=MAX_CAPABILITY_CONTRACT_REFERENCES,
             )
+            if any(item.name == "agent.run.tool_use" for item in provides):
+                raise PluginManifestValidationError(
+                    "agent.run.tool_use is a providerless host gate."
+                )
             provided_reference_count = sum(
                 len(provided.contract_references) for provided in provides
             )

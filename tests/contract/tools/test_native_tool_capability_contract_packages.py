@@ -227,7 +227,7 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
         cls.image_v2 = cls.packages[IMAGE_GENERATE_V2_CONTRACT_ID]
         cls.web = cls.packages[WEB_SEARCH_CONTRACT_ID]
 
-    def test_steward_declares_three_literal_inert_packages(self) -> None:
+    def test_steward_preserves_native_packages_beside_two_inert_mcp_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
         self.assertEqual(
@@ -237,6 +237,8 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
                     IMAGE_GENERATE_CONTRACT_ID,
                     IMAGE_GENERATE_V2_CONTRACT_ID,
                     WEB_SEARCH_CONTRACT_ID,
+                    "mcp.catalog.read.v1",
+                    "mcp.tool.invoke.v1",
                 )
             ),
         )
@@ -252,7 +254,7 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
             if record.manifest.id == IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID
         )
         providers = CapabilityCatalog.from_manifests([manifest])
-        self.assertEqual(manifest.version, "0.1.1")
+        self.assertEqual(manifest.version, "0.1.2")
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.requires, ())

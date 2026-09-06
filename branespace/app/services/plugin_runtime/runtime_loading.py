@@ -302,6 +302,12 @@ def load_plugin_runtime_providers(
         model_inference_authorities=model_inference_authorities,
         model_embedding_authorities=model_embedding_authorities,
         agent_tool_authorities=agent_tool_authorities,
+        function_tool_contributions=tuple(
+            item
+            for result in plugin_results
+            if result.plugin_id in loaded_plugin_ids
+            for item in result._function_tool_contributions
+        ),
         domain_record_external_authorities=domain_record_external_authorities,
         agent_tool_provider_option_resolvers=agent_tool_provider_option_resolvers,
         model_provider_option_resolvers=model_provider_option_resolvers,

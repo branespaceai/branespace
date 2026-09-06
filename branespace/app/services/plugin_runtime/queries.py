@@ -27,6 +27,7 @@ from branespace.kernel.services.capabilities.registry import (
 from .agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
+    FunctionToolRuntimeContribution,
 )
 from .computer_facets import (
     ComputerExecutionHandlerRegistration,
@@ -84,6 +85,7 @@ class PluginRuntimeLoadingResult:
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
     agent_tool_authorities: tuple[AgentToolProviderAuthorityDescriptor, ...] = ()
+    function_tool_contributions: tuple[FunctionToolRuntimeContribution, ...] = ()
     domain_record_external_authorities: tuple[DomainRecordExternalAuthorityDescriptor, ...] = ()
     agent_tool_provider_option_resolvers: tuple[AgentToolProviderOptionsResolverReference, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
@@ -239,6 +241,7 @@ def runtime_inspection_from_loading_result(
                 plugin_result,
                 provider_contract_sidecars=(),
                 _agent_run_sequential_worker_facets=(),
+                _function_tool_contributions=(),
                 _domain_record_external_authorities=(),
                 _relevance_provider_runtime_facets=(),
                 _relevance_host_projection_planner_runtime_facets=(),

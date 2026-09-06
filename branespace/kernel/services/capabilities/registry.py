@@ -61,6 +61,8 @@ class ActivePluginDescriptor:
         )
         if len(requirements) != len(set(requirements)):
             raise CapabilityRegistrationError("required capabilities must not contain duplicates.")
+        if "agent.run.tool_use" in requirements:
+            raise CapabilityRegistrationError("agent.run.tool_use is a providerless host gate.")
         object.__setattr__(self, "required_capabilities", tuple(sorted(requirements)))
 
 
@@ -118,6 +120,8 @@ class ActiveCapabilityRegistry:
 
     def register_provider(self, descriptor: ActiveCapabilityProviderDescriptor) -> None:
         self._require_mutable()
+        if descriptor.capability_name == "agent.run.tool_use":
+            raise CapabilityRegistrationError("agent.run.tool_use is a providerless host gate.")
         if descriptor.provider_plugin_id not in self._plugin_ids:
             raise CapabilityRegistrationError(
                 "provider plugin must be registered before its providers."

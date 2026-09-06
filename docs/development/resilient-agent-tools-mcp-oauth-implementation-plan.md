@@ -18,27 +18,45 @@ checkout and installed homes available for session/embedding retests.
   exact mechanical companions, ten frozen package/component coordinates,
   canonical/PKCE/endpoint vectors, reciprocal amendments, stable computer
   selection, Current Decision Spine, and security disclosure are aligned.
-- Verified: 45 focused architecture tests pass with
-  `python -B -m unittest tests.architecture.repository.test_project_metadata
-  tests.architecture.repository.test_accepted_stable_computer_selection_adr
-  tests.architecture.repository.test_accepted_native_tool_adr
-  tests.architecture.repository.test_accepted_agent_tools_adrs`.
-  `ruff check tests/architecture/repository/test_accepted_agent_tools_adrs.py`
-  passes. `python -B tools/test_tiers.py validate` inventories 7,983 tests;
-  discovery alone does not execute product tests. Updating the inventory also
-  repairs pre-existing drift: an unlisted committed supervisor restart-safety
-  module and stale test totals. Eight architecture tests are new in this slice.
-- Next: Phase 1 closed validators, immutable values, exact public leaves, inert
-  steward packages, and deterministic local tool behavior. No runtime handler,
-  route, connection, credential, installed home, or release artifact has changed.
+- Phase 1 foundation: the bounded argument/schema dialect, ordered model
+  definitions and transcript frames, both tool-aware model envelopes, and both
+  MCP envelopes are implemented. Six exact inert packages are present beside
+  the unchanged existing packages. Four contract API leaves and the inert
+  contribution API leaf are available.
+- Typed projection and policy declarations now stage and publish with exact
+  provider/package/artifact evidence. Steward and provider declarations remain
+  independent; the read-only join becomes unavailable when its steward is
+  disabled. The source-only catalog caller becomes eligible only after its own
+  activation and never acquires invoke authority. Generic invocation/tracing
+  rejects the MCP/OAuth operations; manifests and the capability registry reject
+  a provider or static requirement for the providerless host gate.
+- Focused verification: 182 tests passed (29.728 seconds), including the new
+  validators, generic-path exclusions, packaged runtime activation/disablement,
+  preserved model/embedding/native package identities, existing native-tool
+  selection, ADR checks, and repository architecture policy. The relocated
+  native registration methods retain identical ASTs and both existing native
+  roles stage without invocation. Ruff and architecture checks pass.
+- Inventory validation discovers 8,044 tests in 844 modules; this is discovery,
+  not execution of the complete suite. The explicit inventory and its structural
+  test now agree, including the previously stale baseline counters.
+- Mechanical integration clarifications preserve the existing durable scope
+  hashing algorithm, fix exact typed projection and per-model compatibility
+  record shapes, and derive provider-policy release commitments in Core. No
+  frozen public capability-package bytes were changed.
+- Next within Phase 1: saved bindings and authority scopes, operation approvals,
+  private result/transcript custody, the dedicated Run/Move coordinator, and
+  deterministic effect/settlement fixtures. The current fixture proves
+  declaration publication only. Conversation dispatch, provider-native model
+  adapters, MCP networking, OAuth lifecycle, and HTTP/CLI/Shell flows remain
+  unimplemented. Existing installed profiles and homes are unchanged.
 - Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
   initialization. Gateway implementation must choose and test exact supported
   protocol revisions explicitly; it must not inherit an implicit old-session
   assumption or fallback/replay after an effect. This remains edge protocol
   behavior within the accepted capability packages.
 
-No product suite, external provider invocation, canonical qualification, plugin
-repin, or release build was performed for this documentation/invariant slice.
+No external provider invocation, complete product suite, canonical qualification,
+plugin repin, or release build was performed. These checks are R&D evidence only.
 
 ## Outcome
 

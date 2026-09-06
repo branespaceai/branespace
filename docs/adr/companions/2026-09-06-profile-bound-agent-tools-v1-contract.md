@@ -319,8 +319,10 @@ parses the model's proposed object with duplicate-key rejection, validates it
 against the sealed `agent.tool.arguments_schema.v1` value and all host depth,
 node, string, array, property, integer, and byte limits, then emits its exact
 `branespace.canonical_json.v1` bytes as that string. It also serializes the
-same normalized schema value and commits both strings plus the operation into
-`request_commitment_digest`. The gateway obtains the same immutable schema
+same normalized schema value and commits both strings through the exact
+definition/schema/binding parents into `request_commitment_digest`. The
+commitment identifies the semantic request; operation affinity is separately
+committed by approval and the one-use invocation seal. The gateway obtains the same immutable schema
 through its operation-affine accessor, verifies both schema bytes and digest,
 reparses and revalidates the arguments, and calls the dispatch marker with that
 request commitment before translating them to MCP. It relies on no undeclared
@@ -3214,6 +3216,9 @@ matching `sha256:[0-9a-f]{64}`; a UUID is canonical lowercase hyphenated form.
 No digest is computed before validating the complete bounded preimage.
 
 - Argument schema: H(`agent.tool.arguments_schema.v1`, normalized schema).
+- Optional independently sealed result schema: H(`agent.tool.result_schema.v1`,
+  the same closed normalized schema dialect); it is never inferred from a
+  response and is absent for the initial schema-less remote result lane.
 - Public model definition: H(`agent.run.sequential.bound_tool_definition.v1`,
   the five definition fields excluding `definition_digest`).
 - Observed remote definition: H(`agent.tool.remote_definition.v1`, the closed
@@ -3235,7 +3240,12 @@ No digest is computed before validating the complete bounded preimage.
   closed object `tool_binding_digest`, `definition_digest`,
   `arguments_schema_digest`, `arguments_canonical_json`). It contains no Move,
   approval, or nonce; later seals commit this exact request and current parents.
-- Other closed records/scopes/seals: H(the exact record/schema id, the complete
+- Durable authority scopes retain the existing scoped-permission encoding:
+  SHA-256 of the validated scope object's sorted, compact, ASCII-escaped JSON,
+  as implemented by `scoped_authority_scope_digest`. The separate schema id
+  remains part of the exact five-field grant key. The new families do not
+  change existing scope hashing or grant replay.
+- Other closed records/seals: H(the exact record/schema id, the complete
   validated record excluding only its own digest). All parent digests named by
   the contract are required, with closed null alternatives where declared.
 
@@ -3260,7 +3270,11 @@ be reordered, dropped, duplicated, or forged by the Engine. A rejected malformed
 argument string appears only as a failure observation with stage=proposal;
 there is no persisted/raw argument fragment or fictitious admitted proposal.
 A standalone proposal-stage failure is admitted only for the host's exact
-completed model call. Other standalone results reject. Failure fields use only
+completed model call. For a missing or unknown alias, only this standalone
+branch uses the fixed literal tool_alias=unknown; it never copies a rejected
+model string. That sentinel is invalid for definitions, admitted proposals,
+results, bindings, or invocation. Malformed/missing/multiple proposal output
+uses the same sentinel and its closed diagnostic code. Other standalone results reject. Failure fields use only
 the package enums; confirmed_effect requires recovery=stop, unknown is absent.
 Core validates the exact private transcript and current one-use release seal
 before reconstructing this array; provider validation repeats its public shape.
@@ -3283,6 +3297,50 @@ A schema-less structured remote result omits that optional digest and remains
 bounded untrusted canonical data. Failure requires failure_code and forbids all
 result fields. Post-dispatch failure under unclassified_remote is unknown,
 even with correlated error evidence; no failure frame or retry is released.
+
+## Frozen typed projection records
+
+Both inert projection records have exactly `schema_id`, `schema_version=1`,
+`contract_steward_plugin_id`, `capability_name`, `contract_id`,
+`contract_digest`, and `mapping=closed_top_level_identity`, plus their fields
+below. Core validates them against the exact ADR-117 package; a matching digest
+does not establish activation or grant authority.
+
+- `agent.tool.request_projection.v1` adds `request_schema_digest`,
+  `arguments_schema_digest`, `request_schema_version`, `request_fields`, and
+  `model_authorable_fields`. The two field arrays are unique scalar-sorted
+  names; `request_fields` is the complete package request property set and
+  `model_authorable_fields` is exactly that set without `schema_version`.
+  The required request version has an integer const. Removing only that field
+  derives the argument schema; optional arguments retain omission. The
+  steward's classification covers each field's entire nested value and cannot
+  classify a host selector, credential, or authority as a business argument.
+- `agent.tool.response_projection.v1` adds `response_schema_digest`,
+  `result_schema_digest`, and nonempty unique scalar-sorted
+  `model_disclosable_fields`. The selected complete top-level schemas derive
+  one normalized closed result schema. Requiredness and omission are preserved.
+  Core first validates the entire response package, then copies only the
+  declared present fields. The steward's disclosure classification covers each
+  entire nested value under the safety restrictions above.
+
+Projection records contain no schemas copied from a provider, callable,
+fallback, redaction expression, authority-scope template, or result body.
+Registration derives their schema material from the exact steward package.
+
+The registration input for `agent.tool.projection.v1` omits only
+`agent_tool_policy_digest`; Core fills that field from the exact joined
+provider policy after deriving the policy's activation and artifact revisions.
+The published facet retains the exact field set above. Caller-supplied copies
+of those three derived fields reject; a placeholder used for shape validation
+never becomes published evidence.
+
+`model.infer.tool_contract_compatibility.v1` has exactly `schema_id`,
+`schema_version=1`, `provider_id`, `model_id`, `contract_steward_plugin_id`,
+`contract_id`, and `contract_digest`. It names exactly one of the two new
+Core-model packages and one literal model id. Core derives provider ownership
+and release coordinates from its enclosing active contribution and verifies
+the exact provider sidecar. No wildcard, general native-tool flag, or model-name
+heuristic supplies compatibility.
 
 ## Frozen durable event and CAS rules
 

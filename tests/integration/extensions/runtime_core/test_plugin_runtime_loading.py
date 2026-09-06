@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -24,6 +25,88 @@ from tests.support.extensions.runtime_loading import (
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
+    def test_remote_catalog_caller_is_inert_and_requires_current_activation(self) -> None:
+        from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+        from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
+        from tools.repository_paths import REPOSITORY_ROOT
+
+        caller_id = "ai.branespace.core.remote_tool_catalog_caller"
+        steward_id = "ai.branespace.core.tools"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / "home")
+            plugin_root = root / "plugins"
+            paths = {}
+            for name in ("core.tools", "core.remote_tool_catalog_caller"):
+                path = plugin_root / name / "plugin.json"
+                path.parent.mkdir(parents=True)
+                path.write_bytes((REPOSITORY_ROOT / "plugins" / name / "plugin.json").read_bytes())
+                paths[name] = path
+            caller_path = paths["core.remote_tool_catalog_caller"]
+            manifest = load_manifest(caller_path)
+            self.assertEqual(manifest.entrypoints, {})
+            self.assertEqual(manifest.capabilities.requires, ("mcp.catalog.read",))
+            self.assertEqual(manifest.capabilities.provides, ())
+            self.assertEqual(manifest.capabilities.contracts, ())
+            (requirement,) = manifest.capabilities.contract_requirements
+            (reference,) = requirement.accepts
+            self.assertEqual(requirement.name, "mcp.catalog.read")
+            self.assertEqual(reference.steward_plugin_id, steward_id)
+            self.assertEqual(reference.contract_id, "mcp.catalog.read.v1")
+            self.assertEqual(
+                reference.contract_digest,
+                "sha256:0efca1873d7576b60d48c596e94d5aa4dddae99cde9d8e9ef401c7341f45bff7",
+            )
+            initialize_database(app_home)
+
+            def reload():
+                return load_plugin_runtime_providers(
+                    home=app_home, plugin_source_roots=(plugin_root,)
+                )
+
+            self.assertFalse(reload().active_capabilities.has_plugin(caller_id))
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                install_enabled(lifecycle, caller_path)
+                self.assertFalse(reload().active_capabilities.has_plugin(caller_id))
+                events = SQLiteEventStore(connection)
+                append_activation_success(events, caller_path, manifest)
+
+            active = reload()
+            self.assertTrue(active.active_capabilities.has_plugin(caller_id))
+            self.assertEqual(
+                active.active_capabilities.required_by_plugin(caller_id), ("mcp.catalog.read",)
+            )
+            self.assertFalse(
+                active.active_capabilities.plugin_requires(caller_id, "mcp.tool.invoke")
+            )
+            self.assertEqual(active.provider_handlers, ())
+            with closing(connect_database(database_path(app_home))) as connection:
+                events_before = SQLiteEventStore(connection).list_events()
+                SQLitePluginLifecycleStore(connection).update_state(
+                    plugin_id=caller_id, state=PluginLifecycleState.DISABLED
+                )
+            disabled = reload()
+            self.assertFalse(disabled.active_capabilities.has_plugin(caller_id))
+            self.assertEqual(
+                paths["core.tools"].read_bytes(),
+                (REPOSITORY_ROOT / "plugins/core.tools/plugin.json").read_bytes(),
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(SQLiteEventStore(connection).list_events(), events_before)
+                SQLitePluginLifecycleStore(connection).update_state(
+                    plugin_id=caller_id, state=PluginLifecycleState.ENABLED
+                )
+            changed = json.loads(caller_path.read_text())
+            changed["version"] = "0.1.1"
+            caller_path.write_text(json.dumps(changed))
+            stale = reload()
+            self.assertFalse(stale.active_capabilities.has_plugin(caller_id))
+            self.assertEqual(
+                paths["core.tools"].read_bytes(),
+                (REPOSITORY_ROOT / "plugins/core.tools/plugin.json").read_bytes(),
+            )
+
     def test_runtime_loading_stages_provider_handler_without_invoking_it(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
 

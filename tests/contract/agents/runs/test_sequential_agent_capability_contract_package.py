@@ -205,10 +205,10 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
             }
         }
 
-    def test_steward_manifest_publishes_six_inert_exact_packages(self) -> None:
+    def test_steward_manifest_publishes_eight_inert_exact_packages(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(self.manifest.version, "0.1.11")
+        self.assertEqual(self.manifest.version, "0.1.12")
         self.assertEqual(self.manifest.entrypoints, {})
         self.assertEqual(self.manifest.capabilities.provides, ())
         self.assertEqual(self.manifest.capabilities.requires, ())
@@ -221,6 +221,8 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
                 TRANSFORM_CONTRACT_ID,
                 CONVERSATION_TOOLS_CONTRACT_ID,
                 CONVERSATION_CONTEXTUAL_TOOLS_CONTRACT_ID,
+                "agent.run.sequential.conversation_function_tools_trusted_host.v1",
+                "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
             ),
         )
         self.assertEqual(self.artifact_package.capability_name, "agent.run")

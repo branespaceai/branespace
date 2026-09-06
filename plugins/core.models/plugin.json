@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.models",
   "name": "Core Models",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -786,6 +786,726 @@
               "schema_version",
               "vectors",
               "vector_space"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "model.infer.tools.v1",
+        "capability_name": "model.infer",
+        "semantic_profile": {
+          "profile_id": "model.infer.semantics.tools.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# model.infer.semantics.tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: text only; artifact blocks are ineligible.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+        },
+        "request_schema": {
+          "schema_id": "model.infer.request.tools.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 16
+              },
+              "generation": {
+                "type": "object",
+                "properties": {
+                  "max_output_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 262144
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "tool_definitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "public_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "public_description": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 2048
+                    },
+                    "arguments_schema_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    },
+                    "arguments_schema_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    },
+                    "definition_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    }
+                  },
+                  "required": [
+                    "tool_alias",
+                    "public_name",
+                    "public_description",
+                    "arguments_schema_digest",
+                    "arguments_schema_canonical_json",
+                    "definition_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 32
+              },
+              "tool_definition_set_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "tool_exchange": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "success",
+                        "failure"
+                      ]
+                    },
+                    "model_call_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "arguments_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 65536
+                    },
+                    "settlement": {
+                      "type": "string",
+                      "enum": [
+                        "succeeded",
+                        "failed"
+                      ]
+                    },
+                    "content_class": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "canonical_json",
+                        "text_and_canonical_json"
+                      ]
+                    },
+                    "text_content": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 65536
+                    },
+                    "canonical_json_content": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 65536
+                    },
+                    "failure_kind": {
+                      "type": "string",
+                      "enum": [
+                        "rejected",
+                        "unavailable",
+                        "failed"
+                      ]
+                    },
+                    "effect_certainty": {
+                      "type": "string",
+                      "enum": [
+                        "no_effect",
+                        "confirmed_effect"
+                      ]
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "admission",
+                        "dispatch",
+                        "response"
+                      ]
+                    },
+                    "recovery": {
+                      "type": "string",
+                      "enum": [
+                        "continue",
+                        "repair",
+                        "disable_tool",
+                        "stop"
+                      ]
+                    },
+                    "diagnostic_code": {
+                      "type": "string",
+                      "enum": [
+                        "unknown_tool_alias",
+                        "invalid_arguments_json",
+                        "arguments_schema_invalid",
+                        "arguments_limit_exceeded",
+                        "proposal_batch_unsupported",
+                        "proposal_mixed_output",
+                        "proposal_missing_output",
+                        "proposal_malformed",
+                        "tool_unavailable",
+                        "binding_drifted",
+                        "authority_denied",
+                        "approval_denied",
+                        "approval_expired",
+                        "presenter_unavailable",
+                        "budget_exhausted",
+                        "catalog_stale",
+                        "authorization_required",
+                        "authorization_reconciliation_required",
+                        "credential_reflection_blocked",
+                        "provider_unavailable",
+                        "provider_failed",
+                        "response_invalid",
+                        "dispatch_not_started",
+                        "tool_rejected",
+                        "tool_failed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "kind",
+                    "model_call_id",
+                    "tool_alias"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "input",
+              "tool_definitions",
+              "tool_definition_set_digest",
+              "tool_exchange"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "model.infer.response.tools.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "response_kind": {
+                "type": "string",
+                "enum": [
+                  "assistant",
+                  "tool_proposal",
+                  "malformed_proposal"
+                ]
+              },
+              "assistant_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "proposal": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "arguments_json"
+                ],
+                "additionalProperties": false
+              },
+              "malformed_reason": {
+                "type": "string",
+                "enum": [
+                  "proposal_batch_unsupported",
+                  "proposal_mixed_output",
+                  "proposal_missing_output",
+                  "proposal_malformed"
+                ]
+              },
+              "stop_reason": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "max_output_tokens",
+                  "provider_stopped"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "response_kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "model.infer.contextual_tools.v1",
+        "capability_name": "model.infer",
+        "semantic_profile": {
+          "profile_id": "model.infer.semantics.contextual_tools.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# model.infer.semantics.contextual_tools.v1\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: exact accepted artifact blocks and text under existing contextual custody limits.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+        },
+        "request_schema": {
+          "schema_id": "model.infer.request.contextual_tools.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "artifact"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "artifact_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "artifact_version_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "content_object_id": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 127,
+                      "unpadded": true
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "const": "base64"
+                    },
+                    "data": {
+                      "type": "string",
+                      "minLength": 1,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 2,
+                "maxItems": 16
+              },
+              "generation": {
+                "type": "object",
+                "properties": {
+                  "max_output_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 262144
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "tool_definitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "public_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "public_description": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 2048
+                    },
+                    "arguments_schema_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    },
+                    "arguments_schema_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    },
+                    "definition_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    }
+                  },
+                  "required": [
+                    "tool_alias",
+                    "public_name",
+                    "public_description",
+                    "arguments_schema_digest",
+                    "arguments_schema_canonical_json",
+                    "definition_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 32
+              },
+              "tool_definition_set_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "tool_exchange": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "success",
+                        "failure"
+                      ]
+                    },
+                    "model_call_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "arguments_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 65536
+                    },
+                    "settlement": {
+                      "type": "string",
+                      "enum": [
+                        "succeeded",
+                        "failed"
+                      ]
+                    },
+                    "content_class": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "canonical_json",
+                        "text_and_canonical_json"
+                      ]
+                    },
+                    "text_content": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 65536
+                    },
+                    "canonical_json_content": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 65536
+                    },
+                    "failure_kind": {
+                      "type": "string",
+                      "enum": [
+                        "rejected",
+                        "unavailable",
+                        "failed"
+                      ]
+                    },
+                    "effect_certainty": {
+                      "type": "string",
+                      "enum": [
+                        "no_effect",
+                        "confirmed_effect"
+                      ]
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "admission",
+                        "dispatch",
+                        "response"
+                      ]
+                    },
+                    "recovery": {
+                      "type": "string",
+                      "enum": [
+                        "continue",
+                        "repair",
+                        "disable_tool",
+                        "stop"
+                      ]
+                    },
+                    "diagnostic_code": {
+                      "type": "string",
+                      "enum": [
+                        "unknown_tool_alias",
+                        "invalid_arguments_json",
+                        "arguments_schema_invalid",
+                        "arguments_limit_exceeded",
+                        "proposal_batch_unsupported",
+                        "proposal_mixed_output",
+                        "proposal_missing_output",
+                        "proposal_malformed",
+                        "tool_unavailable",
+                        "binding_drifted",
+                        "authority_denied",
+                        "approval_denied",
+                        "approval_expired",
+                        "presenter_unavailable",
+                        "budget_exhausted",
+                        "catalog_stale",
+                        "authorization_required",
+                        "authorization_reconciliation_required",
+                        "credential_reflection_blocked",
+                        "provider_unavailable",
+                        "provider_failed",
+                        "response_invalid",
+                        "dispatch_not_started",
+                        "tool_rejected",
+                        "tool_failed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "kind",
+                    "model_call_id",
+                    "tool_alias"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "input",
+              "tool_definitions",
+              "tool_definition_set_digest",
+              "tool_exchange"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "model.infer.response.tools.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "response_kind": {
+                "type": "string",
+                "enum": [
+                  "assistant",
+                  "tool_proposal",
+                  "malformed_proposal"
+                ]
+              },
+              "assistant_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "proposal": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "arguments_json"
+                ],
+                "additionalProperties": false
+              },
+              "malformed_reason": {
+                "type": "string",
+                "enum": [
+                  "proposal_batch_unsupported",
+                  "proposal_mixed_output",
+                  "proposal_missing_output",
+                  "proposal_malformed"
+                ]
+              },
+              "stop_reason": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "max_output_tokens",
+                  "provider_stopped"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "response_kind"
             ],
             "additionalProperties": false
           }

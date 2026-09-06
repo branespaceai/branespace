@@ -121,6 +121,10 @@ class CapabilityContractPackage:
 
     def __post_init__(self) -> None:
         capability_name = _validate_identifier("capability name", self.capability_name)
+        if capability_name == "agent.run.tool_use":
+            raise CapabilityContractDeclarationValidationError(
+                "agent.run.tool_use is a providerless host gate."
+            )
         contract_id = _validate_versioned_identifier("contract id", self.contract_id)
         _require_identifier_prefix("contract id", contract_id, capability_name + ".")
         if not isinstance(self.semantic_profile, CapabilityContractSemanticProfile):

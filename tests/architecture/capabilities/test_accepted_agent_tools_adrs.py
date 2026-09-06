@@ -40,7 +40,9 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 text = next(ADR_DIRECTORY.glob(f"ADR-{number}-*.md")).read_text()
                 self.assertEqual(adr_status(text), "Accepted")
                 self.assertLess(len(text.splitlines()), 300)
-                self.assertIn(f"Normative companion: docs/adr/companions/{COMPANIONS[number]}", text)
+                self.assertIn(
+                    f"Normative companion: docs/adr/companions/{COMPANIONS[number]}", text
+                )
                 self.assertIn("jointly", text)
                 mechanical = companion(number)
                 for placeholder in ("<acceptance-", "Acceptance must", "companion must fix"):
@@ -92,12 +94,24 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 continue
             for role in ("request_schema", "response_schema"):
                 matches = [
-                    old[role] for old in current
-                    if old[role]["schema_id"] == new[role]["schema_id"]
+                    old[role] for old in current if old[role]["schema_id"] == new[role]["schema_id"]
                 ]
                 self.assertTrue(matches)
                 for old in matches:
                     self.assertEqual(canonical_json_bytes(new[role]), canonical_json_bytes(old))
+
+    def test_source_catalog_contains_exact_accepted_agent_tool_packages(self) -> None:
+        for row in json_section(159, "Frozen public package inventory"):
+            directory = row["steward_plugin_id"].removeprefix("ai.branespace.")
+            manifest = json.loads(
+                (REPOSITORY_ROOT / "plugins" / directory / "plugin.json").read_text()
+            )
+            packages = manifest["capabilities"]["contracts"]
+            matching = [
+                item for item in packages if item["contract_id"] == row["package"]["contract_id"]
+            ]
+            self.assertEqual(matching, [row["package"]])
+            self.assertEqual(manifest["entrypoints"], {})
 
     def test_model_arrays_are_closed_bounded_fields_without_dynamic_objects(self) -> None:
         for row in json_section(159, "Frozen public package inventory"):
@@ -122,14 +136,28 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             package = row["package"]
             request = package["request_schema"]["schema"]
             response = package["response_schema"]["schema"]
-            self.assertEqual(set(request["properties"]), {
-                "schema_version", "operation_id", "effect_kind", "authority_scope_digest",
-                "operation_seal_digest", "deadline_epoch_ms", "nonce",
-            })
-            self.assertEqual(set(response["properties"]), {
-                "schema_version", "operation_id", "outcome",
-                "private_result_commitment_digest", "private_payload_serialized",
-            })
+            self.assertEqual(
+                set(request["properties"]),
+                {
+                    "schema_version",
+                    "operation_id",
+                    "effect_kind",
+                    "authority_scope_digest",
+                    "operation_seal_digest",
+                    "deadline_epoch_ms",
+                    "nonce",
+                },
+            )
+            self.assertEqual(
+                set(response["properties"]),
+                {
+                    "schema_version",
+                    "operation_id",
+                    "outcome",
+                    "private_result_commitment_digest",
+                    "private_payload_serialized",
+                },
+            )
             self.assertIs(response["properties"]["private_payload_serialized"]["const"], False)
             self.assertEqual(set(request["required"]), set(request["properties"]))
             self.assertEqual(set(response["required"]), set(response["properties"]))
@@ -170,10 +198,15 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         vectors = json_section(159, "Frozen conformance vectors")
         for item in vectors["accepted"]:
             self.assertEqual(canonical_json_bytes(item["value"]).decode(), item["canonical_json"])
-            preimage = canonical_json_bytes({
-                "protocol": "agent.tool.arguments.v1", "value": item["value"],
-            })
-            self.assertEqual("sha256:" + hashlib.sha256(preimage).hexdigest(), item["arguments_digest"])
+            preimage = canonical_json_bytes(
+                {
+                    "protocol": "agent.tool.arguments.v1",
+                    "value": item["value"],
+                }
+            )
+            self.assertEqual(
+                "sha256:" + hashlib.sha256(preimage).hexdigest(), item["arguments_digest"]
+            )
         pkce = json_section(160, "Frozen conformance vectors")["pkce"]
         self.assertEqual(pkce["method"], "S256")
         self.assertEqual(len(pkce["verifier"]), 43)

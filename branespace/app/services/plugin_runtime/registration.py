@@ -61,10 +61,6 @@ from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
-    ImageGenerationAuthorityScope,
-)
-from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
 from branespace.kernel.services.capabilities.provider_contracts import (
     ProviderContractClaim,
     ProviderContractSidecarValidationError,
@@ -76,10 +72,9 @@ from branespace.kernel.services.capabilities.registry import (
 )
 
 from .agent_tool_facets import (
-    AGENT_TOOL_CAPABILITIES,
-    AGENT_TOOL_REQUIRED_RISK_CLASS,
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOptionsResolverReference,
+    AgentToolRuntimeRegistration,
 )
 from .computer_facets import (
     ComputerResourceResolverReference,
@@ -117,7 +112,7 @@ _ProviderDescriptorList = list[ActiveCapabilityProviderDescriptor]
 
 @relevance_runtime_registration_context
 @dataclass(frozen=True)
-class RuntimeRegistrationContext:
+class RuntimeRegistrationContext(AgentToolRuntimeRegistration):
     plugin_id: str
     _provider_descriptors: _ProviderDescriptorList = field(default_factory=list, init=False)
     _provider_handlers: list[ProviderHandlerReference] = field(
@@ -555,105 +550,6 @@ class RuntimeRegistrationContext:
         except (TypeError, ValueError) as exc:
             raise CapabilityRegistrationError(str(exc)) from exc
         self._model_embedding_authorities.append(authority)
-
-    def declare_agent_tool_authority(
-        self,
-        *,
-        provider_id: str,
-        capability_name: str,
-        provider_class: str,
-        data_egress_class: str,
-        connection_type_id: str | None = None,
-    ) -> None:
-        normalized_provider_id = require_non_empty("provider_id", provider_id)
-        normalized_capability = require_non_empty("capability_name", capability_name)
-        if normalized_capability not in AGENT_TOOL_CAPABILITIES:
-            raise CapabilityRegistrationError("agent tool capability is unsupported.")
-        matching = tuple(
-            provider
-            for provider in self._provider_descriptors
-            if provider.provider_id == normalized_provider_id
-            and provider.provider_plugin_id == self.plugin_id
-        )
-        if (
-            len(matching) != 1
-            or matching[0].capability_name != normalized_capability
-            or matching[0].risk_class is not AGENT_TOOL_REQUIRED_RISK_CLASS
-        ):
-            raise CapabilityRegistrationError(
-                "agent tool authority must match one exact high-risk provider."
-            )
-        if any(
-            item.provider_id == normalized_provider_id
-            and item.capability_name == normalized_capability
-            for item in self._agent_tool_authorities
-        ):
-            raise CapabilityRegistrationError("agent tool authority is already declared.")
-        try:
-            authority_type = (
-                ImageGenerationAuthorityScope
-                if normalized_capability == "image.generate"
-                else WebSearchAuthorityScope
-            )
-            authority_type.from_parts(
-                provider_id=normalized_provider_id,
-                provider_plugin_id=self.plugin_id,
-                provider_class=provider_class,
-                model_id="runtime-authority-validation",
-                data_egress_class=data_egress_class,
-                connection_type_id=connection_type_id,
-            )
-            descriptor = AgentToolProviderAuthorityDescriptor(
-                provider_id=normalized_provider_id,
-                provider_plugin_id=self.plugin_id,
-                capability_name=normalized_capability,
-                provider_class=provider_class,
-                data_egress_class=data_egress_class,
-                connection_type_id=connection_type_id,
-            )
-        except (TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        self._agent_tool_authorities.append(descriptor)
-
-    def declare_agent_tool_provider_options(
-        self,
-        *,
-        provider_id: str,
-        capability_name: str,
-        resolver: Callable[[Any, Any], Any],
-    ) -> None:
-        normalized_provider_id = require_non_empty("provider_id", provider_id)
-        normalized_capability = require_non_empty("capability_name", capability_name)
-        matching = tuple(
-            provider
-            for provider in self._provider_descriptors
-            if provider.provider_id == normalized_provider_id
-            and provider.provider_plugin_id == self.plugin_id
-        )
-        if (
-            len(matching) != 1
-            or matching[0].capability_name != normalized_capability
-            or normalized_capability not in AGENT_TOOL_CAPABILITIES
-        ):
-            raise CapabilityRegistrationError(
-                "agent tool provider options must match one exact provider."
-            )
-        if any(
-            item.provider_id == normalized_provider_id
-            and item.capability_name == normalized_capability
-            for item in self._agent_tool_provider_option_resolvers
-        ):
-            raise CapabilityRegistrationError("agent tool provider options are already declared.")
-        try:
-            reference = AgentToolProviderOptionsResolverReference(
-                provider_id=normalized_provider_id,
-                provider_plugin_id=self.plugin_id,
-                capability_name=normalized_capability,
-                resolver=resolver,
-            )
-        except (TypeError, ValueError) as exc:
-            raise CapabilityRegistrationError(str(exc)) from exc
-        self._agent_tool_provider_option_resolvers.append(reference)
 
     def declare_model_provider_options(
         self,

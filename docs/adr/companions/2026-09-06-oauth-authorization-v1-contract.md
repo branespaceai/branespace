@@ -1974,9 +1974,11 @@ event has schema_version=1, its exact subject UUID, positive revision, and
 expected_revision (0 only for a new subject, otherwise its predecessor).
 Unknown fields reject. The existing event envelope supplies event/transaction
 identity, source, timestamp, and actor; these are not duplicated as loose
-payload. All digests use ADR-117 canonical bytes and domain-separated
+payload. Record digests use ADR-117 canonical bytes and domain-separated
 H(protocol,value) as defined by the owning record identity, excluding only its
-own digest. Inventory coordinates are safe identity components; their derived
+own digest. Durable authority scopes retain the existing scoped-permission
+encoding, as specified in ADR-159's exact companion; the scope schema id is a
+separate coordinate in the grant key. Inventory coordinates are safe identity components; their derived
 vault key is never an event, setting, public DTO, log, or general SecretRef.
 
 One connection has at most one live authorization identity per exact profile;
