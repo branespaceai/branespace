@@ -4,6 +4,10 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    MODEL_TOOLS_SCOPE_ID,
+)
 from branespace.kernel.domain.capabilities.provider_failures import (
     normalize_legacy_model_provider_failure_code,
     provider_failure_code_or_none,
@@ -15,6 +19,11 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+)
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.events import (
     EventValidationError,
@@ -42,10 +51,15 @@ MODEL_RESPONSE_ERROR_TYPE = "response_error"
 _AUTHORITY_SCOPE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _TERMINAL_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:[._-][a-z0-9_]+)*$")
 _SECRET_REF_NAMESPACES = frozenset(("os", "env", "dotenv", "local"))
+_TOOL_REQUEST_SCOPES = {
+    MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID: MODEL_TOOLS_SCOPE_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+}
 _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS = frozenset(
     (
         MODEL_INFER_REQUEST_SCHEMA_ID,
         MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        *_TOOL_REQUEST_SCOPES,
     )
 )
 
@@ -372,8 +386,14 @@ def _validate_model_contract_fields(payload: Mapping[str, Any]) -> None:
         raise ModelInvocationValidationError("capability_name must be model.infer.")
     if payload["request_schema_id"] not in _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS:
         raise ModelInvocationValidationError("request_schema_id is unsupported.")
-    if payload["response_schema_id"] != MODEL_INFER_RESPONSE_SCHEMA_ID:
+    tool_scope = _TOOL_REQUEST_SCOPES.get(payload["request_schema_id"])
+    response_schema = (
+        MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID if tool_scope else MODEL_INFER_RESPONSE_SCHEMA_ID
+    )
+    if payload["response_schema_id"] != response_schema:
         raise ModelInvocationValidationError("response_schema_id is unsupported.")
+    if tool_scope is not None and payload["authority_scope_schema_id"] != tool_scope:
+        raise ModelInvocationValidationError("authority_scope_schema_id is unsupported.")
     if _AUTHORITY_SCOPE_DIGEST_PATTERN.fullmatch(payload["authority_scope_digest"]) is None:
         raise ModelInvocationValidationError("authority_scope_digest is unsupported.")
 

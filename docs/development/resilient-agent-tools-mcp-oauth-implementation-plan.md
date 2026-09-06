@@ -298,6 +298,34 @@ checkout and installed homes available for session/embedding retests.
   class and passed after matching the existing adapter contract. Changed-file
   Ruff, formatting, and whitespace pass. Discovery now finds 8,206 tests in
   862 modules; no installed home or live provider was used.
+- Saved tool-model preparation now joins the exact mounted and freshly inspected
+  provider artifact, package sidecar, per-model compatibility, authority
+  descriptor, and current model-options observation. It derives the additive
+  model-tools scope over the complete saved set and a primary-only provider
+  binding context, while retaining the actual mounted handler. Composite and
+  delegated providers, conflicting sidecars or authorities, model/mode/options
+  substitution, unavailability, source drift, and a different mount reject.
+  This is non-authorizing preparation; current Profile revision, outer worker,
+  Run/Move, leaf, and context-egress admission remain separate obligations.
+- Existing model-invocation events now admit the two exact tool request/response
+  and authority-scope tuples without adding payload fields or content. Legacy
+  request/response pairs remain exact; cross-mode or legacy scopes cannot be
+  recorded as new tool-aware calls. The event adapter keeps payload, tool
+  definitions, exchanges, and response material out of persisted facts.
+- Model preparation R&D checks pass: five real mounted-profile scenarios
+  (45.278 seconds), 17 model metadata and event-adapter cases (8.259 seconds),
+  and 48 model/capability/HTTP architecture and worker-custody IPC checks (6.170
+  seconds). The broader checks exposed stale model-signature expectations, a
+  local worker variable colliding with a forbidden term, and ordinary dictionary
+  reads misclassified as HTTP routes. These are corrected; dynamic, unbound,
+  and nonliteral route registrations remain rejected and the exact route
+  inventory is unchanged. A pre-existing HTTP import of browser-binding app
+  internals was also removed: transport error formatting now belongs to the
+  surface and its eight wire errors remain exact against the application
+  protocol. The seven browser HTTP cases, import boundary, and repository policy
+  pass together (nine tests, 11.081 seconds). Changed-file Ruff, formatting,
+  and whitespace pass. Discovery finds 8,214 tests in 863 modules. No real model
+  call, credential access, or qualification occurred.
 - Next within Phase 1: compose the full outer worker/source/artifact/options
   currentness boundary, eligible pre-Run capability-specific leaf-scope
   preparation, the broader provider execution lanes, and Run-delegated

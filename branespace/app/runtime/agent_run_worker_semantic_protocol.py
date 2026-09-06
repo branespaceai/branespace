@@ -403,11 +403,11 @@ def _send_semantic_start(
 
 
 def _require_semantic_profile(identity, semantic_input) -> None:
-    context_profile = semantic_input.provider_context["execution_profile"]
+    supplied_execution_profile = semantic_input.provider_context["execution_profile"]
     if (
         identity.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
-        or context_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
-    ) and context_profile != identity.execution_profile:
+        or supplied_execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ) and supplied_execution_profile != identity.execution_profile:
         raise ValueError("function tool worker profile differs from its launch identity.")
 
 

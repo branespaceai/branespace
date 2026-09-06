@@ -9,10 +9,6 @@ from fastapi import APIRouter, Depends, Header, Request
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import JSONResponse
 
-from branespace.app.services.local_access.browser_bindings.contracts import (
-    BROWSER_BINDING_MAX_BODY_BYTES,
-    BrowserBindingProtocolError,
-)
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
@@ -25,6 +21,17 @@ from branespace.surfaces.http.features.local_access.contracts import (
 )
 
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+BROWSER_BINDING_MAX_BODY_BYTES = 16_384
+_TRANSPORT_ERRORS = {
+    "invalid_request": (400, "The browser-binding request is invalid."),
+    "authority_required": (401, "Current command authority is required."),
+    "origin_mismatch": (403, "The trusted Shell origin is required."),
+    "route_not_found": (404, "The browser-binding route was not found."),
+    "method_unsupported": (405, "The browser-binding method is unsupported."),
+    "media_type_unsupported": (415, "Content-Type application/json is required."),
+    "host_misdirected": (421, "The Shell proxy host is misdirected."),
+    "coordinator_unavailable": (503, "Browser-binding authority is unavailable."),
+}
 
 router = APIRouter()
 
@@ -32,11 +39,21 @@ router = APIRouter()
 class BrowserBindingHttpError(Exception):
     """Exact v2 transport error, rendered without FastAPI's ``detail`` wrapper."""
 
-    __slots__ = ("error",)
+    __slots__ = ("projection",)
 
-    def __init__(self, error: BrowserBindingProtocolError) -> None:
-        super().__init__(error.message)
-        self.error = error
+    def __init__(self, code: str) -> None:
+        status, message = _TRANSPORT_ERRORS[code]
+        super().__init__(message)
+        self.projection = BrowserBindingHttpProjection(
+            status_code=status,
+            payload={
+                "schema": "shell.browser_binding.error.v2",
+                "version": 2,
+                "code": code,
+                "message": message,
+                "retryable": False,
+            },
+        )
 
 
 async def browser_binding_http_error_response(
@@ -44,8 +61,8 @@ async def browser_binding_http_error_response(
     error: BrowserBindingHttpError,
 ) -> JSONResponse:
     return JSONResponse(
-        status_code=error.error.status_code,
-        content=error.error.to_payload(),
+        status_code=error.projection.status_code,
+        content=dict(error.projection.payload),
         headers=NO_STORE_HEADERS,
     )
 
@@ -341,7 +358,7 @@ def _reject_number(_value: str) -> NoReturn:
 
 
 def _raise_error(code: str) -> NoReturn:
-    raise BrowserBindingHttpError(BrowserBindingProtocolError(code))
+    raise BrowserBindingHttpError(code)
 
 
 __all__ = (

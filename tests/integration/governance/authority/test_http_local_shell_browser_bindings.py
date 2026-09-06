@@ -5,6 +5,9 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.local_access.browser_bindings.contracts import (
+    BrowserBindingProtocolError,
+)
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
@@ -15,6 +18,9 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.local_access.browser_binding_routes import (
+    BrowserBindingHttpError,
+)
 from branespace.surfaces.http.features.local_access.contracts import (
     BrowserBindingHttpProjection,
 )
@@ -288,6 +294,20 @@ class HttpLocalShellBrowserBindingTests(unittest.TestCase):
                 )
 
     def test_wrong_method_and_unknown_route_use_the_closed_v2_error_contract(self) -> None:
+        for code in (
+            "invalid_request",
+            "authority_required",
+            "origin_mismatch",
+            "route_not_found",
+            "method_unsupported",
+            "media_type_unsupported",
+            "host_misdirected",
+            "coordinator_unavailable",
+        ):
+            surface = BrowserBindingHttpError(code).projection
+            application = BrowserBindingProtocolError(code)
+            self.assertEqual(surface.status_code, application.status_code)
+            self.assertEqual(dict(surface.payload), application.to_payload())
         responses = (
             self.client.get("/api/v2/shell/browser-bindings/registration-challenges"),
             self.client.post(

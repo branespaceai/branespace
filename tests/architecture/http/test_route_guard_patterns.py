@@ -25,6 +25,26 @@ from tests.support.architecture.paths import (
 
 
 class FastApiRouteGuardPatternTests(unittest.TestCase):
+    def test_mapping_reads_are_not_routes_but_dynamic_get_registrations_reject(self):
+        source = python_source(
+            "def inspect(value, fields, reasons, code):",
+            "    selected = tuple(value.get(field) for field in fields)",
+            "    return selected, reasons.get(code, 'unavailable')",
+        )
+        self.assertEqual(
+            registered_http_route_path_methods(write_temporary_source(source)), frozenset()
+        )
+        for source in (
+            "@unknown.get(PATH)\ndef handler():\n    pass\n",
+            "unknown.get(PATH)(handler)\n",
+            "unknown.get(path=PATH)\n",
+            "unknown.get('/actual-path')\n",
+            "router = APIRouter()\n@router.get(PATH)\ndef handler():\n    pass\n",
+            "router = APIRouter()\nrouter.add_api_route(PATH, handler)\n",
+        ):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                registered_http_route_path_methods(write_temporary_source(source))
+
     def test_registered_route_paths_containing_matches_positional_and_path_keyword_routes(
         self,
     ) -> None:

@@ -88,13 +88,20 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 ("plugin_source_roots", "tuple[Path, ...]"),
                 ("child", "_PresealedModelInferenceChild"),
                 ("text_inputs", "tuple[str, ...]"),
+                ("artifact_inputs", "tuple[object, ...]"),
                 ("max_output_tokens", "int | None"),
                 ("command_origin", "str"),
                 ("vault", "SecretVault | None"),
                 ("pre_provider_revalidation", "Callable[[], str | None]"),
             ),
         )
-        self.assertEqual(function.args.kw_defaults, [None] * 8)
+        self.assertEqual(
+            [
+                ast.unparse(value) if value is not None else None
+                for value in function.args.kw_defaults
+            ],
+            [None, None, None, None, "()", None, None, None, None],
+        )
         self.assertEqual(
             ast.unparse(function.returns),
             "_BoundModelInferenceInvocationResult",

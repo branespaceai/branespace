@@ -42,6 +42,11 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
+from branespace.kernel.domain.models.model_inference_tools import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
+)
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
     MODEL_GENERIC_RESPONSE_INVALID_REASON,
@@ -199,7 +204,7 @@ def record_model_invocation_started_event(
         selected_provider_plugin_id=context.selected_provider_plugin_id,
         selected_model_id=context.selected_model_id,
         request_schema_id=context.request_schema_id,
-        response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
+        response_schema_id=_response_schema_id(context.request_schema_id),
         provider_class=context.provider_class,
         data_egress_class=context.data_egress_class,
         connection_type_id=context.connection_type_id,
@@ -296,7 +301,7 @@ def record_model_invocation_terminal_event_in_current_transaction(
         selected_provider_plugin_id=context.selected_provider_plugin_id,
         selected_model_id=context.selected_model_id,
         request_schema_id=context.request_schema_id,
-        response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
+        response_schema_id=_response_schema_id(context.request_schema_id),
         provider_class=context.provider_class,
         data_egress_class=context.data_egress_class,
         connection_type_id=context.connection_type_id,
@@ -318,6 +323,15 @@ def record_model_invocation_terminal_event_in_current_transaction(
         source=MODEL_INVOCATION_EVENT_SOURCE,
         payload=payload,
     )
+
+
+def _response_schema_id(request_schema_id: str) -> str:
+    if request_schema_id in (
+        MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+        MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    ):
+        return MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+    return MODEL_INFER_RESPONSE_SCHEMA_ID
 
 
 def _validate_terminal_metadata(

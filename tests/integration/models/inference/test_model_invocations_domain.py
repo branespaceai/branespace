@@ -82,6 +82,52 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
         with self.assertRaises(ModelInvocationValidationError):
             terminal_payload("timed_out")
 
+    def test_function_tool_metadata_requires_exact_request_response_and_scope_pair(self) -> None:
+        pairs = (
+            ("model.infer.request.tools.v1", "model.infer.tools.authority_scope.v1"),
+            (
+                "model.infer.request.contextual_tools.v1",
+                "model.infer.contextual_tools.authority_scope.v1",
+            ),
+        )
+        for request, scope in pairs:
+            selected = {
+                "request_schema_id": request,
+                "response_schema_id": "model.infer.response.tools.v1",
+                "authority_scope_schema_id": scope,
+            }
+            for builder, parser, base in (
+                (
+                    model_invocation_started_payload,
+                    parse_model_invocation_started_payload,
+                    started_kwargs(),
+                ),
+                (
+                    model_invocation_terminal_payload,
+                    parse_model_invocation_terminal_payload,
+                    terminal_kwargs("completed"),
+                ),
+            ):
+                with self.subTest(request=request, builder=builder.__name__):
+                    payload = builder(**(base | selected))
+                    self.assertEqual(parser(payload), payload)
+                    self.assertEqual(set(payload), set(builder(**base)))
+                    self.assertIs(payload["payload_persisted"], False)
+                    self.assertIs(payload["response_data_persisted"], False)
+                    for rejected in (
+                        selected | {"response_schema_id": "model.infer.response.v1"},
+                        selected | {"authority_scope_schema_id": "model.infer.authority_scope.v1"},
+                        selected
+                        | {
+                            "authority_scope_schema_id": next(
+                                other for _, other in pairs if other != scope
+                            )
+                        },
+                        selected | {"request_schema_id": "model.infer.request.v1"},
+                    ):
+                        with self.assertRaises(ModelInvocationValidationError):
+                            builder(**(base | rejected))
+
     def test_allows_colon_model_ids_and_sha256_authority_digest(self) -> None:
         payload = model_invocation_started_payload(
             **{**started_kwargs(), "selected_model_id": "qwen3:8b"}

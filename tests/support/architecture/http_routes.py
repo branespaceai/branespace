@@ -250,6 +250,22 @@ def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]
         raise ValueError(f"{path} has ambiguous or nonliteral APIRouter bindings")
     router_names = frozenset(router_bindings)
     route_methods: set[tuple[str, str]] = set()
+    # A nonliteral .get(key) on an unbound receiver is also an ordinary mapping
+    # read. In a decorator or immediate decorator application it is a possible
+    # registration and must still fail closed, as must explicit route paths.
+    decorator_calls = {
+        id(call)
+        for definition in ast.walk(tree)
+        if isinstance(definition, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        for decorator in definition.decorator_list
+        for call in ast.walk(decorator)
+        if isinstance(call, ast.Call)
+    }
+    decorator_calls.update(
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Call)
+    )
 
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
@@ -259,6 +275,13 @@ def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]
             continue
         receiver = node.func.value.id if isinstance(node.func.value, ast.Name) else None
         if receiver not in router_bindings:
+            if (
+                method_name == "get"
+                and route_call_path(node) is None
+                and id(node) not in decorator_calls
+                and not any(keyword.arg == "path" for keyword in node.keywords)
+            ):
+                continue
             if receiver is not None and route_call_has_route_path_argument(node):
                 raise ValueError(f"{path}:{node.lineno} registers a route on an unbound receiver")
             continue
