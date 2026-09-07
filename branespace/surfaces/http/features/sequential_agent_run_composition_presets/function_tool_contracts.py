@@ -10,6 +10,38 @@ from .contracts import SequentialAgentRunCompositionPresetProjection
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionToolAgentChoiceProjection:
+    provider_id: str
+    provider_plugin_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolModelChoiceProjection(FunctionToolAgentChoiceProjection):
+    model_id: str
+    provider_class: str
+    data_egress_class: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolComputerChoiceProjection:
+    resource_reference: str
+    computer_selection_id: str
+    display_label: str
+    target_kind: str
+    trust_class: str
+    containment: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolCompositionChoicesProjection:
+    execution_profile: str
+    host_generation_id: str
+    agent_options: tuple[FunctionToolAgentChoiceProjection, ...]
+    model_options: tuple[FunctionToolModelChoiceProjection, ...]
+    computer_options: tuple[FunctionToolComputerChoiceProjection, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionToolOptionProjection:
     binding_id: str
     source_class: str
@@ -60,6 +92,10 @@ class FunctionToolPresetListProjection:
 
 
 class FunctionToolPresetEndpoint(Protocol):
+    def composition_choices(
+        self, *, execution_profile: str
+    ) -> FunctionToolCompositionChoicesProjection: ...
+
     def tool_options(
         self,
         *,

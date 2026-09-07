@@ -31,6 +31,8 @@ from .contracts import (
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
 from .function_tool_schemas import (
+    FunctionToolCompositionChoicesQuery,
+    FunctionToolCompositionChoicesResponse,
     FunctionToolOptionsQuery,
     FunctionToolOptionsResponse,
     FunctionToolPresetCreateRequest,
@@ -42,6 +44,28 @@ from .function_tool_schemas import (
 from .schemas import SequentialAgentRunCompositionPresetDeleteRequest
 
 router = APIRouter(prefix="/api/v1", tags=["agent-run-sequential-function-tools"])
+
+
+@router.get(
+    "/agent-run-sequential-function-tool-composition-options",
+    response_model=FunctionToolCompositionChoicesResponse,
+)
+async def get_composition_choices(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    await _no_body(request)
+    pairs = list(request.query_params.multi_items())
+    if len(pairs) != len(dict(pairs)):
+        raise_http_error(422, "Duplicate composition query parameter.")
+    try:
+        query = FunctionToolCompositionChoicesQuery.model_validate(dict(pairs))
+    except ValidationError:
+        raise_http_error(422, "Function tool composition query is invalid.")
+    projection = await _call(_endpoint(services).composition_choices, **query.model_dump())
+    return no_store_model(FunctionToolCompositionChoicesResponse.from_projection(projection))
 
 
 @router.get(

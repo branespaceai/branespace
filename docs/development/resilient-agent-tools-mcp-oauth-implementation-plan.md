@@ -2741,6 +2741,42 @@ detailed dependency/readiness views, CLI setup and public Run controls, retained
 roles, typed preparation, bearer custody, OAuth and the complete disposable
 integrated rehearsal remain required.
 
+### Function-profile composition choices — 2026-09-07
+
+Implemented the read-only
+`GET /api/v1/agent-run-sequential-function-tool-composition-options` query for
+an explicitly selected text or contextual function-tool execution profile.
+It offers exact mounted Agent worker facets, model options with the matching
+declared model-tools contract, and current computer references with stable
+selection identities and truthful trust/containment metadata. It compares the
+mounted provider evidence with fresh activation/source evidence under a live
+operation scope. No provider, tool, default, grant, or Run is selected. Complete
+composition and permission admission remain separate from this editor query.
+Legacy composition projection identities and default behavior remain exact.
+
+Focused R&D evidence:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.catalogs.test_function_profile_choices`:
+  3 passed in 30.822 s. The initial attempt had one incorrect fixture
+  expectation: an unstaged source edit does not replace the mounted immutable
+  artifact. The corrected test checks that distinction, then changes the
+  declared manifest identity and closes the host to prove stale choices are
+  not reused. It also checks authority before query/runtime input, closed
+  queries, exact text/contextual selection, no DNS, no computer execution, and
+  unchanged durable events.
+- The five focused architecture checks used in the prior slice plus
+  `tests.integration.agents.runs.test_sequential_agent_composition_options.SequentialAgentCompositionOptionsTests.test_projection_is_exact_safe_non_authorizing_and_candidate_scoped`:
+  6 passed in 47.724 s. Log:
+  `/private/tmp/branespace-function-choices-architecture.log`.
+- Discovery-only inventory: 8,665 test IDs across 922 modules. The new module
+  is explicitly assigned to the integration tier. No exhaustive suite,
+  dependent repository repin, installed-home mutation, live provider call, or
+  release qualification was performed.
+
+The Shell profile dialog and remaining execution/approval/OAuth work continue
+in R&D; this query alone is not a completed user workflow.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -5095,6 +5131,7 @@ POST   /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations
 GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations
 GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations/{operation_id}
 GET  /api/v1/agent-run-sequential-function-tool-options
+GET  /api/v1/agent-run-sequential-function-tool-composition-options
 
 GET    /api/v1/agent-run-sequential-function-tool-composition-presets
 POST   /api/v1/agent-run-sequential-function-tool-composition-presets

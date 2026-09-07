@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .function_tool_contracts import (
+    FunctionToolCompositionChoicesProjection,
     FunctionToolPresetListProjection,
     FunctionToolPresetMutationProjection,
     FunctionToolPresetProjection,
@@ -27,6 +28,61 @@ FunctionToolExecutionProfile = Literal[
     "agent.run.sequential.conversation_function_tools_trusted_host.v1",
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
 ]
+
+
+class FunctionToolCompositionChoicesQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    execution_profile: FunctionToolExecutionProfile
+
+
+class FunctionToolAgentChoiceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    provider_id: str = Field(min_length=1, max_length=255)
+    provider_plugin_id: str = Field(min_length=1, max_length=255)
+
+
+class FunctionToolModelChoiceResponse(FunctionToolAgentChoiceResponse):
+    model_id: str = Field(min_length=1, max_length=255)
+    provider_class: str = Field(min_length=1, max_length=255)
+    data_egress_class: str = Field(min_length=1, max_length=255)
+
+
+class FunctionToolComputerChoiceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    resource_reference: OpaqueId
+    computer_selection_id: Digest
+    display_label: str = Field(min_length=1, max_length=255)
+    target_kind: str = Field(min_length=1, max_length=255)
+    trust_class: str = Field(min_length=1, max_length=255)
+    containment: str = Field(min_length=1, max_length=255)
+
+
+class FunctionToolCompositionChoicesResponse(FunctionToolCompositionChoicesQuery):
+    host_generation_id: OpaqueId
+    agent_options: list[FunctionToolAgentChoiceResponse] = Field(max_length=256)
+    model_options: list[FunctionToolModelChoiceResponse] = Field(max_length=256)
+    computer_options: list[FunctionToolComputerChoiceResponse] = Field(max_length=256)
+
+    @model_validator(mode="after")
+    def ordered_unique_choices(self):
+        for identities in (
+            [item.provider_id for item in self.agent_options],
+            [(item.provider_id, item.model_id) for item in self.model_options],
+            [item.computer_selection_id for item in self.computer_options],
+        ):
+            if identities != sorted(set(identities)):
+                raise ValueError("Choices must be sorted and unique.")
+        refs = [item.resource_reference for item in self.computer_options]
+        if len(refs) != len(set(refs)):
+            raise ValueError("Computer references must be unique.")
+        return self
+
+    @classmethod
+    def from_projection(cls, projection: FunctionToolCompositionChoicesProjection):
+        values = asdict(projection)
+        for name in ("agent_options", "model_options", "computer_options"):
+            values[name] = list(values[name])
+        return cls.model_validate(values)
 
 
 class FunctionToolPresetCreateRequest(SequentialAgentRunCompositionPresetDocumentRequest):

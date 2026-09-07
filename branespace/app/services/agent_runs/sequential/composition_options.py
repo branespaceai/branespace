@@ -245,6 +245,7 @@ def _agent_witness(
     source_roots: tuple[Path, ...],
     runtime: PluginRuntimeLoadingResult,
     agent_provider_id: str,
+    execution_profile: str = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 ) -> Any:
     provider = _exact_provider(
         runtime=runtime,
@@ -254,7 +255,7 @@ def _agent_witness(
     facet = _exact_worker_facet(
         runtime=runtime,
         agent_provider_id=agent_provider_id,
-        execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+        execution_profile=execution_profile,
     )
     if type(facet) is not AgentRunSequentialWorkerRuntimeFacet:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)

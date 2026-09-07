@@ -58,6 +58,7 @@ from .dtos import (
     SequentialAgentRunFunctionToolPresetListResult,
     SequentialAgentRunFunctionToolPresetResult,
 )
+from .function_tool_choices import query_function_tool_composition_choices
 from .queries import preset_result
 
 _COMMAND_PREFIX = "kernel.agent_run.function_tool_composition_presets."
@@ -119,6 +120,18 @@ class FunctionToolPresetService:
             if type(mounted_runtime) is MountedPluginRuntime
             else None
         )
+
+    def composition_choices(self, *, execution_profile: str):
+        with _errors():
+            model_contract = _model_contract(execution_profile)
+            self._require_mounted()
+            return query_function_tool_composition_choices(
+                home=self._home,
+                roots=self._roots,
+                mounted=self._mounted,
+                execution_profile=execution_profile,
+                model_contract_id=model_contract,
+            )
 
     def tool_options(
         self,

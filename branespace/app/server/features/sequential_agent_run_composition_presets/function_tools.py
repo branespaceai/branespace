@@ -27,6 +27,10 @@ from branespace.surfaces.http.features.sequential_agent_run_composition_presets.
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+    FunctionToolAgentChoiceProjection,
+    FunctionToolCompositionChoicesProjection,
+    FunctionToolComputerChoiceProjection,
+    FunctionToolModelChoiceProjection,
     FunctionToolOptionProjection,
     FunctionToolOptionsProjection,
     FunctionToolPresetListProjection,
@@ -75,6 +79,26 @@ class AppFunctionToolPresetEndpoint:
             mounted_runtime=mounted_runtime,
             remote_catalog=None if self.remote_tools is None else self.remote_tools.catalog,
         )
+
+    def composition_choices(self, *, execution_profile: str):
+        with _endpoint_errors():
+            result = self._service.composition_choices(execution_profile=execution_profile)
+            return FunctionToolCompositionChoicesProjection(
+                execution_profile=result.execution_profile,
+                host_generation_id=result.host_generation_id,
+                agent_options=tuple(
+                    FunctionToolAgentChoiceProjection(**asdict(item))
+                    for item in result.agent_options
+                ),
+                model_options=tuple(
+                    FunctionToolModelChoiceProjection(**asdict(item))
+                    for item in result.model_options
+                ),
+                computer_options=tuple(
+                    FunctionToolComputerChoiceProjection(**asdict(item))
+                    for item in result.computer_options
+                ),
+            )
 
     def tool_options(self, **query) -> FunctionToolOptionsProjection:
         with _endpoint_errors():
