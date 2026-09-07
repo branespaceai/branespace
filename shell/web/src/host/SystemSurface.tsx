@@ -43,6 +43,7 @@ import type { OnboardingOperations } from "../contracts/onboarding";
 import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
+import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type {
@@ -62,7 +63,7 @@ import {
   lifecycleOperationLabel,
 } from "./SystemPluginsPanel";
 import { SystemProfilesPanel } from "./SystemProfilesPanel";
-import { UiTooltip } from "./UiPrimitives";
+import { UiRefreshIcon as RefreshIcon, UiTooltip } from "./UiPrimitives";
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "./pluginRuntimeReconciliation";
@@ -120,6 +121,7 @@ interface SystemSurfaceProps {
   agenticHost?: AgenticHostOperations;
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
+  remoteTools?: RemoteToolOperations;
   browserBindings?: Partial<BrowserBindingOperations>;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
   relevanceAuthorizations?: RelevanceAuthorizationOperations;
@@ -848,6 +850,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         <SystemConnectionsPanel
           authorityAvailable={props.connections !== undefined}
           operations={props.connections}
+          remoteTools={props.remoteTools}
           catalog={settingsCatalog()}
           catalogError={settingsCatalogError()}
           catalogLoading={systemLoading()}
@@ -934,15 +937,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
     </section>
-  );
-}
-
-function RefreshIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M15.4 6.1A6.2 6.2 0 1 0 16 12" />
-      <path d="M15.4 2.8v3.8h-3.8" />
-    </svg>
   );
 }
 

@@ -164,6 +164,22 @@ describe("trusted Web Shell session expiry", () => {
     });
   });
 
+  test("retains authority only behind fixed MCP operations and retires them on expiry", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({
+      sources: [], limit: 50, returned_count: 0, next_after_source_id: null,
+    }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.listRemoteSources()).resolves.toMatchObject({ sources: [] });
+    const [url, init] = fetchImpl.mock.calls[0] ?? [];
+    expect(String(url)).toContain("/api/v1/agent-tool-remote-sources?limit=50");
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer opaque-authority-token" });
+    expect(session.commands).not.toHaveProperty("get");
+    expect(session.commands).not.toHaveProperty("post");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(session.commands.listRemoteSources()).rejects.toThrow("Command authority unavailable.");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   test("invalidates the current page immediately after self-revocation", async () => {
     const bindingId = "10000000-0000-4000-8000-000000000001";
     const release = vi.fn();

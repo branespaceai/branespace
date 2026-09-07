@@ -14,6 +14,15 @@ import { bindUiTooltips, setUiTooltip } from "./tooltipOverlay";
 export type UiAlertSeverity = "error" | "info" | "success" | "warning";
 export type UiLoadingIndicatorVariant = "circular" | "linear";
 
+export function UiRefreshIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M15.4 6.1A6.2 6.2 0 1 0 16 12" />
+      <path d="M15.4 2.8v3.8h-3.8" />
+    </svg>
+  );
+}
+
 interface UiAlertProps {
   readonly severity?: UiAlertSeverity;
   readonly title?: string;

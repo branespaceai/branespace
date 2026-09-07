@@ -36,6 +36,7 @@ import { createRelevanceSemanticRecordOperations } from "./relevanceSemanticReco
 import { createPluginViewOperations } from "./pluginViewClient";
 import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
 import { createConnectionOperations } from "./connectionClient";
+import { createRemoteToolOperations } from "./remoteToolClient";
 import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
 import { createRelevanceAuthorizationOperations } from "./relevanceAuthorizationClient";
 import {
@@ -48,6 +49,7 @@ import type { OnboardingOperations } from "../contracts/onboarding";
 import type { MemoryManagerOperations } from "../contracts/memoryManager";
 import type { DefaultConnectionCredentialOperations } from "../contracts/defaultConnectionCredential";
 import type { ConnectionOperations } from "../contracts/connections";
+import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type { DomainRecordOperations } from "../contracts/domainRecords";
@@ -87,6 +89,7 @@ export interface TrustedCommandOperations
     MemoryManagerOperations,
     DefaultConnectionCredentialOperations,
     ConnectionOperations,
+    RemoteToolOperations,
     DomainRecordAuthorityOperations,
     RelevanceAuthorizationOperations,
     Partial<BrowserBindingOperations> {}
@@ -409,6 +412,7 @@ export function createTrustedShellSession(
     ...createMemoryManagerOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
+    ...createRemoteToolOperations(routeClient),
     ...domainRecordAuthorities,
     ...createRelevanceAuthorizationOperations(routeClient),
     ...domainRecords,

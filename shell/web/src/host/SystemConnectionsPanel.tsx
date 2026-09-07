@@ -17,7 +17,9 @@ import type {
   ActivatedSettingsCatalog,
 } from "../contracts/pluginSystem";
 import type { JsonValue } from "../contracts/pluginSettings";
+import type { RemoteToolOperations } from "../contracts/remoteTools";
 import { SystemAgendaDialog } from "./SystemAgendaDialog";
+import { SystemRemoteToolsPanel } from "./SystemRemoteToolsPanel";
 import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
 const QUERY_DEADLINE_MS = 8_000;
@@ -26,6 +28,7 @@ const SETTINGS_DRAFT_MAX_BYTES = 65_536;
 interface SystemConnectionsPanelProps {
   authorityAvailable: boolean;
   operations: ConnectionOperations | undefined;
+  remoteTools?: RemoteToolOperations;
   catalog: ActivatedSettingsCatalog | undefined;
   catalogError: string | undefined;
   catalogLoading: boolean;
@@ -337,6 +340,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   }
 
   return (
+    <>
+    <SystemRemoteToolsPanel operations={props.remoteTools} connectionOperations={props.operations}
+      connections={projection()?.connections ?? []} declarations={declarations()} refreshRevision={props.refreshRevision}
+      onConnectionsChanged={() => void refresh()} />
     <section
       class="connections-manager system-agenda"
       aria-label="Plugin connections"
@@ -768,6 +775,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         </SystemAgendaDialog>
       </Show>
     </section>
+    </>
   );
 }
 

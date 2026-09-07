@@ -4,6 +4,7 @@
 @import "./system-plugins.css";
 @import "./system-provider-settings.css";
 @import "./system-connections.css";
+@import "./system-remote-tools.css";
 @import "./system-browsers.css";
 @import "./system-domain-authorities.css";
 @import "./system-relevance-permissions.css";

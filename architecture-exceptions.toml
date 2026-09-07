@@ -50,14 +50,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/SystemSurface.tsx"
-ceiling = 1005
-owner = "ADR-016/ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162/ADR-163/ADR-164"
-reason = "Keep system inventory, settings, profiles, lifecycle actions, exact managed-runtime verification, retry and recovery feedback, and authority-restoration refresh in the existing settings surface pending a controller-preserving extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
 path = "tests/integration/extensions/lifecycle/test_plugin_activation_runtime_artifacts.py"
 ceiling = 1043
 owner = "ADR-064/ADR-117/ADR-133/ADR-147/ADR-148/ADR-153"

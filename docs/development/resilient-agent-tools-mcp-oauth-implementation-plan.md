@@ -2663,6 +2663,84 @@ diff checks pass. Existing test identities are unchanged. Logs are disposable
 `/private/tmp/branespace-mcp-catalog-latest-*.log`. This is focused conformance,
 not release qualification; the remaining implementation scope above is unchanged.
 
+### Shell MCP Source And Catalog Setup — 2026-09-07
+
+R&D mode. Settings / Connections now includes source inventory, custom-source
+creation and editing, permanent disable/delete confirmation, explicit connection
+and gateway selection, Core-derived catalog access review, authorization and
+revocation, discovery, and read-only recovery of the latest operation. Paging
+does not discard a newly saved source outside the visible page. Saved source
+lifecycle is distinguished from availability; no gateway or tool is selected
+because it happens to be the only option.
+
+The fixed trusted Shell facade exposes the existing closed Core routes through
+bounded response parsers, exact source/connection and opaque-selector joins,
+safe integer checks and explicit command keys. It retains no generic transport
+or caller-selected endpoint, provider risk or credential header. Malformed or
+lost mutation responses remain unknown. A user may inspect state and explicitly
+retry the same captured request; the bridge performs no automatic retries.
+Selection and review expiry disable actions. Late results from a replaced
+connection, authority or component cannot update the new context.
+
+The source editor uses declared connection metadata. It can onboard a simple
+endpoint connection through the existing connection API and vault flow before
+submitting closed source intent; connection uncertainty stops that sequence.
+The user must refresh and explicitly select a saved connection before continuing.
+An uncertain source command retains its exact key and can be retried even after
+declaration loss, without repeating onboarding. Credentials do not enter source
+commands or results. OAuth creation and bearer catalog use remain unavailable
+pending their respective custody/authorization implementation.
+
+The shared refresh icon now has two concrete consumers; its extraction brings
+`SystemSurface.tsx` to 999 lines and removes its former 1,005-line exception.
+No dependency, kernel contract, migration or durable object type was added.
+Existing locked frontend dependencies were copied into the isolated worktree;
+the original dependency tree and lockfile were not modified.
+
+Focused commands ran from `shell/web` using the installed Node 24.16.0 binary
+(shown as `node` below), with the architecture command from the repository root:
+
+```text
+node node_modules/typescript/bin/tsc --noEmit
+node node_modules/vitest/vitest.mjs run --environment jsdom src/bridge/remoteToolClient.test.ts src/bridge/trustedShellSession.test.ts src/bridge/stableShellAuthority.test.ts src/host/PermissionPromptabilityPanel.interaction.test.tsx
+node node_modules/vitest/vitest.mjs run --environment jsdom src/host/SystemRemoteToolsPanel.interaction.test.tsx src/host/SystemConnectionsPanel.interaction.test.tsx src/host/SystemSurface.interaction.test.tsx
+node node_modules/vitest/vitest.mjs run --environment jsdom src/bridge/remoteToolClient.test.ts src/bridge/trustedShellSession.test.ts src/bridge/stableShellAuthority.test.ts src/host/SystemRemoteToolsPanel.interaction.test.tsx src/host/SystemConnectionsPanel.interaction.test.tsx src/host/SystemSurface.interaction.test.tsx src/host/PermissionPromptabilityPanel.interaction.test.tsx src/styles/system-theme-contract.test.ts
+node node_modules/vite/bin/vite.js build --outDir /private/tmp/branespace-mcp-shell-ui-build
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+git diff --check
+```
+
+The first bridge run passed 53 tests in 1.10 seconds. Initial typechecking found
+a literal-union inference issue, a required facade fixture update, and later two
+test-fixture typing issues; these were corrected without changing the language
+target. The first UI run passed 52 of 53 tests in 2.83 seconds: its remaining
+test clicked Retry while a read was still pending. Waiting for the actual enabled
+control fixed the test; all 53 passed in 2.39 seconds. Final typechecking passes,
+117 selected tests pass in 2.48 seconds, and the disposable frontend build passes
+in 1.62 seconds with the existing large-chunk warning. All five architecture
+checks pass in 25.593 seconds. Python discovery remains 8,662 tests / 921 modules.
+
+A cached Playwright CLI drove the actual trusted Shell operations against a
+disposable Core HTTP instance and loopback MCP fault server: create custom source
+from a saved connection, choose gateway, inspect exact destination/risk, authorize,
+reinspect the active grant, discover, then refresh saved state. The MCP request
+counter was zero before discovery, one afterward, and still one after refresh.
+Desktop/editor and 390-pixel layout captures were inspected. The fixture's only
+console error was its missing favicon. Automatic review initially classified its
+synthetic destination as external; read-only running-process and patched-transport
+evidence confirmed loopback-only execution, after which the same grant action
+was approved. The browser and both fixture servers were stopped, temporary homes
+cleaned up, and transient HTML/TSX removed from the worktree. Evidence and logs
+are disposable `output/playwright/.playwright-cli/` and
+`/private/tmp/branespace-mcp-shell-*`; no saved key, live service or paid model
+was used. Final copy/grid adjustments and source-page recovery pass the final
+typecheck, interaction, architecture and disposable build checks above.
+
+This is focused conformance, not release qualification. Run Profile tool UI,
+detailed dependency/readiness views, CLI setup and public Run controls, retained
+roles, typed preparation, bearer custody, OAuth and the complete disposable
+integrated rehearsal remain required.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -1,0 +1,91 @@
+.remote-tools-manager {
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--system-border);
+}
+
+.remote-tools__table {
+  min-width: 650px;
+}
+
+.remote-tools__actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.remote-tools__table .remote-tools__actions {
+  margin: 0;
+}
+
+.remote-tool-setup,
+.remote-tool-review {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--system-border);
+  border-radius: 10px;
+  background: var(--system-panel);
+  color: var(--system-text);
+  font-size: 0.72rem;
+}
+
+.remote-tool-setup h3,
+.remote-tool-setup h4,
+.remote-tool-setup p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.remote-tool-setup h3 { font-size: 0.9rem; }
+.remote-tool-setup h4 { font-size: 0.78rem; }
+.remote-tool-setup > .system-action { justify-self: start; }
+
+.remote-tool-setup header p,
+.remote-tool-setup details {
+  margin-top: 8px;
+  color: var(--system-muted);
+}
+
+.remote-tool-setup label {
+  display: grid;
+  gap: 6px;
+}
+
+.remote-tool-review { margin-top: 0; }
+.remote-tool-review dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.remote-tool-review dt { color: var(--system-muted); }
+.remote-tool-review dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.remote-tool-review summary { cursor: pointer; }
+.remote-tool-review details dl { margin-top: 10px; }
+
+.remote-source-editor fieldset {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+}
+
+.remote-source-editor input[type="url"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px;
+  border: 1px solid var(--system-border);
+  border-radius: 6px;
+  background: var(--system-panel);
+  color: var(--system-text);
+  font: inherit;
+}
+
+@media (max-width: 620px) {
+  .remote-tool-setup,
+  .remote-tool-review { padding: 12px; }
+  .remote-tools__actions > label { width: 100%; }
+  .remote-tool-setup .system-agenda__select { max-width: 100%; }
+  .remote-tool-review dl { grid-template-columns: 1fr; }
+}
