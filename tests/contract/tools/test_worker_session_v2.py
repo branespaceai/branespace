@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
@@ -14,6 +16,9 @@ from branespace.kernel.domain.agent_tools.authority import (
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
@@ -32,6 +37,8 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
 from tests.contract.tools.test_binding_authority import DIGEST, model_scope, typed_binding_payload
@@ -120,6 +127,9 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
                 plan_commitment=seed.plan_commitment,
             )
             self.assertEqual(metadata["binding"], binding.payload)
+            self.assertEqual(
+                validate_recorded_sequential_agent_run_job_metadata(metadata), metadata
+            )
             self.assertEqual(metadata["authority_scope_digest"], authority.digest)
             self.assertEqual(delegation.payload["execution_profile"], profile)
             self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES)
@@ -134,6 +144,88 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
                     self.assertRaises(SequentialAgentSessionMetadataValidationError),
                 ):
                     validate_sequential_agent_run_job_metadata(dict(metadata) | {field: value})
+
+    def test_recorded_function_tool_packages_are_closed_and_independent_of_live_admission(self):
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            binding = SequentialAgentRunBinding(function_session_binding(profile))
+            seed = replace(_scope_seed(binding), execution_profile=profile)
+            initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+            authority = sequential_agent_run_authority_scope(
+                initiator=initiator, binding=binding, plan_commitment=seed.plan_commitment
+            )
+            metadata = sequential_agent_run_job_metadata(
+                invocation_id=seed.invocation_id,
+                initiator=initiator,
+                binding=binding,
+                authority_scope=authority,
+                delegation_id=str(uuid4()),
+                delegation_scope_digest=DIGEST,
+                plan_commitment=seed.plan_commitment,
+            )
+            with patch(
+                "branespace.kernel.domain.agents.sequential_session_metadata."
+                "agent_run_sequential_contract_digest",
+                return_value=DIGEST,
+            ):
+                with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+                    validate_sequential_agent_run_job_metadata(metadata)
+                self.assertEqual(
+                    validate_recorded_sequential_agent_run_job_metadata(metadata), metadata
+                )
+            for field, value in (
+                ("schema_id", "agent.run.sequential.binding.v1"),
+                ("schema_version", 1),
+                ("schema_version", True),
+                ("agent_worker_handler_facet_id", "agent.run.worker_handler.sequential.v1"),
+                ("agent_contract_digest", DIGEST),
+                ("agent_runtime_sidecar_contract_digest", DIGEST),
+                ("model_contract_digest", DIGEST),
+                ("model_runtime_sidecar_contract_digest", DIGEST),
+                ("runtime_requirement_digest", DIGEST),
+                ("model_authority_scope_schema_id", "model.infer.authority_scope.v1"),
+                ("model_authority_scope_digest", DIGEST),
+                ("model_provider_id", "other.model"),
+                ("model_id", "other-model"),
+                ("function_tool_binding_set_digest", DIGEST),
+                ("function_tool_bindings", []),
+                ("model_tools_authority_scope", {}),
+                ("unknown", "extra"),
+            ):
+                forged = to_json_compatible(metadata)
+                forged["binding"][field] = value
+                forged["binding_digest"] = (
+                    "sha256:"
+                    + hashlib.sha256(
+                        canonical_json_bytes(
+                            {
+                                "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
+                                "digest_protocol": "agent.run.sequential.binding_digest.v2",
+                                "binding": forged["binding"],
+                            }
+                        )
+                    ).hexdigest()
+                )
+                with (
+                    self.subTest(profile=profile, field=field, value=value),
+                    self.assertRaises(SequentialAgentSessionMetadataValidationError),
+                ):
+                    validate_recorded_sequential_agent_run_job_metadata(forged)
+            for protocol in ("agent.run.sequential.binding_digest.v1", "unknown"):
+                forged = to_json_compatible(metadata)
+                forged["binding_digest"] = (
+                    "sha256:"
+                    + hashlib.sha256(
+                        canonical_json_bytes(
+                            {
+                                "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
+                                "digest_protocol": protocol,
+                                "binding": forged["binding"],
+                            }
+                        )
+                    ).hexdigest()
+                )
+                with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+                    validate_recorded_sequential_agent_run_job_metadata(forged)
 
     def test_v3_context_scope_commits_exact_binding_model_and_host_selection_contracts(self):
         scopes = []

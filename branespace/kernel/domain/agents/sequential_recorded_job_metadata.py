@@ -7,7 +7,7 @@ an older canonical Job fact: a later release must not turn an already-recorded
 completed computer effect back into an unresolved effect merely because the
 current release's binding constants differ.
 
-This module therefore recognizes only the retained v1-v5 recorded schemas,
+This module therefore recognizes only the retained recorded schemas,
 validates their complete content-free structure against the exact historical
 kernel-contract whitelist, and recomputes the recorded binding digest from the
 recorded bytes.  It does not make the result eligible for new dispatch; callers
@@ -22,6 +22,14 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import RFC_4122, UUID
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    FUNCTION_TOOLS_PROFILE,
+    MODEL_TOOLS_SCOPE_ID,
+    ModelToolsAuthorityScope,
+)
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )
@@ -125,6 +133,10 @@ _BASE_BINDING_FIELDS = frozenset(
     }
 )
 _TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_binding"})
+_FUNCTION_TOOL_BINDING_FIELDS = frozenset(
+    {"function_tool_bindings", "function_tool_binding_set_digest", "model_tools_authority_scope"}
+)
+_FUNCTION_TOOL_PROFILES = frozenset({FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE})
 _JOB_METADATA_FIELDS = frozenset(
     {
         "schema_id",
@@ -265,6 +277,7 @@ _IMAGE_V2_TOOL_PROFILES = frozenset(
         AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V4,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+        *_FUNCTION_TOOL_PROFILES,
     }
 )
 _TOOL_PROFILES = _IMAGE_V1_TOOL_PROFILES | _IMAGE_V2_TOOL_PROFILES
@@ -283,6 +296,18 @@ _RECORDED_PROFILES = frozenset(
 # remain dynamic, content-addressed pins; only the kernel-owned contract package
 # and its host-fixed runtime requirement are frozen per retained profile.
 _RECORDED_PROFILE_PACKAGES = {
+    FUNCTION_TOOLS_PROFILE: (
+        "sha256:42d82807e8dec6946f7c96a89fde15ffd1a3251f959eb8d4b746cda820d896e5",
+        "model.infer.tools.v1",
+        "sha256:cf4eb3448dec1a4c23c96311733add8a2a9dc3a6394f871d246eb3f6e7c52556",
+        "sha256:aed689d03bcc34d66a3ac94c1f6b1db6116d3c6b832403efd2af08828f194df4",
+    ),
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
+        "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+        "model.infer.contextual_tools.v1",
+        "sha256:9c55a29be9de091c987d096ae9e27c4912dfbe85f786b15ba4bb1e25131f7abd",
+        "sha256:50a7edd9caf7189693fd7ba3a952a49efd9ad2d4600fa5ded603c47011ee147a",
+    ),
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE: (
         "sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6",
         MODEL_INFER_CONTRACT_ID,
@@ -431,14 +456,23 @@ def validate_recorded_sequential_agent_run_job_metadata(payload: Any) -> Mapping
 
 def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, Any]:
     exact = _json_object(payload, "recorded sequential agent binding")
+    function_tools = profile in _FUNCTION_TOOL_PROFILES
     fields = (
         _BASE_BINDING_FIELDS | _TOOL_BINDING_FIELDS
         if profile in _TOOL_PROFILES
         else _BASE_BINDING_FIELDS
     )
+    if function_tools:
+        fields |= _FUNCTION_TOOL_BINDING_FIELDS
     _require_exact_fields(exact, fields, "recorded sequential agent binding")
-    _require_literal("schema_id", exact["schema_id"], SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID)
-    _require_version(exact["schema_version"])
+    _require_literal(
+        "schema_id",
+        exact["schema_id"],
+        "agent.run.sequential.binding.v2"
+        if function_tools
+        else SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
+    )
+    _require_version(exact["schema_version"], expected=2 if function_tools else 1)
     _require_literal("execution_profile", exact["execution_profile"], profile)
     _require_literal(
         "capability_name", exact["capability_name"], SEQUENTIAL_AGENT_RUN_CAPABILITY_NAME
@@ -458,6 +492,7 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
             "computer_binding",
             "computer_output_flow_id",
             *_TOOL_BINDING_FIELDS,
+            *_FUNCTION_TOOL_BINDING_FIELDS,
         }
     ):
         _require_text(field_name, exact[field_name])
@@ -466,7 +501,9 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
     _require_literal(
         "agent_worker_handler_facet_id",
         exact["agent_worker_handler_facet_id"],
-        AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+        "agent.run.worker_handler.sequential.v2"
+        if function_tools
+        else AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
     )
     (
         agent_contract_digest,
@@ -488,10 +525,18 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
         contract_id=model_contract_id,
         digest=model_contract_digest,
     )
+    model_scope_id = "model.infer.authority_scope.v1"
+    if function_tools:
+        model_scope_id = (
+            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID
+            if profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+            else MODEL_TOOLS_SCOPE_ID
+        )
+        _validate_recorded_function_tools(exact, model_scope_id=model_scope_id)
     _require_literal(
         "model_authority_scope_schema_id",
         exact["model_authority_scope_schema_id"],
-        "model.infer.authority_scope.v1",
+        model_scope_id,
     )
     settings_revision = exact["agent_settings_revision"]
     if settings_revision is not None:
@@ -519,6 +564,34 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
         runtime_requirement_digest,
     )
     return freeze_json_like(exact)
+
+
+def _validate_recorded_function_tools(exact: Mapping[str, Any], *, model_scope_id: str) -> None:
+    try:
+        bindings = SavedToolBindingSet(
+            tuple(SavedToolBinding(item) for item in exact["function_tool_bindings"])
+        )
+        scope = ModelToolsAuthorityScope(model_scope_id, exact["model_tools_authority_scope"])
+        scope.require_binding_set(bindings)
+    except (ValueError, TypeError) as exc:
+        raise SequentialAgentSessionMetadataValidationError(
+            "recorded function tool binding is invalid."
+        ) from exc
+    if (
+        bindings.digest != exact["function_tool_binding_set_digest"]
+        or scope.digest != exact["model_authority_scope_digest"]
+        or any(
+            scope.payload[group][field] != exact[binding_field]
+            for group, field, binding_field in (
+                ("provider", "provider_id", "model_provider_id"),
+                ("provider", "provider_plugin_id", "model_provider_plugin_id"),
+                ("model", "model_id", "model_id"),
+            )
+        )
+    ):
+        raise SequentialAgentSessionMetadataValidationError(
+            "recorded function tool model scope is inconsistent."
+        )
 
 
 def _validate_memory_fields(exact: Mapping[str, Any]) -> None:
@@ -717,7 +790,11 @@ def _require_recorded_contract_pair(
 def _recorded_binding_digest(binding: Mapping[str, Any]) -> str:
     envelope = {
         "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
-        "digest_protocol": SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
+        "digest_protocol": (
+            "agent.run.sequential.binding_digest.v2"
+            if binding["schema_version"] == 2
+            else SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL
+        ),
         "binding": binding,
     }
     return "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
@@ -753,9 +830,9 @@ def _require_literal(field_name: str, value: Any, expected: str) -> None:
         raise SequentialAgentSessionMetadataValidationError(f"recorded {field_name} is invalid.")
 
 
-def _require_version(value: Any) -> None:
-    if type(value) is not int or value != 1:
-        raise SequentialAgentSessionMetadataValidationError("recorded schema_version must be 1.")
+def _require_version(value: Any, *, expected: int = 1) -> None:
+    if type(value) is not int or value != expected:
+        raise SequentialAgentSessionMetadataValidationError("recorded schema_version is invalid.")
 
 
 def _require_text(field_name: str, value: Any) -> None:

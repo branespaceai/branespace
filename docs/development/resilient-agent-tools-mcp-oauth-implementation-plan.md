@@ -1655,6 +1655,54 @@ conversation publication, durable cancellation, retained roles, typed tools,
 public surfaces, static-bearer custody and OAuth remain required. No live
 credential, paid request, dependent repin or release qualification was used.
 
+### Durable Function-Tool Receipt Reads — 2026-09-07
+
+The private receipt service now rebuilds known settlements and pre-Move
+rejections from one bounded, read-only SQLite snapshot. It validates the
+canonical Job/Run creation events, immutable delegation scope, exact saved
+bindings, source Model facts, approvals, invocation lineages and causal
+relations. Labels come from the recorded binding; receipts contain no raw
+arguments, results, credentials, endpoint URLs or provider errors. Settlement
+and rejection event sequences give stable pagination. Unsettled invocations
+produce no receipt, settlement timestamp or known-unsuccessful count.
+
+The existing historical Job parser now admits only the two exact accepted
+function-tool packages and binding v2, with frozen historical contract and
+runtime-requirement digests. Its binding-set/model-scope joins and v2 digest
+protocol remain independent of current admission. The rejection store uses
+this historical parser for reads and still requires current admission for
+writes. Remote leaf scope derivation is shared with live preparation without
+consulting providers or renewing authority.
+
+Focused commands:
+
+```sh
+.venv/bin/python -B -m unittest tests.contract.tools.test_worker_session_v2 tests.integration.agents.function_tool_approval.test_receipt_inspection.FunctionToolReceiptQueryTests
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_receipt_inspection.FunctionToolReceiptInspectionTests
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_receipt_inspection.FunctionToolReceiptInspectionTests.test_completed_mcp_receipt_is_rebuilt_after_host_custody_is_erased
+.venv/bin/python -B -m unittest tests.integration.agents.runs.test_sequential_run_computer_operation_sqlite_integrity.SequentialRunComputerOperationSQLiteIntegrityTests.test_completed_historical_run_survives_current_contract_digest_drift tests.integration.agents.runs.test_sequential_run_computer_operation_sqlite_integrity.SequentialRunComputerOperationSQLiteIntegrityTests.test_recorded_job_parser_retains_exact_v1_through_v4_packages tests.integration.agents.runs.test_sequential_run_computer_operation_sqlite_integrity.SequentialRunComputerOperationSQLiteIntegrityTests.test_recorded_job_parser_requires_exact_computer_contract_by_platform tests.integration.agents.runs.test_sequential_run_computer_operation_sqlite_integrity.SequentialRunComputerOperationSQLiteIntegrityTests.test_recorded_job_parser_keeps_dynamic_release_pins_syntactic
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The contract/query command passed 10 tests in 0.383 seconds; the legacy and
+architecture commands passed 4 and 34 tests in 35.075 and 24.708 seconds.
+The five real-worker scenarios ran in 232.521 seconds: four passed, while
+the restart scenario exposed fixture mistakes (duplicate events selected a
+setup Job, and immutable-row triggers blocked corruption injection). After
+correcting those isolated database-copy fixtures, that scenario passed in
+48.848 seconds, including fresh-process readback and all seven corruption
+cases. No product change was needed for those fixture failures. Earlier
+reproduction and fix logs are retained under
+`/private/tmp/branespace-mcp-tool-receipts-*.log`.
+
+Discovery contains 8,525 tests in 896 modules; this is not a full-suite run.
+Changed-file Ruff, formatting and diff whitespace checks pass. These remain
+disposable R&D checks, without saved credentials or paid model requests.
+The private receipt projection does not classify Run/turn completion or
+uncertainty. The additive public Run inspector and turn receipt page, outer
+preparation, conversation publication, cancellation, retained roles, typed
+tools, public surfaces, bearer custody and OAuth remain required.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

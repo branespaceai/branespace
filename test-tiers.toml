@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8518
-test_id_sha256 = "d9a3d772e31a60ac908e078916299660ef2a8ce8aac024540a6896492f19c873"
+test_count = 8525
+test_id_sha256 = "4552191ac03217bda221c8731c15d4f265d65e72b96c962ff571462e91b9f7f2"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -8,28 +8,28 @@ test_count = 2030
 test_id_sha256 = "2fcc56fec5a1f7ce45d08bf7974e668e1cab421ccb154e5f14542f772c93e689"
 
 [lanes.contract]
-test_count = 747
-test_id_sha256 = "2092b1595ecab27eb448113e9d413d602fbaa28b86605822811f40efebd6dbc9"
+test_count = 748
+test_id_sha256 = "9aef0816d165f54ca023111d5c02c745aaf2682550f596baf06105abed433460"
 
 [lanes.architecture]
 test_count = 434
 test_id_sha256 = "f99fffdcd976a44a0b21819f99248964325c3a839c318b67ab56cc76dee937d6"
 
 [lanes.fast]
-test_count = 3211
-test_id_sha256 = "0daee27492d8c9c7d8bc4017820fdfca6153c3d74d1de3a141362c7093b7d2e1"
+test_count = 3212
+test_id_sha256 = "c07e85c083851f0437526e4f5af44a73286ae8dc646af2b181ff3925bc3c86a8"
 
 [lanes.integration]
-test_count = 4555
-test_id_sha256 = "76bf48fcf8ee57be6cd4801f8155a252c403ac716045f01e93cfa5f71756fa81"
+test_count = 4561
+test_id_sha256 = "4379fca6e06524b639d582de2212d9dbcb6cf54dcca54119c63c9935da738104"
 
 [lanes.system]
 test_count = 751
 test_id_sha256 = "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"
 
 [lanes.extended]
-test_count = 5306
-test_id_sha256 = "9fab705b949b531e9f33e51a56c31a12ccffe7d6a4e5b561b404a41e91dacb0a"
+test_count = 5312
+test_id_sha256 = "7523f083bcfa69d399add07142ce66ca2dfc286711f25f3cc72b1e93e2066b8e"
 
 [lanes.live]
 test_count = 1
@@ -170,6 +170,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tool_approval.test_live_currentness" = "integration"
 "tests.integration.agents.function_tool_approval.test_presenter_bridge" = "integration"
 "tests.integration.agents.function_tool_approval.test_proposal_delivery" = "integration"
+"tests.integration.agents.function_tool_approval.test_receipt_inspection" = "integration"
 "tests.integration.agents.function_tool_approval.test_rejection_receipts" = "integration"
 "tests.integration.agents.function_tool_approval.test_remote_review" = "integration"
 "tests.integration.agents.function_tool_approval.test_remote_worker" = "integration"

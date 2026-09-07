@@ -21,6 +21,9 @@ from branespace.kernel.domain.agent_tools.operations import (
     validate_tool_proposal_rejection_fact,
 )
 from branespace.kernel.domain.agent_tools.primitives import MAX_PROPOSALS, require_correlation_id
+from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
@@ -61,6 +64,7 @@ class SQLiteToolProposalRejectionStore:
         value = validate_tool_proposal_rejection_fact(payload)
         with self._read_boundary():
             job, run, metadata = self._root(value["run_id"])
+            metadata = validate_sequential_agent_run_job_metadata(job.payload)
             prior = self._read(run.id)
             moves = self._runtime.list_moves_for_run(run.id)
             if (
@@ -136,7 +140,7 @@ class SQLiteToolProposalRejectionStore:
         job = None if run is None else self._runtime.get_job(run.job_id)
         if run is None or job is None or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
             raise ToolProposalRejectionPersistenceError("tool_rejection_root_invalid")
-        metadata = validate_sequential_agent_run_job_metadata(job.payload)
+        metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
         if metadata["execution_profile"] not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             raise ToolProposalRejectionPersistenceError("tool_rejection_profile_invalid")
         return job, run, metadata
