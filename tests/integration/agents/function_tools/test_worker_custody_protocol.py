@@ -28,6 +28,7 @@ from tests.unit.app.services.agent_tools.test_function_tool_custody import (
     PRIVATE,
     custody_fixture,
     failure,
+    pre_move_observation,
     success,
 )
 from tests.unit.app.services.agent_tools.test_function_tool_worker_context import (
@@ -106,13 +107,17 @@ class CustodyHost(RecordingHostCallbacks):
         if self.outcome == "interrupt":
             raise RuntimeError("fixture callback interrupted")
         succeeded = self.outcome == "succeeded"
-        frame = success(self.call) if succeeded else failure(self.call)
-        self.custody.admit_known_result(
-            self.proposal.handle, source_move_id=str(uuid4()), frame=frame
-        )
-        safe = ToolObservation(
-            observation(self.call, settlement="succeeded" if succeeded else "failed")
-        )
+        if self.outcome == "denied_before_move":
+            safe = pre_move_observation(self.call)
+            self.custody.reject_before_move(self.proposal.handle, observation=safe)
+        else:
+            frame = success(self.call) if succeeded else failure(self.call)
+            self.custody.admit_known_result(
+                self.proposal.handle, source_move_id=str(uuid4()), frame=frame
+            )
+            safe = ToolObservation(
+                observation(self.call, settlement="succeeded" if succeeded else "failed")
+            )
         result = {
             "schema_id": "agent.run.tool_use.response.v1",
             "schema_version": 1,
@@ -202,6 +207,23 @@ class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
                 exchange = host.sent_model_exchanges[1]
                 self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
                 self.assertIn(PRIVATE, exchange[1]["canonical_json_content"])
+                session.close()
+            finally:
+                session.terminate()
+                host.custody.close()
+
+    def test_real_worker_finishes_after_pre_move_refusal_without_a_result_handle(self):
+        with TemporaryDirectory() as temporary:
+            session, host, semantic = launch_fixture(Path(temporary))
+            host.outcome = "denied_before_move"
+            try:
+                result = session.execute(semantic_input=semantic, host_callbacks=host)
+                self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
+                self.assertFalse(host.custody._results or host.custody._pending)
+                frame = host.sent_model_exchanges[1][1]
+                self.assertEqual(frame["stage"], "admission")
+                self.assertEqual(frame["diagnostic_code"], "approval_denied")
+                self.assertEqual(frame["effect_certainty"], "no_effect")
                 session.close()
             finally:
                 session.terminate()

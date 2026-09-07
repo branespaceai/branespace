@@ -1107,6 +1107,52 @@ Memory/native/computer/construction roles, concrete typed scope preparation,
 catalog/source/client management surfaces, static bearer custody, OAuth and
 CLI/HTTP/Shell integration remain required.
 
+Operation-review preparation now has two additional prerequisites. The invocation
+store can read the next available call ordinal from one coherent canonical
+history without reserving a call, preparing approval, or creating a Move. It
+requires the exact live Job/Run and completed source-model prefix, joins every
+prior tool Move to a settled invocation, and rejects orphan Moves, repeated
+proposals, stop/disable states, changed limits, and exhausted call/byte budgets.
+Actual invocation admission repeats the same budget logic in its transaction,
+including the new Move and nonce check.
+
+Private Run custody now has an explicit `reject_before_move` path for a
+host-proven admission refusal. It accepts only a closed no-effect observation,
+keeps the validated model proposal and safe refusal in the private transcript,
+disables that selection, and publishes no result material or fabricated Move.
+Its caller must independently prove the absent invocation and any terminal
+approval transition. This method does not infer those facts or replace a
+presenter. The actual clean worker can receive this refusal and make its final
+model callback through the existing v2 protocol.
+
+Focused R&D verification on 2026-09-07:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_invocation_journal.ToolInvocationJournalTests.test_reservation_consumption_fence_and_known_success_are_atomic_and_content_free
+  tests.integration.agents.function_tools.test_invocation_journal.ToolInvocationJournalTests.test_known_failure_can_be_followed_by_another_admitted_call
+  -v` passed the initial two scenarios (17.643 seconds).
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_invocation_journal -v` passed all
+  18 cases (155.732 seconds), including four new pre-approval history/budget cases.
+- `.venv/bin/python -B -m unittest
+  tests.unit.app.services.agent_tools.test_function_tool_custody
+  tests.integration.agents.function_tools.test_worker_custody_protocol -v`
+  passed 23 cases (3.511 seconds). Three new custody cases cover denial, expiry,
+  presenter loss, substituted/effectful observations, and staged/closed custody;
+  one new real-worker case verifies continuation after the pre-Move refusal.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_authority.FunctionToolProfileGrantExecutionTests.test_exact_profile_grants_are_consumed_by_model_mcp_and_model_moves
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed both actual-MCP/architecture checks (35.420 seconds).
+- Logs are `/private/tmp/branespace-mcp-operation-review-prefix-*.log` and
+  `/private/tmp/branespace-mcp-pre-move-observation-regression.log`. Ruff,
+  formatting and whitespace checks pass. Inventory discovery finds 8,436 cases
+  in 886 modules. These are focused checks, not full-suite or release qualification.
+
+The next step is actual host-authored operation rendering and exact presenter
+custody, followed by production callback/transport composition. The preceding
+remaining-work list and limits on the fixture evidence still apply.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

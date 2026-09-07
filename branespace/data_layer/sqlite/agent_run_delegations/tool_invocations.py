@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
 from branespace.kernel.domain.agent_tools.operations import (
@@ -25,6 +26,7 @@ from branespace.kernel.domain.agent_tools.operations import (
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
+    RunToolLimits,
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
     tool_invocation_move_metadata,
@@ -32,9 +34,15 @@ from branespace.kernel.domain.agent_tools.operations import (
     validate_tool_invocation_dispatch_fact,
     validate_tool_invocation_settlement_fact,
 )
-from branespace.kernel.domain.agent_tools.primitives import MAX_TOOL_CALLS, require_correlation_id
+from branespace.kernel.domain.agent_tools.primitives import (
+    MAX_ARGUMENT_BYTES,
+    MAX_RESULT_BYTES,
+    MAX_TOOL_CALLS,
+    require_correlation_id,
+    require_digest,
+)
 from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
-from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.transactions import TransactionScope
 
@@ -296,6 +304,87 @@ class SQLiteToolInvocationStore:
 
     def _require_budget(self, reservation: ToolInvocationReservation) -> None:
         approval = reservation.approval.payload
+        ordinal = self._available_call_ordinal(
+            job_id=approval["job_id"],
+            run_id=approval["run_id"],
+            worker_generation=approval["worker_generation"],
+            source_model_move_id=approval["source_model_move_id"],
+            proposal_id=approval["proposal_id"],
+            binding_digest=approval["saved_profile_tool_binding_digest"],
+            limits=RunToolLimits(reservation.payload["limits"]),
+            argument_bytes=reservation.payload["argument_bytes"],
+            result_limit_bytes=reservation.payload["result_limit_bytes"],
+            pending_move_id=reservation.payload["move_id"],
+            nonce=reservation.payload["nonce"],
+        )
+        if approval["call_ordinal"] != ordinal:
+            raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
+
+    def available_call_ordinal(
+        self,
+        *,
+        job_id: str,
+        run_id: str,
+        worker_generation: str,
+        source_model_move_id: str,
+        proposal_id: str,
+        binding_digest: str,
+        limits: RunToolLimits,
+        argument_bytes: int,
+        result_limit_bytes: int,
+    ) -> int:
+        """Read a complete settled prefix before presenting one proposed operation.
+
+        This reserves nothing. Admission repeats the same check with the actual
+        new Move in the approval-consumption transaction. Orphan Moves, reused
+        proposals, unsettled effects, and exhausted/disabled lanes are not a
+        safe empty prefix.
+        """
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection),
+        ):
+            return self._available_call_ordinal(
+                job_id=job_id,
+                run_id=run_id,
+                worker_generation=worker_generation,
+                source_model_move_id=source_model_move_id,
+                proposal_id=proposal_id,
+                binding_digest=binding_digest,
+                limits=limits,
+                argument_bytes=argument_bytes,
+                result_limit_bytes=result_limit_bytes,
+            )
+
+    def _available_call_ordinal(
+        self,
+        *,
+        job_id,
+        run_id,
+        worker_generation,
+        source_model_move_id,
+        proposal_id,
+        binding_digest,
+        limits,
+        argument_bytes,
+        result_limit_bytes,
+        pending_move_id=None,
+        nonce=None,
+    ):
+        for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
+            require_correlation_id(identity)
+        require_digest(binding_digest)
+        if (
+            type(limits) is not RunToolLimits
+            or type(argument_bytes) is not int
+            or not 2 <= argument_bytes <= MAX_ARGUMENT_BYTES
+            or type(result_limit_bytes) is not int
+            or not 1 <= result_limit_bytes <= MAX_RESULT_BYTES
+        ):
+            raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
+        limits = limits.payload
         rows = self._connection.execute(
             """SELECT json_extract(payload_json, '$.invocation_id') AS invocation_id FROM events
                WHERE source = ? AND event_type = ? AND json_extract(payload_json, '$.run_id') = ?
@@ -303,11 +392,11 @@ class SQLiteToolInvocationStore:
             (
                 TOOL_INVOCATION_EVENT_SOURCE,
                 TOOL_INVOCATION_RESERVED_EVENT,
-                approval["run_id"],
+                run_id,
                 MAX_TOOL_CALLS + 1,
             ),
         ).fetchall()
-        if len(rows) >= MAX_TOOL_CALLS or approval["call_ordinal"] != len(rows) + 1:
+        if len(rows) >= MAX_TOOL_CALLS:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
         previous = [self._read(row["invocation_id"]) for row in rows]
         for record in previous:
@@ -315,39 +404,65 @@ class SQLiteToolInvocationStore:
                 record is None
                 or record.settlement is None
                 or record.settlement["recovery"] == "stop"
-                or record.reservation.payload["limits"] != reservation.payload["limits"]
-                or record.reservation.payload["nonce"] == reservation.payload["nonce"]
-                or any(
-                    record.reservation.approval.payload[key] != approval[key]
+                or record.reservation.payload["limits"] != limits
+                or (nonce is not None and record.reservation.payload["nonce"] == nonce)
+                or tuple(
+                    record.reservation.approval.payload[key]
                     for key in ("job_id", "run_id", "worker_generation")
                 )
-                or record.reservation.approval.payload["proposal_id"] == approval["proposal_id"]
+                != (job_id, run_id, worker_generation)
+                or record.reservation.approval.payload["proposal_id"] == proposal_id
             ):
                 raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
-        limits = reservation.payload["limits"]
-        binding = approval["saved_profile_tool_binding_digest"]
+        expected_moves = {record.reservation.payload["move_id"] for record in previous}
+        if pending_move_id is not None:
+            expected_moves.add(pending_move_id)
+        moves = self._runtime.list_moves_for_run(run_id)
+        completed_prefix = moves if pending_move_id is None else moves[:-1]
+        run, job = self._runtime.get_run(run_id), self._runtime.get_job(job_id)
+        if (
+            run is None
+            or job is None
+            or run.job_id != job_id
+            or run.state is not RunState.RUNNING
+            or job.state is not JobState.RUNNING
+            or not completed_prefix
+            or completed_prefix[-1].id != source_model_move_id
+            or completed_prefix[-1].move_type != "agent.run.model_inference.v1"
+            or any(move.state is not MoveState.COMPLETED for move in completed_prefix)
+            or any(move.sequence != index for index, move in enumerate(moves, 1))
+        ):
+            raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
+        actual_moves = {move.id for move in moves if move.move_type == TOOL_INVOCATION_MOVE_TYPE}
+        if expected_moves != actual_moves:
+            raise ToolInvocationPersistenceError("tool_run_move_prefix_unconfirmed")
         selected = [
             item
             for item in previous
-            if item.reservation.approval.payload["saved_profile_tool_binding_digest"] == binding
+            if item.reservation.approval.payload["saved_profile_tool_binding_digest"]
+            == binding_digest
         ]
         if any(
             item.settlement["recovery"] in ("tool_disabled_for_run", "user_action_required")
             for item in selected
         ):
             raise ToolInvocationPersistenceError("tool_disabled_for_run")
-        per_tool = next(item for item in limits["per_tool"] if item["binding_digest"] == binding)
+        per_tool = next(
+            (item for item in limits["per_tool"] if item["binding_digest"] == binding_digest), None
+        )
+        if per_tool is None:
+            raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
         for records, bounds in ((previous, limits), (selected, per_tool)):
             if (
                 len(records) + 1 > bounds["maximum_calls"]
                 or sum(item.reservation.payload["argument_bytes"] for item in records)
-                + reservation.payload["argument_bytes"]
+                + argument_bytes
                 > bounds["maximum_argument_bytes"]
-                or sum(item.settlement["result_bytes"] for item in records)
-                + reservation.payload["result_limit_bytes"]
+                or sum(item.settlement["result_bytes"] for item in records) + result_limit_bytes
                 > bounds["maximum_result_bytes"]
             ):
                 raise ToolInvocationPersistenceError("tool_run_budget_exhausted")
+        return len(previous) + 1
 
     @contextmanager
     def _read_boundary(self) -> Iterator[None]:

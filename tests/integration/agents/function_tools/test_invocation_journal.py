@@ -39,6 +39,7 @@ from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
+    TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
     RunToolLimits,
@@ -136,6 +137,104 @@ class ToolInvocationJournalTests(unittest.TestCase):
     def reserve(self):
         approved = self.approve()
         return self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+
+    def available_call_ordinal(self, **overrides):
+        approval = self.prepared.payload
+        return SQLiteToolInvocationStore(
+            self.connection, transactions=self.transactions
+        ).available_call_ordinal(
+            **(
+                {
+                    key: approval[key]
+                    for key in (
+                        "job_id",
+                        "run_id",
+                        "worker_generation",
+                        "source_model_move_id",
+                        "proposal_id",
+                    )
+                }
+                | dict(
+                    binding_digest=self.bindings.bindings[0].digest,
+                    limits=self.limits,
+                    argument_bytes=len(canonical_json_bytes(ARGUMENTS)),
+                    result_limit_bytes=65_536,
+                )
+                | overrides
+            )
+        )
+
+    def test_operation_review_reads_next_ordinal_without_approval_move_or_budget_consumption(self):
+        before = self.events.list_events()
+        self.assertEqual(self.available_call_ordinal(), 1)
+        self.assertEqual(self.events.list_events(), before)
+        self.assertIsNone(self.store.get_by_id(self.prepared.payload["approval_id"]))
+        seal = self.reserve()
+        with self.assertRaises(ToolInvocationPersistenceError):
+            self.available_call_ordinal()
+        self.journal.settle(seal, observation=self.observation(stage="dispatch"))
+        previous_proposal = self.prepared.payload["proposal_id"]
+        self.next_proposal()
+        before = self.events.list_events()
+        self.assertEqual(self.available_call_ordinal(), 2)
+        with self.assertRaises(ToolInvocationPersistenceError):
+            self.available_call_ordinal(proposal_id=previous_proposal)
+        self.assertEqual(self.events.list_events(), before)
+        next_seal = self.reserve()
+        self.assertEqual(
+            self.journal.inspect(next_seal).reservation.approval.payload["call_ordinal"], 2
+        )
+
+    def test_operation_review_rejects_orphan_tool_move_as_unconfirmed_history(self):
+        with self.transactions.transaction() as scope:
+            move = self.runtime.create_move_in_current_transaction(
+                scope=scope,
+                run_id=self.parents["run_id"],
+                move_type=TOOL_INVOCATION_MOVE_TYPE,
+                payload={"schema_version": 1},
+                actor_id="local.node.operator",
+            )
+            for state in (MoveState.RUNNING, MoveState.COMPLETED):
+                self.runtime.transition_move_in_current_transaction(
+                    scope=scope,
+                    move_id=move.id,
+                    state=state,
+                    actor_id="local.node.operator",
+                )
+        self.next_proposal()
+        before = self.events.list_events()
+        with self.assertRaisesRegex(
+            ToolInvocationPersistenceError, "tool_run_move_prefix_unconfirmed"
+        ):
+            self.available_call_ordinal()
+        self.assertEqual(self.events.list_events(), before)
+
+    def test_operation_review_requires_exact_parents_selected_binding_and_valid_byte_limits(self):
+        before = self.events.list_events()
+        for changes in (
+            {"job_id": str(uuid4())},
+            {"run_id": str(uuid4())},
+            {"source_model_move_id": str(uuid4())},
+            {"binding_digest": "sha256:" + "f" * 64},
+            {"argument_bytes": True},
+            {"argument_bytes": 1},
+            {"result_limit_bytes": 0},
+            {"result_limit_bytes": 65_537},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ToolInvocationPersistenceError):
+                self.available_call_ordinal(**changes)
+        self.assertEqual(self.events.list_events(), before)
+
+    def test_operation_review_rejects_exhausted_budget_before_creating_an_approval(self):
+        self.configure(maximum_calls=1)
+        seal = self.reserve()
+        self.journal.settle(seal, observation=self.observation(stage="dispatch"))
+        self.next_proposal()
+        before = self.events.list_events()
+        with self.assertRaisesRegex(ToolInvocationPersistenceError, "tool_run_budget_exhausted"):
+            self.available_call_ordinal()
+        self.assertIsNone(self.store.get_by_id(self.prepared.payload["approval_id"]))
+        self.assertEqual(self.events.list_events(), before)
 
     def approve_via_presenter(self):
         store_fixture.ToolOperationApprovalStoreTests.create(self)

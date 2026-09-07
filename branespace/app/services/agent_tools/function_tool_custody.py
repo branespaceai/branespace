@@ -35,6 +35,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
 from branespace.kernel.domain.agent_tools.worker_values import (
     BoundToolDefinition,
     ToolHandle,
+    ToolObservation,
     ToolProposalHandle,
     ToolResultHandle,
     ToolTranscriptHandle,
@@ -349,6 +350,54 @@ class RunToolCustody:
             pending.model_call_id,
         )
 
+    def reject_before_move(
+        self, proposal: ToolProposalHandle, *, observation: ToolObservation
+    ) -> ToolTranscriptHandle:
+        """Publish a host-proven pre-Move refusal and disable only its selected tool.
+
+        The host must first prove the proposal has no reserved invocation and,
+        when an approval exists, acknowledge its terminal denial/expiry. Custody
+        does not inspect durable authority or infer an effect outcome. There is
+        no result material and no fabricated tool Move or settlement receipt.
+        """
+        self._check()
+        if (
+            type(proposal) is not ToolProposalHandle
+            or proposal not in self._pending
+            or self._staged_result is not None
+            or type(observation) is not ToolObservation
+        ):
+            raise ToolCustodyError("tool_pre_move_observation_invalid")
+        pending, value = self._pending[proposal], observation.payload
+        if (
+            value["settlement"] != "failed"
+            or value["effect_certainty"] != "no_effect"
+            or value["failure_kind"] not in ("unavailable", "user_action_required", "rejected")
+            or value["stage"] not in ("binding", "authorization", "connection")
+            or value["recovery"] not in ("tool_disabled_for_run", "user_action_required")
+            or value["diagnostic_code"]
+            not in (
+                "tool_unavailable",
+                "binding_drifted",
+                "authority_denied",
+                "approval_denied",
+                "approval_expired",
+                "presenter_unavailable",
+                "budget_exhausted",
+                "catalog_stale",
+                "authorization_required",
+                "authorization_reconciliation_required",
+                "provider_unavailable",
+            )
+            or (value["model_call_id"], value["tool_alias"])
+            != (pending.model_call_id, pending.binding.definition.payload["tool_alias"])
+        ):
+            raise ToolCustodyError("tool_pre_move_observation_invalid")
+        self._append(_proposal_entries(pending, observation.to_model_frame(), success=False))
+        self._disabled_bindings.add(pending.binding.digest)
+        del self._pending[proposal]
+        return self._transcript_handle
+
     def admit_known_result(
         self,
         proposal: ToolProposalHandle,
@@ -407,16 +456,7 @@ class RunToolCustody:
             raise ToolCustodyError("tool_result_admission_invalid")
         if not success and frame.payload["stage"] == "proposal":
             raise ToolCustodyError("tool_result_stage_invalid")
-        entries = [
-            {
-                "schema_version": 1,
-                "kind": "proposal",
-                "model_call_id": pending.model_call_id,
-                "tool_alias": pending.binding.definition.payload["tool_alias"],
-                "arguments_canonical_json": canonical_json_bytes(pending.arguments).decode("utf-8"),
-            },
-            dict(frame.payload) | {"kind": "success" if success else "failure"},
-        ]
+        entries = _proposal_entries(pending, frame, success=success)
         try:
             transcript = tuple(
                 validate_tool_exchange(self._transcript + entries, self._definitions)
@@ -593,3 +633,16 @@ class RunToolCustody:
         self._tools.clear()
         self._aliases.clear()
         self._sealed_scopes.clear()
+
+
+def _proposal_entries(pending: _Proposal, frame, *, success: bool):
+    return [
+        {
+            "schema_version": 1,
+            "kind": "proposal",
+            "model_call_id": pending.model_call_id,
+            "tool_alias": pending.binding.definition.payload["tool_alias"],
+            "arguments_canonical_json": canonical_json_bytes(pending.arguments).decode("utf-8"),
+        },
+        dict(frame.payload) | {"kind": "success" if success else "failure"},
+    ]

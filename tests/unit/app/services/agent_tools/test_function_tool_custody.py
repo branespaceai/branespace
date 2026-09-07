@@ -108,7 +108,90 @@ def failure(call, *, confirmed=False):
     )
 
 
+def pre_move_observation(call, **changes):
+    return ToolObservation(
+        {
+            "schema_id": "agent.run.sequential.tool_observation.v1",
+            "schema_version": 1,
+            "model_call_id": call,
+            "tool_alias": "tool_0001",
+            "settlement": "failed",
+            "failure_kind": "user_action_required",
+            "effect_certainty": "no_effect",
+            "stage": "authorization",
+            "recovery": "user_action_required",
+            "diagnostic_code": "approval_denied",
+        }
+        | changes
+    )
+
+
 class RunToolCustodyTests(unittest.TestCase):
+    def test_pre_move_denial_expiry_and_presenter_loss_have_no_result_material(self):
+        for code in ("approval_denied", "approval_expired", "presenter_unavailable"):
+            with self.subTest(code=code):
+                custody, model, scopes = custody_fixture()
+                self.addCleanup(custody.close)
+                call = str(uuid4())
+                proposal = propose(custody, call)
+                transcript = custody.reject_before_move(
+                    proposal.handle, observation=pre_move_observation(call, diagnostic_code=code)
+                )
+                self.assertIs(transcript, custody.transcript_handle())
+                self.assertFalse(custody._results or custody._pending or custody._staged_result)
+                frames = self.release(custody, model, scopes)
+                self.assertEqual([item["kind"] for item in frames], ["proposal", "failure"])
+                self.assertEqual(frames[1]["effect_certainty"], "no_effect")
+                self.assertEqual(frames[1]["stage"], "admission")
+                self.assertEqual(frames[1]["diagnostic_code"], code)
+                self.assertNotIn("source_move_id", repr(frames))
+                denied = propose(custody)
+                self.assertIs(type(denied), ModelToolObservationFrame)
+                self.assertEqual(denied.payload["diagnostic_code"], "tool_unavailable")
+                self.release(custody, model, scopes, ordinal=2)
+
+    def test_pre_move_refusal_rejects_effect_claims_and_substituted_correlation(self):
+        custody, _, _ = custody_fixture()
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        for changes in (
+            {"model_call_id": str(uuid4())},
+            {"tool_alias": "tool_0002"},
+            {"stage": "response"},
+            {"recovery": "engine_may_replan"},
+            {"diagnostic_code": "credential_reflection_blocked"},
+            {
+                "effect_certainty": "confirmed",
+                "failure_kind": "provider_failed",
+                "stage": "response",
+                "recovery": "stop",
+                "diagnostic_code": "provider_failed",
+            },
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ToolCustodyError):
+                custody.reject_before_move(
+                    proposal.handle, observation=pre_move_observation(call, **changes)
+                )
+            self.assertIn(proposal.handle, custody._pending)
+            self.assertFalse(custody._transcript or custody._results)
+
+    def test_staged_result_and_closed_or_foreign_custody_cannot_become_pre_move_refusal(self):
+        custody, _, _ = custody_fixture()
+        other, _, _ = custody_fixture()
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        observation = pre_move_observation(call)
+        with self.assertRaises(ToolCustodyError):
+            other.reject_before_move(proposal.handle, observation=observation)
+        custody.prepare_known_result(
+            proposal.handle, source_move_id=str(uuid4()), frame=success(call)
+        )
+        with self.assertRaises(ToolCustodyError):
+            custody.reject_before_move(proposal.handle, observation=observation)
+        custody.close()
+        with self.assertRaises(ToolCustodyError):
+            custody.reject_before_move(proposal.handle, observation=observation)
+
     def release(self, custody, model, scopes, ordinal=1, **changes):
         return custody.release_for_model(
             custody.transcript_handle(),
