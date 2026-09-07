@@ -1372,6 +1372,59 @@ composition, the host frame-delivery/cancellation boundary, retained roles and
 the remaining end-to-end workflow are still required. No API key or paid model
 request was used.
 
+### R&D progress — actual host input custody and final IPC delivery
+
+`FunctionToolWorkerHostSession` now binds one actual callback adapter and worker
+to their exact currentness owner, Run/session affinity and original input. The
+host resolves base/transient handles, retains an acknowledged completed Move
+prefix for each pending frame, and checks the live model boundary again inside
+the short lock held through the worker transport's bounded enqueue. Local
+cancellation uses that same lock. Only host-originated invocation activity may
+represent tool lifecycle; compatible Engine tool-activity frames are accepted
+without publishing them as authoritative tool events.
+
+The existing guarded callback-freeze proof now recognizes this second concrete
+host, without accepting arbitrary implementers or raw affinity values. Freeze
+retires host input and private tool transcript/result custody. If a transport
+failure occurs after settlement but before its delivery window, the pending
+frame can be discarded only after exact reaped-worker evidence is available.
+Its captured prefix is then read again; a mismatch or failed read preserves
+uncertainty. Neither local freeze nor this host manufactures a lifecycle
+terminal state or proves that a durable cancellation command succeeded.
+
+The first smoke exposed immutable IPC JSON being passed to existing plain-JSON
+input helpers (22.753 seconds); explicit conversion after bounded validation
+fixed it (1 test, 46.386 seconds). Seven focused scenarios pass in 229.135
+seconds: success and private cleanup, denial and continuation, both orderings
+of local revocation versus enqueue, grant revocation after the callback but
+before actual enqueue, substituted original input, and uncertain remote effects.
+The additional pending-frame test reproduced a freeze failure (39.976 seconds).
+It now verifies that live-worker discard is refused and post-reap retirement
+preserves the known settlement (1 test, 41.202 seconds).
+
+Verification commands were:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_host_session
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_host_session.FunctionToolWorkerHostSessionTests.test_worker_loss_before_tool_frame_delivery_can_freeze_known_settlement
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.unit.agents.runs.test_sequential_agent_worker_host_session
+```
+
+The first command ran the initial seven cases; the eighth was added afterward.
+The final architecture/import/legacy-host command passes 50 tests in 23.810
+seconds. Two application import checks also passed with the earlier repository
+checks (34 tests, 25.550 seconds). Logs and useful failures remain under
+`/private/tmp/branespace-mcp-host-session-*.log`. Inventory now contains 8,485
+tests in 891 modules. Ruff and whitespace checks pass; no architecture budget
+or exception changed.
+
+This is focused R&D with actual worker IPC, disposable MCP, and synthetic model
+and browser responses. Initial outer consent remains a fixture. Full outer
+launch, durable cancellation/terminalization and conversation composition,
+retained effect roles, proposal-rejection receipts, public surfaces, typed tools
+and credentials/OAuth remain part of the required workflow. No release gate,
+account credential or paid model call was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

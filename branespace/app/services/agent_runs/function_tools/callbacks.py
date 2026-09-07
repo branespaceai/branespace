@@ -102,6 +102,7 @@ class FunctionToolWorkerCallbacks:
         )
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._last_operation = 0
+        self._host_attached = False
         self._pending: ValidatedToolProposal | None = None
         self._failure_kind: str | None = None
         custody._worker_callbacks_attached = True

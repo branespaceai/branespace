@@ -1,0 +1,367 @@
+"""Run-affine host frame custody for the first remote function-tool lane.
+
+This owner binds the actual worker, original input and callback services. It
+linearizes local revocation with frame enqueue. It neither grants outer consent
+nor closes durable Jobs, Runs or Moves. Retained effect roles are not admitted by
+this first composition; their existing implementations still need to be joined.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager, suppress
+from threading import RLock, get_ident
+
+from branespace.app.runtime.agent_run_worker import (
+    _require_agent_run_sequential_worker_termination_evidence,
+)
+from branespace.app.services.agent_runs.function_tools.callbacks import FunctionToolWorkerCallbacks
+from branespace.app.services.agent_runs.function_tools.currentness import FunctionToolRunCurrentness
+from branespace.app.services.agent_runs.sequential.host_session_contracts import (
+    SequentialAgentWorkerHostSessionUnavailable,
+    _create_host_callbacks_freeze_proof,
+)
+from branespace.app.services.agent_runs.sequential.host_session_execution import (
+    _SequentialHostExecutionCoordination,
+)
+from branespace.app.services.agent_runs.sequential.host_session_values import (
+    _json_object,
+    _require_handle_ordinals,
+    _require_original_input,
+    _resolved_model_layout,
+    _text_blocks,
+)
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _require_sequential_agent_activity_sink,
+)
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+
+_OPERATIONS = frozenset(
+    {"seal_base", "seal_transient", "emit_activity", "tool_model_inference", "tool_use"}
+)
+_UNAVAILABLE = "function_tool_host_session_unavailable"
+
+
+class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
+    """One host on the owning Run thread; local cancellation may revoke it."""
+
+    def __init__(self, *, currentness, callbacks, original_input, activity_sink=None):
+        if (
+            type(currentness) is not FunctionToolRunCurrentness
+            or type(callbacks) is not FunctionToolWorkerCallbacks
+            or callbacks._model._bound.session is not currentness
+            or callbacks._host_attached
+            or callbacks._last_operation
+        ):
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        currentness._check()
+        callbacks._check()
+        identity = callbacks._model._bound.identity
+        currentness._affinity(
+            identity.run_id, identity.binding_digest, identity.worker_generation_id
+        )
+        currentness._require_live_worker()
+        if not currentness._worker.is_ready:
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        _require_original_input(original_input)
+        self._activity_sink = _require_sequential_agent_activity_sink(activity_sink)
+        self._currentness, self._callbacks = currentness, callbacks
+        self._run = currentness._run
+        self._session_id = currentness._session_id
+        self._worker_generation_id = currentness._worker_generation
+        self._binding_digest = currentness._binding.digest
+        self._authority_scope_digest = currentness._authority.digest
+        self._host_generation_id = currentness._binding.payload["host_generation_id"]
+        self._owner_thread_id, self._lock = get_ident(), RLock()
+        self._original_input, self._base_text = original_input, None
+        self._transient_text = []
+        self._operation_active = self._pending_frame = None
+        self._semantic_operations = self._delivered_frames = 0
+        self._frozen = self._cancellation_revoked = self._poisoned = self._outcome_unknown = False
+        self._freeze_proof = None
+        self._bind_worker_execution(
+            job_id=self._run.job_id,
+            run_id=self._run.id,
+            session_id=self._session_id,
+            worker_generation_id=self._worker_generation_id,
+            owner_thread_id=self._owner_thread_id,
+            worker_session=currentness._worker,
+        )
+        callbacks._host_attached = True
+
+    @property
+    def run_id(self):
+        return self._run.id
+
+    @property
+    def session_id(self):
+        return self._session_id
+
+    @property
+    def worker_generation_id(self):
+        return self._worker_generation_id
+
+    @property
+    def host_generation_id(self):
+        return self._host_generation_id
+
+    def seal_base_blocks(self, *, operation_ordinal, payload):
+        def seal(value):
+            if set(value) != {"blocks", "handle_ordinals"}:
+                raise ValueError
+            texts = _text_blocks(value["blocks"])
+            _require_handle_ordinals(value["handle_ordinals"], count=len(texts), start=0)
+            with self._lock:
+                if self._base_text is not None or texts != self._original_input:
+                    raise ValueError
+                self._base_text = texts
+            return {}
+
+        return self._invoke("seal_base", operation_ordinal, payload, seal)
+
+    def seal_transient_blocks(self, *, operation_ordinal, payload):
+        def seal(value):
+            if set(value) != {"blocks", "handle_ordinals"}:
+                raise ValueError
+            texts = _text_blocks(value["blocks"])
+            with self._lock:
+                _require_handle_ordinals(
+                    value["handle_ordinals"], count=len(texts), start=len(self._transient_text)
+                )
+                self._transient_text.extend(texts)
+            return {}
+
+        return self._invoke("seal_transient", operation_ordinal, payload, seal)
+
+    def invoke_bound_tool_model_inference(self, *, operation_ordinal, payload):
+        def invoke(value):
+            with self._lock:
+                layout = _resolved_model_layout(
+                    value["layout"],
+                    base_text=self._base_text,
+                    transient_text=tuple(self._transient_text),
+                    memory_text=(),
+                    memory_move=None,
+                )
+            return self._callbacks.invoke_model(
+                operation_ordinal=operation_ordinal, payload=value, resolved_layout=layout
+            )
+
+        return self._invoke("tool_model_inference", operation_ordinal, payload, invoke)
+
+    def invoke_bound_tool(self, *, operation_ordinal, payload):
+        return self._invoke(
+            "tool_use",
+            operation_ordinal,
+            payload,
+            lambda value: self._callbacks.invoke_tool(
+                operation_ordinal=operation_ordinal, payload=value
+            ),
+        )
+
+    def emit_activity(self, *, operation_ordinal, payload):
+        def emit(value):
+            # Tool activity belongs to the host's actual invocation lifecycle.
+            # Engine-authored status/reasoning has no effect or receipt authority.
+            fields = {
+                "status": {"message"},
+                "reasoning_summary": {"summary"},
+                "tool_started": {"tool_name", "summary"},
+                "tool_progress": {"tool_name", "summary"},
+                "tool_completed": {"tool_name", "summary"},
+                "tool_failed": {"tool_name", "summary"},
+            }.get(value.get("kind"))
+            if (
+                set(value) != {"kind", "payload"}
+                or fields is None
+                or type(value["payload"]) is not dict
+                or set(value["payload"]) != fields
+                or any(
+                    type(text) is not str or not text.strip() for text in value["payload"].values()
+                )
+            ):
+                raise ValueError
+            if self._activity_sink is not None and value["kind"] in {"status", "reasoning_summary"}:
+                with suppress(Exception):
+                    self._activity_sink.emit(value["kind"], value["payload"])
+            return {}
+
+        return self._invoke("emit_activity", operation_ordinal, payload, emit)
+
+    def _invoke(self, operation, ordinal, payload, invoke):
+        with self._lock:
+            invalid = (
+                get_ident() != self._owner_thread_id
+                or operation not in _OPERATIONS
+                or type(ordinal) is not int
+                or ordinal != self._semantic_operations + 1
+                or self._operation_active is not None
+                or self._pending_frame is not None
+                or self._frozen
+            )
+            if invalid:
+                self._poisoned = self._frozen = True
+                self._outcome_unknown |= self._operation_active is not None
+                self._clear_content()
+            else:
+                self._semantic_operations = ordinal
+                self._operation_active = (operation, ordinal)
+        if invalid:
+            self._callbacks.close()
+            self._currentness.close()
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        try:
+            self._currentness._require_live_worker(allow_ready=False)
+            value = _json_object(bounded_json_value(payload, maximum_bytes=524_288))
+            result = invoke(value)
+            try:
+                with self._currentness._transactions.transaction():
+                    prefix = self._callbacks._model._completed_prefix()
+            except Exception:
+                # A post-callback read failure cannot prove the durable prefix
+                # or the absence of an unresolved effect.
+                with self._lock:
+                    self._outcome_unknown = True
+                raise
+            with self._lock:
+                if self._frozen:
+                    raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+                self._pending_frame = (operation, ordinal, prefix)
+            return result
+        except BaseException:
+            with self._lock:
+                self._poisoned = self._frozen = True
+                self._outcome_unknown |= self._callbacks.failure_kind in {
+                    "tool_outcome_unknown",
+                    "model_outcome_unknown",
+                    "approval_outcome_unknown",
+                    "transaction_outcome_unknown",
+                }
+            raise
+        finally:
+            with self._lock:
+                self._operation_active = None
+                if self._frozen:
+                    self._clear_content()
+            if self._frozen:
+                self._callbacks.close()
+                self._currentness.close()
+
+    @contextmanager
+    def callback_delivery_window(self, *, operation, operation_ordinal):
+        """Hold the same local cancellation lock through bounded IPC enqueue."""
+        with self._lock:
+            pending = self._pending_frame
+            if (
+                get_ident() != self._owner_thread_id
+                or pending is None
+                or pending[:2] != (operation, operation_ordinal)
+                or type(operation_ordinal) is not int
+            ):
+                self._poisoned = self._frozen = True
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            current = not self._frozen and not self._cancellation_revoked
+            if current:
+                try:
+                    self._callbacks._model._clock()
+                    with self._currentness._transactions.transaction() as scope:
+                        self._currentness.read_current_boundary(scope, ())
+                        current = self._callbacks._model._completed_prefix() == pending[2]
+                except Exception:
+                    current = False
+            sent = False
+            try:
+                yield current
+                sent = current
+            finally:
+                self._pending_frame = None
+                if sent:
+                    self._delivered_frames += 1
+                else:
+                    self._poisoned = self._frozen = True
+                    self._clear_content()
+                    self._callbacks.close()
+                    self._currentness.close()
+
+    @contextmanager
+    def cancellation_delivery_window(self):
+        with self._lock:
+            yield None
+
+    def revoke_callbacks_for_cancellation(self, *, active_computer_operation_id=None):
+        """Local fence only, invoked after a successful durable cancellation CAS."""
+        if active_computer_operation_id is not None:
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        with self._lock:
+            self._cancellation_revoked = self._frozen = True
+            self._clear_content()
+        self._currentness.close()
+        self._callbacks.close()
+
+    def cancellation_freeze_proof(self):
+        with self._lock:
+            if not self._cancellation_revoked or self._operation_active is not None:
+                return None
+            if self._freeze_proof is None:
+                self._freeze_proof = _create_host_callbacks_freeze_proof(host_session=self)
+            return self._freeze_proof
+
+    def freeze_callbacks(self):
+        with self._lock:
+            if get_ident() != self._owner_thread_id or self._operation_active is not None:
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            if self._pending_frame is not None:
+                self._discard_pending_after_worker_loss()
+            self._frozen = True
+            self._callbacks.close()
+            self._currentness.close()
+            self._clear_content()
+            if self._freeze_proof is None:
+                self._freeze_proof = _create_host_callbacks_freeze_proof(host_session=self)
+            return self._freeze_proof
+
+    def _discard_pending_after_worker_loss(self):
+        worker = self._currentness._worker
+        try:
+            evidence = _require_agent_run_sequential_worker_termination_evidence(
+                worker, worker.termination_evidence
+            )
+        except (TypeError, ValueError):
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE) from None
+        if (evidence.run_id, evidence.session_id, evidence.worker_generation_id) != (
+            self._run.id,
+            self._session_id,
+            self._worker_generation_id,
+        ):
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        try:
+            with self._currentness._transactions.transaction():
+                if self._callbacks._model._completed_prefix() != self._pending_frame[2]:
+                    self._outcome_unknown = True
+        except Exception:
+            self._outcome_unknown = True
+        self._pending_frame = None
+        self._poisoned = True
+
+    def relevant_effect_outcomes_are_known(self):
+        with self._lock:
+            return self._operation_active is None and not self._outcome_unknown
+
+    def prior_effect_or_commit_uncertainty_recorded(self):
+        with self._lock:
+            return self._outcome_unknown
+
+    def _clear_content(self):
+        self._base_text = self._original_input = None
+        self._transient_text.clear()
+
+    def __repr__(self):
+        return "<private function-tool worker host session>"
+
+    def __copy__(self):
+        raise TypeError("function_tool_host_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("function_tool_host_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("function_tool_host_is_nonserializable")

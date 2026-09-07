@@ -128,11 +128,14 @@ def _create_host_callbacks_freeze_proof(
     *,
     host_session: object,
 ) -> SequentialAgentHostCallbacksFreezeProof:
+    from branespace.app.services.agent_runs.function_tools.host_session import (
+        FunctionToolWorkerHostSession,
+    )
     from branespace.app.services.agent_runs.sequential.host_session import (
         SequentialAgentWorkerHostSession,
     )
 
-    if type(host_session) is not SequentialAgentWorkerHostSession:
+    if type(host_session) not in {SequentialAgentWorkerHostSession, FunctionToolWorkerHostSession}:
         raise TypeError("callback freeze proof requires one exact host session.")
     try:
         lock = object.__getattribute__(host_session, "_lock")
