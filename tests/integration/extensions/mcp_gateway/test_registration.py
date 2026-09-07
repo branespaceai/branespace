@@ -7,6 +7,12 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.connections import (
+    ConnectionCommandError,
+    create_connection,
+    get_connection,
+    list_connections,
+)
 from branespace.app.services.plugin_runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
@@ -17,6 +23,7 @@ from branespace.app.services.plugin_runtime.agent_tool_facets import (
 from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteSource
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
@@ -145,6 +152,30 @@ class RemoteRegistrationTests(unittest.TestCase):
             self.assertEqual(
                 materialize_function_tool_contributions(activated, **inputs), (contribution,)
             )
+
+    def test_declared_endpoint_connection_is_created_and_read_back_through_host_commands(self):
+        arguments = {
+            "home": self.root / "home",
+            "plugin_source_roots": (self.root / "plugins",),
+            "connection_type_id": OWNER + ".public",
+            "display_name": "Disposable MCP",
+            "secret_refs": {},
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+        }
+        with patch("socket.getaddrinfo", side_effect=AssertionError("connection setup did DNS")):
+            created = create_connection(
+                **arguments, settings={"endpoint": "https://mcp.example/endpoint"}
+            )
+            reopened = get_connection(home=arguments["home"], connection_id=created.connection_id)
+            self.assertEqual(
+                dict(reopened.connection.settings), {"endpoint": "https://mcp.example/endpoint"}
+            )
+            self.assertEqual(reopened.connection.secret_refs, {})
+            before = list_connections(home=arguments["home"])
+            for endpoint in ("", "https://mcp.example/" + "x" * 2048):
+                with self.assertRaises(ConnectionCommandError):
+                    create_connection(**arguments, settings={"endpoint": endpoint})
+            self.assertEqual(list_connections(home=arguments["home"]), before)
 
     def test_missing_duplicated_wrong_owner_handler_or_sidecar_rejects_entire_client(self):
         for name in ("providers", "handlers", "sidecars"):

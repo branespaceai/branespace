@@ -6,16 +6,24 @@ from pathlib import Path
 from typing import Any
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.events.store import event_from_row
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
     encode_canonical_json,
 )
 from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DELETED_EVENT_TYPE,
+    CONNECTION_DISABLED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+    CONNECTION_UPDATED_EVENT_TYPE,
     ConnectionDefaultRecord,
     ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
+    parse_connection_created_payload,
+    parse_connection_updated_payload,
     validate_connection_id,
     validate_connection_settings,
     validate_connection_type_digest,
@@ -39,6 +47,53 @@ CONNECTION_INVALID_REASON = "connection registry contains invalid data."
 class SQLiteConnectionStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def get_active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
+        """Read one active projection against its latest canonical lifecycle fact.
+
+        The event sequence fences updates even when SQLite timestamps coincide.
+        This does not change the existing connection-binding digest protocol.
+        """
+        record = self.get(validate_connection_id(connection_id))
+        row = self._connection.execute(
+            """SELECT * FROM events
+               WHERE source = ? AND event_type IN (?, ?, ?, ?)
+                 AND json_extract(payload_json, '$.connection_id') = ?
+               ORDER BY sequence DESC LIMIT 1""",
+            (
+                CONNECTION_EVENT_SOURCE,
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_UPDATED_EVENT_TYPE,
+                CONNECTION_DISABLED_EVENT_TYPE,
+                CONNECTION_DELETED_EVENT_TYPE,
+                connection_id,
+            ),
+        ).fetchone()
+        if record is None or record.status is not ConnectionStatus.ACTIVE or row is None:
+            raise ConnectionValidationError("active connection event is unavailable.")
+        event = event_from_row(row)
+        if event.event_type == CONNECTION_CREATED_EVENT_TYPE:
+            payload = parse_connection_created_payload(event.payload)
+        elif event.event_type == CONNECTION_UPDATED_EVENT_TYPE:
+            payload = parse_connection_updated_payload(event.payload)
+        else:
+            raise ConnectionValidationError("active connection event is unavailable.")
+        if event.sequence >= 2**63 or any(
+            getattr(record, name) != payload[name]
+            for name in (
+                "connection_id",
+                "display_name",
+                "connection_type_id",
+                "declaring_plugin_id",
+                "connection_type_digest",
+                "settings",
+                "secret_refs",
+            )
+        ):
+            raise ConnectionValidationError(
+                "connection projection does not match its current event."
+            )
+        return record, event.sequence
 
     def create(
         self,

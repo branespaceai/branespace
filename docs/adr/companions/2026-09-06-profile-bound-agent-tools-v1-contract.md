@@ -3516,6 +3516,43 @@ its schema id and complete canonical payload under the existing tool-value
 digest algorithm. Source payloads are bounded to 8192 canonical UTF-8 bytes;
 client payloads to 65536 bytes. Public names are 1 through 128 UTF-8 bytes.
 
+The normalized `agent.tool.remote_source.binding.v1` payload is closed to
+`schema_id`, `schema_version=1`, `origin_class`, `source_id`,
+`connection_type_id`, `connection_type_declaration_digest`, `transport_class`,
+`authentication_class`, the five nullable OAuth fields of the source facet,
+`endpoint_field_projection_digest`, `owner_plugin_id`,
+`activated_manifest_digest`, `runtime_artifact_revision`, `source_facet_digest`,
+`source_brane_id`, `source_revision`, `source_content_digest`, and
+`source_relation_digest`. For `plugin_facet`, the four plugin fields are
+nonnull and all four brane fields are null. For `custom_brane`, the inverse
+holds; source id equals the source brane's UUID and revision is a positive
+signed-64-bit integer. OAuth custom sources use `local_operator`, with null
+declaration selectors; OAuth plugin sources retain `plugin_declaration` and
+their exact declaration selectors. Non-OAuth sources have all five fields null.
+The record contains no connection instance, endpoint value or chosen client.
+Its digest is H under its schema id; it does not carry a self-referential digest
+inside the payload. The endpoint-field projection digest is H under
+`agent.tool.remote_endpoint_field_projection.v1` of the exact object
+`{schema_version: 1, connection_type_id, connection_type_declaration_digest,
+endpoint_setting_field}`. It commits the declared field, not its value.
+
+The independent `agent.tool.remote_client.binding.v1` payload is closed to
+`schema_id`, `schema_version=1`, `client_id`, `provider_plugin_id`,
+`activated_manifest_digest`, `runtime_artifact_revision`, `client_facet_digest`,
+`connection_type_id`, `transport_class`, the two provider ids, four package
+fields and two policy digests from the client record. The selected connection
+type must be a literal member of that record's supported set. Its digest is H
+under its schema id. Both normalized payloads are bounded to 8192 canonical
+UTF-8 bytes. Their constructors validate metadata only. Neither a constructor,
+a matching digest nor an options snapshot authorizes a catalog read or invoke;
+selection requires an explicit option from the same current host snapshot.
+The host's remote connection revision is the sequence of that connection's
+latest canonical lifecycle event, not its wall-clock update timestamp. An
+active connection projection must match its current created/updated payload.
+This metadata fence is sealed separately and does not change ADR-074's existing
+connection-binding digest protocol. Options or prepared operations become stale
+after a later connection lifecycle event even when timestamp and content agree.
+
 ## Frozen v2 worker and session envelopes
 
 `agent.run.sequential.binding.v2` retains the complete current native-tool

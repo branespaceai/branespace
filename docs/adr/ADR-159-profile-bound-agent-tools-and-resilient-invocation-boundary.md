@@ -104,6 +104,10 @@ to the same activated release. A source joins its owner's exact connection
 declaration; OAuth selectors alone cannot establish registration eligibility.
 The companion fixes these record shapes. Publication creates no selection or
 operation context and performs no connection or credential access.
+Normalized source and client bindings remain separate commitments. The host's
+connection-revision fence uses the latest canonical connection lifecycle event,
+so coincident timestamps cannot preserve a stale selection. This leaves
+ADR-074's existing connection-binding digest unchanged.
 
 Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only
 catalog-caller exception: no runtime, provider, stewardship, or invoke authority.

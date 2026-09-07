@@ -248,6 +248,9 @@ coordinate, or authority is added, and ADR-160's custody joins are unchanged.
 The same date's remote registration clarification closes the inert source and
 client records and makes client policy-digest derivation an exact release-local
 join. Publication never selects a client or creates connection authority.
+Normalized source/client commitments stay independent; remote connection
+currentness additionally fences the latest canonical lifecycle event, including
+updates with coincident timestamps, without changing ADR-074's digest protocol.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

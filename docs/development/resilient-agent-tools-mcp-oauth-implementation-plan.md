@@ -575,6 +575,51 @@ checkout and installed homes available for session/embedding retests.
   needs its bounded-string keywords wired before these new declarations can
   create a usable connection. No live credential or installed home was used.
 
+- The normal connection command now enforces string `minLength`/`maxLength`
+  instead of rejecting the bounded endpoint declarations. The disposable
+  real-command reproduction failed on those two unsupported keywords before
+  the fix (8.466 seconds); creation/readback plus five focused string-schema
+  checks then passed (8.440 seconds). Unicode character semantics, malformed
+  optional/nested bounds, and continued rejection of unrelated keywords are
+  covered. Invalid endpoint lengths append no connection.
+- Separate normalized source and client bindings now commit exact release,
+  declaration and endpoint-field metadata. The R&D `RemoteToolClientOptionsCatalog`
+  joins an explicit source and connection to both actual gateway roles and
+  their fixed steward packages. Its complete catalog is bounded to 256 choices,
+  16 snapshots and 60 seconds; selecting requires the exact snapshot's option
+  id, source and connection. The selection carries no handler, grant or secret.
+  Public options contain neither endpoint nor secret references. Zero, one or
+  multiple choices never supply a default. Selection and listing perform no
+  network or durable operation.
+- Remote connection currentness also seals the latest canonical lifecycle
+  event sequence and requires its active projection to match that event's
+  complete snapshot. A later same-content event stales the option even when
+  its timestamp agrees. This adds no field to ADR-074's existing connection
+  digest protocol. A malformed runtime containing duplicate activation
+  evidence is now unavailable instead of silently deduplicated.
+- The first eight option checks found a fixture targeting editable source
+  instead of the activated runtime artifact. The corrected ten-case run passed
+  (10.443 seconds), proving unactivated edits cannot replace the selected
+  snapshot while corruption of the activated snapshot blocks selection. The
+  capacity case accepts all 256 clients and rejects 257 without publishing a
+  prefix. After the duplicate-activation correction, `.venv/bin/python -B -m
+  unittest tests.contract.tools.test_remote_facets
+  tests.integration.extensions.mcp_gateway.test_client_options
+  tests.integration.extensions.mcp_gateway.test_registration
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs` plus the five
+  focused string-schema cases in `ConnectionCommandTests` passed 45 checks
+  (20.077 seconds). The existing typed-options real-save and disabled-provider
+  cases passed two checks (17.673 seconds); the repository architecture-policy
+  check passed (10.986 seconds). Logs are disposable
+  `/private/tmp/branespace-mcp-client-options-*.log`,
+  `/private/tmp/branespace-mcp-source-bindings-first.log` and
+  `/private/tmp/branespace-mcp-connection-bounds-*.log` files. Ruff, formatting
+  and whitespace pass. Discovery finds 8,312 cases in 874 modules, without
+  executing a complete suite. Durable custom-source creation, authorized
+  catalog publication, production operation contexts and conversation readiness
+  remain pending. No API key, live endpoint, installed home or release gate
+  was used.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import unittest
+import uuid
 
-from branespace.kernel.domain.agent_tools.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.agent_tools.facets import (
+    REMOTE_PACKAGE_COORDINATES,
+    AgentToolRemoteClientBinding,
+    AgentToolRemoteSourceBinding,
+)
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolRemoteClient,
@@ -49,6 +54,116 @@ def client_payload():
 
 
 class RemoteFacetContractTests(unittest.TestCase):
+    def source_binding(self):
+        return AgentToolRemoteSourceBinding.from_plugin(
+            AgentToolRemoteSource(source_payload()),
+            owner_plugin_id="fixture.owner",
+            activated_manifest_digest=DIGEST,
+            runtime_artifact_revision=DIGEST,
+        )
+
+    def test_normalized_source_separates_field_release_and_instance_commitments(self):
+        binding = self.source_binding()
+        value = dict(binding.payload)
+        self.assertNotIn("endpoint", value)
+        self.assertNotIn("connection_id", value)
+        self.assertNotIn("client_id", value)
+        changed = AgentToolRemoteSourceBinding(
+            value | {"runtime_artifact_revision": "sha256:" + "2" * 64}
+        )
+        self.assertNotEqual(binding.digest, changed.digest)
+        self.assertEqual(
+            value["endpoint_field_projection_digest"],
+            changed.payload["endpoint_field_projection_digest"],
+        )
+        changed_field = AgentToolRemoteSourceBinding.from_plugin(
+            AgentToolRemoteSource(source_payload() | {"endpoint_setting_field": "server_url"}),
+            owner_plugin_id="fixture.owner",
+            activated_manifest_digest=DIGEST,
+            runtime_artifact_revision=DIGEST,
+        )
+        self.assertNotEqual(
+            value["endpoint_field_projection_digest"],
+            changed_field.payload["endpoint_field_projection_digest"],
+        )
+        for change in (
+            {"connection_id": "not-a-field"},
+            {"source_revision": 1},
+            {"source_brane_id": str(uuid.uuid4())},
+            {"origin_class": []},
+            {"authentication_class": []},
+            {"schema_version": True},
+            {"owner_plugin_id": None},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                AgentToolRemoteSourceBinding(value | change)
+
+    def test_custom_source_variant_is_closed_and_registration_selectors_stay_inert(self):
+        identity = str(uuid.uuid4())
+        custom = dict(self.source_binding().payload) | {
+            "origin_class": "custom_brane",
+            "source_id": identity,
+            "source_brane_id": identity,
+            "source_revision": 1,
+            "source_content_digest": DIGEST,
+            "source_relation_digest": DIGEST,
+            "owner_plugin_id": None,
+            "activated_manifest_digest": None,
+            "runtime_artifact_revision": None,
+            "source_facet_digest": None,
+        }
+        self.assertEqual(AgentToolRemoteSourceBinding(custom).payload, custom)
+        for change in (
+            {"source_revision": True},
+            {"source_revision": 0},
+            {"source_revision": 2**63},
+            {"source_id": "fixture.plugin_source"},
+            {"owner_plugin_id": "fixture.owner"},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                AgentToolRemoteSourceBinding(custom | change)
+        oauth = custom | {
+            "authentication_class": "oauth_bearer",
+            "authorization_profile_id": "fixture.oauth",
+            "authorization_profile_digest": DIGEST,
+            "registration_requirement_class": "local_operator",
+        }
+        self.assertEqual(AgentToolRemoteSourceBinding(oauth).payload, oauth)
+        for change in (
+            {"client_registration_declaration_id": "fixture.declaration"},
+            {"validated_registration_id": "fixture.registration"},
+            {"registration_requirement_class": "plugin_declaration"},
+        ):
+            with self.assertRaises(AgentToolContractValidationError):
+                AgentToolRemoteSourceBinding(oauth | change)
+
+    def test_normalized_client_requires_exact_literal_compatibility_and_release_coordinates(self):
+        client = AgentToolRemoteClient(client_payload())
+        kwargs = dict(
+            provider_plugin_id="fixture.gateway",
+            activated_manifest_digest=DIGEST,
+            runtime_artifact_revision=DIGEST,
+            connection_type_id="fixture.connection",
+        )
+        binding = AgentToolRemoteClientBinding.from_client(client, **kwargs)
+        self.assertEqual(binding.payload["client_facet_digest"], client.digest)
+        changed = AgentToolRemoteClientBinding.from_client(
+            client, **(kwargs | {"runtime_artifact_revision": "sha256:" + "3" * 64})
+        )
+        self.assertNotEqual(binding.digest, changed.digest)
+        with self.assertRaises(AgentToolContractValidationError):
+            AgentToolRemoteClientBinding.from_client(
+                client, **(kwargs | {"connection_type_id": "fixture.other"})
+            )
+        for change in (
+            {"endpoint": "https://example.invalid/"},
+            {"provider_plugin_id": None},
+            {"client_facet_digest": "not-a-digest"},
+            {"invoke_provider_id": "fixture.catalog"},
+        ):
+            with self.assertRaises(AgentToolContractValidationError):
+                AgentToolRemoteClientBinding(dict(binding.payload) | change)
+
     def test_records_snapshot_input_and_registration_rejects_caller_policy_digests(self):
         raw_source, raw_client = source_payload(), client_payload()
         source, client = AgentToolRemoteSource(raw_source), AgentToolRemoteClient(raw_client)

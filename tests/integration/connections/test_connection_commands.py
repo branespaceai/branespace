@@ -52,6 +52,63 @@ from tests.support.connections.fixtures import (
 
 
 class ConnectionCommandTests(unittest.TestCase):
+    def test_connection_string_bounds_preserve_unicode_character_semantics(self) -> None:
+        schema = closed_object_schema({"label": {"type": "string", "minLength": 1, "maxLength": 2}})
+        for label in ("a", "ab", "é", "🪐", "é🪐"):
+            self.assertEqual(
+                validate_connection_settings_against_schema({"label": label}, schema),
+                {"label": label},
+            )
+        for label in ("", "abc", "🪐🪐🪐"):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ConnectionContractResolutionError, "declared bounds"),
+            ):
+                validate_connection_settings_against_schema({"label": label}, schema)
+        self.assertEqual(validate_connection_settings_against_schema({}, schema), {})
+        self.assertEqual(
+            validate_connection_settings_against_schema(
+                {"label": ""}, closed_object_schema({"label": {"type": "string", "maxLength": 0}})
+            ),
+            {"label": ""},
+        )
+
+    def test_connection_string_bounds_reject_invalid_optional_and_nested_declarations(self) -> None:
+        for bounds in (
+            {"minLength": -1},
+            {"maxLength": -1},
+            {"minLength": True},
+            {"maxLength": False},
+            {"minLength": 1.5},
+            {"maxLength": "4"},
+            {"minLength": 4, "maxLength": 3},
+        ):
+            for nested in (False, True):
+                schema = closed_object_schema({"label": {"type": "string", **bounds}})
+                if nested:
+                    schema = closed_object_schema({"optional": schema})
+                with (
+                    self.subTest(bounds=bounds, nested=nested),
+                    self.assertRaises(ConnectionContractResolutionError),
+                ):
+                    validate_connection_settings_against_schema({}, schema)
+        for schema_type in ("integer", "number", "boolean", "object"):
+            with (
+                self.subTest(schema_type=schema_type),
+                self.assertRaises(ConnectionContractResolutionError),
+            ):
+                validate_connection_settings_against_schema(
+                    {},
+                    closed_object_schema(
+                        {
+                            "field": {
+                                "type": schema_type,
+                                "maxLength": 8,
+                            }
+                        }
+                    ),
+                )
+
     def test_local_http_commands_record_local_http_connection_event_origins(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

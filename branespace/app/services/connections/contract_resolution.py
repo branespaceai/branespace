@@ -56,6 +56,7 @@ class ConnectionContractResolutionUnavailable(ConnectionContractResolutionError)
 
 OBJECT_SCHEMA_KEYWORDS = frozenset({"type", "additionalProperties", "properties", "required"})
 PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"})
+STRING_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minLength", "maxLength"}
 SUPPORTED_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
 
 
@@ -261,15 +262,29 @@ def _validate_declared_property_schemas(
 def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> None:
     property_type = schema.get("type")
     allowed_keywords = (
-        OBJECT_SCHEMA_KEYWORDS if property_type == "object" else PRIMITIVE_SCHEMA_KEYWORDS
+        OBJECT_SCHEMA_KEYWORDS
+        if property_type == "object"
+        else STRING_SCHEMA_KEYWORDS
+        if property_type == "string"
+        else PRIMITIVE_SCHEMA_KEYWORDS
     )
     _reject_unsupported_schema_keywords(
         schema,
         allowed_keywords=allowed_keywords,
         field_path=field_path,
     )
-    if property_type not in SUPPORTED_SCHEMA_TYPES:
+    if not isinstance(property_type, str) or property_type not in SUPPORTED_SCHEMA_TYPES:
         raise ConnectionContractResolutionError(f"{field_path} schema type is not supported.")
+    if property_type == "string":
+        for keyword in ("minLength", "maxLength"):
+            if keyword in schema and (type(schema[keyword]) is not int or schema[keyword] < 0):
+                raise ConnectionContractResolutionError(
+                    f"{field_path} schema string length is invalid."
+                )
+        if "maxLength" in schema and schema.get("minLength", 0) > schema["maxLength"]:
+            raise ConnectionContractResolutionError(
+                f"{field_path} schema string length is invalid."
+            )
     if property_type == "object":
         if schema.get("additionalProperties") is not False:
             raise ConnectionContractResolutionError(
@@ -335,6 +350,12 @@ def _validate_property_value(
     if property_type == "string":
         if not isinstance(value, str):
             raise ConnectionContractResolutionError(f"{field_path} must be a string.")
+        if len(value) < schema.get("minLength", 0) or len(value) > schema.get(
+            "maxLength", len(value)
+        ):
+            raise ConnectionContractResolutionError(
+                f"{field_path} string length is outside its declared bounds."
+            )
         return value
     if property_type == "integer":
         if not isinstance(value, int) or isinstance(value, bool):

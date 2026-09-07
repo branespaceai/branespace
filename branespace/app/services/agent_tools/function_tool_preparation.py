@@ -5,6 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from branespace.app.services.connections.contract_resolution import (
+    ResolvedConnectionType,
+    validate_connection_settings_against_schema,
+)
 from branespace.app.services.plugin_runtime.agent_tool_facets import FunctionToolRuntimeContribution
 from branespace.app.services.plugin_runtime.dtos import (
     ProviderContractSidecarResult,
@@ -17,6 +21,11 @@ from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
 from branespace.kernel.domain.agent_tools.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
+    AgentToolRemoteClient,
+    AgentToolRemoteClientBinding,
+    AgentToolRemoteEndpointProjection,
+    AgentToolRemoteSource,
+    AgentToolRemoteSourceBinding,
     ModelToolContractCompatibility,
 )
 from branespace.kernel.domain.agent_tools.policy import (
@@ -24,7 +33,214 @@ from branespace.kernel.domain.agent_tools.policy import (
     combine_agent_tool_policy,
 )
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionRecord,
+    ConnectionStatus,
+    connection_binding_digest,
+    validate_secret_ref_map,
+)
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ResolvedRemoteToolSource:
+    facet: AgentToolRemoteSource
+    owner: FunctionToolRuntimeContribution
+    binding: AgentToolRemoteSourceBinding
+    endpoint_projection: AgentToolRemoteEndpointProjection
+    connection_id: str
+    connection_binding_digest: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ResolvedRemoteToolClient:
+    facet: AgentToolRemoteClient
+    owner: FunctionToolRuntimeContribution
+    binding: AgentToolRemoteClientBinding
+    catalog_handler: ProviderHandlerReference
+    invoke_handler: ProviderHandlerReference
+
+
+def resolve_remote_tool_source(
+    runtime: PluginRuntimeLoadingResult,
+    *,
+    source_id: str,
+    connection: ConnectionRecord,
+    declaration: ResolvedConnectionType,
+) -> ResolvedRemoteToolSource:
+    """Read-only exact joins. Never consult a connection default or resolve a credential."""
+    matches = [
+        (owner, facet)
+        for owner in _current_contributions(runtime)
+        for facet in owner.remote_sources
+        if facet.payload["source_id"] == source_id
+    ]
+    if (
+        len(matches) != 1
+        or type(connection) is not ConnectionRecord
+        or type(declaration) is not ResolvedConnectionType
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    owner, facet = matches[0]
+    value = facet.payload
+    if (
+        connection.status is not ConnectionStatus.ACTIVE
+        or (
+            connection.connection_type_id,
+            connection.declaring_plugin_id,
+            connection.connection_type_digest,
+        )
+        != (
+            value["connection_type_id"],
+            owner.plugin_id,
+            value["connection_type_declaration_digest"],
+        )
+        or (declaration.connection_type_id, declaration.plugin_id, declaration.digest)
+        != (
+            value["connection_type_id"],
+            owner.plugin_id,
+            value["connection_type_declaration_digest"],
+        )
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    settings = validate_connection_settings_against_schema(
+        connection.settings, declaration.settings_schema
+    )
+    validate_secret_ref_map(
+        connection.secret_refs,
+        required_names=declaration.required_secret_names,
+        allowed_names=declaration.allowed_secret_names,
+    )
+    binding = AgentToolRemoteSourceBinding.from_plugin(
+        facet,
+        owner_plugin_id=owner.plugin_id,
+        activated_manifest_digest=owner.activated_manifest_digest,
+        runtime_artifact_revision=owner.runtime_artifact_revision,
+    )
+    projection = AgentToolRemoteEndpointProjection(
+        {
+            "schema_version": 1,
+            **{
+                name: value[name]
+                for name in (
+                    "connection_type_id",
+                    "connection_type_declaration_digest",
+                    "transport_class",
+                    "authentication_class",
+                )
+            },
+            "endpoint_field_projection_digest": binding.payload["endpoint_field_projection_digest"],
+            "endpoint": settings[value["endpoint_setting_field"]],
+        }
+    )
+    return ResolvedRemoteToolSource(
+        facet,
+        owner,
+        binding,
+        projection,
+        connection.connection_id,
+        connection_binding_digest(connection),
+    )
+
+
+def resolve_remote_tool_client(
+    runtime: PluginRuntimeLoadingResult,
+    *,
+    client_id: str,
+    connection_type_id: str,
+) -> ResolvedRemoteToolClient:
+    matches = [
+        (owner, facet)
+        for owner in _current_contributions(runtime)
+        for facet in owner.remote_clients
+        if facet.payload["client_id"] == client_id
+        and connection_type_id in facet.payload["connection_type_ids"]
+    ]
+    if len(matches) != 1:
+        raise AgentToolContractValidationError("remote_client_unavailable")
+    owner, facet = matches[0]
+    value = facet.payload
+    handlers = []
+    for role, capability in (("catalog", "mcp.catalog.read"), ("invoke", "mcp.tool.invoke")):
+        identity = (value[f"{role}_provider_id"], owner.plugin_id, capability)
+        providers = [
+            item
+            for item in runtime.active_capabilities.descriptors_for(capability)
+            if (item.provider_id, item.provider_plugin_id, item.capability_name) == identity
+        ]
+        matching_handlers = [
+            item
+            for item in runtime.provider_handlers
+            if (item.provider_id, item.provider_plugin_id, item.capability_name) == identity
+        ]
+        sidecars = [
+            item
+            for item in runtime.provider_contract_sidecars
+            if (item.provider_id, item.provider_plugin_id, item.capability_name, item.contract_id)
+            == (*identity, value[f"{role}_contract_id"])
+        ]
+        policies = [
+            item
+            for item in owner.policies
+            if item.digest == value[f"{role}_agent_tool_policy_digest"]
+        ]
+        if (
+            len(providers) != 1
+            or len(matching_handlers) != 1
+            or len(sidecars) != 1
+            or len(policies) != 1
+        ):
+            raise AgentToolContractValidationError("remote_client_unavailable")
+        sidecar, policy = sidecars[0], policies[0].payload
+        if (
+            (
+                sidecar.activated_manifest_digest,
+                sidecar.runtime_artifact_revision,
+                sidecar.steward_plugin_id,
+                sidecar.contract_digest,
+            )
+            != (
+                owner.activated_manifest_digest,
+                owner.runtime_artifact_revision,
+                "ai.branespace.core.tools",
+                value[f"{role}_contract_digest"],
+            )
+            or (
+                policy["provider_id"],
+                policy["provider_plugin_id"],
+                policy["capability_name"],
+                policy["activated_manifest_digest"],
+                policy["runtime_artifact_revision"],
+                policy["contract_steward_plugin_id"],
+                policy["contract_id"],
+                policy["contract_digest"],
+                policy["source_class"],
+            )
+            != (
+                *identity,
+                owner.activated_manifest_digest,
+                owner.runtime_artifact_revision,
+                "ai.branespace.core.tools",
+                value[f"{role}_contract_id"],
+                value[f"{role}_contract_digest"],
+                "remote_mcp",
+            )
+            or not callable(matching_handlers[0].handler)
+            or not matching_handlers[0].accepts_context
+        ):
+            raise AgentToolContractValidationError("remote_client_unavailable")
+        combine_agent_tool_policy(
+            policies[0], active_provider_risk=providers[0].risk_class, contract=None
+        )
+        handlers.append(matching_handlers[0])
+    binding = AgentToolRemoteClientBinding.from_client(
+        facet,
+        provider_plugin_id=owner.plugin_id,
+        activated_manifest_digest=owner.activated_manifest_digest,
+        runtime_artifact_revision=owner.runtime_artifact_revision,
+        connection_type_id=connection_type_id,
+    )
+    return ResolvedRemoteToolClient(facet, owner, binding, *handlers)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -140,6 +356,10 @@ def _current_contributions(
         type(runtime) is not PluginRuntimeLoadingResult
         or not runtime.active_capabilities.sealed
         or runtime_admission_unavailable_reason(runtime, caller_plugin_id=None) is not None
+    ):
+        raise AgentToolContractValidationError("tool_runtime_unavailable")
+    if len({item.plugin_id for item in runtime.activated_manifest_digests}) != len(
+        runtime.activated_manifest_digests
     ):
         raise AgentToolContractValidationError("tool_runtime_unavailable")
     identities = {

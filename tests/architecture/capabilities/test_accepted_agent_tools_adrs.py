@@ -59,6 +59,12 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             self.assertRegex(section, rf"`{name}(?:`|=)")
         self.assertIn("Registration omits exactly the two policy digests", section)
         self.assertIn("Duplicate client ids and duplicate source ids", section)
+        self.assertIn("agent.tool.remote_source.binding.v1", section)
+        self.assertIn("agent.tool.remote_client.binding.v1", section)
+        self.assertIn(
+            "latest canonical lifecycle event, not its wall-clock update timestamp", section
+        )
+        self.assertIn("connection-binding digest protocol", section)
         self.assertEqual(remote_tool_client_v1.__all__, ("RemoteToolClientRegistrationV1",))
         protocol = remote_tool_client_v1.RemoteToolClientRegistrationV1
         self.assertEqual(

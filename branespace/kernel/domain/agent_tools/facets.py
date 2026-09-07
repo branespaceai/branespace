@@ -16,6 +16,7 @@ from branespace.kernel.domain.agent_tools.json_values import (
 from branespace.kernel.domain.agent_tools.policy import POLICY_CHOICES, AgentToolContractPolicy
 from branespace.kernel.domain.agent_tools.primitives import (
     AgentToolContractValidationError,
+    require_correlation_id,
     require_digest,
     require_identifier,
 )
@@ -372,7 +373,7 @@ class AgentToolRemoteSource:
         bounded_text(value["public_name"], 128, minimum=1)
         require_digest(value["connection_type_declaration_digest"])
         authentication = value["authentication_class"]
-        if authentication not in {"none", "static_bearer", "oauth_bearer"}:
+        if authentication not in ("none", "static_bearer", "oauth_bearer"):
             raise AgentToolContractValidationError("remote_tool_facet_invalid")
         if authentication == "oauth_bearer":
             if value["registration_requirement_class"] != "plugin_declaration":
@@ -433,3 +434,238 @@ def validate_remote_client_declaration(value: Any) -> Mapping[str, Any]:
         }
     )
     return value
+
+
+_SOURCE_PLUGIN_FIELDS = frozenset(
+    {
+        "owner_plugin_id",
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "source_facet_digest",
+    }
+)
+_SOURCE_BRANE_FIELDS = frozenset(
+    {
+        "source_brane_id",
+        "source_revision",
+        "source_content_digest",
+        "source_relation_digest",
+    }
+)
+_SOURCE_BINDING_FIELDS = (
+    _OAUTH_FIELDS
+    | _SOURCE_PLUGIN_FIELDS
+    | _SOURCE_BRANE_FIELDS
+    | {
+        "schema_id",
+        "schema_version",
+        "origin_class",
+        "source_id",
+        "connection_type_id",
+        "connection_type_declaration_digest",
+        "transport_class",
+        "authentication_class",
+        "endpoint_field_projection_digest",
+    }
+)
+_CLIENT_BINDING_FIELDS = _CLIENT_FIELDS - {"connection_type_ids"} | {
+    "provider_plugin_id",
+    "activated_manifest_digest",
+    "runtime_artifact_revision",
+    "client_facet_digest",
+    "connection_type_id",
+}
+
+
+def remote_endpoint_field_projection_digest(
+    *, connection_type_id: str, connection_type_declaration_digest: str, endpoint_setting_field: str
+) -> str:
+    require_identifier(connection_type_id)
+    require_digest(connection_type_declaration_digest)
+    bounded_text(endpoint_setting_field, 128, minimum=1)
+    return tool_value_digest(
+        "agent.tool.remote_endpoint_field_projection.v1",
+        {
+            "schema_version": 1,
+            "connection_type_id": connection_type_id,
+            "connection_type_declaration_digest": connection_type_declaration_digest,
+            "endpoint_setting_field": endpoint_setting_field,
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentToolRemoteSourceBinding:
+    """Normalized provenance metadata; durable currentness is checked by the host."""
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        value = bounded_json_value(self.payload, maximum_bytes=8192)
+        if (
+            not isinstance(value, Mapping)
+            or set(value) != _SOURCE_BINDING_FIELDS
+            or value["schema_id"] != "agent.tool.remote_source.binding.v1"
+            or type(value["schema_version"]) is not int
+            or value["schema_version"] != 1
+            or value["origin_class"] not in ("plugin_facet", "custom_brane")
+            or value["transport_class"] != "streamable_http"
+            or value["authentication_class"] not in ("none", "static_bearer", "oauth_bearer")
+        ):
+            raise AgentToolContractValidationError("remote_source_binding_invalid")
+        require_identifier(value["connection_type_id"])
+        require_digest(value["connection_type_declaration_digest"])
+        require_digest(value["endpoint_field_projection_digest"])
+        plugin = value["origin_class"] == "plugin_facet"
+        for fields, present in (
+            (_SOURCE_PLUGIN_FIELDS, plugin),
+            (_SOURCE_BRANE_FIELDS, not plugin),
+        ):
+            for name in fields:
+                if (value[name] is not None) != present:
+                    raise AgentToolContractValidationError("remote_source_binding_invalid")
+        if plugin:
+            require_identifier(value["source_id"])
+            require_identifier(value["owner_plugin_id"])
+            for name in _SOURCE_PLUGIN_FIELDS - {"owner_plugin_id"}:
+                require_digest(value[name])
+        else:
+            require_correlation_id(value["source_brane_id"])
+            if (
+                value["source_id"] != value["source_brane_id"]
+                or type(value["source_revision"]) is not int
+                or not 1 <= value["source_revision"] < 2**63
+            ):
+                raise AgentToolContractValidationError("remote_source_binding_invalid")
+            require_digest(value["source_content_digest"])
+            require_digest(value["source_relation_digest"])
+        if value["authentication_class"] == "oauth_bearer":
+            require_identifier(value["authorization_profile_id"])
+            require_digest(value["authorization_profile_digest"])
+            if value["registration_requirement_class"] != (
+                "plugin_declaration" if plugin else "local_operator"
+            ):
+                raise AgentToolContractValidationError("remote_source_binding_invalid")
+            for name in (
+                "client_registration_declaration_id",
+                "client_registration_declaration_digest",
+            ):
+                if plugin:
+                    (require_digest if name.endswith("digest") else require_identifier)(value[name])
+                elif value[name] is not None:
+                    raise AgentToolContractValidationError("remote_source_binding_invalid")
+        elif any(value[name] is not None for name in _OAUTH_FIELDS):
+            raise AgentToolContractValidationError("remote_source_binding_invalid")
+        object.__setattr__(self, "payload", value)
+
+    @classmethod
+    def from_plugin(
+        cls,
+        facet: AgentToolRemoteSource,
+        *,
+        owner_plugin_id: str,
+        activated_manifest_digest: str,
+        runtime_artifact_revision: str,
+    ) -> AgentToolRemoteSourceBinding:
+        if type(facet) is not AgentToolRemoteSource:
+            raise AgentToolContractValidationError("remote_source_binding_invalid")
+        return cls(
+            {
+                "schema_id": "agent.tool.remote_source.binding.v1",
+                "schema_version": 1,
+                "origin_class": "plugin_facet",
+                **{
+                    name: facet.payload[name]
+                    for name in _OAUTH_FIELDS
+                    | {
+                        "source_id",
+                        "connection_type_id",
+                        "connection_type_declaration_digest",
+                        "transport_class",
+                        "authentication_class",
+                    }
+                },
+                "endpoint_field_projection_digest": remote_endpoint_field_projection_digest(
+                    **{
+                        name: facet.payload[name]
+                        for name in (
+                            "connection_type_id",
+                            "connection_type_declaration_digest",
+                            "endpoint_setting_field",
+                        )
+                    }
+                ),
+                "owner_plugin_id": owner_plugin_id,
+                "activated_manifest_digest": activated_manifest_digest,
+                "runtime_artifact_revision": runtime_artifact_revision,
+                "source_facet_digest": facet.digest,
+                **dict.fromkeys(_SOURCE_BRANE_FIELDS),
+            }
+        )
+
+    @property
+    def digest(self) -> str:
+        return tool_value_digest("agent.tool.remote_source.binding.v1", self.payload)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentToolRemoteClientBinding:
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        value = bounded_json_value(self.payload, maximum_bytes=8192)
+        _base(value, _CLIENT_BINDING_FIELDS, "agent.tool.remote_client.binding.v1")
+        for name in ("provider_plugin_id", "connection_type_id"):
+            require_identifier(value[name])
+        for name in (
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "client_facet_digest",
+        ):
+            require_digest(value[name])
+        AgentToolRemoteClient(
+            {
+                **{
+                    name: value[name]
+                    for name in _CLIENT_FIELDS - {"schema_id", "connection_type_ids"}
+                },
+                "schema_id": REMOTE_CLIENT_FACET_ID,
+                "connection_type_ids": [value["connection_type_id"]],
+            }
+        )
+        object.__setattr__(self, "payload", value)
+
+    @classmethod
+    def from_client(
+        cls,
+        client: AgentToolRemoteClient,
+        *,
+        provider_plugin_id: str,
+        activated_manifest_digest: str,
+        runtime_artifact_revision: str,
+        connection_type_id: str,
+    ) -> AgentToolRemoteClientBinding:
+        if (
+            type(client) is not AgentToolRemoteClient
+            or connection_type_id not in client.payload["connection_type_ids"]
+        ):
+            raise AgentToolContractValidationError("remote_client_binding_invalid")
+        return cls(
+            {
+                **{
+                    name: value
+                    for name, value in client.payload.items()
+                    if name != "connection_type_ids"
+                },
+                "schema_id": "agent.tool.remote_client.binding.v1",
+                "connection_type_id": connection_type_id,
+                "provider_plugin_id": provider_plugin_id,
+                "activated_manifest_digest": activated_manifest_digest,
+                "runtime_artifact_revision": runtime_artifact_revision,
+                "client_facet_digest": client.digest,
+            }
+        )
+
+    @property
+    def digest(self) -> str:
+        return tool_value_digest("agent.tool.remote_client.binding.v1", self.payload)
