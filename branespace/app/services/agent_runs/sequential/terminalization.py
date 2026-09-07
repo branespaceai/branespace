@@ -26,6 +26,7 @@ from branespace.app.services.agent_runs.sequential.terminal_integrity import (
     SequentialTerminalCurrentnessUnavailable,
     SequentialWorkerTerminationEvidence,
 )
+from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunProviderResult
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
@@ -40,6 +41,9 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.agents.sequential_contracts import (
     AgentRunSequentialResponse,
     AgentRunSequentialTerminalClosure,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -532,7 +536,10 @@ class SequentialAgentRunTerminalizer:
         ):
             raise _SequentialTerminalStructuralInvalid
         _require_moves_equal_snapshot(moves, snapshot)
-        if any(move.move_type not in _SEQUENTIAL_MOVE_TYPES for move in moves):
+        move_types = _SEQUENTIAL_MOVE_TYPES
+        if metadata["execution_profile"] in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+            move_types = move_types | {TOOL_INVOCATION_MOVE_TYPE}
+        if any(move.move_type not in move_types for move in moves):
             raise _SequentialTerminalStructuralInvalid
         return job, run, delegation, moves, metadata
 

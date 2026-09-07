@@ -88,6 +88,48 @@ class SQLiteToolInvocationStore:
         with self._read_boundary():
             return self._read(invocation_id)
 
+    def list_for_run(self, run_id: str) -> tuple[ToolInvocationRecord, ...]:
+        """Read bounded canonical lineages, including orphan or foreign-source facts."""
+        require_correlation_id(run_id)
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection),
+        ):
+            rows = self._connection.execute(
+                """SELECT id, source, json_extract(payload_json, '$.invocation_id') AS invocation_id
+                   FROM events WHERE event_type IN (?, ?, ?)
+                   AND json_extract(payload_json, '$.run_id') = ? ORDER BY sequence LIMIT ?""",
+                (*_EVENTS, run_id, MAX_TOOL_CALLS * 3 + 1),
+            ).fetchall()
+            ids = tuple(dict.fromkeys(row["invocation_id"] for row in rows))
+            if (
+                len(rows) > MAX_TOOL_CALLS * 3
+                or len(ids) > MAX_TOOL_CALLS
+                or any(row["source"] != TOOL_INVOCATION_EVENT_SOURCE for row in rows)
+            ):
+                raise ToolInvocationPersistenceError("tool_run_history_invalid")
+            records = tuple(self._read(invocation_id) for invocation_id in ids)
+            if any(
+                record is None or record.reservation.approval.payload["run_id"] != run_id
+                for record in records
+            ):
+                raise ToolInvocationPersistenceError("tool_run_history_invalid")
+            expected = {
+                event_id
+                for record in records
+                for event_id in (
+                    record.reservation_event_id,
+                    record.dispatch_event_id,
+                    record.settlement_event_id,
+                )
+                if event_id is not None
+            }
+            if {row["id"] for row in rows} != expected:
+                raise ToolInvocationPersistenceError("tool_run_history_invalid")
+            return records
+
     def _read(
         self, invocation_id: str, *, check_move_state: bool = True
     ) -> ToolInvocationRecord | None:

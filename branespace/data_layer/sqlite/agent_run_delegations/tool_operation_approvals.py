@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
@@ -24,6 +25,7 @@ from branespace.kernel.domain.agent_tools.operations import (
     ToolInvocationReservation,
 )
 from branespace.kernel.domain.agent_tools.primitives import (
+    MAX_PROPOSALS,
     AgentToolContractValidationError,
     require_correlation_id,
 )
@@ -45,6 +47,39 @@ class SQLiteToolOperationApprovalStore:
         self._transactions = transactions
         self._events = SQLiteEventStore(connection)
         self._branes = SQLiteBraneStore(connection)
+
+    def list_for_run(self, run_id: str) -> tuple[ToolOperationApproval, ...]:
+        """Bounded canonical approval inventory; mutable rows cannot add authority."""
+        require_correlation_id(run_id)
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection),
+        ):
+            rows = self._connection.execute(
+                """SELECT source, json_extract(payload_json, '$.approval_id') AS approval_id
+                   FROM events WHERE event_type = ? AND json_extract(payload_json, '$.run_id') = ?
+                   ORDER BY sequence LIMIT ?""",
+                (TOOL_APPROVAL_EVENT_TYPE, run_id, MAX_PROPOSALS * 3 + 1),
+            ).fetchall()
+            ids = tuple(dict.fromkeys(row["approval_id"] for row in rows))
+            if (
+                len(rows) > MAX_PROPOSALS * 3
+                or len(ids) > MAX_PROPOSALS
+                or any(row["source"] != TOOL_APPROVAL_EVENT_SOURCE for row in rows)
+            ):
+                raise ToolApprovalPersistenceError("approval_run_history_invalid")
+            records = tuple(self.get_by_id(approval_id) for approval_id in ids)
+            projected = self._connection.execute(
+                "SELECT approval_id FROM agent_tool_operation_approvals WHERE run_id = ? LIMIT ?",
+                (run_id, MAX_PROPOSALS + 1),
+            ).fetchall()
+            if {row["approval_id"] for row in projected} != set(ids) or any(
+                record is None or record.payload["run_id"] != run_id for record in records
+            ):
+                raise ToolApprovalPersistenceError("approval_run_history_invalid")
+            return records
 
     def get_by_id(self, approval_id: str) -> ToolOperationApproval | None:
         require_correlation_id(approval_id)

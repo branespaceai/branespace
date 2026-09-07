@@ -11,7 +11,10 @@ from __future__ import annotations
 
 from threading import Event, current_thread
 
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+from branespace.app.runtime.agent_run_worker import (
+    AgentRunSequentialWorkerBootstrapSession,
+    _require_agent_run_sequential_worker_termination_evidence,
+)
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,
@@ -21,18 +24,28 @@ from branespace.app.services.agent_runs.sequential.currentness_computer import (
 )
 from branespace.app.services.agent_runs.sequential.currentness_contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+    SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.currentness_durable import _lineage_matches
+from branespace.app.services.agent_runs.sequential.currentness_durable import (
+    _inspect_lifecycle_durable_currentness,
+    _lineage_matches,
+)
 from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolRuntimeEvidence
+from branespace.app.services.agent_tools.function_tool_agent_preparation import (
+    FunctionToolAgentUnavailable,
+)
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     PreparedFunctionToolProfile,
     _record,
     _settings,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeOperationScopeUnavailable
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -53,6 +66,10 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 
 class FunctionToolSessionUnavailable(RuntimeError):
     """No current callback authority could be established; not an effect result."""
+
+
+class _FunctionToolCurrentnessReadUnavailable(FunctionToolSessionUnavailable):
+    """A failed observation cannot be used as proof of binding/authority loss."""
 
 
 class FunctionToolRunCurrentness:
@@ -142,6 +159,12 @@ class FunctionToolRunCurrentness:
     def _read_boundary(self, selected):
         self._require_live_worker()
         delegation = self._rows()
+        evidence = self._read_composition(delegation, selected)
+        self._require_live_worker()
+        self._rows()
+        return evidence
+
+    def _read_composition(self, delegation, selected):
         profile = self._profile
         if (
             _record(profile.home, profile.record.preset_id, profile.record.revision)
@@ -155,18 +178,20 @@ class FunctionToolRunCurrentness:
             mounted_runtime=profile.mounted_runtime,
             document=profile.record.document,
         )
-        if (
-            self._computer.inspect_fixture_computer_currentness(
-                binding=self._binding,
-                authority_scope=self._authority,
-                delegation=delegation,
-                run_id=self._run.id,
-                host_generation_id=self._binding.payload["host_generation_id"],
-                output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-            )
-            is not SEQUENTIAL_EXECUTION_CURRENT
-        ):
+        computer = self._computer.inspect_fixture_computer_currentness(
+            binding=self._binding,
+            authority_scope=self._authority,
+            delegation=delegation,
+            run_id=self._run.id,
+            host_generation_id=self._binding.payload["host_generation_id"],
+            output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+        )
+        if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
             raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
+        if computer is not SEQUENTIAL_EXECUTION_CURRENT:
+            raise _FunctionToolCurrentnessReadUnavailable(
+                "function_tool_session_computer_unavailable"
+            )
         plugins = {
             self._binding.payload[field]
             for field in (
@@ -219,10 +244,74 @@ class FunctionToolRunCurrentness:
                     runtime_artifact_revision=activation.runtime_artifact_revision,
                 )
             )
-        self._require_live_worker()
-        self._rows()
         self._require_model_grants()
         return FunctionToolRuntimeEvidence(runtime, tuple(manifests))
+
+    def inspect_lifecycle_currentness(self, *, phase, job, run, delegation):
+        """Read exact terminal authority after worker reap; cannot reopen callbacks.
+
+        The fresh runtime scope is for metadata inspection of the same captured
+        composition. The revoked callback scope remains revoked. Durable
+        cancellation has its own concurrent ownership path and is not joined here.
+        """
+        if (
+            current_thread() is not self._thread
+            or not self._closed.is_set()
+            or type(phase) is not SequentialExecutionLifecycleCurrentnessPhase
+            or phase
+            not in {
+                SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
+                SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,
+            }
+        ):
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        scope = None
+        try:
+            if self._connection.in_transaction is not (
+                phase is SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
+            ):
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            evidence = _require_agent_run_sequential_worker_termination_evidence(
+                self._worker, self._worker.termination_evidence
+            )
+            if (evidence.run_id, evidence.session_id, evidence.worker_generation_id) != (
+                self._run.id,
+                self._session_id,
+                self._worker_generation,
+            ):
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            durable = _inspect_lifecycle_durable_currentness(
+                app_home=self._profile.home,
+                captured_job=self._job,
+                captured_run=self._run,
+                captured_delegation=self._delegation,
+                binding=self._binding,
+                authority_scope=self._authority,
+                phase=phase,
+                job=job,
+                run=run,
+                delegation=delegation,
+            )
+            if durable is not SEQUENTIAL_EXECUTION_CURRENT:
+                return durable
+            scope = self._profile.mounted_runtime.open_operation_scope()
+            scope._run_while_active(lambda: self._read_composition(delegation, ()))
+            return SEQUENTIAL_EXECUTION_CURRENT
+        except _FunctionToolCurrentnessReadUnavailable:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        except FunctionToolSessionUnavailable, PluginRuntimeOperationScopeUnavailable:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        except FunctionToolAgentUnavailable as exc:
+            return (
+                SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+                if str(exc) == "function_tool_agent_stale"
+                else SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+            )
+        except Exception:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        finally:
+            if scope is not None:
+                scope.revoke()
 
     def _require_model_grants(self):
         grants = SQLiteScopedPermissionGrantStore(self._connection)

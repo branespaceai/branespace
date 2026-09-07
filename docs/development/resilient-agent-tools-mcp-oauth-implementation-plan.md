@@ -1591,6 +1591,70 @@ aggregate fact fence, durable Run closure, cancellation integration, inspection,
 outer preparation, retained roles, public surfaces and credential/OAuth work
 remain required. No live credential, paid request or release gate was used.
 
+### R&D progress — aggregate function-tool Run closure
+
+The actual function-tool host now joins the existing sequential aggregate
+terminalizer. A clean model → MCP tool → model worker run, acknowledged Move
+snapshot and reaped process close the Job, Run and delegation in the existing
+atomic transaction, with the existing strict terminal readback. Repeating
+closure writes no second terminal trace; the existing rejection reason remains
+`structural_invalid`. No Job, Run, Move or response schema changed.
+
+Terminal currentness requires the exact closed callback owner, same transaction
+connection, captured Profile/model/Agent/computer bindings and grants, canonical
+Root/delegation lineage, and actual worker termination evidence. A temporary
+metadata-read scope inspects the same captured runtime; it cannot reopen the
+revoked callback scope. Failed observation remains distinct from proven
+revocation. The concurrent durable cancellation path is still separate work.
+
+The aggregate tool-fact checker uses bounded canonical invocation, approval and
+rejection readers on the same SQLite connection. It checks exact Tool Move and
+live receipt correlation, historical leaf/model/Agent context, consumed or
+terminal approval inventory, unique proposals/challenges/nonces, contiguous
+proposal and call order, constant Run limits, accumulated budgets, and the
+stop/disable rules. Historical leaf metadata needs no renewed effect authority
+or speculative catalog request. A known failed tool settlement keeps its Move
+completed and permits Run completion; denied proposals create no Tool Move.
+An unresolved remote effect cannot be closed as a worker failure. A failed
+model response retains its ordinary fatal Move and Run failure behavior.
+
+The initial focused reproduction failed because the terminal fence rejected
+this currentness owner. Follow-up evidence includes seven passing real-host
+scenarios, actual pending/foreign/orphan/duplicate fact rejection, and the lost
+terminal-readback case: the committed Run is completed, but the caller receives
+`outcome_unknown` without an answer or a retry that manufactures success.
+
+Commands and results:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_terminalization
+.venv/bin/python -B -m unittest tests.integration.agents.runs.test_sequential_agent_terminalization tests.integration.agents.runs.test_sequential_agent_launch_failure_terminalization
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_actual_model_tool_model_run_closes_once_after_clean_worker_and_frozen_callbacks tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_denied_proposal_and_later_disabled_proposal_complete_without_tool_move tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_call_then_budget_rejection_share_one_proposal_order_and_complete tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_lost_terminal_readback_withholds_answer_without_repeating_closure
+```
+
+These passed 7 tests in 290.021 seconds, 15 legacy tests in 108.358 seconds,
+and 4 final scenarios in 180.991 seconds, respectively. The first module run
+preceded the final two added tests. Architecture review caught growth in the
+existing oversized role-fact module. Aggregate traversal/cardinality helpers
+now live in the existing terminal-fence module; the role-fact module is below
+the unchanged 1,000-line limit, and its obsolete exception was removed. AST
+comparison confirms the three relocated pre-existing helper bodies are
+unchanged. After relocation:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_actual_model_tool_model_run_closes_once_after_clean_worker_and_frozen_callbacks tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_orphan_foreign_and_pending_tool_facts_cannot_enter_terminal_snapshot
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+These passed 2 and 34 tests in 103.819 and 25.160 seconds. Discovery contains
+8,518 tests in 895 modules. Ruff, formatting and diff whitespace checks pass;
+failure/success logs are `/private/tmp/branespace-mcp-tool-terminalization-*.log`.
+These are disposable R&D checks with fixture outer consent and synthetic model
+and browser responses. Run/turn receipt inspection, public outer preparation,
+conversation publication, durable cancellation, retained roles, typed tools,
+public surfaces, static-bearer custody and OAuth remain required. No live
+credential, paid request, dependent repin or release qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

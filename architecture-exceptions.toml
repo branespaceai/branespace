@@ -642,14 +642,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/terminal_fact_integrity.py"
-ceiling = 1239
-owner = "ADR-123/ADR-147/ADR-148"
-reason = "Keep exact model, Memory, computer, image-generation, and Web-search intent and outcome fact correlation in one terminal-integrity verifier so aggregate success cannot omit a delegated role."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
 path = "branespace/app/services/models/inference/bound_invocations.py"
 ceiling = 1040
 owner = "ADR-136/ADR-148"
