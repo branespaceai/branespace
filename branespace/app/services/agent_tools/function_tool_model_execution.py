@@ -218,7 +218,7 @@ class _BoundFunctionToolModel:
             ContextualModelInferenceToolsRequest if self.contextual else ModelInferenceToolsRequest
         )(payload)
 
-    def execute(
+    def invoke_in_move(
         self,
         *,
         move: Move,

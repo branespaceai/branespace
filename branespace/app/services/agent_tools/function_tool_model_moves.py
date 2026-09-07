@@ -218,7 +218,7 @@ class FunctionToolModelMoves:
                 started = record_model_invocation_started_event(
                     app_home=self._bound.home, context=context
                 )
-                result, response, reason = self._bound.execute(
+                result, response, reason = self._bound.invoke_in_move(
                     move=move,
                     context=context,
                     layout=layout,

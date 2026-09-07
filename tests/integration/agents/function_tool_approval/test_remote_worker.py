@@ -128,12 +128,18 @@ class _FixtureEnvelope(RecordingHostCallbacks):
 
 
 class RemoteFunctionToolWorkerTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, session_initializer=None, currentness_initializer=None):
         self.callback_failure = None
+        self.currentness_initializer = currentness_initializer
+        self.session_id = str(uuid4())
         self.base = remote_fixture.RemoteFunctionToolExecutionTests()
         self.addCleanup(self.base.doCleanups)
         with patch.object(model_fixture, "WORKER_SOURCE", WORKER_SOURCE):
-            self.base.setUp(remote_only=True, worker_initializer=self.launch)
+            self.base.setUp(
+                remote_only=True,
+                worker_initializer=self.launch,
+                session_initializer=session_initializer,
+            )
         h = self.h = self.base.harness
         self.journal = FunctionToolInvocationJournal(
             connection=h.connection,
@@ -213,15 +219,20 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             },
             provider_context=to_json_compatible(context),
             run_id=h.run.id,
-            session_id=str(uuid4()),
+            session_id=self.session_id,
         )
 
-    def launch(self, h, prepared):
+    def launch(self, h, prepared, computer):
         self.prepared = prepared
         self.worker = launch_agent_run_sequential_worker(
             app_home=h.home, recipe=prepared.agent.worker_recipe
         )
         self.addCleanup(self.worker.terminate)
+        if self.currentness_initializer is not None:
+            h.outer = self.currentness_initializer(
+                h, prepared, computer, self.worker, self.session_id
+            )
+            h.current_boundary = h.outer.read_current_boundary
         return self.worker.worker_generation_id
 
     def proposal(self, *, arguments='{"message":"private worker argument"}', alias=None):

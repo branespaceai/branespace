@@ -83,7 +83,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
 class RemoteFunctionToolExecutionTests(unittest.TestCase):
-    def setUp(self, *, remote_only=False, worker_initializer=None):
+    def setUp(self, *, remote_only=False, worker_initializer=None, session_initializer=None):
         self.base = remote_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(self.base.doCleanups)
         self.base.setUp(remote_only=remote_only)
@@ -93,6 +93,9 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         h.binding = prepared.bind_memory_disabled(computer=computer)
         h.document, h.prepared_model = prepared.record.document, prepared.agent.model
         h.bindings, h.scope = h.document.function_tool_bindings, h.prepared_model.authority_scope
+        if session_initializer is not None:
+            h.claim = session_initializer(home=h.home, binding=h.binding, computer=computer)
+            h.job, h.run = h.claim.job, h.claim.run
         runtime = prepared.agent.generation
         activated = next(
             item
@@ -121,7 +124,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             ),
         )
         if worker_initializer is not None:
-            h.worker = worker_initializer(h, prepared)
+            h.worker = worker_initializer(h, prepared, computer)
         h.admission = FunctionToolRunAdmission(
             connection=h.connection,
             transactions=h.transactions,
@@ -173,6 +176,19 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             binding_digest=h.binding.digest,
             model_authority_scope_schema_id=h.scope.schema_id,
             model_authority_scope_digest=h.scope.digest,
+            **(
+                {
+                    "job_id": h.claim.job.id,
+                    "run_id": h.claim.run.id,
+                    "invocation_id": h.claim.job.payload["invocation_id"],
+                    "authority_scope_schema_id": h.claim.authority_scope.payload["schema_id"],
+                    "authority_scope_digest": h.claim.authority_scope.digest,
+                    "delegation_id": h.claim.delegation.delegation_id,
+                    "delegation_scope_digest": h.claim.delegation.delegation_scope_digest,
+                }
+                if h.claim is not None
+                else {}
+            ),
         )
         h.bound = _BoundFunctionToolModel(**h.bound_arguments())
         h.moves = FunctionToolModelMoves(

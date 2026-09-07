@@ -1330,6 +1330,48 @@ cancellation proofs, conversation publication, HTTP/Shell delivery, typed-tool
 approval, credentials or OAuth. Those remain required by the complete workflow.
 No live account, API key, paid model request or release-qualification gate was used.
 
+### R&D progress — live Run currentness for function-tool callbacks
+
+The callback admission now has a concrete Profile/session/worker currentness
+owner. It joins the guarded canonical initial-session claim, exact selected
+computer proof, staged worker recipe and generation, saved Profile revision,
+Agent settings, active runtime sources, and current model/context grants.
+Effects require the worker to be executing the exact Run and semantic session.
+Unused remote catalog custody is deliberately outside model-only revalidation:
+denying a tool and then losing its catalog still permits a final model answer.
+Selected tools retain their own source, catalog and leaf-authority checks.
+
+Five focused cases initially passed in 164.736 seconds: actual model/consent/MCP
+continuation, rejection before worker semantic start, continuation after denied
+catalog loss, pre-call grant revocation, and preservation of an uncertain tool
+effect. A subsequent adversarial case reproduced a gap after model settlement:
+revoking context egress still allowed a proposal frame to reach the worker.
+The final delivery check now reads both canonical grants again. That regression,
+normal continuation and denied-catalog continuation pass (3 tests, 105.586
+seconds). Failure and correction evidence remain in
+`/private/tmp/branespace-mcp-live-currentness-delivery-{repro,fix}.log`.
+
+Verification used `python -B -m unittest` with the
+`tests.integration.agents.function_tool_approval.test_live_currentness` module
+for the initial five cases and the three named delivery cases above afterward.
+The existing session authority round trip/reopen case passes (1 test, 9.978
+seconds). The final actual worker round trip passes again (1 test, 44.114
+seconds) after renaming the private model effect method to `invoke_in_move`.
+The unchanged SQL boundary detector had conservatively matched its old
+`execute()` spelling; no SQL, new exception or detector relaxation was added.
+`tests.architecture.repository.test_repository_architecture_policy` and
+`tests.architecture.repository.test_import_and_core_boundaries` pass together
+(32 tests, 21.932 seconds). Logs use the
+`/private/tmp/branespace-mcp-live-currentness-*.log` prefix. Discovery now reports
+8,477 tests in 890 modules. Ruff and whitespace checks pass.
+
+This remains an R&D slice with synthetic model/browser data, disposable local
+MCP endpoints and fixture initial consent. It adds no durable schema, kernel
+contract, release evidence or production eligibility. Full outer launch
+composition, the host frame-delivery/cancellation boundary, retained roles and
+the remaining end-to-end workflow are still required. No API key or paid model
+request was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -1,0 +1,138 @@
+"""Actual live source/resource/worker currentness with fixture initial consent."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnavailableError
+from branespace.app.services.agent_runs.function_tools.currentness import (
+    FunctionToolRunCurrentness,
+    FunctionToolSessionUnavailable,
+)
+from branespace.app.services.agent_runs.sequential.currentness_computer import (
+    _mint_sequential_computer_currentness_from_prepared_resource,
+)
+from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+    SequentialAgentModelCallbackUnavailable,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.agents.function_tool_approval import test_remote_worker as fixture
+from tests.integration.agents.function_tools.test_session_authority import initialize_session
+
+
+class FunctionToolLiveCurrentnessTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.RemoteFunctionToolWorkerTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp(
+            session_initializer=lambda **values: initialize_session(
+                **values, now=datetime.now(UTC).replace(microsecond=0)
+            ),
+            currentness_initializer=self.currentness,
+        )
+
+    def currentness(self, h, profile, computer, worker, session_id):
+        proof = _mint_sequential_computer_currentness_from_prepared_resource(
+            app_home=h.home,
+            plugin_source_roots=(h.root,),
+            mounted_runtime=h.mounted,
+            prepared_resource=computer._prepared_resource_for_currentness(),
+            run_resource=computer,
+            binding=h.claim.binding,
+            authority_scope=h.claim.authority_scope,
+        )
+        self.live = FunctionToolRunCurrentness(
+            profile=profile,
+            claim=h.claim,
+            computer_proof=proof,
+            worker=worker,
+            session_id=session_id,
+            connection=h.connection,
+            transactions=h.transactions,
+        )
+        self.addCleanup(self.live.close)
+        return self.live
+
+    def test_actual_live_boundary_allows_one_consented_worker_tool_round_trip(self):
+        self.f.test_real_worker_approves_executes_and_continues_without_raw_result()
+        with (
+            self.f.h.transactions.transaction() as scope,
+            self.assertRaises(FunctionToolSessionUnavailable),
+        ):
+            self.live.read_current_boundary(scope, ())
+
+    def test_worker_must_enter_exact_semantic_session_before_model_move_admission(self):
+        h = self.f.h
+        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
+            h.invoke()
+        self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
+        self.assertEqual(h.requests(), [])
+
+    def test_catalog_custody_loss_after_denial_still_allows_model_continuation(self):
+        original = self.f.envelope.invoke_bound_tool
+
+        def invoke(**values):
+            result = original(**values)
+            self.f.base.base.catalog.close()
+            return result
+
+        with patch.object(self.f.envelope, "invoke_bound_tool", side_effect=invoke):
+            self.f.test_denial_disables_exact_tool_and_worker_finishes_without_tool_moves()
+
+    def test_context_grant_revocation_blocks_model_before_any_move(self):
+        h = self.f.h
+        service = ScopedPermissionGrantService(
+            grants=h.grants, events=h.events, transactions=h.transactions
+        )
+        authority = h.admission.context_egress_scope
+        with h.transactions.transaction() as scope:
+            service.revoke_in_current_transaction(
+                scope=scope,
+                caller_plugin_id=h.identity.agent_provider_plugin_id,
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest,
+                actor_id="local.node.operator",
+            )
+        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+            self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
+        self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
+        self.assertEqual(h.requests(), [])
+        self.assertEqual(self.f.callbacks.failure_kind, "model_callback_failed")
+
+    def test_uncertain_effect_preserves_canonical_run_and_tool_move(self):
+        self.f.test_uncertain_remote_effect_stops_worker_and_preserves_running_move()
+
+    def test_revocation_after_model_settlement_prevents_worker_frame_delivery(self):
+        h = self.f.h
+        original = self.live.callback_delivery_is_current
+        authority = h.admission.context_egress_scope
+        service = ScopedPermissionGrantService(
+            grants=h.grants, events=h.events, transactions=h.transactions
+        )
+
+        def deliver(**values):
+            with h.transactions.transaction() as scope:
+                service.revoke_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=h.identity.agent_provider_plugin_id,
+                    capability_name="model.infer",
+                    risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope_digest=authority.digest,
+                    actor_id="local.node.operator",
+                )
+            return original(**values)
+
+        with (
+            patch.object(self.live, "callback_delivery_is_current", side_effect=deliver),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
+        self.assertEqual(self.f.envelope.frames, [])
+        self.assertEqual(len(h.store.list_moves_for_run(h.run.id)), 1)
+        self.assertEqual(len(h.requests()), 1)

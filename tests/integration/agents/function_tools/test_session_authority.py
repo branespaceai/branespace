@@ -9,6 +9,7 @@ from __future__ import annotations
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
@@ -35,7 +36,7 @@ from tests.integration.agents.function_tools import test_model_moves as fixture
 from tests.integration.agents.runs import test_sequential_agent_session_initialization as sessions
 
 
-def initialize_session(*, home, binding, computer=None):
+def initialize_session(*, home, binding, computer=None, now=None):
     initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
     policy, limits = (
         sessions._computer_profile() if computer is None else (computer.policy, computer.limits)
@@ -50,6 +51,18 @@ def initialize_session(*, home, binding, computer=None):
         allowance_total=policy.payload["computer_allowance"],
         predicate_count=policy.payload["predicate_count"],
     )
+    if now is not None:
+
+        def stamp(value):
+            return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        seed = replace(
+            seed,
+            issued_at=stamp(now - timedelta(seconds=2)),
+            approved_at=stamp(now - timedelta(seconds=1)),
+            consumed_at=stamp(now),
+            expires_at=stamp(now + timedelta(minutes=10)),
+        )
     result = _initialize_sequential_agent_session_for_test_fixture(
         app_home=home,
         initiator=initiator,

@@ -1,0 +1,402 @@
+"""Live Profile, worker and canonical session checks for function-tool callbacks.
+
+This first composition admits disabled Memory and absent native roles. The
+computer proof retains the selected resource boundary, but this owner cannot
+execute computer operations. Leaf eligibility remains in Run admission; an
+empty selected set checks the model/retained boundary without rediscovery of
+unused remote tools. No check here grants consent or terminalizes a Run.
+"""
+
+from __future__ import annotations
+
+from threading import Event, current_thread
+
+from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
+    _require_source_activation,
+    _source_evidence,
+)
+from branespace.app.services.agent_runs.sequential.currentness_computer import (
+    SequentialComputerCurrentnessProof,
+)
+from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+    SEQUENTIAL_EXECUTION_CURRENT,
+)
+from branespace.app.services.agent_runs.sequential.currentness_durable import _lineage_matches
+from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
+from branespace.app.services.agent_runs.sequential.session_initialization import (
+    InitializedSequentialAgentSessionClaim,
+)
+from branespace.app.services.agent_tools.function_tool_admission import FunctionToolRuntimeEvidence
+from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    PreparedFunctionToolProfile,
+    _record,
+    _settings,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+    sequential_function_tool_context_egress_scope,
+)
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+
+
+class FunctionToolSessionUnavailable(RuntimeError):
+    """No current callback authority could be established; not an effect result."""
+
+
+class FunctionToolRunCurrentness:
+    """Exact live claim and process affinity, owned by one Run thread."""
+
+    def __init__(
+        self, *, profile, claim, computer_proof, worker, session_id, connection, transactions
+    ):
+        if (
+            type(profile) is not PreparedFunctionToolProfile
+            or type(claim) is not InitializedSequentialAgentSessionClaim
+            or type(computer_proof) is not SequentialComputerCurrentnessProof
+            or type(worker) is not AgentRunSequentialWorkerBootstrapSession
+            or type(transactions) is not SQLiteUnitOfWork
+            or transactions._connection is not connection
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_binding_invalid")
+        binding, authority = claim.binding, claim.authority_scope
+        document = profile.record.document
+        if (
+            document.memory_mode.value != "disabled"
+            or profile.image_generation is not None
+            or profile.web_search is not None
+            or profile.projections
+            or binding.payload["memory_mode"] != "disabled"
+            or binding.payload["execution_profile"] != document.execution_profile
+            or (binding.payload["agent_provider_id"], binding.payload["agent_provider_plugin_id"])
+            != (document.agent_provider_id, document.agent_provider_plugin_id)
+            or binding.payload["agent_manifest_digest"]
+            != profile.agent.caller_activation.manifest_digest
+            or binding.payload["agent_runtime_artifact_revision"]
+            != profile.agent.caller_activation.runtime_artifact_revision
+            or tuple(binding.payload["function_tool_bindings"])
+            != tuple(item.payload for item in document.function_tool_bindings.bindings)
+            or binding.payload["model_tools_authority_scope"]
+            != profile.agent.model.authority_scope.payload
+            or binding.payload["agent_settings_revision"]
+            != profile.worker_settings.payload["revision"]
+            or binding.payload["computer_binding"]["resource_reference"]
+            != profile.computer_resource_reference
+            or computer_proof._binding is not binding
+            or computer_proof._authority_scope is not authority
+            or computer_proof._mounted_runtime is not profile.mounted_runtime
+            or computer_proof._app_home != profile.home
+            or not worker.is_ready
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_binding_invalid")
+        self._profile, self._claim, self._computer, self._worker = (
+            profile,
+            claim,
+            computer_proof,
+            worker,
+        )
+        self._binding, self._authority = binding, authority
+        self._job, self._run, self._delegation = claim.job, claim.run, claim.delegation
+        self._session_id = require_correlation_id(session_id)
+        self._worker_generation = worker.worker_generation_id
+        self._connection, self._transactions = connection, transactions
+        self._runtime = SQLiteRuntimeStore(connection)
+        self._delegations = SQLiteSequentialRunDelegationStore(connection)
+        self._thread, self._closed = current_thread(), Event()
+        self._scope = profile.mounted_runtime.open_operation_scope()
+        try:
+            profile.require_current()
+            self._require_live_worker()
+            # Capture lineage only. This object grants nothing: every subsequent
+            # admission, effect and delivery check requires the current grants.
+            with transactions.transaction():
+                self._rows()
+        except BaseException:
+            self.close()
+            raise
+
+    def read_current_boundary(self, scope, selected_binding_digests):
+        """The admission closure; receives no arguments or provider result material."""
+        self._check()
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if (
+            type(selected_binding_digests) is not tuple
+            or len(set(selected_binding_digests)) != len(selected_binding_digests)
+            or not set(selected_binding_digests)
+            <= {tool.binding.digest for tool in self._profile.remote_tools}
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_selection_invalid")
+        return self._scope._run_while_active(lambda: self._read_boundary(selected_binding_digests))
+
+    def _read_boundary(self, selected):
+        self._require_live_worker()
+        delegation = self._rows()
+        profile = self._profile
+        if (
+            _record(profile.home, profile.record.preset_id, profile.record.revision)
+            != profile.record
+            or _settings(profile.home, profile.agent) != profile.worker_settings
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed")
+        profile.agent.require_current(
+            home=profile.home,
+            plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+            document=profile.record.document,
+        )
+        if (
+            self._computer.inspect_fixture_computer_currentness(
+                binding=self._binding,
+                authority_scope=self._authority,
+                delegation=delegation,
+                run_id=self._run.id,
+                host_generation_id=self._binding.payload["host_generation_id"],
+                output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            )
+            is not SEQUENTIAL_EXECUTION_CURRENT
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
+        plugins = {
+            self._binding.payload[field]
+            for field in (
+                "agent_provider_plugin_id",
+                "agent_contract_steward_plugin_id",
+                "model_provider_plugin_id",
+                "model_contract_steward_plugin_id",
+            )
+        }
+        active_plugins = {
+            self._binding.payload["agent_provider_plugin_id"],
+            self._binding.payload["model_provider_plugin_id"],
+        }
+        for remote in profile.remote_tools:
+            if remote.binding.digest in selected:
+                remote.require_current()
+                active_plugins.add(remote.binding.payload["provider_plugin_id"])
+                plugins.update(
+                    remote.binding.payload[field]
+                    for field in (
+                        "provider_plugin_id",
+                        "contract_steward_plugin_id",
+                    )
+                )
+        source = _source_evidence(
+            app_home=profile.home,
+            source_roots=profile.source_roots,
+            selected_plugin_ids=tuple(sorted(plugins)),
+        )
+        runtime = profile.agent.generation
+        manifests = []
+        # Core contract packages can be inert declarations; only the selected
+        # runtime providers contribute activated-manifest admission evidence.
+        for plugin_id in sorted(active_plugins):
+            activations = tuple(
+                item for item in runtime.activated_manifest_digests if item.plugin_id == plugin_id
+            )
+            if len(activations) != 1:
+                raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
+            activation = activations[0]
+            record = _require_source_activation(source=source, activation=activation)
+            manifests.append(
+                ActivatedPluginManifest(
+                    plugin_id=plugin_id,
+                    manifest=record.manifest,
+                    name=record.manifest.name,
+                    version=record.manifest.version,
+                    manifest_path=record.manifest_path,
+                    manifest_digest=activation.manifest_digest,
+                    runtime_artifact_revision=activation.runtime_artifact_revision,
+                )
+            )
+        self._require_live_worker()
+        self._rows()
+        self._require_model_grants()
+        return FunctionToolRuntimeEvidence(runtime, tuple(manifests))
+
+    def _require_model_grants(self):
+        grants = SQLiteScopedPermissionGrantStore(self._connection)
+        for authority in (
+            self._profile.agent.model.authority_scope,
+            sequential_function_tool_context_egress_scope(self._binding),
+        ):
+            record, _ = grants.get_current_with_event_revision(
+                caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=authority.schema_id,
+                authority_scope_digest=authority.digest,
+            )
+            if (
+                record is None
+                or record.status is not ScopedPermissionGrantStatus.ACTIVE
+                or record.authority_scope != authority.payload
+            ):
+                raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
+
+    def model_effect_currentness(
+        self, *, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
+    ):
+        try:
+            self._affinity(run_id, binding_digest, worker_generation_id)
+            self._require_live_worker(allow_ready=False)
+            self._scope._run_while_active(lambda: self._read_boundary(()))
+            self._model_move(move_id, callback_ordinal, MoveState.RUNNING)
+            return None
+        except FunctionToolSessionUnavailable:
+            return "binding_changed"
+        except Exception:
+            return "outcome_unknown"
+
+    def require_callback_delegation_revision(
+        self,
+        *,
+        run_id,
+        delegation_id,
+        delegation_scope_digest,
+        binding_digest,
+        worker_generation_id,
+    ):
+        self._affinity(run_id, binding_digest, worker_generation_id)
+        self._require_live_worker(allow_ready=False)
+        if (delegation_id, delegation_scope_digest) != (
+            self._delegation.delegation_id,
+            self._delegation.delegation_scope_digest,
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_delegation_changed")
+        return self._rows().revision
+
+    def callback_delivery_is_current(self, *, role, callback_ordinal, move_id):
+        try:
+            self._check()
+            if role is not SequentialMoveRole.MODEL_INFERENCE:
+                return False
+            self._require_live_worker(allow_ready=False)
+            with self._transactions.transaction() as scope:
+                self.read_current_boundary(scope, ())
+                self._model_move(move_id, callback_ordinal, MoveState.COMPLETED)
+            return True
+        except Exception:
+            return False
+
+    def _model_move(self, move_id, ordinal, state):
+        move = self._runtime.get_move(move_id)
+        prefix = self._delegations.get_move_prefix(self._run.id)
+        if (
+            type(ordinal) is not int
+            or ordinal < 1
+            or move is None
+            or prefix is None
+            or move.run_id != self._run.id
+            or move.sequence != ordinal
+            or move.move_type != SequentialMoveRole.MODEL_INFERENCE.move_type
+            or move.state is not state
+            or move.payload.get("binding_digest") != self._binding.digest
+            or prefix.delegation_id != self._delegation.delegation_id
+            or prefix.move_count != ordinal
+            or prefix.last_move_id != move_id
+            or prefix.last_move_state is not state
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_model_move_changed")
+
+    def _rows(self):
+        self._check()
+        job, run = self._runtime.get_job(self._job.id), self._runtime.get_run(self._run.id)
+        delegation = self._delegations.get(self._delegation.delegation_id)
+        if (
+            job is None
+            or run is None
+            or delegation is None
+            or job.state is not JobState.RUNNING
+            or run.state is not RunState.RUNNING
+            or delegation.state
+            not in {
+                SequentialRunDelegationState.ACTIVE,
+                SequentialRunDelegationState.EXPIRED,
+                SequentialRunDelegationState.EXHAUSTED,
+            }
+            or delegation.active_operation_id is not None
+            or delegation.revision < self._delegation.revision
+            or not _lineage_matches(
+                captured_job=self._job,
+                captured_run=self._run,
+                captured_delegation=self._delegation,
+                binding=self._binding,
+                authority_scope=self._authority,
+                job=job,
+                run=run,
+                delegation=delegation,
+            )
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
+        return delegation
+
+    def _affinity(self, run_id, binding_digest, worker_generation):
+        self._check()
+        if (run_id, binding_digest, worker_generation) != (
+            self._run.id,
+            self._binding.digest,
+            self._worker_generation,
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_affinity_changed")
+
+    def _require_live_worker(self, *, allow_ready=True):
+        self._check()
+        worker, recipe = self._worker, self._profile.agent.worker_recipe
+        with worker._lock:
+            affinity = worker._semantic_affinity
+            if (
+                worker._process.poll() is not None
+                or worker._state not in ({"ready", "executing"} if allow_ready else {"executing"})
+                or worker.worker_generation_id != self._worker_generation
+                or worker.provider_identity != (recipe.provider_id, recipe.provider_plugin_id)
+                or worker.launch_identity[:9]
+                != (
+                    recipe.activated_manifest_digest,
+                    recipe.runtime_artifact_revision,
+                    *recipe.contract_sidecar_identity,
+                    recipe.execution_profile,
+                    recipe.facet_id,
+                    recipe.staged_module_name,
+                    recipe.handler_name,
+                )
+                or (
+                    worker._state == "executing"
+                    and (
+                        affinity is None
+                        or affinity.run_id != self._run.id
+                        or affinity.session_id != self._session_id
+                    )
+                )
+            ):
+                raise FunctionToolSessionUnavailable("function_tool_session_worker_changed")
+
+    def _check(self):
+        if current_thread() is not self._thread or self._closed.is_set():
+            raise FunctionToolSessionUnavailable("function_tool_session_unavailable")
+
+    def close(self):
+        self._closed.set()
+        self._scope.revoke()
+
+    def __repr__(self):
+        return "<private function-tool Run currentness>"
+
+    def __copy__(self):
+        raise TypeError("function_tool_session_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("function_tool_session_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("function_tool_session_is_nonserializable")
