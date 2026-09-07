@@ -206,13 +206,17 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             scope=scope, **key, authority_scope=authority.payload, actor_id="local.node.operator"
         )
 
-    def proposal(self, index=1):
+    def proposal(self, index=1, *, prepare_approval=True, arguments=None):
         h = self.harness
         binding = h.bindings.bindings[index]
         arguments = (
-            {"message": "private-mcp-argument"}
-            if binding.payload["source_class"] == "remote_mcp"
-            else {"document_id": "private-typed-argument"}
+            arguments
+            if arguments is not None
+            else (
+                {"message": "private-mcp-argument"}
+                if binding.payload["source_class"] == "remote_mcp"
+                else {"document_id": "private-typed-argument"}
+            )
         )
         h.set_response(
             {
@@ -273,14 +277,15 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             presenter_decision_proof_digest=DIGEST,
         )
         approvals = SQLiteToolOperationApprovalStore(h.connection, transactions=h.transactions)
-        with h.transactions.transaction() as scope:
-            approvals.create_prepared(scope=scope, approval=prepared)
-            approvals.compare_and_set(
-                scope=scope,
-                expected=prepared,
-                replacement=approved,
-                transitioned_at=raw["issued_at"],
-            )
+        if prepare_approval:
+            with h.transactions.transaction() as scope:
+                approvals.create_prepared(scope=scope, approval=prepared)
+                approvals.compare_and_set(
+                    scope=scope,
+                    expected=prepared,
+                    replacement=approved,
+                    transitioned_at=raw["issued_at"],
+                )
         self.journal = FunctionToolInvocationJournal(
             connection=h.connection,
             transactions=h.transactions,
@@ -295,6 +300,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             leaf_scopes=tuple((item.schema_id, item.digest) for item in self.leaves),
             model_scope=h.scope,
             require_current=h.admission.require_current,
+            **({"utc_now": lambda: h.now} if not prepare_approval else {}),
         )
         self.addCleanup(self.journal.close)
         if binding.payload["source_class"] == "remote_mcp":
@@ -317,7 +323,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             proposal=proposal.handle,
             tool=proposal.tool,
             arguments=proposal.arguments,
-            approval=approved,
+            **({"approval": approved} if prepare_approval else {}),
         )
 
     def test_actual_model_gateway_and_model_share_exact_durable_moves_without_private_receipts(

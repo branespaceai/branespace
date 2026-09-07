@@ -40,6 +40,7 @@ from .tool_operation_proof import (
     MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
     ToolOperationPresenterProof,
 )
+from .tool_operation_sessions import _ToolOperationPresenterSessions
 
 WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS = 300
 WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS = 28_800
@@ -96,6 +97,7 @@ class InMemoryWebShellPresenterRegistry:
         "_random_bytes",
         "_sessions",
         "_successors",
+        "_tool_presenters",
         "_shell_origin",
         "_authority_scope",
         "_utc_now",
@@ -160,6 +162,7 @@ class InMemoryWebShellPresenterRegistry:
         self._sessions: dict[str, _PresenterSessionRecord] = {}
         self._successors: dict[str, str] = {}
         self._lock = threading.Lock()
+        self._tool_presenters = _ToolOperationPresenterSessions(self)
 
     @property
     def handoff_code(self) -> str:
@@ -587,6 +590,47 @@ class InMemoryWebShellPresenterRegistry:
                 raise _proof_rejected()
             return approval_cas()
 
+    def issue_tool_operation_session(
+        self,
+        *,
+        parent: WebShellPresenterSessionBinding,
+        job_id: str,
+        expires_at: str,
+        expected_presenter_session_id: str | None = None,
+    ) -> WebShellPresenterSession:
+        """Explicitly create or rotate a separate Job/page-affine tool-only key."""
+        return self._tool_presenters.issue(
+            parent=parent,
+            job_id=job_id,
+            expires_at=expires_at,
+            expected_presenter_session_id=expected_presenter_session_id,
+        )
+
+    def resolve_tool_operation_session(
+        self,
+        *,
+        job_id: str,
+        presenter_session_id: str,
+    ) -> WebShellPresenterSessionBinding | None:
+        return self._tool_presenters.resolve(
+            job_id=job_id, presenter_session_id=presenter_session_id
+        )
+
+    def retire_tool_operation_session(self, *, job_id: str, presenter_session_id: str) -> bool:
+        return self._tool_presenters.retire(
+            job_id=job_id, presenter_session_id=presenter_session_id
+        )
+
+    def run_while_tool_operation_session_active(self, *, job_id, binding, operation):
+        """Serialize bounded host journal admission with presenter retirement.
+
+        The operation may perform durable admission checks, never dispatch an
+        external effect, wait for user input, or reenter this registry.
+        """
+        return self._tool_presenters.run_while_active(
+            job_id=job_id, binding=binding, operation=operation
+        )
+
     def apply_verified_tool_operation_proof[T](
         self,
         *,
@@ -615,6 +659,14 @@ class InMemoryWebShellPresenterRegistry:
             raise _proof_rejected() from None
         with self._lock:
             now = self._utc_snapshot()
+            if exact.payload["presenter_session_id"] in self._tool_presenters._issued:
+                return self._tool_presenters._apply_locked(
+                    proof=exact,
+                    approval=target,
+                    host_generation_id=generation,
+                    approval_cas=approval_cas,
+                    now=now,
+                )
             record = self._active_record(exact.payload["presenter_session_id"], now=now)
             if (
                 record is None
@@ -652,6 +704,7 @@ class InMemoryWebShellPresenterRegistry:
                 record.wipe()
             self._sessions.clear()
             self._successors.clear()
+            self._tool_presenters._close_locked()
 
     def _purge_handoffs_locked(self, now: float) -> None:
         for code, handoff in tuple(self._handoffs.items()):
@@ -719,7 +772,7 @@ class InMemoryWebShellPresenterRegistry:
     def _allocate_session_material(self, issued: datetime) -> tuple[str, bytes, str, str]:
         expires = issued + timedelta(seconds=WEB_SHELL_PRESENTER_SESSION_TTL_SECONDS)
         session_id = _uuid("presenter_session_id", self._new_uuid())
-        if session_id in self._sessions:
+        if session_id in self._sessions or session_id in self._tool_presenters._issued:
             raise _unavailable()
         session_key = self._entropy(WEB_SHELL_PRESENTER_SESSION_KEY_BYTES)
         return session_id, session_key, _format_timestamp(issued), _format_timestamp(expires)

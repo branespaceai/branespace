@@ -1153,6 +1153,88 @@ The next step is actual host-authored operation rendering and exact presenter
 custody, followed by production callback/transport composition. The preceding
 remaining-work list and limits on the fixture evidence still apply.
 
+The next R&D slice implements actual operation presentation and consent for the
+unauthenticated MCP lane. `FunctionToolOperationApprovals` binds one exact
+admission owner, invocation journal and private proposal custody. It proves the
+current Model-Move prefix and remaining budgets before preparing approval,
+authors the complete bounded argument rendering, and persists/readbacks only
+the existing content-free approval record. The rendering quotes every argument
+as literal JSON (including controls, bidi marks and markup), names the exact
+source, tool, endpoint and client, warns of unclassified external effects, and
+discloses the selected destination model. Its full digest is joined to the
+canonical request and authenticated decision; a digest alone is never the
+presentation. Neither rendering nor raw arguments enter approval events.
+
+The Web presenter registry now issues separate Job/page-affine child keys from
+an existing live parent presenter. Explicit rotation retires only the exact
+child; it neither rotates the parent nor follows a replacement parent silently.
+Parent expiry, retirement or authority loss invalidates the child. Child
+lifetimes are bounded by the parent and requested Run deadline and enforced with
+UTC and monotonic time. The finite child registry retains consumed identities
+and nonces instead of evicting them to admit a replay. Child keys cannot be
+resolved as ordinary launch/browser/generic presenter authority. Key wiping is
+best-effort Python memory cleanup, not an erasure or containment guarantee.
+
+The owner accepts the existing exact Web proof, consumes its nonce before the
+durable approval CAS and requires canonical commit readback. An acknowledged
+denial, expiry or invalidation produces the existing no-Move failure observation
+and disables that selection; a lost approval acknowledgement produces no
+consent, result publication or automatic retry. Missing presenters and proven
+catalog/grant loss before preparation produce no approval record or tool Move.
+Prepared and approved requests cannot be prepared a second time while unused.
+An approved record also remains subject to presenter invalidation before use.
+
+Attaching this owner to the journal installs exact presenter checks around
+reservation, dispatch-marker admission, currentness and effectful settlement.
+These bounded journal operations serialize with presenter retirement; network
+dispatch runs outside the presenter lock. The old journal fixtures remain
+available without this new owner and do not demonstrate live presenter custody.
+The new real-interface fixture uses actual Profile grants, Model Moves, Web
+consent, MCP execution and the final Model Move. Outer Run consent and model
+responses remain explicit fixture seams. No public operation-approval HTTP/CLI
+flow or full production conversation coordinator is claimed yet.
+
+Focused R&D verification on 2026-09-07:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_operation_presenter
+  tests.integration.governance.authority.test_web_shell_presenter_registry
+  tests.unit.governance.authority.test_web_shell_presenter` passed 37 cases
+  (144.923 seconds), including nine new Job-presenter cases.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_approval.test_remote_review` passed the
+  initial 12 cases (278.609 seconds). These exercise actual consent and MCP,
+  no-Move denial, expiry, rotation, lost approval readback, duplicate preparation,
+  thread/copy/close rejection, pre-dispatch retirement and post-response
+  retirement. The latter preserves the uncertain effect and running Move.
+- The exact `RemoteToolOperationReviewTests` cases
+  `test_catalog_loss_before_preparation_is_a_no_move_failure_without_approval`,
+  `test_leaf_revocation_invalidates_pending_review_but_preserves_model_continuation`,
+  and `test_exact_rendering_and_real_web_decision_drive_three_completed_moves`
+  passed together (68.826 seconds). The additional
+  `test_grant_loss_before_preparation_does_not_create_approval_or_move` and
+  `tests.architecture.repository.test_repository_architecture_policy` passed
+  together (31.810 seconds). The module now has 15 focused cases.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_invocation_journal
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy` passed its
+  18 journal and 17 ADR cases. Its inventory check initially mixed a loaded old
+  count with newly added tests; the refreshed final inventory check above passes.
+  The combined attempt took 167.811 seconds and its failure log is retained.
+- Logs are `/private/tmp/branespace-mcp-job-presenter-*.log` and
+  `/private/tmp/branespace-mcp-operation-review-*.log`. Initial fixture-only
+  smoke errors (loopback sandboxing, a fixture attribute, and event serialization)
+  are retained alongside the passing reruns. Ruff formatting/checks and
+  whitespace checks pass. Discovery reports 8,460 cases in 887 modules.
+
+This is focused conformance evidence, not release qualification or a full-suite
+run. Credentials, OAuth, controlling-terminal proof, asynchronous transport and
+production worker/conversation composition remain in the following phases. The
+user's development API-key permission remains available; these scenarios used
+synthetic model responses and disposable loopback servers, with no key access or
+paid model requests. The existing remaining-work list continues to apply.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

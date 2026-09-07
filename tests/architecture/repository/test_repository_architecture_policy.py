@@ -43,14 +43,14 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 886)
+        self.assertEqual(len(structure.assignments), 887)
         self.assertEqual(
             Counter(structure.assignments.values()),
-            {"architecture": 52, "contract": 73, "integration": 466, "system": 85, "unit": 210},
+            {"architecture": 52, "contract": 73, "integration": 467, "system": 85, "unit": 210},
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "4d9487b578b43136579af110497ca85521962a67a684815a5de79f1d7bb1d5bc",
+            "e34a8e150de6880428bfaf7d38407a97789c769abc53f1822230c025b11f6b99",
         )
         self.assertEqual(
             structure.fast_support,
@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8436)
+        self.assertEqual(manifest.test_count, 8460)
         self.assertEqual(
             manifest.test_id_sha256,
-            "0337aeea7fe39ff3aaa95ce338ba5b766c4abaebd83e5e5cef1121e9f54fcaee",
+            "b5891493928a91c4d9fd2c2e3947ee33b0440dcfe70697560eb585bc0173f475",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -86,13 +86,13 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 ),
                 "fast": (3207, "261483a6cd4dc8095bf09897900251c0a5d133fef1e64d2f86963fa06227de26"),
                 "integration": (
-                    4477,
-                    "90e1f5166eabf178ef63304a3e53e656ba06d99818b29643f28354eb3a075362",
+                    4501,
+                    "8b53d3b716c3cd21dba0f1fdf79068101b3cbc3ad45916b2c3f47466674bb201",
                 ),
                 "system": (751, "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"),
                 "extended": (
-                    5228,
-                    "f65599cfd87736a9008391d7cdae591d9371ce262c65ee5f9d52fdadf0495450",
+                    5252,
+                    "9352ce094569961a8926ac7e81f20fbccef549e3076ee288b82f6a798ab270f3",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

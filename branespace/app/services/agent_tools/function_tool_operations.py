@@ -142,6 +142,7 @@ class FunctionToolInvocationJournal:
         self._closed = self._busy = self._consumed = self._stopped = False
         self._seal: _InvocationSeal | None = None
         self._record: ToolInvocationRecord | None = None
+        self._operation_approvals = None
 
     def _check(self) -> None:
         if self._closed or self._busy or get_ident() != self._thread:
@@ -172,6 +173,17 @@ class FunctionToolInvocationJournal:
         result_limit_bytes: int = MAX_RESULT_BYTES,
         oauth_fences: Mapping[str, Any] | None = None,
     ) -> _InvocationSeal:
+        return self._with_presenter(
+            approval,
+            lambda: self._reserve(
+                approval=approval,
+                arguments=arguments,
+                result_limit_bytes=result_limit_bytes,
+                oauth_fences=oauth_fences,
+            ),
+        )
+
+    def _reserve(self, *, approval, arguments, result_limit_bytes, oauth_fences):
         self._check()
         if self._seal is not None or self._stopped or type(approval) is not ToolOperationApproval:
             raise ToolInvocationJournalError("tool_journal_reservation_unavailable")
@@ -285,6 +297,11 @@ class FunctionToolInvocationJournal:
         return self._authority[binding_digest][0].payload["agent_provider_plugin_id"]
 
     def mark_dispatch_started(self, seal: _InvocationSeal) -> ToolInvocationRecord:
+        return self._with_presenter(
+            self.inspect(seal).reservation.approval, lambda: self._mark_dispatch_started(seal)
+        )
+
+    def _mark_dispatch_started(self, seal):
         record = self.inspect(seal)
         if self._consumed:
             raise ToolInvocationJournalError("tool_invocation_seal_consumed")
@@ -328,6 +345,11 @@ class FunctionToolInvocationJournal:
 
     def revalidate(self, seal: _InvocationSeal) -> None:
         """Read current authority and the exact canonical prefix without dispatch."""
+        return self._with_presenter(
+            self.inspect(seal).reservation.approval, lambda: self._revalidate(seal)
+        )
+
+    def _revalidate(self, seal):
         expected = self.inspect(seal)
         self._busy = True
         try:
@@ -359,6 +381,19 @@ class FunctionToolInvocationJournal:
         response_admission_digest: str | None = None,
         result_bytes: int = 0,
     ) -> ToolInvocationRecord:
+        def operation():
+            return self._settle(
+                seal,
+                observation=observation,
+                response_admission_digest=response_admission_digest,
+                result_bytes=result_bytes,
+            )
+
+        if observation.payload["effect_certainty"] == "no_effect":
+            return operation()
+        return self._with_presenter(self.inspect(seal).reservation.approval, operation)
+
+    def _settle(self, seal, *, observation, response_admission_digest, result_bytes):
         record = self.inspect(seal)
         self._busy = True
         try:
@@ -387,6 +422,12 @@ class FunctionToolInvocationJournal:
             raise
         finally:
             self._busy = False
+
+    def _with_presenter(self, approval, operation):
+        self._check()
+        if self._operation_approvals is None:
+            return operation()
+        return self._operation_approvals._guard_admission(approval, operation)
 
     def close(self) -> None:
         if get_ident() != self._thread:
