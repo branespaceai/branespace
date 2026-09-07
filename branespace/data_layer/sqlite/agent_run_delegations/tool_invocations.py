@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
@@ -43,7 +43,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
     require_digest,
 )
 from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.transactions import TransactionScope
 
@@ -63,6 +63,10 @@ class ToolInvocationRecord:
     reservation: ToolInvocationReservation
     dispatch: Mapping[str, Any] | None
     settlement: Mapping[str, Any] | None
+    move: Move
+    reservation_event_id: str
+    dispatch_event_id: str | None
+    settlement_event_id: str | None
 
     @property
     def revision(self) -> int:
@@ -104,6 +108,7 @@ class SQLiteToolInvocationStore:
         if reservation.payload["invocation_id"] != invocation_id:
             raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
         dispatch = settlement = None
+        dispatch_id = settlement_id = None
         for row in rows[1:]:
             fact = parse_bounded_json(row["payload_json"], maximum_bytes=16_384)
             if (
@@ -113,6 +118,7 @@ class SQLiteToolInvocationStore:
             ):
                 validate_tool_invocation_dispatch_fact(reservation, fact)
                 dispatch = fact
+                dispatch_id = row["id"]
             elif row["event_type"] == TOOL_INVOCATION_SETTLED_EVENT and settlement is None:
                 validate_tool_invocation_settlement_fact(
                     reservation, fact, dispatched=dispatch is not None
@@ -120,6 +126,7 @@ class SQLiteToolInvocationStore:
                 if dispatch is not None and fact["settled_at"] < dispatch["dispatched_at"]:
                     raise ToolInvocationPersistenceError("tool_settlement_time_invalid")
                 settlement = fact
+                settlement_id = row["id"]
             else:
                 raise ToolInvocationPersistenceError("tool_invocation_lineage_invalid")
         brane = self._branes.get_brane(invocation_id)
@@ -152,7 +159,9 @@ class SQLiteToolInvocationStore:
             is not (MoveState.COMPLETED if settlement is not None else MoveState.RUNNING)
         ):
             raise ToolInvocationPersistenceError("tool_invocation_move_mismatch")
-        return ToolInvocationRecord(reservation, dispatch, settlement)
+        return ToolInvocationRecord(
+            reservation, dispatch, settlement, move, rows[0]["id"], dispatch_id, settlement_id
+        )
 
     def create_reserved(
         self, *, scope: TransactionScope, reservation: ToolInvocationReservation
@@ -261,6 +270,21 @@ class SQLiteToolInvocationStore:
         current = self._read(
             expected.reservation.payload["invocation_id"], check_move_state=check_move_state
         )
+        if current is not None and not check_move_state:
+            # T2 has just completed this exact Move in the caller's transaction.
+            # Compare every other acknowledged field; only that transition and
+            # its update timestamp can differ before the settlement fact exists.
+            if (
+                expected.move.state is not MoveState.RUNNING
+                or current.move.state is not MoveState.COMPLETED
+            ):
+                raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
+            expected = replace(
+                expected,
+                move=replace(
+                    expected.move, state=MoveState.COMPLETED, updated_at=current.move.updated_at
+                ),
+            )
         if current is None or current != expected:
             raise ToolInvocationPersistenceError("tool_invocation_compare_and_set_lost")
         return current

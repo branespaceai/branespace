@@ -16,8 +16,11 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SequentialMoveIntentEvidence,
     SequentialMoveOutcomeUnknown,
+    SequentialMoveRecord,
     SequentialMoveRole,
+    SequentialMoveTerminalEvidence,
 )
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -154,6 +157,7 @@ class FunctionToolModelMoves:
             raise ValueError("function_tool_model_deadline_invalid")
         self._deadline_monotonic = self._last_monotonic + remaining
         self._prefix: tuple[Move, ...] = ()
+        self._records: list[SequentialMoveRecord] = []
 
     def __repr__(self):
         return "<private function-tool model Moves>"
@@ -332,6 +336,18 @@ class FunctionToolModelMoves:
                     self._ledger, event_types=(event.event_type,), move_id=move.id
                 ) != (event,):
                     raise ValueError
+            self._records.append(
+                SequentialMoveRecord(
+                    callback_ordinal=move.sequence,
+                    role=SequentialMoveRole.MODEL_INFERENCE,
+                    move=move,
+                    intent=SequentialMoveIntentEvidence(
+                        role=SequentialMoveRole.MODEL_INFERENCE,
+                        intent_event_id=intent.id,
+                        supporting_event_ids=(selection.id,),
+                    ),
+                )
+            )
         except Exception:
             raise SequentialMoveOutcomeUnknown(
                 "function_tool_model_intent_readback_unknown"
@@ -497,6 +513,18 @@ class FunctionToolModelMoves:
                         != relations
                     ):
                         raise ValueError
+            record = self._records[-1]
+            if record.move != move or record.intent.intent_event_id != intent.id:
+                raise ValueError
+            self._records[-1] = replace(
+                record,
+                move=terminal,
+                terminal=SequentialMoveTerminalEvidence(
+                    role=SequentialMoveRole.MODEL_INFERENCE,
+                    terminal_event_ids=tuple(event.id for event in events),
+                    relation_id=None if relation is None else relation.id,
+                ),
+            )
             return terminal
         except Exception:
             raise SequentialMoveOutcomeUnknown(

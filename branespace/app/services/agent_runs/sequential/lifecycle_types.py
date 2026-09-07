@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
+from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.ports.transactions import TransactionScope
 
@@ -27,6 +28,7 @@ class SequentialMoveRole(StrEnum):
     COMPUTER_EXECUTION = "computer_execution"
     IMAGE_GENERATION = "image_generation"
     WEB_SEARCH = "web_search"
+    TOOL_INVOCATION = "tool_invocation"
 
     @property
     def move_type(self) -> str:
@@ -40,6 +42,8 @@ class SequentialMoveRole(StrEnum):
             return SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE
         if self is SequentialMoveRole.WEB_SEARCH:
             return SEQUENTIAL_WEB_SEARCH_MOVE_TYPE
+        if self is SequentialMoveRole.TOOL_INVOCATION:
+            return TOOL_INVOCATION_MOVE_TYPE
         raise ValueError("sequential Move role is unsupported.")
 
 

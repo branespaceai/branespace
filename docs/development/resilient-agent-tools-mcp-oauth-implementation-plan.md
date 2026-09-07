@@ -1533,6 +1533,64 @@ launch, retained roles, typed tools, public surfaces, bearer and OAuth paths
 remain required. No account credential, paid model request, exhaustive gate,
 dependent repin or release artifact was used.
 
+### R&D progress — acknowledged function-tool lifecycle snapshots
+
+The actual Run host now implements the existing lifecycle-freezer seam. Model
+Moves retain their acknowledged intent/terminal event identities and causal
+relation; the tool journal retains acknowledged reservation, dispatch,
+settlement and Move metadata after retiring active effect custody. Freeze
+merges these records in canonical Move order and checks the durable prefix and
+tool journal readback. It never replaces a lost acknowledgement with newly read
+success. Snapshot creation performs no Job/Run closure and retains no arguments,
+result material or model text.
+
+The shared application snapshot role set now represents `tool_invocation`.
+The old lifecycle's effect entry explicitly refuses that role; actual tool
+execution remains owned by its independently admitted journal. Known tool
+failure still produces a completed Move and no failed tail. Unresolved remote
+effects retain a running Move with no settlement and an uncertain snapshot.
+Model failures retain their existing Run-fatal failed-tail behavior.
+
+The concrete worker reproduction first completed its MCP round trip and then
+failed because the host lacked `freeze` (48.160 seconds). The same scenario
+passed after implementation (51.901 seconds). Seven worker cases subsequently
+passed in 277.692 seconds under the test module's original name:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_lifecycle_snapshot
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_invocation_journal
+.venv/bin/python -B -m unittest tests.integration.agents.runs.test_sequential_agent_move_lifecycle.SequentialAgentMoveLifecycleTests.test_tool_snapshot_role_cannot_enter_legacy_move_execution tests.integration.agents.runs.test_sequential_agent_move_lifecycle.SequentialAgentMoveLifecycleTests.test_known_provider_failure_forms_one_failed_tail_and_never_retries tests.integration.agents.runs.test_sequential_agent_move_lifecycle.SequentialAgentMoveLifecycleTests.test_effect_or_t2_uncertainty_is_poisoned_and_never_retried tests.integration.agents.runs.test_sequential_agent_move_lifecycle.SequentialAgentMoveLifecycleTests.test_freeze_is_idempotent_and_transient_values_are_not_durable
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_model_moves.FunctionToolModelMoveTests.test_late_revocation_before_handler_settles_known_failure_without_provider_call tests.integration.agents.function_tools.test_model_moves.FunctionToolModelMoveTests.test_lost_intent_ack_preserves_running_prefix_without_provider_call tests.integration.agents.function_tools.test_model_moves.FunctionToolModelMoveTests.test_mixed_response_is_invalid_and_persists_no_private_provider_fields
+```
+
+The journal, legacy-lifecycle and model commands pass 18, 4 and 3 tests in
+158.197, 52.782 and 30.708 seconds. The seven worker cases cover success, known
+tool failure, unresolved tool effect, failed model result, lost model and tool
+settlement acknowledgements, and duplicate settlement history. Architecture
+checking caught the new module as a seventeenth child of `function_tools`; its
+unchanged tests now live beside the shared host fixtures in
+`tests.integration.agents.function_tool_approval.test_lifecycle_snapshot`.
+No package budget was increased.
+
+Final review also put live model-receipt construction inside the post-T1
+uncertainty boundary. Its focused injection proves that failed capture after
+commit leaves the Move running and invokes no provider. The final commands are:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_lifecycle_snapshot.FunctionToolLifecycleSnapshotTests.test_frozen_host_preserves_completed_model_tool_model_prefix tests.integration.agents.function_tools.test_model_moves.FunctionToolModelMoveTests.test_failed_live_receipt_capture_after_t1_keeps_running_move_and_no_effect tests.integration.agents.function_tools.test_model_moves.FunctionToolModelMoveTests.test_lost_terminal_ack_never_releases_or_replays_known_response
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+These pass 3 and 34 tests in 71.153 and 26.120 seconds. Failure and success logs
+remain under `/private/tmp/branespace-mcp-lifecycle-snapshot-*.log`. Discovery
+contains 8,509 tests in 894 modules. Ruff, formatting and whitespace checks pass.
+No published schema, migration, dependency or kernel primitive was added.
+
+These are disposable R&D checks. The function-tool terminal currentness and
+aggregate fact fence, durable Run closure, cancellation integration, inspection,
+outer preparation, retained roles, public surfaces and credential/OAuth work
+remain required. No live credential, paid request or release gate was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

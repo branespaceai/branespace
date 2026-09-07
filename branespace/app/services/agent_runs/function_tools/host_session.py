@@ -16,6 +16,9 @@ from branespace.app.runtime.agent_run_worker import (
 )
 from branespace.app.services.agent_runs.function_tools.callbacks import FunctionToolWorkerCallbacks
 from branespace.app.services.agent_runs.function_tools.currentness import FunctionToolRunCurrentness
+from branespace.app.services.agent_runs.function_tools.lifecycle import (
+    freeze_function_tool_lifecycle,
+)
 from branespace.app.services.agent_runs.sequential.host_session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
     _create_host_callbacks_freeze_proof,
@@ -103,6 +106,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._semantic_operations = self._delivered_frames = 0
         self._frozen = self._cancellation_revoked = self._poisoned = self._outcome_unknown = False
         self._freeze_proof = None
+        self._lifecycle_snapshot = None
         self._bind_worker_execution(
             job_id=self._run.job_id,
             run_id=self._run.id,
@@ -392,6 +396,25 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             self._outcome_unknown = True
         self._pending_frame = None
         self._poisoned = True
+
+    def freeze(self):
+        """Provide the terminalizer a frozen, acknowledged Move prefix."""
+        self.freeze_callbacks()
+        with self._lock:
+            if self._lifecycle_snapshot is None:
+                try:
+                    self._lifecycle_snapshot = freeze_function_tool_lifecycle(
+                        model=self._callbacks._model,
+                        journal=self._callbacks._executor._journal,
+                        poisoned=self._poisoned,
+                        outcome_unknown=self._outcome_unknown,
+                        cancellation_revoked=self._cancellation_revoked,
+                    )
+                except Exception:
+                    self._outcome_unknown = True
+                    raise
+                self._outcome_unknown |= self._lifecycle_snapshot.outcome_unknown
+            return self._lifecycle_snapshot
 
     def relevant_effect_outcomes_are_known(self):
         with self._lock:

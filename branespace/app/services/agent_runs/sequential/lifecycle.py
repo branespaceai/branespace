@@ -558,6 +558,10 @@ class SequentialAgentMoveLifecycleOwner:
 
     def _enter_callback(self, role: SequentialMoveRole) -> int:
         with self._lock:
+            # General tool Moves belong to the separately admitted tool journal.
+            # Their shared snapshot role cannot enable this legacy effect path.
+            if role is SequentialMoveRole.TOOL_INVOCATION:
+                raise _unavailable()
             if not self._active:
                 raise _unavailable()
             if get_ident() != self._owner_thread_id or self._in_flight:

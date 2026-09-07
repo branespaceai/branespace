@@ -503,6 +503,19 @@ def register(context):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
 
+    def test_failed_live_receipt_capture_after_t1_keeps_running_move_and_no_effect(self):
+        with (
+            patch(
+                "branespace.app.services.agent_tools.function_tool_model_moves.SequentialMoveRecord",
+                side_effect=ValueError("synthetic live receipt capture failure"),
+            ),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(self.requests(), [])
+        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
+        self.assertEqual(self.moves._records, [])
+
     def test_cross_run_or_worker_custody_cannot_be_attached_to_identical_model(self):
         for run_id, worker in ((str(uuid4()), self.worker), (self.run.id, str(uuid4()))):
             custody = RunToolCustody(

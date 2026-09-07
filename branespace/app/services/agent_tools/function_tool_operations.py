@@ -142,6 +142,8 @@ class FunctionToolInvocationJournal:
         self._closed = self._busy = self._consumed = self._stopped = False
         self._seal: _InvocationSeal | None = None
         self._record: ToolInvocationRecord | None = None
+        # Acknowledged metadata survives retirement of active effect custody.
+        self._records: dict[str, ToolInvocationRecord] = {}
         self._operation_approvals = None
 
     def _check(self) -> None:
@@ -274,6 +276,7 @@ class FunctionToolInvocationJournal:
             if self._store.get(invocation_id) != record:
                 raise ToolInvocationJournalError("tool_journal_reservation_readback_uncertain")
             self._seal, self._record, self._consumed = seal, record, False
+            self._records[invocation_id] = record
             self._seal_deadline_monotonic = (
                 started_monotonic + (tool_timestamp(deadline) - tool_timestamp(now)).total_seconds()
             )
@@ -322,6 +325,7 @@ class FunctionToolInvocationJournal:
             if self._store.get(record.reservation.payload["invocation_id"]) != dispatched:
                 raise ToolInvocationJournalError("tool_journal_dispatch_readback_uncertain")
             self._record = dispatched
+            self._records[record.reservation.payload["invocation_id"]] = dispatched
             return dispatched
         finally:
             self._busy = False
@@ -415,6 +419,7 @@ class FunctionToolInvocationJournal:
             if self._store.get(record.reservation.payload["invocation_id"]) != settled:
                 raise ToolInvocationJournalError("tool_journal_settlement_readback_uncertain")
             self._stopped = settled.settlement["recovery"] == "stop"
+            self._records[record.reservation.payload["invocation_id"]] = settled
             self._record = self._seal = None
             return settled
         except BaseException:

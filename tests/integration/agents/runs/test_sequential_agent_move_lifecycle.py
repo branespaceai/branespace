@@ -581,6 +581,13 @@ def _completed_effect(value: Any) -> SequentialMoveEffect[Any]:
 
 
 class SequentialAgentMoveLifecycleTests(unittest.TestCase):
+    def test_tool_snapshot_role_cannot_enter_legacy_move_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, _lifecycle_harness(Path(tmpdir)) as harness:
+            with self.assertRaises(SequentialMoveLifecycleUnavailable):
+                harness.owner._enter_callback(SequentialMoveRole.TOOL_INVOCATION)
+            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
+            self.assertEqual(harness.owner.freeze().callback_attempt_count, 0)
+
     def test_zero_one_two_seventeen_and_one_thousand_moves_have_no_core_ceiling(self) -> None:
         for count in (0, 1, 2, 17, 1_000):
             with (
