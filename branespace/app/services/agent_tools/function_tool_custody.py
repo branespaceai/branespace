@@ -351,6 +351,33 @@ class RunToolCustody:
             pending.model_call_id,
         )
 
+    def reject_undelivered_proposal(
+        self, proposal: ToolProposalHandle, *, diagnostic_code: str
+    ) -> ModelToolObservationFrame:
+        """Consume a host-proven ineligible proposal before worker publication.
+
+        The host must prove the completed prefix and absence of a tool Move.
+        This local custody transition grants no authority and creates no fact.
+        """
+        self._check()
+        if (
+            type(proposal) is not ToolProposalHandle
+            or proposal not in self._pending
+            or self._staged_result is not None
+            or diagnostic_code not in ("tool_unavailable", "budget_exhausted")
+        ):
+            raise ToolCustodyError("tool_undelivered_proposal_invalid")
+        pending = self._pending[proposal]
+        frame = self._reject(
+            pending.model_call_id,
+            pending.binding.definition.payload["tool_alias"],
+            diagnostic_code,
+            recovery="disable_tool",
+        )
+        self._disabled_bindings.add(pending.binding.digest)
+        del self._pending[proposal]
+        return frame
+
     def reject_before_move(
         self, proposal: ToolProposalHandle, *, observation: ToolObservation
     ) -> ToolTranscriptHandle:

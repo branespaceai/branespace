@@ -20,6 +20,7 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
 from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
     validate_layout_for_identity,
 )
+from branespace.app.services.agent_tools.function_tool_admission import FunctionToolAdmissionError
 from branespace.app.services.agent_tools.function_tool_local_execution import (
     ToolInvocationOutcomeUnknown,
 )
@@ -32,9 +33,13 @@ from branespace.app.services.connections.remote_tool_execution import RemoteFunc
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
+from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+    ToolInvocationPersistenceError,
+)
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.exchange import ModelToolObservationFrame
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, parse_bounded_json
+from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.agent_tools.worker_values import (
     ToolInvocationResult,
     ToolObservation,
@@ -107,12 +112,22 @@ class FunctionToolWorkerCallbacks:
         self._last_operation = 0
         self._host_attached = False
         self._rejections = FunctionToolProposalRejections(model_moves=model_moves)
+        self._model_result = None
         self._pending: ValidatedToolProposal | None = None
         self._failure_kind: str | None = None
         custody._worker_callbacks_attached = True
 
     def invoke_model(self, *, operation_ordinal, payload, resolved_layout):
-        """Release only a settled, admitted model response to the worker."""
+        """Immediate adapter path; a live host must use its final delivery window."""
+        if self._host_attached:
+            raise FunctionToolWorkerCallbackUnavailable("function_tool_delivery_window_required")
+        self._prepare_model(
+            operation_ordinal=operation_ordinal, payload=payload, resolved_layout=resolved_layout
+        )
+        return self._materialize_model(operation_ordinal=operation_ordinal)
+
+    def _prepare_model(self, *, operation_ordinal, payload, resolved_layout):
+        """Perform one model Move and retain its settled response in host custody."""
         self._begin(operation_ordinal)
         try:
             value = bounded_json_value(payload, maximum_bytes=524_288)
@@ -129,6 +144,36 @@ class FunctionToolWorkerCallbacks:
                 generation=dict(value["generation"]),
                 transcript=self._custody.transcript_handle(),
             )
+            self._model_result = (operation_ordinal, result)
+            self._check()
+        except _UNCERTAIN as exc:
+            self._record_uncertainty(exc)
+            self.close()
+            raise
+        except Exception:
+            self._failure_kind = "model_callback_failed"
+            self.close()
+            raise FunctionToolWorkerCallbackUnavailable(
+                "function_tool_model_callback_failed"
+            ) from None
+        finally:
+            self._busy = False
+
+    def _materialize_model(self, *, operation_ordinal):
+        """Build the sole closed frame after rechecking the selected tool."""
+        self._check()
+        if (
+            self._busy
+            or self._model_result is None
+            or type(operation_ordinal) is not int
+            or self._model_result[0] != operation_ordinal
+            or self._last_operation != operation_ordinal
+        ):
+            raise FunctionToolWorkerCallbackUnavailable("function_tool_model_delivery_invalid")
+        self._busy = True
+        _, result = self._model_result
+        self._model_result = None
+        try:
             response = result.response.result
             frame = {
                 "schema_id": "agent.run.sequential.model_callback_result.v2",
@@ -159,6 +204,12 @@ class FunctionToolWorkerCallbacks:
                 else:
                     raise ValueError
                 frame["proposal_ordinal"] = self._protocol.proposals + 1
+                if type(admitted) is ValidatedToolProposal:
+                    diagnostic = self._proposal_rejection_reason(admitted)
+                    if diagnostic is not None:
+                        admitted = self._custody.reject_undelivered_proposal(
+                            admitted.handle, diagnostic_code=diagnostic
+                        )
                 if type(admitted) is ValidatedToolProposal:
                     ordinal = next(
                         index
@@ -209,6 +260,68 @@ class FunctionToolWorkerCallbacks:
             ) from None
         finally:
             self._busy = False
+
+    def _proposal_rejection_reason(self, proposal):
+        """Only a proven pre-Move tool refusal is recoverable; prefix loss is fatal."""
+        binding, _, source_move, model_call = self._custody.require_proposal(
+            proposal.handle, tool=proposal.tool, arguments=proposal.arguments
+        )
+        admission, journal = self._model._bound.admission, self._executor._journal
+        self._model._clock()
+        journal._check()
+        diagnostic = None
+        with self._model._transactions.transaction() as scope:
+            admission.require_model_release(scope=scope, source_binding_digests=())
+            prefix = self._proposal_prefix(source_move)
+            try:
+                journal._store.available_call_ordinal(
+                    job_id=admission._job_id,
+                    run_id=journal._run_id,
+                    worker_generation=journal._worker_generation,
+                    source_model_move_id=source_move,
+                    proposal_id=model_call,
+                    binding_digest=binding.digest,
+                    limits=journal._limits,
+                    argument_bytes=len(canonical_json_bytes(proposal.arguments)),
+                    result_limit_bytes=MAX_RESULT_BYTES,
+                )
+            except ToolInvocationPersistenceError as exc:
+                if str(exc) not in {"tool_call_budget_exhausted", "tool_run_budget_exhausted"}:
+                    raise TransactionOutcomeUnknownError(
+                        "tool_proposal_history_unconfirmed"
+                    ) from None
+                diagnostic = "budget_exhausted"
+            except Exception:
+                raise TransactionOutcomeUnknownError("tool_proposal_history_unconfirmed") from None
+            if (
+                journal._monotonic_time() >= journal._run_deadline_monotonic
+                or journal._now() >= journal._limits.payload["deadline"]
+            ):
+                diagnostic = "budget_exhausted"
+            try:
+                admission.require_model_release(
+                    scope=scope, source_binding_digests=(binding.digest,)
+                )
+            except FunctionToolAdmissionError:
+                # A failed leaf check cannot hide Root/model loss or an unknown
+                # effect. Reread the model boundary and unchanged settled prefix.
+                admission.require_model_release(scope=scope, source_binding_digests=())
+                if self._proposal_prefix(source_move) != prefix:
+                    raise TransactionOutcomeUnknownError(
+                        "tool_proposal_prefix_unconfirmed"
+                    ) from None
+                diagnostic = "tool_unavailable"
+            self._model._clock()
+        return diagnostic
+
+    def _proposal_prefix(self, source_move):
+        try:
+            prefix = self._model._completed_prefix()
+            if not prefix or prefix[-1].id != source_move:
+                raise ValueError
+            return prefix
+        except Exception:
+            raise TransactionOutcomeUnknownError("tool_proposal_prefix_unconfirmed") from None
 
     def invoke_tool(self, *, operation_ordinal, payload):
         """Match host-held proposal identity, obtain consent and execute once."""
@@ -278,7 +391,7 @@ class FunctionToolWorkerCallbacks:
     def require_retained_role(self):
         """Ordering check only; retained-role authority remains independently required."""
         self._check()
-        if self._busy:
+        if self._busy or self._model_result is not None:
             raise FunctionToolWorkerCallbackUnavailable("function_tool_callback_order_invalid")
         self._protocol.require_retained_role()
 
@@ -306,7 +419,12 @@ class FunctionToolWorkerCallbacks:
 
     def _begin(self, ordinal):
         self._check()
-        if self._busy or type(ordinal) is not int or not self._last_operation < ordinal < 2**31:
+        if (
+            self._busy
+            or self._model_result is not None
+            or type(ordinal) is not int
+            or not self._last_operation < ordinal < 2**31
+        ):
             raise FunctionToolWorkerCallbackUnavailable("function_tool_callback_order_invalid")
         self._last_operation, self._busy = ordinal, True
 
@@ -318,6 +436,7 @@ class FunctionToolWorkerCallbacks:
         self._model.close()
         if current_thread() is self._thread:
             self._pending = None
+            self._model_result = None
             self._definitions = ()
             self._protocol.close()
 

@@ -24,7 +24,7 @@ from tests.integration.agents.function_tools.test_session_authority import initi
 
 
 class FunctionToolLiveCurrentnessTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, maximum_calls=32):
         self.f = fixture.RemoteFunctionToolWorkerTests()
         self.addCleanup(self.f.doCleanups)
         self.f.setUp(
@@ -32,6 +32,7 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
                 **values, now=datetime.now(UTC).replace(microsecond=0)
             ),
             currentness_initializer=self.currentness,
+            maximum_calls=maximum_calls,
         )
 
     def currentness(self, h, profile, computer, worker, session_id):

@@ -60,7 +60,7 @@ _NATIVE_TOOL_EXECUTION_PROFILES = frozenset(
 )
 
 
-class _AgentRunSequentialWorkerDeferredComputerResult(Protocol):
+class _AgentRunSequentialWorkerDeferredResult(Protocol):
     """Process-local custody whose JSON result exists only at delivery."""
 
     def materialize_for_callback_delivery(self) -> Mapping[str, Any]: ...
@@ -113,7 +113,7 @@ class _AgentRunSequentialWorkerHostCallbacks(Protocol):
         *,
         operation_ordinal: int,
         payload: Mapping[str, Any],
-    ) -> Mapping[str, Any] | _AgentRunSequentialWorkerDeferredComputerResult: ...
+    ) -> Mapping[str, Any] | _AgentRunSequentialWorkerDeferredResult: ...
 
     def generate_bound_image(
         self,
@@ -168,7 +168,7 @@ class _AgentRunSequentialWorkerOperationState:
 def _dispatch_host_operation(
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
-) -> _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult:
+) -> _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredResult:
     if type(request) is not _AgentRunSequentialWorkerOperationRequest:
         raise ValueError("sequential agent worker operation is invalid.")
     if request.operation == "computer_execution":
@@ -214,6 +214,10 @@ def _dispatch_host_operation(
         # Let integrity/uncertainty failures terminate the session. Never turn an
         # exception after a possible tool effect into an ordinary failed frame.
         returned = callback(operation_ordinal=request.operation_ordinal, payload=request.payload)
+        if not isinstance(returned, Mapping):
+            if request.operation != "tool_model_inference":
+                raise ValueError("sequential agent worker tool result is invalid.")
+            return returned
         return _AgentRunSequentialWorkerOperationResult(
             operation=request.operation,
             operation_ordinal=request.operation_ordinal,
@@ -283,7 +287,7 @@ def _send_callback_result_in_delivery_window(
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
     dispatched: (
-        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult
+        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredResult
     ),
     semantic_input: AgentRunSequentialWorkerSemanticInput,
     state: _AgentRunSequentialWorkerOperationState,
@@ -313,9 +317,9 @@ def _send_callback_result_in_delivery_window(
         ):
             raise ValueError("sequential agent worker computer callback bypassed custody.")
         if type(result) is not _AgentRunSequentialWorkerOperationResult:
-            if request.operation != "computer_execution":
+            if request.operation not in {"computer_execution", "tool_model_inference"}:
                 raise ValueError("sequential agent worker callback result is invalid.")
-            result = _materialize_computer_result(dispatched, request=request)
+            result = _materialize_deferred_result(dispatched, request=request)
             if result.state == "succeeded":
                 result = _validate_and_record_operation_result(
                     request,
@@ -481,22 +485,23 @@ def _validate_and_record_operation_result(
     return result
 
 
-def _materialize_computer_result(
-    custody: _AgentRunSequentialWorkerDeferredComputerResult,
+def _materialize_deferred_result(
+    custody: _AgentRunSequentialWorkerDeferredResult,
     *,
     request: _AgentRunSequentialWorkerOperationRequest,
 ) -> _AgentRunSequentialWorkerOperationResult:
     materialize = getattr(custody, "materialize_for_callback_delivery", None)
     if not callable(materialize):
-        raise TypeError("computer result custody is invalid.")
+        raise TypeError("deferred callback custody is invalid.")
     compatible = to_json_compatible(materialize())
     if type(compatible) is not dict:
-        raise TypeError("computer result materialization is invalid.")
-    state = (
-        "failed"
-        if compatible.get("schema_id") == "agent.run.sequential.callback_error.v1"
-        else "succeeded"
+        raise TypeError("deferred callback materialization is invalid.")
+    error_schema = (
+        "agent.run.sequential.callback_error.v2"
+        if request.operation == "tool_model_inference"
+        else "agent.run.sequential.callback_error.v1"
     )
+    state = "failed" if compatible.get("schema_id") == error_schema else "succeeded"
     return _AgentRunSequentialWorkerOperationResult(
         operation=request.operation,
         operation_ordinal=request.operation_ordinal,

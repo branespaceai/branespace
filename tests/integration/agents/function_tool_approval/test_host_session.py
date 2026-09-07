@@ -33,10 +33,10 @@ from tests.support.extensions.mcp_gateway import reply
 
 
 class FunctionToolWorkerHostSessionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, maximum_calls=32):
         live = live_fixture.FunctionToolLiveCurrentnessTests()
         self.addCleanup(live.doCleanups)
-        live.setUp()
+        live.setUp(maximum_calls=maximum_calls)
         self.f, self.live = live.f, live.live
         self.host = FunctionToolWorkerHostSession(
             currentness=self.live,
@@ -47,12 +47,16 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
         self.frames, self.deliveries = [], []
         self.addCleanup(self.cleanup_host)
         model = self.host.invoke_bound_tool_model_inference
+        materialize = self.host._materialize_model_frame
         tool = self.host.invoke_bound_tool
         window = self.host.callback_delivery_window
 
         def select_response(**values):
             self.f.h.set_response(self.f.responses.pop(0))
-            frame = model(**values)
+            return model(**values)
+
+        def record_model(*values):
+            frame = materialize(*values)
             self.frames.append(frame)
             return frame
 
@@ -70,6 +74,7 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
 
         for name, replacement in (
             ("invoke_bound_tool_model_inference", select_response),
+            ("_materialize_model_frame", record_model),
             ("invoke_bound_tool", record_tool),
             ("callback_delivery_window", record_delivery),
         ):
@@ -245,7 +250,7 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
         ):
             self.execute()
         self.assertEqual(self.deliveries, ["seal_base"])
-        self.assertEqual(len(self.frames), 1)
+        self.assertEqual(len(self.frames), 0)
         self.assertEqual(len(h.store.list_moves_for_run(h.run.id)), 1)
         self.assertTrue(self.host.relevant_effect_outcomes_are_known())
         self.assertFalse(h.custody._pending or h.custody._results)

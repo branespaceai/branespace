@@ -28,7 +28,7 @@ from branespace.app.runtime.agent_run_worker_evidence import (
 )
 from branespace.app.runtime.agent_run_worker_host_protocol import (
     _admit_operation_request,
-    _AgentRunSequentialWorkerDeferredComputerResult,
+    _AgentRunSequentialWorkerDeferredResult,
     _AgentRunSequentialWorkerHostCallbacks,
     _AgentRunSequentialWorkerOperationState,
     _dispatch_host_operation,
@@ -476,7 +476,7 @@ def _send_callback_result_in_delivery_window(
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
     dispatched: (
-        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredComputerResult
+        _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredResult
     ),
     semantic_input: AgentRunSequentialWorkerSemanticInput,
     state: _AgentRunSequentialWorkerOperationState,

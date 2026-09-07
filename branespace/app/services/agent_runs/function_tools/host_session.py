@@ -41,6 +41,30 @@ _OPERATIONS = frozenset(
 _UNAVAILABLE = "function_tool_host_session_unavailable"
 
 
+class _DeferredFunctionToolModelFrame:
+    """Identity-only access to one settled response under its host's window."""
+
+    __slots__ = ("_host", "_ordinal")
+
+    def __init__(self, host, ordinal):
+        self._host, self._ordinal = host, ordinal
+
+    def materialize_for_callback_delivery(self):
+        return self._host._materialize_model_frame(self, self._ordinal)
+
+    def __repr__(self):
+        return "<private undelivered function-tool model frame>"
+
+    def __copy__(self):
+        raise TypeError("function_tool_model_frame_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("function_tool_model_frame_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("function_tool_model_frame_is_nonserializable")
+
+
 class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     """One host on the owning Run thread; local cancellation may revoke it."""
 
@@ -75,6 +99,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._original_input, self._base_text = original_input, None
         self._transient_text = []
         self._operation_active = self._pending_frame = None
+        self._delivery_active = self._deferred_model = None
         self._semantic_operations = self._delivered_frames = 0
         self._frozen = self._cancellation_revoked = self._poisoned = self._outcome_unknown = False
         self._freeze_proof = None
@@ -142,11 +167,29 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     memory_text=(),
                     memory_move=None,
                 )
-            return self._callbacks.invoke_model(
+            self._callbacks._prepare_model(
                 operation_ordinal=operation_ordinal, payload=value, resolved_layout=layout
             )
+            with self._lock:
+                self._deferred_model = _DeferredFunctionToolModelFrame(self, operation_ordinal)
+                return self._deferred_model
 
         return self._invoke("tool_model_inference", operation_ordinal, payload, invoke)
+
+    def _materialize_model_frame(self, custody, ordinal):
+        with self._lock:
+            if (
+                get_ident() != self._owner_thread_id
+                or self._frozen
+                or self._deferred_model is not custody
+                or self._delivery_active != ("tool_model_inference", ordinal)
+                or self._pending_frame is None
+                or self._pending_frame[:2] != self._delivery_active
+            ):
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            self._currentness._require_live_worker(allow_ready=False)
+            self._deferred_model = None
+            return self._callbacks._materialize_model(operation_ordinal=ordinal)
 
     def invoke_bound_tool(self, *, operation_ordinal, payload):
         return self._invoke(
@@ -269,14 +312,22 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 except Exception:
                     current = False
             sent = False
+            self._delivery_active = (operation, operation_ordinal) if current else None
             try:
                 yield current
                 sent = current
             finally:
+                self._delivery_active = None
                 self._pending_frame = None
                 if sent:
                     self._delivered_frames += 1
                 else:
+                    self._outcome_unknown |= self._callbacks.failure_kind in {
+                        "tool_outcome_unknown",
+                        "model_outcome_unknown",
+                        "approval_outcome_unknown",
+                        "transaction_outcome_unknown",
+                    }
                     self._poisoned = self._frozen = True
                     self._clear_content()
                     self._callbacks.close()
@@ -353,6 +404,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     def _clear_content(self):
         self._base_text = self._original_input = None
         self._transient_text.clear()
+        self._deferred_model = None
 
     def __repr__(self):
         return "<private function-tool worker host session>"

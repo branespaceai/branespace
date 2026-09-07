@@ -130,7 +130,7 @@ class _FixtureEnvelope(RecordingHostCallbacks):
 
 
 class RemoteFunctionToolWorkerTests(unittest.TestCase):
-    def setUp(self, *, session_initializer=None, currentness_initializer=None):
+    def setUp(self, *, session_initializer=None, currentness_initializer=None, maximum_calls=32):
         if session_initializer is None:
 
             def session_initializer(**values):
@@ -148,13 +148,23 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
                 session_initializer=session_initializer,
             )
         h = self.h = self.base.harness
+        limits = RunToolLimits.from_bindings(
+            h.bindings, issued_at=h.now.strftime("%Y-%m-%dT%H:%M:%SZ"), deadline=h.deadline
+        ).payload
+        limits = RunToolLimits(
+            dict(limits)
+            | {
+                "maximum_calls": maximum_calls,
+                "per_tool": [
+                    dict(item) | {"maximum_calls": maximum_calls} for item in limits["per_tool"]
+                ],
+            }
+        )
         self.journal = FunctionToolInvocationJournal(
             connection=h.connection,
             transactions=h.transactions,
             bindings=h.bindings,
-            limits=RunToolLimits.from_bindings(
-                h.bindings, issued_at=h.now.strftime("%Y-%m-%dT%H:%M:%SZ"), deadline=h.deadline
-            ),
+            limits=limits,
             run_id=h.run.id,
             worker_generation=h.worker,
             requirements=h.requirements,

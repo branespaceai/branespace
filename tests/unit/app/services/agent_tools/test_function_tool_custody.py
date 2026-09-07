@@ -127,6 +127,52 @@ def pre_move_observation(call, **changes):
 
 
 class RunToolCustodyTests(unittest.TestCase):
+    def test_undelivered_proposal_refusal_is_once_only_and_excludes_arguments(self):
+        for code in ("tool_unavailable", "budget_exhausted"):
+            with self.subTest(code=code):
+                custody, model, scopes = custody_fixture()
+                self.addCleanup(custody.close)
+                call = str(uuid4())
+                proposal = propose(custody, call)
+                frame = custody.reject_undelivered_proposal(proposal.handle, diagnostic_code=code)
+                self.assertEqual(frame.payload["model_call_id"], call)
+                self.assertEqual(frame.payload["stage"], "proposal")
+                self.assertEqual(frame.payload["recovery"], "disable_tool")
+                self.assertFalse(custody._pending or custody._results)
+                self.assertEqual(
+                    self.release(custody, model, scopes),
+                    (dict(frame.payload) | {"kind": "failure"},),
+                )
+                self.assertNotIn("document-one", repr(custody._transcript))
+                with self.assertRaises(ToolCustodyError):
+                    custody.reject_undelivered_proposal(proposal.handle, diagnostic_code=code)
+                rejected = propose(custody)
+                self.assertEqual(rejected.payload["diagnostic_code"], "tool_unavailable")
+
+    def test_undelivered_proposal_cannot_erase_staged_effect_or_foreign_custody(self):
+        custody, _, _ = custody_fixture()
+        other, _, _ = custody_fixture()
+        self.addCleanup(custody.close)
+        self.addCleanup(other.close)
+        call = str(uuid4())
+        proposal = propose(custody, call)
+        with self.assertRaises(ToolCustodyError):
+            other.reject_undelivered_proposal(proposal.handle, diagnostic_code="tool_unavailable")
+        for code in ("outcome_unknown", "provider_failed", "approval_denied", None):
+            with self.subTest(code=code), self.assertRaises(ToolCustodyError):
+                custody.reject_undelivered_proposal(proposal.handle, diagnostic_code=code)
+        self.assertFalse(custody._transcript)
+        custody.prepare_known_result(
+            proposal.handle, source_move_id=str(uuid4()), frame=success(call)
+        )
+        with self.assertRaises(ToolCustodyError):
+            custody.reject_undelivered_proposal(proposal.handle, diagnostic_code="tool_unavailable")
+        self.assertIn(proposal.handle, custody._pending)
+        self.assertIsNotNone(custody._staged_result)
+        custody.close()
+        with self.assertRaises(ToolCustodyError):
+            custody.reject_undelivered_proposal(proposal.handle, diagnostic_code="tool_unavailable")
+
     def test_pre_move_denial_expiry_and_presenter_loss_have_no_result_material(self):
         for code in ("approval_denied", "approval_expired", "presenter_unavailable"):
             with self.subTest(code=code):

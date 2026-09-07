@@ -1482,6 +1482,57 @@ and terminalization, outer consent/launch, retained roles, typed tools and
 credential/OAuth integration remain required. No account credential or paid
 model request was used.
 
+### R&D progress — proposal currentness at worker delivery
+
+The actual host now retains a settled model response until its final callback
+delivery window. Inside that window, Core validates the selected tool's exact
+source/catalog and grants, the canonical completed Move prefix, next call
+ordinal, and remaining sealed budgets before constructing the worker proposal.
+An unavailable leaf or exhausted budget consumes the proposal as a closed
+pre-Move rejection, disables only that binding, and acknowledges the existing
+canonical rejection receipt before publication. Model/Root loss still prevents
+delivery; an unconfirmed invocation history or rejection acknowledgement stops
+without a refusal frame and preserves uncertainty.
+
+The concrete reproduction closed catalog custody after the model callback and
+observed a valid proposal at the parent IPC send boundary (26.491 seconds,
+failed as expected). The corrected scenario rejects that proposal and repeated
+selection while allowing the final model answer. Its first rerun and a normal
+approved MCP round trip passed together (2 tests, 86.076 seconds).
+
+The new response handle is identity-only, owner-thread-bound, one-use and
+valid only in its exact host delivery window; freeze/loss makes its response
+unreachable. The existing deferred computer-result mechanism has its second
+concrete consumer, so the private runtime protocol and materializer share a
+name. Deferred results remain limited to computer and tool-model operations.
+No worker wire schema, published SDK, kernel abstraction or dependency changes.
+
+Verification commands and results:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_proposal_delivery
+.venv/bin/python -B -m unittest tests.unit.app.services.agent_tools.test_function_tool_custody
+.venv/bin/python -B -m unittest tests.integration.extensions.runtime_agents.test_sequential_agent_worker_computer_protocol tests.integration.agents.function_tools.test_worker_custody_protocol
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_host_session.FunctionToolWorkerHostSessionTests.test_local_revocation_before_proposal_enqueue_blocks_delivery tests.integration.agents.function_tool_approval.test_host_session.FunctionToolWorkerHostSessionTests.test_enqueue_first_excludes_local_revocation_until_frame_is_sent tests.integration.agents.function_tool_approval.test_host_session.FunctionToolWorkerHostSessionTests.test_grant_revoked_after_callback_is_checked_at_actual_enqueue tests.integration.agents.function_tool_approval.test_rejection_receipts.FunctionToolRejectionReceiptTests.test_repaired_proposals_leave_only_metadata_receipts_before_one_tool_move tests.integration.agents.function_tool_approval.test_remote_worker.RemoteFunctionToolWorkerTests.test_denial_disables_exact_tool_and_worker_finishes_without_tool_moves
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+These pass 6, 19, 9, 5 and 34 tests in 218.219, 0.426, 8.526, 165.506 and
+25.358 seconds respectively. The six delivery cases cover catalog loss, exact
+leaf-grant revocation, a real exhausted one-call reservation budget, deferred
+custody misuse, lost rejection acknowledgement, and unconfirmed invocation
+history. The first unit run had one new test-helper typo, corrected before its
+successful rerun. Logs remain under
+`/private/tmp/branespace-mcp-proposal-delivery-*.log`.
+Discovery contains 8,500 tests in 893 modules. Ruff, formatting and whitespace
+checks pass; no package ceiling or architecture exception changed.
+
+These disposable local MCP and synthetic model/browser scenarios are focused
+R&D evidence. Full Run lifecycle/inspection, production outer consent and
+launch, retained roles, typed tools, public surfaces, bearer and OAuth paths
+remain required. No account credential, paid model request, exhaustive gate,
+dependent repin or release artifact was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
