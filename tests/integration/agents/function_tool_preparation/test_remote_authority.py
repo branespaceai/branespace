@@ -1,0 +1,465 @@
+"""Real catalog and Profile preparation feed an atomic, selector-only grant review."""
+
+from __future__ import annotations
+
+import copy
+import pickle
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    prepare_function_tool_profile,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolAuthorityConflict,
+    FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityUnavailable,
+    FunctionToolProfileAuthority,
+)
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    sequential_function_tool_context_egress_scope,
+)
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.agents.function_tool_preparation import (
+    test_profile_preparation as profile_fixture,
+)
+from tests.integration.agents.function_tool_preparation import (
+    test_remote_preparation as remote_fixture,
+)
+from tests.integration.agents.function_tools import test_remote_execution as execution_fixture
+from tests.support.extensions.mcp_gateway import fault_server, reply
+
+
+class RemoteFunctionToolAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        remote_fixture.RemoteFunctionToolPreparationTests.setUp(self, remote_only=True)
+        self.profile = prepare_function_tool_profile(
+            **remote_fixture.RemoteFunctionToolPreparationTests.arguments(self)
+        )
+        self.computer = profile_fixture.FunctionToolProfilePreparationTests.computer(
+            self, self.harness
+        )
+        self.clock = 100.0
+        self.grants = FunctionToolProfileAuthority(
+            profile=self.profile, computer=self.computer, monotonic=lambda: self.clock
+        )
+        self.addCleanup(self.grants.close)
+
+    def authorize(self, inspection, **overrides):
+        arguments = (
+            dict(
+                grant_requirements_snapshot_id=inspection.grant_requirements_snapshot_id,
+                expected_preset_revision=inspection.preset_revision,
+                idempotency_key=str(uuid4()),
+                command_origin="local.cli",
+            )
+            | overrides
+        )
+        return self.grants.authorize_all(**arguments)
+
+    def states(self, inspection):
+        return tuple(
+            SQLiteScopedPermissionGrantStore(
+                self.harness.connection
+            ).get_current_with_event_revision(**asdict(item.grant))
+            for item in inspection.requirements
+        )
+
+    def revoke(self, inspection, requirement, **overrides):
+        return self.grants.revoke(
+            **(
+                dict(
+                    requirement_id=requirement.requirement_id,
+                    expected_preset_revision=inspection.preset_revision,
+                    expected_grant_revision=requirement.grant_revision,
+                    idempotency_key=str(uuid4()),
+                    command_origin="local.cli",
+                )
+                | overrides
+            )
+        )
+
+    def kernel_revoke(self, requirement):
+        return ScopedPermissionGrantService(
+            grants=SQLiteScopedPermissionGrantStore(self.harness.connection),
+            events=self.harness.events,
+            transactions=self.harness.transactions,
+        ).revoke(**asdict(requirement.grant), actor_id="local.node.operator")
+
+    def test_exact_complete_grant_set_persists_without_running_tools_or_model(self):
+        before = self.harness.events.list_events()
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Grant review performed DNS")):
+            inspected = self.grants.inspect()
+            self.assertEqual(
+                [item.role for item in inspected.requirements],
+                [
+                    "model_tools",
+                    "conversation_context",
+                    "agent_use",
+                    "leaf_effect",
+                    "agent_use",
+                    "leaf_effect",
+                ],
+            )
+            binding = self.profile.bind_memory_disabled(computer=self.computer)
+            self.assertEqual(inspected.binding_digest, binding.digest)
+            self.assertEqual(
+                inspected.requirements[1].grant.authority_scope_digest,
+                sequential_function_tool_context_egress_scope(binding).digest,
+            )
+            self.assertEqual(
+                [item.grant_status for item in inspected.requirements], ["missing"] * 6
+            )
+            self.assertEqual(self.states(inspected), ((None, None),) * 6)
+            self.assertEqual(self.harness.events.list_events(), before)
+            key = str(uuid4())
+            result = self.authorize(inspected, idempotency_key=key)
+            self.assertFalse(result.duplicate)
+            states = self.states(inspected)
+            self.assertTrue(
+                all(record.status.value == "active" and revision > 0 for record, revision in states)
+            )
+            events = self.harness.events.list_events()[len(before) :]
+            self.assertEqual(
+                [event.event_type for event in events], ["kernel.permission.scoped_granted"] * 6
+            )
+            duplicate = self.authorize(inspected, idempotency_key=key)
+            self.assertTrue(duplicate.duplicate)
+            self.assertEqual(self.states(inspected), states)
+            self.assertEqual(len(self.harness.events.list_events()), len(before) + 6)
+            for requirement in inspected.requirements[2:]:
+                self.assertEqual(requirement.grant.risk_class, RiskClass.CRITICAL)
+                self.assertEqual(requirement.destination, "https://mcp.example/endpoint")
+                self.assertEqual(requirement.effect_class, "unclassified_external")
+                self.assertEqual(requirement.operation_approval_class, "per_operation")
+                self.assertEqual(requirement.revocation_scope, "all_exact_grant_dependents")
+            self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_failed_third_grant_rolls_back_every_grant_event_and_command_reservation(self):
+        inspected = self.grants.inspect()
+        before = self.harness.events.list_events()
+        original = ScopedPermissionGrantService._grant_in_current_transaction
+        attempts = []
+
+        def fail_third(service, *, request, actor_id):
+            attempts.append(request)
+            if len(attempts) == 3 and failure == "missing_write":
+                return None
+            result = original(service, request=request, actor_id=actor_id)
+            if len(attempts) == 3 and failure == "exception":
+                raise RuntimeError("private fault detail")
+            return result
+
+        key = str(uuid4())
+        for failure, expected_attempts in (("exception", 3), ("missing_write", 6)):
+            attempts.clear()
+            with (
+                self.subTest(failure=failure),
+                patch.object(
+                    ScopedPermissionGrantService, "_grant_in_current_transaction", fail_third
+                ),
+                self.assertRaises(FunctionToolAuthorityUnavailable),
+            ):
+                self.authorize(inspected, idempotency_key=key)
+            self.assertEqual(len(attempts), expected_attempts)
+            self.assertEqual(self.states(inspected), ((None, None),) * 6)
+            self.assertEqual(self.harness.events.list_events(), before)
+        self.assertFalse(self.authorize(inspected, idempotency_key=key).duplicate)
+
+    def test_grant_revision_cycle_requires_a_new_complete_review(self):
+        inspected = self.grants.inspect()
+        self.authorize(inspected)
+        current = self.grants.inspect()
+        leaf = current.requirements[3]
+        self.kernel_revoke(leaf)
+        exact = self.grants._snapshots[current.grant_requirements_snapshot_id].requirements[3]
+        ScopedPermissionGrantService(
+            grants=SQLiteScopedPermissionGrantStore(self.harness.connection),
+            events=self.harness.events,
+            transactions=self.harness.transactions,
+        ).grant(
+            **asdict(leaf.grant),
+            authority_scope=exact.request.authority_scope,
+            actor_id="local.node.operator",
+        )
+        self.assertEqual(self.states(current)[3][0].status.value, "active")
+        self.assertNotEqual(self.states(current)[3][1], leaf.grant_revision)
+        before = self.harness.events.list_events()
+        with self.assertRaisesRegex(
+            FunctionToolAuthorityConflict, "tool_profile_grant_revision_conflict"
+        ):
+            self.authorize(current)
+        self.assertEqual(self.harness.events.list_events(), before)
+        fresh = self.grants.inspect()
+        self.authorize(fresh)
+        self.assertEqual(self.harness.events.list_events(), before)
+
+    def test_shared_exact_leaf_revocation_does_not_replay_an_old_authorization(self):
+        inspected = self.grants.inspect()
+        key = str(uuid4())
+        self.authorize(inspected, idempotency_key=key)
+        clone = self.harness.preset_service.create(
+            preset_id="preset_" + uuid4().hex,
+            document=self.profile.record.document,
+            timestamp="2026-09-06T12:02:00.000Z",
+            command_origin="local.cli",
+            actor_id="local.node.operator",
+        ).record
+        other_profile = prepare_function_tool_profile(
+            home=self.profile.home,
+            plugin_source_roots=self.profile.source_roots,
+            mounted_runtime=self.profile.mounted_runtime,
+            preset_id=clone.preset_id,
+            expected_revision=clone.revision,
+            remote_catalog=self.catalog,
+        )
+        other = FunctionToolProfileAuthority(profile=other_profile, computer=self.computer)
+        self.addCleanup(other.close)
+        other_inspection = other.inspect()
+        self.assertNotEqual(inspected.preset_id, other_inspection.preset_id)
+        self.assertEqual(
+            [item.grant for item in inspected.requirements],
+            [item.grant for item in other_inspection.requirements],
+        )
+        current = self.grants.inspect()
+        leaf = current.requirements[3]
+        self.revoke(current, leaf)
+        self.assertEqual(self.states(other_inspection)[3][0].status.value, "revoked")
+        self.assertTrue(self.authorize(inspected, idempotency_key=key).duplicate)
+        self.assertEqual(self.states(other_inspection)[3][0].status.value, "revoked")
+        self.assertEqual(
+            [row[0].status.value for row in self.states(current)],
+            ["active"] * 3 + ["revoked"] + ["active"] * 2,
+        )
+        with self.assertRaises(FunctionToolAuthorityConflict):
+            other.authorize_all(
+                grant_requirements_snapshot_id=other_inspection.grant_requirements_snapshot_id,
+                expected_preset_revision=other_inspection.preset_revision,
+                command_origin="local.cli",
+                idempotency_key=str(uuid4()),
+            )
+        with self.assertRaises(FunctionToolAuthorityConflict):
+            self.authorize(self.grants.inspect(), idempotency_key=key)
+
+    def test_stale_profile_blocks_new_grants_but_captured_revocation_needs_no_live_provider(self):
+        inspected = self.grants.inspect()
+        self.authorize(inspected)
+        current = self.grants.inspect()
+        profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
+            self, self.harness, display_name="Changed Profile"
+        )
+        before = self.harness.events.list_events()
+        with self.assertRaises(FunctionToolAuthorityUnavailable):
+            self.authorize(current)
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.catalog.close()
+        self.revoke(current, current.requirements[3])
+        self.assertEqual(self.states(current)[3][0].status.value, "revoked")
+        self.assertEqual(len(self.harness.events.list_events()), len(before) + 1)
+
+    def test_expiry_after_grant_writes_rolls_back_the_complete_set(self):
+        inspected = self.grants.inspect()
+        before = self.harness.events.list_events()
+        original = ScopedPermissionGrantService.grant_many_in_current_transaction
+
+        def expire(service, **arguments):
+            result = original(service, **arguments)
+            self.clock += 61
+            return result
+
+        with (
+            patch.object(ScopedPermissionGrantService, "grant_many_in_current_transaction", expire),
+            self.assertRaisesRegex(
+                FunctionToolAuthorityUnavailable, "tool_profile_requirement_expired"
+            ),
+        ):
+            self.authorize(inspected)
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.assertEqual(self.states(inspected), ((None, None),) * 6)
+        with self.assertRaises(FunctionToolAuthorityConflict):
+            self.authorize(inspected)
+        self.authorize(self.grants.inspect())
+
+    def test_lost_commit_acknowledgement_is_inspectable_and_same_key_never_rewrites_grants(self):
+        inspected = self.grants.inspect()
+        original = self.grants._completed
+        calls = []
+
+        def lose_ack(*arguments):
+            calls.append(arguments)
+            result = original(*arguments)
+            if len(calls) == 2:
+                self.assertTrue(result)
+                raise OSError("private readback failure")
+            return result
+
+        key = str(uuid4())
+        with (
+            patch.object(self.grants, "_completed", lose_ack),
+            self.assertRaisesRegex(
+                FunctionToolAuthorityOutcomeUnknown,
+                "tool_profile_grant_acknowledgement_unavailable",
+            ),
+        ):
+            self.authorize(inspected, idempotency_key=key)
+        states = self.states(inspected)
+        self.assertTrue(all(row[0].status.value == "active" for row in states))
+        before = self.harness.events.list_events()
+        self.assertTrue(self.authorize(inspected, idempotency_key=key).duplicate)
+        self.assertEqual(self.states(inspected), states)
+        self.assertEqual(self.harness.events.list_events(), before)
+
+    def test_origin_affinity_copy_and_foreign_selector_checks_precede_mutation(self):
+        inspected = self.grants.inspect()
+        before = self.harness.events.list_events()
+        with patch.object(
+            self.grants, "_command", side_effect=AssertionError("Denied command reached storage")
+        ):
+            for origin in (None, "plugin.callback", "remote.http"):
+                with (
+                    self.subTest(origin=origin),
+                    self.assertRaisesRegex(
+                        FunctionToolAuthorityUnavailable, "tool_profile_grant_command_denied"
+                    ),
+                ):
+                    self.authorize(inspected, command_origin=origin)
+                with (
+                    self.subTest(origin=origin),
+                    self.assertRaisesRegex(
+                        FunctionToolAuthorityUnavailable, "tool_profile_grant_command_denied"
+                    ),
+                ):
+                    self.revoke(inspected, inspected.requirements[3], command_origin=origin)
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            self.assertRaises(FunctionToolAuthorityUnavailable),
+        ):
+            executor.submit(self.grants.inspect).result()
+        for action in (copy.copy, copy.deepcopy, pickle.dumps):
+            with self.subTest(action=action), self.assertRaises(TypeError):
+                action(self.grants)
+        for overrides in (
+            {"grant_requirements_snapshot_id": str(uuid4())},
+            {"expected_preset_revision": "rev_" + "f" * 32},
+        ):
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaises(FunctionToolAuthorityConflict),
+            ):
+                self.authorize(inspected, **overrides)
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.assertEqual(self.states(inspected), ((None, None),) * 6)
+
+    def test_projection_only_grant_cannot_satisfy_inspection_or_atomic_authorization(self):
+        inspected = self.grants.inspect()
+        requirement = self.grants._snapshots[inspected.grant_requirements_snapshot_id].requirements[
+            3
+        ]
+        with self.harness.transactions.transaction():
+            SQLiteScopedPermissionGrantStore(self.harness.connection).grant(
+                **asdict(requirement.request.grant),
+                authority_scope=requirement.request.authority_scope,
+                granted_by=None,
+            )
+        before = self.harness.events.list_events()
+        with self.assertRaises(FunctionToolAuthorityUnavailable):
+            self.grants.inspect()
+        with self.assertRaises(FunctionToolAuthorityUnavailable):
+            self.authorize(inspected)
+        self.assertEqual(self.harness.events.list_events(), before)
+        for item in inspected.requirements[:3] + inspected.requirements[4:]:
+            self.assertEqual(
+                SQLiteScopedPermissionGrantStore(
+                    self.harness.connection
+                ).get_current_with_event_revision(**asdict(item.grant)),
+                (None, None),
+            )
+
+
+class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
+    def test_explicit_empty_contextual_profile_requires_only_its_two_exact_disclosure_grants(self):
+        harness = profile_fixture.FunctionToolProfilePreparationTests.harness(
+            self, profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+        )
+        profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
+            self, harness, function_tool_bindings=SavedToolBindingSet(())
+        )
+        profile = prepare_function_tool_profile(
+            **profile_fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
+        )
+        computer = profile_fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        grants = FunctionToolProfileAuthority(profile=profile, computer=computer)
+        self.addCleanup(grants.close)
+        before = harness.events.list_events()
+        inspection = grants.inspect()
+        self.assertEqual(
+            [item.grant.authority_scope_schema_id for item in inspection.requirements],
+            [
+                "model.infer.contextual_tools.authority_scope.v1",
+                "agent.run.conversation_context_egress_authority_scope.v3",
+            ],
+        )
+        self.assertEqual(harness.events.list_events(), before)
+        grants.authorize_all(
+            grant_requirements_snapshot_id=inspection.grant_requirements_snapshot_id,
+            expected_preset_revision=inspection.preset_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
+        )
+        self.assertEqual(
+            [event.event_type for event in harness.events.list_events()[len(before) :]],
+            ["kernel.permission.scoped_granted"] * 2,
+        )
+
+    def test_exact_profile_grants_are_consumed_by_model_mcp_and_model_moves(self):
+        fixture = execution_fixture.RemoteFunctionToolExecutionTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp(remote_only=True)
+        harness = fixture.harness
+        command = fixture.proposal(index=0)
+        with fault_server(
+            fixture.base.http,
+            lambda body, _: reply(
+                body, {"content": [{"type": "text", "text": "Exact grant result"}]}
+            ),
+        ) as seen:
+            result = fixture.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        harness.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "assistant",
+                "assistant_text": "Finished",
+                "stop_reason": "complete",
+            }
+        )
+        harness.invoke()
+        moves = harness.store.list_moves_for_run(harness.run.id)
+        self.assertEqual(len(moves), 3)
+        self.assertTrue(all(item.state is MoveState.COMPLETED for item in moves))
+        self.assertEqual(
+            harness.requests()[-1]["tool_exchange"][-1]["text_content"], "Exact grant result"
+        )
+        self.assertNotIn("Exact grant result", repr(harness.events.list_events()))
+
+    def test_typed_profile_without_capability_specific_scope_preparation_cannot_authorize(self):
+        harness = profile_fixture.FunctionToolProfilePreparationTests.harness(self)
+        profile = prepare_function_tool_profile(
+            **profile_fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
+        )
+        computer = profile_fixture.FunctionToolProfilePreparationTests.computer(self, harness)
+        before = harness.events.list_events()
+        with self.assertRaisesRegex(
+            FunctionToolAuthorityUnavailable, "tool_profile_leaf_scope_unavailable"
+        ):
+            FunctionToolProfileAuthority(profile=profile, computer=computer)
+        self.assertEqual(harness.events.list_events(), before)

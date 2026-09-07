@@ -51,6 +51,9 @@ from branespace.app.services.connections.remote_tool_execution import (
     RemoteToolExecutionUnavailable,
     RemoteToolSettlementUnavailable,
 )
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
@@ -80,10 +83,10 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
 class RemoteFunctionToolExecutionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, remote_only=False):
         self.base = remote_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(self.base.doCleanups)
-        self.base.setUp()
+        self.base.setUp(remote_only=remote_only)
         h = self.harness = self.base.harness
         prepared = prepare_function_tool_profile(**self.base.arguments())
         computer = profile_fixture.FunctionToolProfilePreparationTests.computer(self, h)
@@ -111,7 +114,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             runtime, (*h.evidence.activated_manifests, gateway)
         )
         self.leaves = (
-            h.leaf,
+            *(() if remote_only else (h.leaf,)),
             *(
                 FunctionToolLeafScope(item.authority_scope.schema_id, item.authority_scope.payload)
                 for item in prepared.remote_tools
@@ -129,12 +132,27 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
             remote_tools=prepared.remote_tools,
         )
         self.addCleanup(h.admission.close)
+        if remote_only:
+            self.profile_grants = FunctionToolProfileAuthority(profile=prepared, computer=computer)
+            self.addCleanup(self.profile_grants.close)
+            inspection = self.profile_grants.inspect()
+            self.profile_grants.authorize_all(
+                grant_requirements_snapshot_id=inspection.grant_requirements_snapshot_id,
+                expected_preset_revision=inspection.preset_revision,
+                idempotency_key=str(uuid4()),
+                command_origin="local.cli",
+            )
         with h.transactions.transaction() as scope:
-            self.grant("model.infer", h.scope, scope=scope)
-            self.grant("model.infer", h.admission.context_egress_scope, scope=scope)
-            for index, leaf in enumerate(self.leaves):
-                self.grant(h.bindings.bindings[index].payload["capability_name"], leaf, scope=scope)
-                self.grant("agent.run.tool_use", h.admission.agent_use_scopes[index], scope=scope)
+            if not remote_only:
+                self.grant("model.infer", h.scope, scope=scope)
+                self.grant("model.infer", h.admission.context_egress_scope, scope=scope)
+                for index, leaf in enumerate(self.leaves):
+                    self.grant(
+                        h.bindings.bindings[index].payload["capability_name"], leaf, scope=scope
+                    )
+                    self.grant(
+                        "agent.run.tool_use", h.admission.agent_use_scopes[index], scope=scope
+                    )
             h.requirements = h.admission.derive_requirements(scope=scope)
         h.now = datetime.now(UTC).replace(microsecond=0)
         h.deadline = (h.now + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")

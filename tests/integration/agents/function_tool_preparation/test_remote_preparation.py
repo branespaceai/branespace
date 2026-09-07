@@ -34,7 +34,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gate
 
 
 class RemoteFunctionToolPreparationTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, remote_only=False):
         self.harness = harness = fixture.FunctionToolProfilePreparationTests.harness(self)
         stage_gateway(harness.directory, include_sources=True, include_catalog_caller=True)
         asyncio.run(harness.mounted.stop())
@@ -105,7 +105,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         bindings = options.resolve(
             **QUERY,
             tool_options_snapshot_id=snapshot.tool_options_snapshot_id,
-            binding_ids=[typed[0], *reversed(remote)],
+            binding_ids=[*(() if remote_only else (typed[0],)), *reversed(remote)],
         )
         selection = (
             harness.mounted.computer_resources.resolve_current_selection_id_for_resource_reference(

@@ -1047,6 +1047,66 @@ static bearer custody, OAuth, and CLI/HTTP/Shell integration remain required.
 The saved API key, live home, external endpoints, dependent pins and canonical
 release evidence were not touched.
 
+The unauthenticated remote Profile now has a host-owned pre-Run grant review.
+`FunctionToolProfileAuthority` consumes actual saved Profile and computer
+preparation custody and derives the exact model-tools, full-binding v3 context,
+and each selected remote tool's Agent-use and MCP leaf scopes. It exposes finite
+opaque requirement snapshots; command callers cannot submit a caller, risk,
+capability, destination, scope, or digest. The empty contextual Profile derives
+only its two distinct disclosure grants. Typed selections remain unavailable
+here until their capability-specific durable scope preparers exist.
+
+`authorize_all` checks every captured canonical grant revision and revalidates
+the saved revision, current model/Agent/catalog/provider and computer binding
+inside one transaction. Every required grant must read back active before the
+command receipt can commit. Partial writes, missing writes, stale revisions,
+expired review, and projection-only grants cannot produce a partial success.
+The existing command-idempotency registry commits alongside the canonical grant
+events; a duplicate acknowledges the earlier command without restoring a
+subsequently revoked grant. Lost commit acknowledgement remains inspectable.
+Per-requirement revocation withdraws the captured exact key with its current
+canonical grant revision even after the Profile or provider becomes stale.
+The review labels the shared exact-key revocation scope; enumerating all affected
+saved Profiles is still a presentation follow-up, not a completed dependency view.
+
+Focused R&D verification on 2026-09-07:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_authority.RemoteFunctionToolAuthorityTests.test_exact_complete_grant_set_persists_without_running_tools_or_model
+  -v` passed (20.109 seconds). Inspection caused no writes; authorization added
+  exactly six grant events, without DNS, model inference, a new Run or tool Move.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_authority -v`
+  passed the then-current nine cases (179.839 seconds), covering atomic rollback,
+  revision cycles, expiry, content-free readback uncertainty, replay after revoke,
+  origin and ownership fences, and rejection of projection-only authority.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_authority.FunctionToolProfileGrantExecutionTests
+  tests.integration.agents.function_tools.test_remote_execution.RemoteFunctionToolExecutionTests.test_actual_model_gateway_and_model_share_exact_durable_moves_without_private_receipts
+  tests.integration.agents.function_tools.test_remote_execution.RemoteFunctionToolExecutionTests.test_typed_selection_in_a_mixed_profile_keeps_its_existing_local_executor
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 22 checks (80.999 seconds). The actual model/MCP/model flow consumed
+  this new grant review; its outer consent and operation presenter remain fixture seams.
+- Final focused runs of
+  `RemoteFunctionToolAuthorityTests.test_failed_third_grant_rolls_back_every_grant_event_and_command_reservation`,
+  `.test_shared_exact_leaf_revocation_does_not_replay_an_old_authorization`,
+  `FunctionToolProfileGrantExecutionTests.test_explicit_empty_contextual_profile_requires_only_its_two_exact_disclosure_grants`,
+  and `.test_exact_profile_grants_are_consumed_by_model_mcp_and_model_moves` in
+  that new module passed (four cases, 81.422 seconds). These include a silently
+  missing write, actual shared keys across two distinct saved Profiles, and the
+  explicit empty contextual selection. The module now contains twelve cases.
+- Logs are `/private/tmp/branespace-mcp-profile-authority-*.log`. Inventory
+  discovery finds 8,428 cases in 886 modules. The complete suite and release
+  qualification were not run; live homes, saved API keys, external services,
+  dependent pins, and canonical release evidence remain untouched.
+
+This is transport-neutral grant composition, not a newly eligible public Run
+path. Operation presentation, production conversation/worker callbacks, retained
+Memory/native/computer/construction roles, concrete typed scope preparation,
+catalog/source/client management surfaces, static bearer custody, OAuth and
+CLI/HTTP/Shell integration remain required.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
