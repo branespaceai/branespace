@@ -55,10 +55,14 @@ async def get_tool_options(
     require_authority(services, authorization)
     await _no_body(request)
     pairs = list(request.query_params.multi_items())
-    if len(pairs) != len(dict(pairs)):
+    catalog_ids = [value for key, value in pairs if key == "remote_catalog_operation_ids"]
+    scalar_pairs = [(key, value) for key, value in pairs if key != "remote_catalog_operation_ids"]
+    if len(scalar_pairs) != len(dict(scalar_pairs)):
         raise_http_error(422, "Duplicate tool options query parameter.")
     try:
-        query = FunctionToolOptionsQuery.model_validate(dict(pairs))
+        query = FunctionToolOptionsQuery.model_validate(
+            dict(scalar_pairs) | {"remote_catalog_operation_ids": catalog_ids}
+        )
     except ValidationError:
         raise_http_error(422, "Tool options query is invalid.")
     projection = await _call(_endpoint(services).tool_options, **query.model_dump())

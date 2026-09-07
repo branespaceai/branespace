@@ -2520,6 +2520,67 @@ Run controls, Shell/CLI setup, retained roles, typed tools, bearer custody,
 OAuth and the complete disposable rehearsal remain required. No dependent
 repository repin, main-checkout change or release qualification was performed.
 
+### Idempotent Discovery And Public Profile Selection — 2026-09-07
+
+R&D mode. The public discovery command now binds one reviewed source,
+connection, saved choice and grant revision to a bounded command key. Its
+idempotency reservation and existing catalog-operation reservation commit
+atomically before DNS. The registry references the existing operation ID,
+which is already the capability invocation ID; it creates no durable identity
+or event family. Canonical catalog events remain the outcome evidence.
+
+An in-progress, completed, or restarted duplicate returns metadata about that
+same operation without creating a context or invoking the gateway again.
+Conflicting keys and stale reviewed revisions reject. Reservation failure
+rolls back both records; a lost completion acknowledgement clears response
+custody and stays unknown. The one-off CLI service remains available, while
+HTTP-origin discovery cannot bypass the idempotent command path.
+
+Authenticated HTTP POST discovery and source-specific GET inspection now use
+the existing shared catalog owner. Responses distinguish an observed durable
+operation from catalog contents still available in the current host. No raw
+catalog, endpoint or provider response enters these operation responses.
+Profile options accept at most sixteen unique explicit operation IDs and join
+their admitted contents through that same owner. Merely discovering a catalog
+does not select a tool. The route inventory below now records the implemented
+authority and operation paths rather than the earlier draft paths.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_discovery_commands.CatalogDiscoveryCommandTests.test_successful_request_and_replacement_owner_retry_return_one_operation
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_discovery_commands
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_http_catalog_setup.HttpCatalogSetupTests.test_public_choose_authorize_discover_select_and_save_survives_metadata_only_restart
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_discovery_commands tests.integration.agents.function_tools.test_http_catalog_setup
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_discovery tests.integration.agents.function_tools.test_http_presets tests.integration.extensions.mcp_gateway.test_http_catalog_grants
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_http_catalog_setup
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_discovery_commands.CatalogDiscoveryCommandTests.test_in_progress_retry_and_conflicting_or_stale_intents_never_dispatch_again
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first five commands passed 1, 4, 1, 7 and 33 tests in 10.792, 14.966,
+17.400, 51.674 and 102.060 seconds. The first architecture run found the new
+HTTP setup test exceeded the direct-child budget of its initial Agent-tools
+package (one failure among five checks, 26.823 seconds). That new module was
+moved to the existing extension-catalog package, without a budget exception.
+Its two tests passed at the corrected path in 31.716 seconds; the final HTTP
+admission case passed in 11.347 seconds and all five architecture checks passed
+in 26.095 seconds. Existing browser-binding OpenAPI duplicate-operation-ID
+warnings remain unrelated to this slice. The earlier command paths above
+record actual executed evidence; the extension-catalog path is current.
+
+The complete real HTTP scenario chooses a gateway, authorizes and discovers,
+saves remote and typed Profile bindings, rejects a foreign connection selector,
+and reads the saved Profile after replacement while correctly refusing lost
+catalog custody. Discovery records 8,651 tests in 919 modules. Changed-file
+Ruff, formatting and diff checks pass. Logs are disposable
+`/private/tmp/branespace-mcp-discovery-*.log`.
+
+Source inventory/CRUD, Run controls, Shell/CLI setup, retained roles, typed
+preparation, bearer custody, OAuth and the complete disposable rehearsal remain
+required. No installed home, saved key, live account, paid model, dependent pin
+or release qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -4866,11 +4927,12 @@ GET    /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 PUT    /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 DELETE /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 
-GET  /api/v1/agent-tool-remote-sources/{source_id}/catalog/grant-requirement
-POST /api/v1/agent-tool-remote-sources/{source_id}/catalog/grant-requirement/authorize
-POST /api/v1/agent-tool-remote-sources/{source_id}/catalog/grant-requirement/revoke
-POST /api/v1/agent-tool-remote-sources/{source_id}/catalog/refresh
-GET  /api/v1/agent-tool-remote-sources/{source_id}/catalog
+GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority
+GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority/{authority_requirement_id}
+PUT    /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority
+DELETE /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority
+POST   /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations
+GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations/{operation_id}
 GET  /api/v1/agent-run-sequential-function-tool-options
 
 GET    /api/v1/agent-run-sequential-function-tool-composition-presets
@@ -5773,7 +5835,7 @@ discovery remains disabled until that binding is current; clearing uses
 the matching `DELETE` route and visibly stales dependent profile selections.
 After binding, show the separate Core-derived catalog-discovery requirement,
 with explicit Authorize/Revoke controls, and an explicit `Discover tools`
-action that calls catalog refresh. Authorizing discovery performs no network
+action that creates one catalog operation. Authorizing discovery performs no network
 request and grants no invocation. V1 has no connection-test capability, route,
 or control: readiness is an honest local projection, while `Discover tools` is
 the separate explicit, granted catalog network operation. Gateway MCP catalog

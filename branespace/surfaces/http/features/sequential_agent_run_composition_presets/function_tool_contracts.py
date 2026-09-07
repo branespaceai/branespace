@@ -68,6 +68,7 @@ class FunctionToolPresetEndpoint(Protocol):
         execution_profile: str,
         preset_id: str | None,
         preset_revision: str | None,
+        remote_catalog_operation_ids: list[str],
     ) -> FunctionToolOptionsProjection: ...
 
     def list_presets(

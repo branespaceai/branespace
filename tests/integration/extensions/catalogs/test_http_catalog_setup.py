@@ -1,0 +1,216 @@
+"""HTTP setup discovers a catalog and saves explicit remote and typed Profile tools."""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+    AppFunctionToolPresetEndpoint,
+)
+from branespace.app.services.connections import create_connection
+from tests.integration.agents.function_tools import (
+    test_http_presets as profile_http,
+)
+from tests.integration.agents.function_tools import (
+    test_preset_commands as profile_fixture,
+)
+from tests.integration.agents.function_tools import (
+    test_remote_catalog_options as fixture,
+)
+from tests.integration.extensions.mcp_gateway import test_http_client_selection as client_http
+from tests.support.connections.fixtures import last_event_sequence
+from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+
+
+class HttpCatalogSetupTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.RemoteCatalogProfileOptionsTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.profiles = self.endpoint()
+        self.client = self.http(self.profiles)
+        connection = create_connection(
+            home=self.f.home,
+            plugin_source_roots=(self.f.root,),
+            connection_type_id=fixture.SOURCE + ".public",
+            display_name="HTTP setup fixture",
+            settings={"endpoint": "https://mcp.example/endpoint"},
+            secret_refs={},
+            command_origin="local.cli",
+        )
+        self.base = "/api/v1/agent-tool-remote-sources/" + fixture.SOURCE + ".source.public"
+        self.query = {"connection_id": connection.connection_id}
+        self.model_query = {
+            "model_provider_id": fixture.MODEL_PROVIDER,
+            "model_id": fixture.MODEL_ID,
+            "execution_profile": fixture.FUNCTION_TOOLS_PROFILE,
+        }
+
+    def endpoint(self):
+        endpoint = AppFunctionToolPresetEndpoint(
+            app_home=self.f.home, plugin_source_roots=(self.f.root,), mounted_runtime=self.f.mounted
+        )
+        self.addCleanup(endpoint.close)
+        return endpoint
+
+    def http(self, profiles, *, allowed=True):
+        return client_http.RemoteClientHttpTests.http(self, profiles, allowed=allowed)
+
+    def review(self):
+        response = self.client.get(self.base + "/catalog-authority", params=self.query)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def command(self, review):
+        return dict(
+            self.query,
+            authority_requirement_id=review["authority_requirement_id"],
+            expected_selection_revision=review["selection_revision"],
+            expected_grant_revision=review["grant_revision"],
+            idempotency_key=str(uuid4()),
+        )
+
+    def choose_and_authorize(self):
+        options = self.client.get(self.base + "/remote-client-options", params=self.query)
+        self.assertEqual(options.status_code, 200, options.text)
+        values = options.json()
+        self.assertEqual(values["selection_revision"], 0)
+        selected = self.client.put(
+            self.base + "/remote-client-binding",
+            json=dict(
+                self.query,
+                remote_client_options_snapshot_id=values["remote_client_options_snapshot_id"],
+                option_id=values["options"][0]["option_id"],
+                expected_revision=0,
+                idempotency_key=str(uuid4()),
+            ),
+        )
+        self.assertEqual(selected.status_code, 200, selected.text)
+        review = self.review()
+        self.assertEqual(review["grant_status"], "missing")
+        authorized = self.client.put(self.base + "/catalog-authority", json=self.command(review))
+        self.assertEqual(authorized.status_code, 200, authorized.text)
+        return self.command(self.review())
+
+    def test_public_choose_authorize_discover_select_and_save_survives_metadata_only_restart(self):
+        with patch("socket.getaddrinfo", side_effect=AssertionError("setup did DNS")):
+            command = self.choose_and_authorize()
+        before = last_event_sequence(self.f.home)
+        with fault_server(
+            self.f.http, lambda body, _: reply(body, {"tools": [tool("http-tool")]})
+        ) as seen:
+            discovered = self.client.post(self.base + "/catalog-operations", json=command)
+        self.assertEqual(discovered.status_code, 200, discovered.text)
+        observed = discovered.json()
+        self.assertEqual(observed["status"], "observed")
+        self.assertTrue(observed["catalog_available"])
+        self.assertFalse(observed["duplicate"])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(last_event_sequence(self.f.home), before + 3)
+        self.assertNotIn("catalog_canonical_json", discovered.text)
+        self.assertNotIn("https://", discovered.text)
+        identity = observed["operation_id"]
+        with patch("socket.getaddrinfo", side_effect=AssertionError("selection did DNS")):
+            inspected = self.client.get(
+                self.base + "/catalog-operations/" + identity, params=self.query
+            )
+            self.assertEqual(inspected.json(), observed)
+            foreign = self.client.get(
+                self.base + "/catalog-operations/" + identity,
+                params={"connection_id": "conn_" + "0" * 32},
+            )
+            self.assertEqual(foreign.status_code, 503, foreign.text)
+            self.assertNotIn(identity, foreign.text)
+            repeated = self.client.post(self.base + "/catalog-operations", json=command)
+            self.assertTrue(repeated.json()["duplicate"])
+            self.assertEqual(repeated.json()["operation_id"], identity)
+            local = self.client.get(profile_http.OPTIONS, params=self.model_query)
+            self.assertEqual(local.status_code, 200, local.text)
+            self.assertTrue(
+                all(item["source_class"] == "typed_capability" for item in local.json()["options"])
+            )
+            selected_query = self.model_query | {"remote_catalog_operation_ids": [identity]}
+            options = self.client.get(profile_http.OPTIONS, params=selected_query)
+            self.assertEqual(options.status_code, 200, options.text)
+            rows = options.json()["options"]
+            remote = next(item for item in rows if item["source_class"] == "remote_mcp")
+            typed = next(item for item in rows if item["source_class"] == "typed_capability")
+            created = self.client.post(
+                profile_http.PATH,
+                json=profile_fixture.FunctionToolPresetCommandTests.body(self.f)
+                | {
+                    "tool_options_snapshot_id": options.json()["tool_options_snapshot_id"],
+                    "tool_binding_ids": [remote["binding_id"], typed["binding_id"]],
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            saved = created.json()["preset"]
+            self.assertEqual(
+                [item["source_class"] for item in saved["function_tool_bindings"]],
+                ["remote_mcp", "typed_capability"],
+            )
+            self.profiles.close()
+            restarted = self.http(self.endpoint())
+            durable = restarted.post(self.base + "/catalog-operations", json=command)
+            self.assertEqual(durable.status_code, 200, durable.text)
+            self.assertTrue(durable.json()["duplicate"])
+            self.assertEqual(durable.json()["status"], "observed")
+            self.assertFalse(durable.json()["catalog_available"])
+            self.assertEqual(durable.json()["operation_id"], identity)
+            unavailable = restarted.get(profile_http.OPTIONS, params=selected_query)
+            self.assertEqual(unavailable.status_code, 503, unavailable.text)
+            stored = restarted.get(profile_http.PATH + "/" + saved["preset_id"])
+            self.assertEqual(stored.status_code, 200, stored.text)
+            self.assertEqual(
+                stored.json()["function_tool_bindings"], saved["function_tool_bindings"]
+            )
+        for response in (discovered, inspected, repeated, options, created, durable, stored):
+            self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_authority_and_closed_discovery_and_catalog_selectors_precede_effects(self):
+        denied = self.http(self.profiles, allowed=False)
+        for method, path in (
+            ("POST", "/catalog-operations"),
+            ("GET", "/catalog-operations/invalid"),
+        ):
+            with patch(client_http.ROUTES + ".parse_bounded_json_body") as parser:
+                response = denied.request(method, self.base + path, content="{fixture-private")
+                self.assertEqual(response.status_code, 401, response.text)
+                parser.assert_not_called()
+        command = self.choose_and_authorize()
+        before = last_event_sequence(self.f.home)
+        with patch.object(
+            self.profiles.remote_tools,
+            "discover_catalog",
+            side_effect=AssertionError("invalid discovery ran"),
+        ):
+            for changes in (
+                {"expected_grant_revision": None},
+                {"expected_grant_revision": True},
+                {"authority_scope": {}},
+                {"endpoint": "fixture-private"},
+                {"command_origin": "model"},
+                {"idempotency_key": ""},
+            ):
+                response = self.client.post(
+                    self.base + "/catalog-operations", json=command | changes
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertNotIn("fixture-private", response.text)
+        with patch.object(
+            self.profiles, "tool_options", side_effect=AssertionError("invalid options ran")
+        ):
+            for identities in (
+                ["fixture-private"],
+                [str(uuid4())] * 2,
+                [str(uuid4()) for _ in range(17)],
+            ):
+                response = self.client.get(
+                    profile_http.OPTIONS,
+                    params=self.model_query | {"remote_catalog_operation_ids": identities},
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertNotIn("fixture-private", response.text)
+        self.assertEqual(last_event_sequence(self.f.home), before)

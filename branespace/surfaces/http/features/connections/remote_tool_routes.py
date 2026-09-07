@@ -28,9 +28,11 @@ from .remote_tool_contracts import (
 )
 from .remote_tool_schemas import (
     OpaqueId,
+    RemoteCatalogDiscoverRequest,
     RemoteCatalogGrantMutationResponse,
     RemoteCatalogGrantRequest,
     RemoteCatalogGrantResponse,
+    RemoteCatalogOperationResponse,
     RemoteClientChoiceMutationResponse,
     RemoteClientChoiceResponse,
     RemoteClientClearRequest,
@@ -177,6 +179,43 @@ async def _grant_review(request, services, source_id, identity=None):
     return no_store_model(RemoteCatalogGrantResponse.model_validate(asdict(projection)))
 
 
+@router.post("/{source_id}/catalog-operations", response_model=RemoteCatalogOperationResponse)
+async def discover_catalog(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    body = await _body(request, RemoteCatalogDiscoverRequest)
+    projection = await _call(_endpoint(services).discover_catalog, source_id=source_id, **body)
+    return no_store_model(RemoteCatalogOperationResponse.model_validate(asdict(projection)))
+
+
+@router.get(
+    "/{source_id}/catalog-operations/{operation_id}", response_model=RemoteCatalogOperationResponse
+)
+async def inspect_catalog(
+    request: Request,
+    source_id: str,
+    operation_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    try:
+        operation_id = TypeAdapter(OpaqueId).validate_python(operation_id)
+    except ValidationError:
+        raise_http_error(422, "Catalog operation identity is invalid.")
+    query = await _query(request)
+    projection = await _call(
+        _endpoint(services).inspect_catalog, source_id=source_id, operation_id=operation_id, **query
+    )
+    return no_store_model(RemoteCatalogOperationResponse.model_validate(asdict(projection)))
+
+
 def _source_id(value):
     try:
         return TypeAdapter(SourceId).validate_python(value)
@@ -226,7 +265,7 @@ async def _call(operation, **values):
     except RemoteToolEndpointOutcomeUnknown:
         raise_http_error(
             503,
-            "Remote tool command outcome is unknown; inspect the current choice and grant before retrying.",
+            "Remote tool command outcome is unknown; inspect its operation, saved choice or grant before continuing.",
         )
     except RemoteToolEndpointUnavailable:
         raise_http_error(503, "Remote tool setup is unavailable.")

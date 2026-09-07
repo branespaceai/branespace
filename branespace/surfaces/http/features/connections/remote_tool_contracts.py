@@ -88,6 +88,19 @@ class RemoteCatalogGrantMutationProjection:
     duplicate: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogOperationProjection:
+    operation_id: str
+    source_id: str
+    connection_id: str
+    status: str
+    dispatch_status: str
+    diagnostic_code: str | None
+    expires_at_epoch_ms: int | None
+    duplicate: bool
+    catalog_available: bool
+
+
 class RemoteToolEndpoint(Protocol):
     def client_options(
         self, *, source_id: str, connection_id: str
@@ -142,3 +155,22 @@ class RemoteToolEndpoint(Protocol):
         expected_grant_revision: int | None,
         idempotency_key: str,
     ) -> RemoteCatalogGrantMutationProjection: ...
+
+    def discover_catalog(
+        self,
+        *,
+        source_id: str,
+        connection_id: str,
+        authority_requirement_id: str,
+        expected_selection_revision: int,
+        expected_grant_revision: int,
+        idempotency_key: str,
+    ) -> RemoteCatalogOperationProjection: ...
+
+    def inspect_catalog(
+        self,
+        *,
+        source_id: str,
+        connection_id: str,
+        operation_id: str,
+    ) -> RemoteCatalogOperationProjection: ...

@@ -11,7 +11,12 @@ from branespace.app.services.connections.remote_catalog_authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.remote_catalog_discovery import (
+    RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryConflict,
+    RemoteCatalogDiscoveryOutcomeUnknown,
+    RemoteCatalogDiscoveryUnavailable,
+)
 from branespace.app.services.connections.remote_client_options import (
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
@@ -20,6 +25,7 @@ from branespace.app.services.connections.remote_client_options import (
 from branespace.surfaces.http.features.connections.remote_tool_contracts import (
     RemoteCatalogGrantMutationProjection,
     RemoteCatalogGrantProjection,
+    RemoteCatalogOperationProjection,
     RemoteClientChoiceMutationProjection,
     RemoteClientChoiceProjection,
     RemoteClientOptionProjection,
@@ -106,6 +112,40 @@ class AppRemoteToolEndpoint:
             result = self._authority.revoke(**values, command_origin="local.http")
             return RemoteCatalogGrantMutationProjection(**asdict(result))
 
+    def discover_catalog(self, **values):
+        with _endpoint_errors():
+            result = self.catalog.discover_command(**values, command_origin="local.http")
+            return self._catalog_operation(
+                result, source_id=values["source_id"], connection_id=values["connection_id"]
+            )
+
+    def inspect_catalog(self, *, source_id, connection_id, operation_id):
+        with _endpoint_errors():
+            result = self.catalog.inspect_operation(
+                operation_id=operation_id, source_id=source_id, connection_id=connection_id
+            )
+            return self._catalog_operation(result, source_id=source_id, connection_id=connection_id)
+
+    def _catalog_operation(self, result, *, source_id, connection_id):
+        available = False
+        if result.status == "observed":
+            try:
+                self.catalog.observation(operation_id=result.operation_id)
+                available = True
+            except RemoteCatalogDiscoveryUnavailable:
+                pass
+        return RemoteCatalogOperationProjection(
+            operation_id=result.operation_id,
+            source_id=source_id,
+            connection_id=connection_id,
+            status=result.status,
+            dispatch_status=result.dispatch_status,
+            diagnostic_code=result.diagnostic_code,
+            expires_at_epoch_ms=result.expires_at_epoch_ms,
+            duplicate=result.duplicate,
+            catalog_available=available,
+        )
+
     def close(self):
         try:
             self.catalog.close()
@@ -143,9 +183,21 @@ def _mutation(result):
 def _endpoint_errors():
     try:
         yield
-    except RemoteToolClientSelectionOutcomeUnknown, RemoteCatalogAuthorityOutcomeUnknown:
-        raise RemoteToolEndpointOutcomeUnknown("remote_client_selection_outcome_unknown") from None
-    except RemoteToolClientOptionsConflict, RemoteCatalogAuthorityConflict:
-        raise RemoteToolEndpointConflict("remote_client_selection_conflict") from None
-    except RemoteToolClientOptionsUnavailable, RemoteCatalogAuthorityUnavailable:
-        raise RemoteToolEndpointUnavailable("remote_client_selection_unavailable") from None
+    except (
+        RemoteToolClientSelectionOutcomeUnknown,
+        RemoteCatalogAuthorityOutcomeUnknown,
+        RemoteCatalogDiscoveryOutcomeUnknown,
+    ):
+        raise RemoteToolEndpointOutcomeUnknown("remote_tool_command_outcome_unknown") from None
+    except (
+        RemoteToolClientOptionsConflict,
+        RemoteCatalogAuthorityConflict,
+        RemoteCatalogDiscoveryConflict,
+    ):
+        raise RemoteToolEndpointConflict("remote_tool_command_conflict") from None
+    except (
+        RemoteToolClientOptionsUnavailable,
+        RemoteCatalogAuthorityUnavailable,
+        RemoteCatalogDiscoveryUnavailable,
+    ):
+        raise RemoteToolEndpointUnavailable("remote_tool_setup_unavailable") from None

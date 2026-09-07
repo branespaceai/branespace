@@ -10,7 +10,8 @@ from __future__ import annotations
 import time
 import uuid
 from contextlib import closing
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
 
 from branespace.app.services.connections.remote_catalog_authority import (
@@ -27,6 +28,7 @@ from branespace.app.services.plugin_runtime.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
+from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -35,10 +37,18 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.json_values import bounded_text
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
+)
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyRecordState,
+    CommandIdempotencyReservationState,
+    CommandIdempotencyScope,
+    command_idempotency_request_digest,
+    validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -55,6 +65,7 @@ from branespace.kernel.domain.remote_tools.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperationRecord,
 )
+from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.services.commands import CommandPolicy
 
 _COMMAND = "kernel.agent_tools.catalog.discover"
@@ -73,6 +84,29 @@ class RemoteCatalogDiscoveryUnavailable(RuntimeError):
     """A fixed diagnostic. No provider text, endpoint, or credentials are echoed."""
 
 
+class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
+    """The command key or exact reviewed choice/grant changed."""
+
+
+class RemoteCatalogDiscoveryOutcomeUnknown(RemoteCatalogDiscoveryUnavailable):
+    """Only metadata inspection may follow an unconfirmed command completion."""
+
+
+class _DuplicateCommand(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _DiscoveryCommand:
+    scope: CommandIdempotencyScope
+    key: str
+    digest: str
+    source_id: str
+    connection_id: str
+    selection_revision: int
+    grant_revision: int
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogDiscoveryResult:
     operation_id: str
@@ -81,6 +115,7 @@ class CatalogDiscoveryResult:
     diagnostic_code: str | None
     response: McpCatalogReadResponse | None = field(default=None, repr=False)
     expires_at_epoch_ms: int | None = None
+    duplicate: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -110,17 +145,75 @@ class RemoteCatalogDiscovery:
         self._busy, self._live = False, None
         self._observations: dict[str, _Observation] = {}
 
-    def discover(self, *, authority_requirement_id: str, command_origin: str | None):
+    def discover_command(
+        self,
+        *,
+        authority_requirement_id,
+        source_id,
+        connection_id,
+        expected_selection_revision,
+        expected_grant_revision,
+        idempotency_key,
+        command_origin,
+    ):
+        _admit(command_origin)
         try:
-            _POLICY.require_allowed(
-                CommandRequest(
-                    command_name=_COMMAND,
-                    origin=command_origin,
-                    actor_id=None,
-                )
+            validate_idempotency_key(idempotency_key)
+            require_correlation_id(authority_requirement_id)
+            bounded_text(source_id, 255, minimum=1)
+            validate_connection_id(connection_id)
+            for revision in (expected_selection_revision, expected_grant_revision):
+                if type(revision) is not int or not 1 <= revision < 2**63:
+                    raise ValueError
+            scope = CommandIdempotencyScope(
+                command_name=_COMMAND,
+                command_origin=command_origin,
+                authority_scope="local_operator",
+                profile_namespace="agent_tools.catalog_discovery",
             )
+            payload = dict(
+                authority_requirement_id=authority_requirement_id,
+                source_id=source_id,
+                connection_id=connection_id,
+                expected_selection_revision=expected_selection_revision,
+                expected_grant_revision=expected_grant_revision,
+            )
+            command = _DiscoveryCommand(
+                scope,
+                idempotency_key,
+                command_idempotency_request_digest(scope=scope, payload=payload),
+                source_id,
+                connection_id,
+                expected_selection_revision,
+                expected_grant_revision,
+            )
+            duplicate = self._duplicate(command)
+            if duplicate is not None:
+                return duplicate
+            result = self.discover(
+                authority_requirement_id=authority_requirement_id,
+                command_origin=command_origin,
+                _command=command,
+            )
+            if result.duplicate or result.status not in ("observed", "rejected"):
+                return result
+            return self._complete_command(command, result)
+        except RemoteCatalogDiscoveryUnavailable:
+            raise
         except Exception:
-            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_not_allowed") from None
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_unavailable") from None
+
+    def discover(self, *, authority_requirement_id: str, command_origin: str | None, _command=None):
+        """One-off CLI execution, or the already validated idempotent HTTP command."""
+        _admit(command_origin)
+        if (command_origin == LOCAL_HTTP_COMMAND_ORIGIN and _command is None) or (
+            _command is not None
+            and (
+                type(_command) is not _DiscoveryCommand
+                or _command.scope.command_origin != command_origin
+            )
+        ):
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_key_required")
         with self._lock:
             self._expire()
             if self._busy or len(self._observations) >= _MAX_OBSERVATIONS:
@@ -133,6 +226,7 @@ class RemoteCatalogDiscovery:
                         authority_requirement_id,
                         command_origin,
                         scope,
+                        _command,
                     )
                 )
         except RemoteCatalogDiscoveryUnavailable:
@@ -147,7 +241,7 @@ class RemoteCatalogDiscovery:
                     self._live._close()
                 self._live, self._busy = None, False
 
-    def _discover(self, identity, origin, scope):
+    def _discover(self, identity, origin, scope, command=None):
         # Selecting and admitting the exact canonical grant precedes all DNS.
         with self._authority._lock:
             requirement = self._authority._require(identity)
@@ -160,6 +254,18 @@ class RemoteCatalogDiscovery:
                 self._authority._require_record(requirement, grant)
                 if grant is None or grant.status != ScopedPermissionGrantStatus.ACTIVE:
                     raise RemoteCatalogDiscoveryUnavailable("remote_catalog_authorization_required")
+                if command is not None and (
+                    requirement.authority.payload["remote_source_id"],
+                    requirement.selection.connection_id,
+                    requirement.saved_selection.payload["revision"],
+                    revision,
+                ) != (
+                    command.source_id,
+                    command.connection_id,
+                    command.selection_revision,
+                    command.grant_revision,
+                ):
+                    raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
             issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
             record = CatalogOperationRecord(
                 {
@@ -190,7 +296,11 @@ class RemoteCatalogDiscovery:
         context = None
         diagnostic = "provider_unavailable"
         try:
-            self._write("reserve", record=record)
+            if command is None:
+                self._write("reserve", record=record)
+            else:
+                with self._authority._lock:
+                    self._write("reserve", record=record, command=command, requirement=requirement)
             pin = self._network.prepare(
                 requirement.selection.endpoint_projection, deadline_ns=cutoff
             )
@@ -245,6 +355,15 @@ class RemoteCatalogDiscovery:
                     raise ValueError
                 self._observations[operation_id] = observation
             return result
+        except _DuplicateCommand:
+            duplicate = self._duplicate(command)
+            if duplicate is None:
+                raise RemoteCatalogDiscoveryOutcomeUnknown(
+                    "remote_catalog_command_outcome_unknown"
+                ) from None
+            return duplicate
+        except RemoteCatalogDiscoveryConflict:
+            raise
         except Exception as exc:
             if isinstance(exc, RemoteNetworkPolicyUnavailable):
                 diagnostic = "endpoint_rejected"
@@ -283,16 +402,23 @@ class RemoteCatalogDiscovery:
         )
         context._require_live()
 
-    def _write(self, method, *, context=None, **fields):
+    def _write(self, method, *, context=None, command=None, requirement=None, **fields):
         with closing(connect_existing_database(self._path)) as database:
             transactions = SQLiteUnitOfWork(database)
             store = SQLiteCatalogOperationStore(database, transactions=transactions)
             with transactions.transaction() as scope:
+                if command is not None:
+                    if method != "reserve" or requirement is None:
+                        raise ValueError
+                    self._authority._require_current(requirement)
+                    self._reserve_command(database, command, fields["record"])
                 if context is not None:
                     self._require_current(context)
                     if fields["expected"].record != context._record:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
+                if command is not None:
+                    self._authority._require_current(requirement)
                 if context is not None:
                     context._require_live()
             # Separate post-commit readback; an in-transaction projection read
@@ -300,6 +426,91 @@ class RemoteCatalogDiscovery:
             if self._read(result.record.payload["operation_id"]) != result:
                 raise ValueError
             return result
+
+    def _duplicate(self, command):
+        with closing(connect_readonly_database(self._path)) as database:
+            entry = SQLiteCommandIdempotencyRegistry(database).get(
+                scope=command.scope, idempotency_key=command.key
+            )
+        if entry is None:
+            return None
+        if entry.request_digest != command.digest:
+            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
+        # Registry state suppresses replay; canonical operation facts describe outcome.
+        current = self._read(entry.invocation_id)
+        if current is None or (
+            current.record.payload["authority_scope"]["remote_source_id"],
+            current.record.payload["connection_id"],
+            current.record.payload["grant_event_revision"],
+            current.record.payload["authority_scope"]["provider"]["provider_id"],
+        ) != (
+            command.source_id,
+            command.connection_id,
+            command.grant_revision,
+            entry.selected_provider_id,
+        ):
+            raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
+        return replace(self.inspect_operation(operation_id=entry.invocation_id), duplicate=True)
+
+    @staticmethod
+    def _reserve_command(database, command, record):
+        now = datetime.now(UTC)
+        result = SQLiteCommandIdempotencyRegistry(database).reserve(
+            scope=command.scope,
+            idempotency_key=command.key,
+            request_digest=command.digest,
+            selected_provider_id=record.payload["authority_scope"]["provider"]["provider_id"],
+            invocation_id=record.payload["operation_id"],
+            now=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        if result.state is CommandIdempotencyReservationState.CONFLICT:
+            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
+        if result.state is not CommandIdempotencyReservationState.RESERVED:
+            raise _DuplicateCommand
+
+    def _complete_command(self, command, result):
+        try:
+            with closing(connect_existing_database(self._path)) as database:
+                transactions = SQLiteUnitOfWork(database)
+                commands = SQLiteCommandIdempotencyRegistry(database)
+                with transactions.transaction():
+                    entry = commands.get(scope=command.scope, idempotency_key=command.key)
+                    current = SQLiteCatalogOperationStore(database, transactions=transactions).get(
+                        result.operation_id
+                    )
+                    if (
+                        entry is None
+                        or entry.request_digest != command.digest
+                        or entry.invocation_id != result.operation_id
+                        or entry.state is not CommandIdempotencyRecordState.IN_PROGRESS
+                        or current is None
+                        or current.state != result.status
+                    ):
+                        raise ValueError
+                    completed = commands.complete(
+                        expected_reservation=entry,
+                        scope=command.scope,
+                        idempotency_key=command.key,
+                        selected_provider_id=entry.selected_provider_id,
+                        invocation_id=entry.invocation_id,
+                        trace_event_id=None,
+                        trace_event_sequence=None,
+                        now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    )
+            with closing(connect_readonly_database(self._path)) as database:
+                after = SQLiteCommandIdempotencyRegistry(database).get(
+                    scope=command.scope, idempotency_key=command.key
+                )
+            if after != completed:
+                raise ValueError
+            return result
+        except Exception:
+            with self._lock:
+                self._observations.pop(result.operation_id, None)
+            raise RemoteCatalogDiscoveryOutcomeUnknown(
+                "remote_catalog_command_outcome_unknown"
+            ) from None
 
     def _read(self, identity):
         with closing(connect_readonly_database(self._path)) as database:
@@ -392,11 +603,16 @@ class RemoteCatalogDiscovery:
             raise ValueError
         return item
 
-    def inspect_operation(self, *, operation_id: str):
+    def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):
         """Durable metadata only, including prefixes interrupted by process loss."""
         try:
             current = self._read(operation_id)
             if current is None:
+                raise ValueError
+            if (source_id is not None or connection_id is not None) and (
+                current.record.payload["authority_scope"]["remote_source_id"],
+                current.record.payload["connection_id"],
+            ) != (source_id, connection_id):
                 raise ValueError
             return CatalogDiscoveryResult(
                 operation_id,
@@ -487,3 +703,10 @@ class RemoteCatalogDiscovery:
         elif type(returned) is McpCatalogReadResponse:
             returned = returned.payload
         return McpCatalogReadResponse(returned)
+
+
+def _admit(origin):
+    try:
+        _POLICY.require_allowed(CommandRequest(command_name=_COMMAND, origin=origin, actor_id=None))
+    except Exception:
+        raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_not_allowed") from None

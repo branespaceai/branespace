@@ -61,6 +61,7 @@ class FunctionToolOptionsQuery(BaseModel):
     execution_profile: FunctionToolExecutionProfile
     preset_id: PresetId | None = None
     preset_revision: PresetRevision | None = None
+    remote_catalog_operation_ids: list[OpaqueId] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def paired_preset(self):
@@ -68,6 +69,8 @@ class FunctionToolOptionsQuery(BaseModel):
             raise ValueError("Preset identity and revision must be supplied together.")
         if any(value != value.strip() for value in (self.model_provider_id, self.model_id)):
             raise ValueError("Model selection must not be padded.")
+        if len(set(self.remote_catalog_operation_ids)) != len(self.remote_catalog_operation_ids):
+            raise ValueError("Catalog selection contains duplicate operation IDs.")
         return self
 
 

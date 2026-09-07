@@ -105,3 +105,30 @@ class RemoteCatalogGrantMutationResponse(BaseModel):
     connection_id: ConnectionId
     action: Literal["authorize", "revoke"]
     duplicate: bool
+
+
+class RemoteCatalogDiscoverRequest(RemoteCatalogGrantRequest):
+    expected_grant_revision: int = Field(ge=1, lt=2**63)
+
+
+class RemoteCatalogOperationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: OpaqueId
+    source_id: SourceId
+    connection_id: ConnectionId
+    status: Literal["reserved", "dispatch_started", "observed", "rejected", "unavailable"]
+    dispatch_status: Literal["started", "not_started", "unknown"]
+    diagnostic_code: (
+        Literal[
+            "provider_unavailable",
+            "catalog_invalid",
+            "catalog_limit_exceeded",
+            "endpoint_rejected",
+            "authorization_required",
+            "credential_reflection_blocked",
+        ]
+        | None
+    )
+    expires_at_epoch_ms: int | None = Field(ge=1, lt=2**63)
+    duplicate: bool
+    catalog_available: bool
