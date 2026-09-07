@@ -206,13 +206,29 @@ class McpTransportTests(unittest.TestCase):
         with self.assertRaises(self.http.TransportRejected):
             budget.consume(1)
         with (
-            patch.object(self.http.time, "monotonic", return_value=budget.deadline + 1),
+            patch.object(self.http.time, "monotonic_ns", return_value=budget.deadline_ns + 1),
             self.assertRaises(self.http.TransportRejected),
         ):
             budget.remaining()
         for invalid in (0, -1, 61, float("inf"), True):
             with self.assertRaises(self.http.TransportRejected):
                 self.http.Budget(seconds=invalid)
+
+    def test_host_cutoff_is_an_exact_nonextending_integer_deadline(self):
+        with patch.object(self.http.time, "monotonic_ns", return_value=1_000_000_000):
+            budget = self.http.Budget()
+            budget.tighten(2_000_000_000)
+            self.assertEqual(budget.remaining(), 1)
+            budget.tighten(3_000_000_000)
+            self.assertEqual(budget.deadline_ns, 2_000_000_000)
+            for invalid in (None, True, 2_000_000_000.0, 0, 1_000_000_000, 61_000_000_001, 2**63):
+                with self.subTest(invalid=invalid), self.assertRaises(self.http.TransportRejected):
+                    budget.tighten(invalid)
+        with (
+            patch.object(self.http.time, "monotonic_ns", return_value=2_000_000_001),
+            self.assertRaises(self.http.TransportRejected),
+        ):
+            budget.remaining()
 
     def test_dns_timeout_returns_before_dispatch_and_inflight_http_timeout_is_uncertain(self):
         release, completed = Event(), Event()

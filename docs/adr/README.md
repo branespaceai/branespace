@@ -241,6 +241,10 @@ metadata and its digest so current approval state remains replayable.
 Its 2026-09-06 clarification makes the saved execution-profile selection
 explicit: one text or contextual model contract, matching catalog snapshot and
 compatibility, with no automatic switching for a differently shaped turn.
+Its 2026-09-07 clarification carries the already sealed host deadline in the
+existing dispatch-marker acknowledgement. The gateway tightens its network
+budget before bearer access and across every page; no context method, durable
+coordinate, or authority is added, and ADR-160's custody joins are unchanged.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

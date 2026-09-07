@@ -107,6 +107,16 @@ response admission. No shared connection resolver, arbitrary setting, vault,
 network client, or cross-plugin runtime import is exposed. ADR-160 governs the
 exact-instance OAuth and bearer-response joins.
 
+Clarification on 2026-09-07: the existing dispatch-marker acknowledgement
+returns the host's exact operation cutoff on the shared process monotonic
+clock. The gateway tightens its local network budget before credential access
+or connection establishment and retains that cutoff across all catalog pages.
+This makes the existing rule that a tighter Run, approval, or policy deadline
+wins executable without a new context method, transport authority, or durable
+coordinate. An invalid, expired, missing, or lost acknowledgement cannot prove
+the marker unconsumed and permits no request or bearer release. ADR-160's
+credential fence, token-release and response-admission rules are unchanged.
+
 ### Additive model and worker contracts
 
 `model.infer.tools.v1` and `model.infer.contextual_tools.v1` carry closed bounded

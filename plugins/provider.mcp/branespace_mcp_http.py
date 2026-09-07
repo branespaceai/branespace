@@ -54,7 +54,7 @@ class TransportRejected(RuntimeError):
 class Budget:
     seconds: float = 60.0
     limit: int = MAX_BYTES
-    deadline: float = field(init=False)
+    deadline_ns: int = field(init=False)
     used: int = field(default=0, init=False)
 
     def __post_init__(self):
@@ -66,13 +66,24 @@ class Budget:
             or not 1 <= self.limit <= MAX_BYTES
         ):
             raise TransportRejected
-        self.deadline = time.monotonic() + self.seconds
+        self.deadline_ns = time.monotonic_ns() + int(self.seconds * 1_000_000_000)
 
     def remaining(self):
-        value = self.deadline - time.monotonic()
+        value = (self.deadline_ns - time.monotonic_ns()) / 1_000_000_000
         if value <= 0:
             raise TransportRejected
         return value
+
+    def tighten(self, deadline_ns):
+        now = time.monotonic_ns()
+        if (
+            type(deadline_ns) is not int
+            or not 0 < deadline_ns < 2**63
+            or not now < deadline_ns <= now + 60_000_000_000
+        ):
+            raise TransportRejected
+        self.deadline_ns = min(self.deadline_ns, deadline_ns)
+        self.remaining()
 
     def consume(self, count):
         self.remaining()

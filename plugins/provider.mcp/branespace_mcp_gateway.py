@@ -58,7 +58,7 @@ class _Operation:
         if not self.marker_attempted:
             # Mark attempted first: even a failed marker call may have committed.
             self.marker_attempted = True
-            self.context.mark_dispatch_started(self.commitment)
+            self.budget.tighten(self.context.mark_dispatch_started(self.commitment))
             authentication = self.projection.payload["authentication_class"]
             if authentication == "static_bearer":
                 self.bearer = self.context.require_secret("bearer_token")

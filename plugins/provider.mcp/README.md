@@ -19,8 +19,10 @@ observed list changes reject the observation. Icons and annotations supply no
 routing, authority or risk facts. There is no gateway cache.
 
 One invocation sends the exact host-selected tool name and canonical arguments.
-The gateway validates the operation's schema before the dispatch marker, obtains
-an optional bearer only after that marker, and submits all observed raw response
+The gateway validates the operation's schema before the dispatch marker, adopts
+the marker acknowledgement's exact monotonic cutoff before credential access
+or connection establishment, and keeps that cutoff across every catalog page.
+It obtains an optional bearer only after that marker and submits all observed raw response
 bytes to the host's conditional bearer admission method. The host still owes the
 separate normalized-response scan and settlement check. Only text and bounded
 structured JSON can cross the result contract. Remote errors are correlation

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from threading import Event
 
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import McpCatalogReadRequest
 from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
@@ -254,6 +256,62 @@ class McpGatewayTests(unittest.TestCase):
             self.assertEqual(result["dispatch_evidence"], "proven_no_bytes_sent")
             self.assertEqual(context.calls, ["schema"])
             self.assertEqual(seen, [])
+
+    def test_missing_invalid_or_expired_marker_acknowledgements_release_nothing(self):
+        with fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen:
+            for deadline in (
+                None,
+                True,
+                float(time.monotonic_ns()),
+                0,
+                time.monotonic_ns() - 1,
+                2**63,
+            ):
+                for authentication in ("none", "static_bearer", "oauth_bearer"):
+                    with self.subTest(deadline=deadline, authentication=authentication):
+                        context = Context(authentication)
+                        context.deadline_ns = deadline
+                        with self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"):
+                            self.handlers["mcp.tool.invoke"](request(), context)
+                        self.assertEqual(context.calls, ["schema", "mark"])
+                        self.assertEqual(seen, [])
+
+    def test_short_host_deadline_bounds_the_request_and_every_catalog_page(self):
+        for catalog in (False, True):
+            started, release = Event(), Event()
+
+            def behavior(body, _, *, catalog=catalog, started=started, release=release):
+                if catalog and "cursor" not in body["params"]:
+                    return reply(body, {"tools": [tool("a")], "nextCursor": "next"})
+                started.set()
+                release.wait(timeout=1)
+                return reply(
+                    body, {"tools": [tool("b")], "content": [{"type": "text", "text": "too late"}]}
+                )
+
+            with self.subTest(catalog=catalog), fault_server(self.http, behavior) as seen:
+                commitment = (
+                    McpCatalogReadRequest({"schema_version": 1}).digest
+                    if catalog
+                    else request()["request_commitment_digest"]
+                )
+                context = Context("static_bearer", commitment)
+                context.deadline_ns = time.monotonic_ns() + 200_000_000
+                try:
+                    if catalog:
+                        result = self.handlers["mcp.catalog.read"]({"schema_version": 1}, context)
+                        self.assertEqual(result["status"], "failed")
+                        self.assertEqual(set(result), {"schema_version", "status", "failure_code"})
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"):
+                            self.handlers["mcp.tool.invoke"](request(), context)
+                    self.assertTrue(started.is_set())
+                    self.assertEqual(len(seen), 2 if catalog else 1)
+                    self.assertEqual(context.calls.count("mark"), 1)
+                    self.assertEqual(context.calls.count("secret"), 1)
+                    self.assertNotIn("admit", context.calls)
+                finally:
+                    release.set()
 
     def test_pagination_and_schema_faults_publish_no_catalog_prefix(self):
         cases = {

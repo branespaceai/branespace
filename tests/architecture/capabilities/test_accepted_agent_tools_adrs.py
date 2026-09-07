@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
 import re
 import unittest
@@ -44,6 +45,20 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
+        from branespace.plugin_api.runtime.remote_connection_context_v1 import (
+            RemoteConnectionContextV1,
+        )
+
+        method = RemoteConnectionContextV1.mark_dispatch_started
+        self.assertIs(inspect.signature(method).return_annotation, int)
+        text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("Clarification on 2026-09-07", text)
+        self.assertIn("positive signed-64-bit integer", companion(159))
+        self.assertIn("time.monotonic_ns()", companion(159))
+        self.assertIn("neither a new durable field nor", companion(159))
+        self.assertIn("context exposes only", text)
+
     def test_saved_execution_profile_is_explicit_and_has_no_implicit_mode_switch(self) -> None:
         field = next(
             item

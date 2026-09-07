@@ -251,7 +251,24 @@ the exact request and context, revalidates the endpoint, DNS and OAuth resource
 bindings when present, durably advances the dispatch marker once, and, for
 OAuth, atomically wins or loses against the credential-current-pointer refresh
 CAS. Winning acquires the exact operation/credential-revision use fence;
-losing fails before token release. Only while that fence is held may
+losing fails before token release.
+
+The marker acknowledgement is exactly one positive signed-64-bit integer:
+the sealed operation cutoff in the current process's `time.monotonic_ns()`
+clock domain. Before returning it, Core verifies the durable marker readback
+and bounds it by the prepared monotonic cutoff, the freshly revalidated UTC
+operation/Run/approval/policy expiry, and the 60-second operation maximum.
+The gateway accepts no Boolean, float, missing value, expired cutoff, or
+cutoff more than 60 seconds ahead. It takes the minimum of this cutoff and
+its existing local deadline before any credential accessor or connection
+establishment. Every page and subsequent read retains that same or a tighter
+cutoff; neither later wall-clock movement nor acknowledgement-delivery delay
+extends it. This ephemeral acknowledgement is neither a new durable field nor
+an authority seal and is never an ordinary request/response field. Failure to
+obtain a valid acknowledgement permits no bearer or request release and cannot
+prove the host marker remained unconsumed.
+
+Only while that fence is held may
 `require_oauth_access_token()` consume the one-use release seal and return the
 same revision's admitted token. The fence is held through token release and
 the request's known settlement; refresh cannot advance the pointer meanwhile,

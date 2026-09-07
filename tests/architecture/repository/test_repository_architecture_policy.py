@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8278)
+        self.assertEqual(manifest.test_count, 8282)
         self.assertEqual(
             manifest.test_id_sha256,
-            "fd0d44da0c59e52c179959ed8a39b3642c423ead415d077d7bb25600fd14e3c1",
+            "93c766a6ba686e9cca86aa490a91823bd3a3ea4196331b10f4c83d68e3844b76",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -81,18 +81,18 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     "f8188a46efd794fe8629075adfddebcc56424946793f58edcd8bd50b55aba536",
                 ),
                 "architecture": (
-                    428,
-                    "9ab48408d59a93ffd3f1978aa0ae1ffc37eaaca7e003eb98a3cb0df978a85b11",
+                    429,
+                    "9942045117cc00ab7d365886e62de7d9a2079dccdf52f3ee98a3a2175f896315",
                 ),
-                "fast": (3167, "a87d2ad6434d6ed5410f3efe2ee4ac9ab9d0da1f51098114be44ca17c2e4871f"),
+                "fast": (3168, "65887e3f1205f2463f30c272f8a46660bd151e6f1151542e50bda92cd9613511"),
                 "integration": (
-                    4359,
-                    "20a0a66aa8261ea923e6a8370f95b8c0a7d64b09346b06a71c74a5b58302ac65",
+                    4362,
+                    "1a3a3c575f34c67cce95b4994a1b09cf8710f1315024bb7bb1f10b37d645c800",
                 ),
                 "system": (751, "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"),
                 "extended": (
-                    5110,
-                    "acc39381a0381448e7ac5c7b19a7ca674e68ee6be81d1a5ddcc807fbee98db4b",
+                    5113,
+                    "cd23ec0a887ca6cb12f98c96aa47c6e38cc33a14c061d3e7b4ec8af18fbe68cf",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

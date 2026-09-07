@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import socket
+import time
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -57,6 +58,7 @@ class Context:
         self.marked = False
         self.reject_marker = False
         self.reject_admission = False
+        self.deadline_ns = time.monotonic_ns() + 60_000_000_000
 
     def require_arguments_schema(self):
         self.calls.append("schema")
@@ -69,6 +71,7 @@ class Context:
         self.marked = True
         if self.reject_marker:
             raise RuntimeError("fixture marker readback unavailable")
+        return self.deadline_ns
 
     def require_secret(self, name):
         assert self.marked and name == "bearer_token"

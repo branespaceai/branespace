@@ -523,6 +523,25 @@ checkout and installed homes available for session/embedding retests.
   was not executed. No release qualification, repin, or installed-home change
   was performed.
 
+- ADR-159's 2026-09-07 clarification fixes the existing dispatch acknowledgement
+  to the host's exact signed-64-bit monotonic-nanosecond cutoff. The gateway now
+  tightens an integer deadline before credential access or socket establishment
+  and retains it across every catalog page. Missing, malformed, expired, late,
+  or excessive cutoffs permit no request or credential release and make no
+  claim that the durable marker remained unconsumed. No new context method,
+  package bytes, durable field, authority, or ADR-160 custody rule changed.
+- The targeted deadline scenarios and accepted-tool ADR checks passed 15 cases
+  (17.488 seconds). Both complete gateway modules then passed 20 cases (17.672
+  seconds), including real HTTP/TLS, the earlier fault matrix, all authentication
+  classes, and a host cutoff shorter than the gateway's default for both a call
+  and multi-page discovery. These use the same explicitly synthetic contexts;
+  production context creation and durable marker readback remain pending.
+  Logs are disposable `/private/tmp/branespace-mcp-deadline-*.log` files. Final
+  test discovery finds 8,282 cases in 871 modules without executing a complete
+  suite. No installed home, live credential, external service, or release
+  qualification was used. Final repository and accepted-tool ADR checks passed
+  13 cases (10.750 seconds); changed-file Ruff, formatting, and whitespace pass.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 
