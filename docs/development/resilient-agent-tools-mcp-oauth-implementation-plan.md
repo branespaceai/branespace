@@ -2089,6 +2089,68 @@ The final integrated rehearsal and release qualification remain unrun. No
 saved API key, live account, user home, main checkout, provider pin, or release
 artifact was used or changed.
 
+### Managed Function-Tool Execution And Turn Publication — 2026-09-07
+
+R&D mode. One consumed CLI launch custody now composes the actual plugin
+worker, sealed Profile and current grants, Run-owned arguments and results,
+model Moves, exact controlling-terminal operation approval, MCP dispatch,
+frozen callback facts, worker termination proof, and aggregate Run closure.
+The current canonical turn fences model and tool admission and delivery.
+Foreign-thread calls cannot consume or close the owner's custody; successful
+and uncertain executions retire the one-use launch and transient content.
+
+The application turn operation joins that execution to the existing
+conversation writer. A successful response needs fresh exact bound-Run and
+final-Move proof before publication and canonical terminal readback before
+return. Known model failure records the real failed tail without an answer.
+Unknown tool effects keep their actual Running prefix and expose only the
+corresponding Run's resource quarantine. A failed read can omit an unproven
+tail selector while the early canonical binding retains the exact Run.
+
+Publication is attempted once. Lost commit acknowledgement can resolve through
+canonical readback without a second publication; unavailable terminal readback
+returns uncertainty without replay. A completed Run remains completed when
+publication is uncertain, and a cancellation after Run closure withholds the
+answer while retaining the settled Run. These are the existing ADR-134
+separate turn-publication and effect outcomes. No new state or schema is added.
+The completion proof was extracted from the session command service; its
+existing line exception decreased from 3,848 to 3,817.
+
+Focused commands for the completed slice:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_bound_turn_cancellation_revokes_live_model_and_tool_admission
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_completed_run_publishes_its_object_backed_answer_and_turn_graph tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_cancellation_after_run_closure_withholds_output_and_preserves_known_run
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_completed_run_publishes_its_object_backed_answer_and_turn_graph tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_invalid_model_result_closes_the_actual_failed_move_without_output tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_uncertain_remote_effect_keeps_the_actual_running_prefix_without_retry
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_publication_acknowledgement_loss_reads_back_without_republishing tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_missing_run_readback_preserves_binding_without_inventing_a_tail tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_terminal_readback_loss_releases_no_answer_or_reexecution tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_publication_failure_keeps_completed_run_known_and_withholds_output
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_live_currentness.FunctionToolLiveCurrentnessTests.test_actual_live_boundary_allows_one_consented_worker_tool_round_trip tests.integration.agents.function_tool_approval.test_terminalization.FunctionToolTerminalizationTests.test_actual_model_tool_model_run_closes_once_after_clean_worker_and_frozen_callbacks tests.integration.agents.runs.test_sequential_agent_consumption_authority_fence.SequentialAgentConsumptionAuthorityFenceTests.test_grant_writer_after_begin_waits_until_consumption_commit
+.venv/bin/python -B -m unittest tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_sequential_completion_publishes_with_optional_v5_tool_bindings tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_sequential_completion_maps_commit_and_rollback_uncertainty_exactly
+.venv/bin/python -B -m unittest tests.unit.app.services.agent_sessions.test_sequential_completion
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The bound-currentness case passed in 39.406 seconds. The initial coordinator
+round trip passed in 68.924 seconds and its five-case regression in 276.732
+seconds. The two publication cases passed in 138.525 seconds; after joining
+the managed turn entry point, its three success/failure/unknown cases passed
+in 176.027 seconds and all four publication fault cases in 267.581 seconds.
+The three existing runtime/consumption checks passed in 139.854 seconds, the
+two existing publication checks in 39.258 seconds, and all three completion
+proof unit checks passed. The final five architecture checks passed in 24.447
+seconds. Ruff, formatting, and diff checks cover the changed Python files;
+inventory discovery records 8,595 tests in 908 modules.
+
+Logs remain disposable `/private/tmp/branespace-mcp-function-tool-coordinator-*.log`,
+`/private/tmp/branespace-mcp-function-tool-managed-turn-*.log`, and
+`/private/tmp/branespace-mcp-function-tool-bound-currentness-first.log`.
+The first managed composition is CLI, disabled Memory, and remote tools. The
+fixture supplies an already accepted canonical turn; public submission and
+canonical input construction, cancellation during execution, retained
+Memory/native/typed/computer/artifact roles, Web and management surfaces,
+credentials, OAuth, and the complete disposable rehearsal remain required.
+No saved API key, live account, main checkout, provider pin, release artifact,
+or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -203,7 +203,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_sessions/commands.py"
-ceiling = 3848
+ceiling = 3817
 owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-163"
 reason = "Keep the durable-session transaction boundary, event-backed lifecycle, archive deletion, contextual and generated artifacts, bounded default context, v5 profile admission, tool-loop turns, provider-failure projection, cancellation, and recovery together pending a semantics-preserving service extraction review."
 review_by = 2026-10-31

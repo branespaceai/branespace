@@ -12,9 +12,10 @@ from branespace.app.services.agent_runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
-from branespace.app.services.agent_runs.core.profile_inspection import (
-    AgentRunInspectionProfileKind,
-    inspect_agent_run_by_profile,
+from branespace.app.services.agent_sessions.sequential_completion import (
+    SequentialCompletionProofUnavailable,
+    require_proven_sequential_completion,
+    require_sequential_completion_execution_profile,
 )
 from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_BRANE_TYPE,
@@ -118,9 +119,7 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
     AGENT_SESSION_RENAMED_EVENT_TYPE,
     AGENT_SESSION_RESTORED_EVENT_TYPE,
-    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-    AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
@@ -1892,6 +1891,7 @@ class AgentSessionService:
             response=response,
             invocation_id=invocation_id,
             execution_profile=claimed.execution_profile,
+            bound_turn_id=claimed.turn_id,
         )
         if artifacts is None:
             artifact_drafts: tuple[AgentRunArtifactDraft, ...] = ()
@@ -3348,56 +3348,25 @@ def _require_proven_sequential_completion(
     response: AgentRunSequentialResponse,
     invocation_id: str,
     execution_profile: str,
+    bound_turn_id: str | None = None,
 ) -> None:
-    """Require a fresh complete lifecycle whose tail is the returned final Move."""
-
-    payload = response.payload
-    inspected = inspect_agent_run_by_profile(
-        app_home,
-        payload["job_id"],
-        after_sequence=0,
-        page_limit=256,
-    )
-    sequential = inspected.sequential_inspection
-    if (
-        inspected.profile_kind is not AgentRunInspectionProfileKind.SEQUENTIAL
-        or sequential is None
-        or sequential.classification != "completed"
-        or sequential.reason_code is not None
-        or sequential.record is None
-    ):
-        raise AgentSessionConflict("sequential Agent Run completion is not durably proven.")
-    record = sequential.record
-    page = record["move_page"]
-    items = page["items"]
-    if (
-        record["invocation_id"] != invocation_id
-        or record["job_id"] != payload["job_id"]
-        or record["run_id"] != payload["run_id"]
-        or record["execution_profile"] != execution_profile
-        or record["move_count"] != payload["move_count"]
-        or page["observed_total"] != payload["move_count"]
-        or page["next_after_sequence"] is not None
-        or len(items) != payload["move_count"]
-        or not items
-        or items[-1]["move_id"] != payload["final_move_id"]
-        or items[-1]["sequence"] != payload["move_count"]
-        or items[-1]["state"] != "completed"
-        or record["job_state"] != "completed"
-        or record["run_state"] != "completed"
-        or record["delegation_state"] != "closed"
-    ):
-        raise AgentSessionConflict("sequential Agent Run completion identity is inconsistent.")
+    try:
+        require_proven_sequential_completion(
+            app_home=app_home,
+            response=response,
+            invocation_id=invocation_id,
+            execution_profile=execution_profile,
+            bound_turn_id=bound_turn_id,
+        )
+    except SequentialCompletionProofUnavailable as exc:
+        raise AgentSessionConflict(str(exc)) from None
 
 
 def _require_sequential_completion_execution_profile(execution_profile: str) -> None:
-    if execution_profile not in {
-        AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
-        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
-        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
-        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
-    }:
-        raise AgentSessionConflict("durable turn is not a sequential Agent run.")
+    try:
+        require_sequential_completion_execution_profile(execution_profile)
+    except SequentialCompletionProofUnavailable as exc:
+        raise AgentSessionConflict(str(exc)) from None
 
 
 def _validated_model_input_lineage(

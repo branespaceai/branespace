@@ -85,7 +85,7 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.agent_sessions.commands.inspect_agent_run_by_profile",
+            "branespace.app.services.agent_sessions.sequential_completion.inspect_agent_run_by_profile",
             return_value=inspection,
         ):
             _require_proven_sequential_completion(

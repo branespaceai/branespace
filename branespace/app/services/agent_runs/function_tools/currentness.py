@@ -15,6 +15,7 @@ from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerBootstrapSession,
     _require_agent_run_sequential_worker_termination_evidence,
 )
+from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,
@@ -46,18 +47,25 @@ from branespace.app.services.agent_tools.function_tool_profile_preparation impor
     _settings,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeOperationScopeUnavailable
+from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+    function_tool_turn_for_run,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+)
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
 from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     sequential_function_tool_context_egress_scope,
 )
+from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
@@ -138,6 +146,7 @@ class FunctionToolRunCurrentness:
             # Capture lineage only. This object grants nothing: every subsequent
             # admission, effect and delivery check requires the current grants.
             with transactions.transaction():
+                self._turn = self._read_turn_claim()
                 self._rows()
         except BaseException:
             self.close()
@@ -294,6 +303,7 @@ class FunctionToolRunCurrentness:
             )
             if durable is not SEQUENTIAL_EXECUTION_CURRENT:
                 return durable
+            self._require_turn_current()
             scope = self._profile.mounted_runtime.open_operation_scope()
             scope._run_while_active(lambda: self._read_composition(delegation, ()))
             return SEQUENTIAL_EXECUTION_CURRENT
@@ -428,7 +438,56 @@ class FunctionToolRunCurrentness:
             )
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
+        self._require_turn_current()
         return delegation
+
+    def _require_turn_current(self):
+        if self._read_turn_claim() != self._turn:
+            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
+
+    def _read_turn_claim(self):
+        # Legacy fixture Runs have no canonical association. Once present, the
+        # immutable event prevents a projection edit from erasing this fence.
+        try:
+            rows = function_tool_turn_for_run(
+                self._connection, job_id=self._job.id, run_id=self._run.id
+            )
+            if rows is None:
+                return None
+            turn = require_function_tool_turn(rows)
+            bound = next(
+                event
+                for event in rows.lifecycle
+                if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+            )
+            metadata = self._job.payload
+            if (
+                turn.state is not AgentSessionTurnState.RUNNING
+                or turn.selection.preset_id != self._profile.record.preset_id
+                or turn.selection.preset_revision != self._profile.record.revision
+                or turn.execution_profile != self._binding.payload["execution_profile"]
+                or (turn.job_id, turn.run_id, turn.agent_run_invocation_id)
+                != (self._job.id, self._run.id, metadata["invocation_id"])
+                or bound.payload["agent_binding_digest"] != self._binding.digest
+                or bound.payload["host_generation_id"]
+                != self._binding.payload["host_generation_id"]
+                or bound.payload["plan_commitment"] != metadata["plan_commitment"]
+                or rows.challenge.payload["delegation_id"] != self._delegation.delegation_id
+                or any(
+                    getattr(turn.selection, key) != self._binding.payload[key]
+                    for key in (
+                        "agent_provider_id",
+                        "agent_provider_plugin_id",
+                        "model_provider_id",
+                        "model_provider_plugin_id",
+                        "model_id",
+                    )
+                )
+            ):
+                raise ValueError
+            return turn
+        except ValueError, StopIteration:
+            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed") from None
 
     def _affinity(self, run_id, binding_digest, worker_generation):
         self._check()

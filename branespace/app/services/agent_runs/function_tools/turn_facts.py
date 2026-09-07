@@ -151,7 +151,15 @@ def function_tool_run_turn_summary(rows, *, root, tail, classification):
             AgentSessionTurnState.FAILED: "failed",
             AgentSessionTurnState.CANCELLED: "cancelled",
         }
-        if turn.state in known and classification != known[turn.state]:
+        late_cancellation = (
+            turn.state is AgentSessionTurnState.CANCELLED
+            and classification in {"completed", "failed"}
+            and any(
+                event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+                for event in rows.lifecycle
+            )
+        )
+        if turn.state in known and classification != known[turn.state] and not late_cancellation:
             raise ValueError("function_tool_turn_terminal_state_mismatch")
         if turn.state is AgentSessionTurnState.OUTCOME_UNKNOWN and classification == "running":
             classification = "outcome_unknown"
@@ -342,7 +350,16 @@ def _require_run(rows, *, root, last_move, bound):
             or terminal.payload.get("previous_generation_id") != turn.claimed_generation_id
         ):
             raise ValueError
-    elif turn.move_id != (None if last_move is None else last_move.id) or any(
+    elif (
+        turn.move_id != (None if last_move is None else last_move.id)
+        and not (
+            # Lost readback may withhold the tail selector; the early binding
+            # still proves the Run, whose actual Move prefix is inspected above.
+            bound is not None
+            and turn.state is AgentSessionTurnState.OUTCOME_UNKNOWN
+            and turn.move_id is None
+        )
+    ) or any(
         terminal.payload.get(key) != getattr(turn, key)
         for key in ("job_id", "run_id", "agent_run_invocation_id", "move_id")
     ):

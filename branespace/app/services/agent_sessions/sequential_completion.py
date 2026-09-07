@@ -1,0 +1,129 @@
+"""Fresh, non-authorizing terminal proofs before conversation publication."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from branespace.app.services.agent_runs.core.profile_inspection import (
+    AgentRunInspectionProfileKind,
+    inspect_agent_run_by_profile,
+)
+from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.kernel.domain.agents.sequential_contracts import AgentRunSequentialResponse
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+    AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+)
+
+
+class SequentialCompletionProofUnavailable(ValueError):
+    """Only the fixed proof failures below are translated by the command service."""
+
+
+def require_proven_sequential_completion(
+    *,
+    app_home: Path,
+    response: AgentRunSequentialResponse,
+    invocation_id: str,
+    execution_profile: str,
+    bound_turn_id: str | None = None,
+) -> None:
+    """Require a fresh complete lifecycle whose tail is the returned final Move."""
+
+    if execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+        return _require_function_tool_completion(
+            app_home, response.payload, invocation_id, execution_profile, bound_turn_id
+        )
+    payload = response.payload
+    inspected = inspect_agent_run_by_profile(
+        app_home,
+        payload["job_id"],
+        after_sequence=0,
+        page_limit=256,
+    )
+    sequential = inspected.sequential_inspection
+    if (
+        inspected.profile_kind is not AgentRunInspectionProfileKind.SEQUENTIAL
+        or sequential is None
+        or sequential.classification != "completed"
+        or sequential.reason_code is not None
+        or sequential.record is None
+    ):
+        raise SequentialCompletionProofUnavailable(
+            "sequential Agent Run completion is not durably proven."
+        )
+    record = sequential.record
+    page = record["move_page"]
+    items = page["items"]
+    if (
+        record["invocation_id"] != invocation_id
+        or record["job_id"] != payload["job_id"]
+        or record["run_id"] != payload["run_id"]
+        or record["execution_profile"] != execution_profile
+        or record["move_count"] != payload["move_count"]
+        or page["observed_total"] != payload["move_count"]
+        or page["next_after_sequence"] is not None
+        or len(items) != payload["move_count"]
+        or not items
+        or items[-1]["move_id"] != payload["final_move_id"]
+        or items[-1]["sequence"] != payload["move_count"]
+        or items[-1]["state"] != "completed"
+        or record["job_state"] != "completed"
+        or record["run_state"] != "completed"
+        or record["delegation_state"] != "closed"
+    ):
+        raise SequentialCompletionProofUnavailable(
+            "sequential Agent Run completion identity is inconsistent."
+        )
+
+
+def require_sequential_completion_execution_profile(execution_profile: str) -> None:
+    if execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
+        return
+    if execution_profile not in {
+        AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+        AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+    }:
+        raise SequentialCompletionProofUnavailable("durable turn is not a sequential Agent run.")
+
+
+def _require_function_tool_completion(home, payload, invocation_id, profile, turn_id):
+    inspected = inspect_function_tool_run(home=home, job_id=payload["job_id"], page_limit=256)
+    if (
+        inspected is None
+        or inspected["classification"] != "completed"
+        or inspected["record"] is None
+    ):
+        raise SequentialCompletionProofUnavailable(
+            "sequential Agent Run completion is not durably proven."
+        )
+    record = inspected["record"]
+    page, count = record["moves"], payload["move_count"]
+    if (
+        turn_id is None
+        or record["turn_id"] != turn_id
+        or record["invocation_id"] != invocation_id
+        or record["job_id"] != payload["job_id"]
+        or record["run_id"] != payload["run_id"]
+        or record["execution_profile"] != profile
+        or record["move_count"] != count
+        or page["next_after_sequence"] is not None
+        or len(page["items"]) != count
+        or not page["items"]
+        or page["items"][-1]["move_id"] != payload["final_move_id"]
+        or page["items"][-1]["sequence"] != count
+        or page["items"][-1]["state"] != "completed"
+        or record["job_state"] != "completed"
+        or record["run_state"] != "completed"
+        or record["delegation_state"] != "closed"
+    ):
+        raise SequentialCompletionProofUnavailable(
+            "sequential Agent Run completion identity is inconsistent."
+        )

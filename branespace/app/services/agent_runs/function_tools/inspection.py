@@ -134,6 +134,7 @@ def _inspect_rows(rows):
     classification, reason = _classification(
         rows, success=success, closure=closure, active=active, failed=failed
     )
+    terminal_event = success if success is not None else closure
     if classification != "running":
         sources = {event.payload["source_model_move_id"] for event in root.rejections}
         if any(
@@ -143,7 +144,6 @@ def _inspect_rows(rows):
             for approval in root.approvals
         ):
             raise ValueError
-        terminal_event = success if success is not None else closure
         if (
             tail is not None
             and terminal_event.sequence <= tail.runtime_events[-1].sequence
@@ -159,6 +159,12 @@ def _inspect_rows(rows):
     classification, turn_summary = function_tool_run_turn_summary(
         rows.turn, root=root, tail=tail, classification=classification
     )
+    if (
+        terminal_event is not None
+        and turn_summary["turn_terminal_event_id"] is not None
+        and terminal_event.sequence >= rows.turn.lifecycle[-1].sequence
+    ):
+        raise ValueError("function_tool_turn_terminal_precedes_run_closure")
     if classification == "outcome_unknown":
         reason = (
             "tool_effect_outcome_unknown"

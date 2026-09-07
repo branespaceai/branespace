@@ -8,6 +8,11 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.agent_run_worker import launch_agent_run_sequential_worker
+from branespace.app.services.agent_runs.function_tools.currentness import (
+    FunctionToolRunCurrentness,
+    FunctionToolSessionUnavailable,
+)
 from branespace.app.services.agent_runs.function_tools.initial_authority import (
     capture_function_tool_initial_authority,
 )
@@ -19,6 +24,9 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.sequential.currentness_computer import (
+    _mint_sequential_computer_currentness_from_prepared_resource,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
     read_durable_sequential_run_challenge,
 )
@@ -26,6 +34,7 @@ from branespace.app.services.agent_sessions import function_tool_run_binding as 
 from branespace.app.services.agent_sessions.commands import AgentSessionService
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
@@ -204,4 +213,58 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         self.assertEqual(self.inspect(challenge)["classification"], "structural_invalid")
         with self.assertRaises(binding.FunctionToolTurnBindingUnavailable):
             binding.read_bound_function_tool_turn(consent=self.f.prepared, challenge=challenge)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_bound_turn_cancellation_revokes_live_model_and_tool_admission(self):
+        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
+        self.addCleanup(owner.close)
+        with patch(
+            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            return_value=True,
+        ):
+            initialized = owner.present_and_consume()
+        self.assertEqual(initialized.state.value, "initialized")
+        self.addCleanup(initialized.custody.close)
+        prepared, _, claim, _ = initialized.custody._claim_for_worker_launch()
+        profile, computer = prepared.profile, prepared.computer
+        worker = launch_agent_run_sequential_worker(
+            app_home=self.home, recipe=profile.agent.worker_recipe
+        )
+        self.addCleanup(worker.terminate)
+        proof = _mint_sequential_computer_currentness_from_prepared_resource(
+            app_home=self.home,
+            plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+            prepared_resource=computer._prepared_resource_for_currentness(),
+            run_resource=computer,
+            binding=claim.binding,
+            authority_scope=claim.authority_scope,
+        )
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            live = FunctionToolRunCurrentness(
+                profile=profile,
+                claim=claim,
+                computer_proof=proof,
+                worker=worker,
+                session_id=str(uuid4()),
+                connection=connection,
+                transactions=transactions,
+            )
+            try:
+                self.assertEqual(live._turn, initialized.custody._turn)
+                with transactions.transaction() as scope:
+                    live.read_current_boundary(scope, ())
+                self.cancel()
+                for selected in ((), tuple(tool.binding.digest for tool in profile.remote_tools)):
+                    with (
+                        transactions.transaction() as scope,
+                        self.assertRaises(FunctionToolSessionUnavailable),
+                    ):
+                        live.read_current_boundary(scope, selected)
+                inspection = self.inspect(initialized.challenge)
+                self.assertEqual(inspection["record"]["move_count"], 0)
+                self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
+            finally:
+                live.close()
         self.assertEqual(self.f.owner.harness.requests(), [])
