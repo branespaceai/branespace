@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -21,6 +22,14 @@ from branespace.kernel.domain.agent_tools.primitives import (
 from branespace.kernel.domain.agent_tools.projections import (
     AgentToolRequestProjection,
     AgentToolResponseProjection,
+)
+from branespace.kernel.domain.agent_tools.remote_catalog import (
+    MCP_CATALOG_READ_CONTRACT_DIGEST,
+    MCP_CATALOG_READ_CONTRACT_ID,
+)
+from branespace.kernel.domain.agent_tools.remote_invocation import (
+    MCP_TOOL_INVOKE_CONTRACT_DIGEST,
+    MCP_TOOL_INVOKE_CONTRACT_ID,
 )
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
@@ -284,3 +293,143 @@ class AgentToolRemoteEndpointProjection:
     @property
     def digest(self) -> str:
         return tool_value_digest("agent.tool.remote_endpoint_projection.v1", self.payload)
+
+
+REMOTE_SOURCE_FACET_ID = "agent.tool.remote_source.v1"
+REMOTE_CLIENT_FACET_ID = "agent.tool.remote_client.v1"
+REMOTE_PACKAGE_COORDINATES = MappingProxyType(
+    {
+        "catalog_contract_id": MCP_CATALOG_READ_CONTRACT_ID,
+        "catalog_contract_digest": MCP_CATALOG_READ_CONTRACT_DIGEST,
+        "invoke_contract_id": MCP_TOOL_INVOKE_CONTRACT_ID,
+        "invoke_contract_digest": MCP_TOOL_INVOKE_CONTRACT_DIGEST,
+    }
+)
+_COMMON_FIELDS = frozenset(REMOTE_PACKAGE_COORDINATES) | {
+    "schema_id",
+    "schema_version",
+    "transport_class",
+}
+_OAUTH_FIELDS = frozenset(
+    {
+        "authorization_profile_id",
+        "authorization_profile_digest",
+        "registration_requirement_class",
+        "client_registration_declaration_id",
+        "client_registration_declaration_digest",
+    }
+)
+_SOURCE_FIELDS = (
+    _COMMON_FIELDS
+    | _OAUTH_FIELDS
+    | {
+        "source_id",
+        "public_name",
+        "connection_type_id",
+        "connection_type_declaration_digest",
+        "endpoint_setting_field",
+        "authentication_class",
+    }
+)
+_CLIENT_POLICY_FIELDS = frozenset(
+    {"catalog_agent_tool_policy_digest", "invoke_agent_tool_policy_digest"}
+)
+_CLIENT_FIELDS = (
+    _COMMON_FIELDS
+    | _CLIENT_POLICY_FIELDS
+    | {
+        "client_id",
+        "catalog_provider_id",
+        "invoke_provider_id",
+        "connection_type_ids",
+    }
+)
+
+
+def _base(value, fields, schema_id):
+    if (
+        not isinstance(value, Mapping)
+        or set(value) != fields
+        or value["schema_id"] != schema_id
+        or type(value["schema_version"]) is not int
+        or value["schema_version"] != 1
+        or value["transport_class"] != "streamable_http"
+        or any(value[key] != expected for key, expected in REMOTE_PACKAGE_COORDINATES.items())
+    ):
+        raise AgentToolContractValidationError("remote_tool_facet_invalid")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentToolRemoteSource:
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        value = bounded_json_value(self.payload, maximum_bytes=8192)
+        _base(value, _SOURCE_FIELDS, REMOTE_SOURCE_FACET_ID)
+        for name in ("source_id", "connection_type_id"):
+            require_identifier(value[name])
+        bounded_text(value["endpoint_setting_field"], 128, minimum=1)
+        bounded_text(value["public_name"], 128, minimum=1)
+        require_digest(value["connection_type_declaration_digest"])
+        authentication = value["authentication_class"]
+        if authentication not in {"none", "static_bearer", "oauth_bearer"}:
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        if authentication == "oauth_bearer":
+            if value["registration_requirement_class"] != "plugin_declaration":
+                raise AgentToolContractValidationError("remote_tool_facet_invalid")
+            for name in _OAUTH_FIELDS - {"registration_requirement_class"}:
+                if name.endswith("digest"):
+                    require_digest(value[name])
+                else:
+                    require_identifier(value[name])
+        elif any(value[name] is not None for name in _OAUTH_FIELDS):
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        object.__setattr__(self, "payload", value)
+
+    @property
+    def digest(self) -> str:
+        return tool_value_digest(REMOTE_SOURCE_FACET_ID, self.payload)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentToolRemoteClient:
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        value = bounded_json_value(self.payload, maximum_bytes=65_536)
+        _base(value, _CLIENT_FIELDS, REMOTE_CLIENT_FACET_ID)
+        for name in ("client_id", "catalog_provider_id", "invoke_provider_id"):
+            require_identifier(value[name])
+        if value["catalog_provider_id"] == value["invoke_provider_id"]:
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        for name in _CLIENT_POLICY_FIELDS:
+            require_digest(value[name])
+        if value["catalog_agent_tool_policy_digest"] == value["invoke_agent_tool_policy_digest"]:
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        types = value["connection_type_ids"]
+        if not isinstance(types, Sequence) or isinstance(types, str) or not 1 <= len(types) <= 256:
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        for connection_type in types:
+            require_identifier(connection_type)
+        if tuple(sorted(set(types))) != tuple(types):
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        object.__setattr__(self, "payload", value)
+
+    @property
+    def digest(self) -> str:
+        return tool_value_digest(REMOTE_CLIENT_FACET_ID, self.payload)
+
+
+def validate_remote_client_declaration(value: Any) -> Mapping[str, Any]:
+    value = bounded_json_value(value, maximum_bytes=65_536)
+    if not isinstance(value, Mapping) or set(value) != _CLIENT_FIELDS - _CLIENT_POLICY_FIELDS:
+        raise AgentToolContractValidationError("remote_client_declaration_invalid")
+    # Shape validation only. Publication derives the two actual release-bound policies.
+    AgentToolRemoteClient(
+        dict(value)
+        | {
+            "catalog_agent_tool_policy_digest": "sha256:" + "0" * 64,
+            "invoke_agent_tool_policy_digest": "sha256:" + "1" * 64,
+        }
+    )
+    return value

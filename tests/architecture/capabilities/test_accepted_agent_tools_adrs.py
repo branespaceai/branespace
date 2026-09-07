@@ -45,6 +45,34 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_remote_registration_records_preserve_the_inert_release_local_boundary(self) -> None:
+        from branespace.plugin_api.runtime import remote_tool_client_v1
+        from tests.contract.tools.test_remote_facets import client_payload, source_payload
+
+        section = (
+            companion(159)
+            .split("## Frozen remote contribution records\n", 1)[1]
+            .split("\n## ", 1)[0]
+        )
+        for name in set(client_payload()) | set(source_payload()):
+            # Schema identity and fixed transport/version values are recorded inline.
+            self.assertRegex(section, rf"`{name}(?:`|=)")
+        self.assertIn("Registration omits exactly the two policy digests", section)
+        self.assertIn("Duplicate client ids and duplicate source ids", section)
+        self.assertEqual(remote_tool_client_v1.__all__, ("RemoteToolClientRegistrationV1",))
+        protocol = remote_tool_client_v1.RemoteToolClientRegistrationV1
+        self.assertEqual(
+            {
+                name
+                for name, value in vars(protocol).items()
+                if callable(value) and not name.startswith("_")
+            },
+            {"declare_agent_tool_remote_client"},
+        )
+        text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("Publication creates no selection or", text)
+        self.assertIn("OAuth selectors alone cannot establish registration eligibility", text)
+
     def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
         from branespace.plugin_api.runtime.remote_connection_context_v1 import (
             RemoteConnectionContextV1,

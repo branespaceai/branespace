@@ -1,0 +1,41 @@
+{
+  "id": "ai.branespace.integration.mcp",
+  "name": "MCP Connections",
+  "version": "0.1.0",
+  "type": "integration",
+  "entrypoints": {"python": "branespace_mcp_sources:register"},
+  "runtime_artifacts": ["branespace_mcp_sources.py"],
+  "capabilities": {"provides": [], "requires": []},
+  "connection_types": [
+    {
+      "id": "ai.branespace.integration.mcp.public",
+      "display_name": "MCP without authentication",
+      "aliases": [],
+      "settings_schema": {
+        "type": "object", "additionalProperties": false,
+        "required": ["endpoint"],
+        "properties": {"endpoint": {"type": "string", "minLength": 1, "maxLength": 2048}}
+      },
+      "secret_requirements": {},
+      "advertised_roles": ["agent.tool.remote_source"],
+      "default_recommended": false
+    },
+    {
+      "id": "ai.branespace.integration.mcp.static_bearer",
+      "display_name": "MCP with a Bearer token",
+      "aliases": [],
+      "settings_schema": {
+        "type": "object", "additionalProperties": false,
+        "required": ["endpoint"],
+        "properties": {"endpoint": {"type": "string", "minLength": 1, "maxLength": 2048}}
+      },
+      "secret_requirements": {
+        "bearer_token": {"kind": "bearer_token", "required": true, "display_name": "Bearer token"}
+      },
+      "advertised_roles": ["agent.tool.remote_source"],
+      "default_recommended": false
+    }
+  ],
+  "brane_types": [], "relation_types": [], "event_types": [],
+  "projections": [], "streams": [], "migrations": [], "settings_schema": {}
+}

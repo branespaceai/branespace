@@ -97,6 +97,14 @@ and snapshot-fenced. A connection owner contributes an inert source facet;
 custom sources are event-backed branes with exact connection relations and
 revision CAS. Source, registration, then selection are acyclic commitments.
 
+Clarification on 2026-09-07: remote source and client registration use closed
+inert records. Core derives the client's two policy digests only after joining
+its distinct ordinary providers, retained handlers, and exact package sidecars
+to the same activated release. A source joins its owner's exact connection
+declaration; OAuth selectors alone cannot establish registration eligibility.
+The companion fixes these record shapes. Publication creates no selection or
+operation context and performs no connection or credential access.
+
 Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only
 catalog-caller exception: no runtime, provider, stewardship, or invoke authority.
 `ai.branespace.core.tools` stewards the fixed MCP packages. MCP wire/session

@@ -5,6 +5,13 @@ This plugin owns the concrete MCP wire protocol behind the existing
 connection settings, credentials, default endpoint, or automatic source selection.
 Each call requires a host-created remote connection context.
 
+The gateway registers one inert client for the two explicit connection types
+owned by MCP Connections: public HTTPS and static Bearer HTTPS. Core derives
+the client's catalog and invocation policy digests from the exact mounted
+provider pair. The connection owner and gateway activate independently, with
+no cross-plugin import. Registration does not select the sole client or grant
+connection access.
+
 The two providers explicitly target MCP **2026-07-28** Streamable HTTP. They send
 the version and request metadata on every POST, accept JSON or request-scoped
 SSE, and make no initialization, session, alternate-version, callback, or replay

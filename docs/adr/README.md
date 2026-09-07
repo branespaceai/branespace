@@ -245,6 +245,9 @@ Its 2026-09-07 clarification carries the already sealed host deadline in the
 existing dispatch-marker acknowledgement. The gateway tightens its network
 budget before bearer access and across every page; no context method, durable
 coordinate, or authority is added, and ADR-160's custody joins are unchanged.
+The same date's remote registration clarification closes the inert source and
+client records and makes client policy-digest derivation an exact release-local
+join. Publication never selects a client or creates connection authority.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

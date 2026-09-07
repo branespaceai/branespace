@@ -10,8 +10,11 @@ from typing import Any
 from branespace.kernel.domain.agent_tools.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
+    AgentToolRemoteClient,
+    AgentToolRemoteSource,
     ModelToolContractCompatibility,
     validate_agent_tool_projection_declaration,
+    validate_remote_client_declaration,
 )
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
 from branespace.kernel.domain.agent_tools.policy import (
@@ -45,6 +48,7 @@ from branespace.kernel.services.capabilities.registry import (
     CapabilityRegistrationError,
 )
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
 
 from .dtos import ProviderContractSidecarResult, ProviderHandlerReference, require_non_empty
 
@@ -344,6 +348,24 @@ class AgentToolRuntimeRegistration:
     _model_tool_compatibilities: list[ModelToolContractCompatibility] = field(
         default_factory=list, init=False, repr=False
     )
+    _remote_tool_sources: list[AgentToolRemoteSource] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _remote_tool_clients: list[Mapping[str, Any]] = field(
+        default_factory=list, init=False, repr=False
+    )
+
+    def declare_agent_tool_remote_source(self, *, facet: AgentToolRemoteSource) -> None:
+        if type(facet) is not AgentToolRemoteSource:
+            raise CapabilityRegistrationError("remote source declaration is invalid.")
+        self._stage_tool_value(self._remote_tool_sources, facet)
+
+    def declare_agent_tool_remote_client(self, *, declaration: Mapping[str, Any]) -> None:
+        try:
+            declaration = validate_remote_client_declaration(declaration)
+        except AgentToolContractValidationError:
+            raise CapabilityRegistrationError("remote client declaration is invalid.") from None
+        self._stage_tool_value(self._remote_tool_clients, declaration)
 
     def declare_agent_tool_contract(self, *, family: AgentToolContractFamily) -> None:
         if (
@@ -498,6 +520,8 @@ class FunctionToolRuntimeContribution:
     projections: tuple[AgentToolProjection, ...]
     policies: tuple[AgentToolProviderPolicy, ...]
     model_compatibilities: tuple[ModelToolContractCompatibility, ...]
+    remote_sources: tuple[AgentToolRemoteSource, ...] = ()
+    remote_clients: tuple[AgentToolRemoteClient, ...] = ()
 
 
 def materialize_function_tool_contributions(
@@ -523,7 +547,18 @@ def materialize_function_tool_contributions(
     declarations = staged("_function_tool_projections")
     policy_declarations = staged("_function_tool_policies")
     compatibilities = staged("_model_tool_compatibilities")
-    if not any((families, declarations, policy_declarations, compatibilities)):
+    source_facets = staged("_remote_tool_sources")
+    client_declarations = staged("_remote_tool_clients")
+    if not any(
+        (
+            families,
+            declarations,
+            policy_declarations,
+            compatibilities,
+            source_facets,
+            client_declarations,
+        )
+    ):
         return ()
     require_digest(activated.manifest_digest)
     require_digest(activated.runtime_artifact_revision)
@@ -696,5 +731,101 @@ def materialize_function_tool_contributions(
             projections=tuple(projections),
             policies=tuple(policies),
             model_compatibilities=compatibilities,
+            remote_sources=materialize_remote_sources(activated, source_facets),
+            remote_clients=materialize_remote_clients(client_declarations, policies=policies),
         ),
     )
+
+
+def materialize_remote_clients(
+    declarations: Sequence[Mapping], *, policies: Sequence[AgentToolProviderPolicy]
+) -> tuple[AgentToolRemoteClient, ...]:
+    """Policies must already have passed exact provider, handler and sidecar joins."""
+    clients, seen = [], set()
+    for declaration in declarations:
+        declaration = validate_remote_client_declaration(declaration)
+        policy_digests = {}
+        for role, capability in (("catalog", "mcp.catalog.read"), ("invoke", "mcp.tool.invoke")):
+            matches = [
+                policy
+                for policy in policies
+                if (
+                    policy.payload["provider_id"] == declaration[f"{role}_provider_id"]
+                    and policy.payload["capability_name"] == capability
+                    and policy.payload["contract_steward_plugin_id"] == "ai.branespace.core.tools"
+                    and policy.payload["contract_id"] == declaration[f"{role}_contract_id"]
+                    and policy.payload["contract_digest"] == declaration[f"{role}_contract_digest"]
+                    and policy.payload["source_class"] == "remote_mcp"
+                )
+            ]
+            if len(matches) != 1:
+                raise AgentToolContractValidationError("remote_client_provider_join_invalid")
+            policy_digests[f"{role}_agent_tool_policy_digest"] = matches[0].digest
+        client = AgentToolRemoteClient(dict(declaration) | policy_digests)
+        if client.payload["client_id"] in seen:
+            raise AgentToolContractValidationError("remote_client_duplicate")
+        seen.add(client.payload["client_id"])
+        clients.append(client)
+    return tuple(clients)
+
+
+def materialize_remote_sources(
+    activated: ActivatedPluginManifest, facets: Sequence[AgentToolRemoteSource]
+) -> tuple[AgentToolRemoteSource, ...]:
+    if activated.manifest.id != activated.plugin_id:
+        raise AgentToolContractValidationError("remote_source_owner_invalid")
+    seen = set()
+    for facet in facets:
+        if type(facet) is not AgentToolRemoteSource:
+            raise AgentToolContractValidationError("remote_source_invalid")
+        value = facet.payload
+        matches = [
+            item
+            for item in activated.manifest.connection_types
+            if item.id == value["connection_type_id"]
+        ]
+        if (
+            len(matches) != 1
+            or connection_type_digest(matches[0]) != value["connection_type_declaration_digest"]
+        ):
+            raise AgentToolContractValidationError("remote_source_connection_join_invalid")
+        connection_type = matches[0]
+        schema = connection_type.settings_schema
+        endpoint_field = value["endpoint_setting_field"]
+        properties = schema.get("properties", {})
+        required = schema.get("required", ())
+        if (
+            not isinstance(properties, Mapping)
+            or not isinstance(required, Sequence)
+            or isinstance(required, str | bytes)
+        ):
+            raise AgentToolContractValidationError("remote_source_endpoint_field_invalid")
+        endpoint_schema = properties.get(endpoint_field, {})
+        if (
+            schema.get("type") != "object"
+            or schema.get("additionalProperties") is not False
+            or endpoint_field not in required
+            or endpoint_field in connection_type.secret_requirements
+            or not isinstance(endpoint_schema, Mapping)
+            or endpoint_schema.get("type") != "string"
+            or type(endpoint_schema.get("maxLength")) is not int
+            or not 1 <= endpoint_schema["maxLength"] <= 2048
+            or type(endpoint_schema.get("minLength", 0)) is not int
+            or not 0 <= endpoint_schema.get("minLength", 0) <= endpoint_schema["maxLength"]
+        ):
+            raise AgentToolContractValidationError("remote_source_endpoint_field_invalid")
+        authentication = value["authentication_class"]
+        requirements = connection_type.secret_requirements
+        if authentication == "none" and requirements:
+            raise AgentToolContractValidationError("remote_source_secret_shape_invalid")
+        if authentication == "static_bearer" and (
+            set(requirements) != {"bearer_token"} or not requirements["bearer_token"].required
+        ):
+            raise AgentToolContractValidationError("remote_source_secret_shape_invalid")
+        if authentication == "oauth_bearer":
+            # A selector cannot fabricate the ADR-160 profile and same-release declaration.
+            raise AgentToolContractValidationError("remote_source_oauth_evidence_unavailable")
+        if value["source_id"] in seen:
+            raise AgentToolContractValidationError("remote_source_duplicate")
+        seen.add(value["source_id"])
+    return tuple(facets)

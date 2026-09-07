@@ -542,6 +542,39 @@ checkout and installed homes available for session/embedding retests.
   qualification was used. Final repository and accepted-tool ADR checks passed
   13 cases (10.750 seconds); changed-file Ruff, formatting, and whitespace pass.
 
+- Remote source/client registration now publishes closed inert records through
+  the existing function-tool contribution. The gateway's explicit client joins
+  its two actual providers, handlers, package sidecars, release coordinates,
+  and separately derived policy digests. The separate `integration.mcp` source
+  plugin owns two exact public/static-Bearer connection declarations; neither
+  plugin imports the other or selects a client. Source publication requires
+  the same owner's declaration digest, required bounded endpoint field and
+  exact secret shape. OAuth selectors without independent profile/declaration
+  evidence remain unavailable. No operation context or authority is created.
+- The first disposable activation rehearsal withheld both plugins because the
+  new validators expected tuples instead of Core's frozen JSON arrays; the
+  corrected rehearsal publishes two owner facets and one gateway client with
+  DNS prohibited. Focused contract/registration checks passed 11 cases (8.416
+  seconds), followed by 21 contract, existing contribution and ADR checks
+  (9.273 seconds). A repository check caught two unnecessary modules exceeding
+  existing package budgets; both were folded into the existing facet modules
+  without changing a ceiling. After consolidation, the exact command
+  `.venv/bin/python -B -m unittest tests.contract.tools.test_remote_facets
+  tests.integration.extensions.mcp_gateway.test_registration
+  tests.integration.extensions.mcp_gateway.test_gateway
+  tests.integration.extensions.mcp_gateway.test_transport
+  tests.integration.extensions.runtime_core.test_function_tool_contributions
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy -v`
+  passed 50 checks (46.574 seconds), including actual HTTP/TLS fault fixtures,
+  missing/duplicate/stale provider joins, source drift, and exact policy-digest
+  recomputation. Logs are `/private/tmp/branespace-mcp-remote-registration-*.log`.
+  Ruff, formatting and whitespace pass; discovery finds 8,294 cases in 873
+  modules. Source/client options, durable custom sources and production context
+  admission remain pending. The existing connection settings validator also
+  needs its bounded-string keywords wired before these new declarations can
+  create a usable connection. No live credential or installed home was used.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

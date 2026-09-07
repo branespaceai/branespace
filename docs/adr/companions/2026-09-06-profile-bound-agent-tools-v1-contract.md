@@ -3479,6 +3479,43 @@ and release coordinates from its enclosing active contribution and verifies
 the exact provider sidecar. No wildcard, general native-tool flag, or model-name
 heuristic supplies compatibility.
 
+## Frozen remote contribution records
+
+The source facet has exactly `schema_id=agent.tool.remote_source.v1`,
+`schema_version=1`, `source_id`, `public_name`, `connection_type_id`,
+`connection_type_declaration_digest`, `endpoint_setting_field`,
+`transport_class=streamable_http`, `authentication_class`,
+`catalog_contract_id`, `catalog_contract_digest`, `invoke_contract_id`,
+`invoke_contract_digest`, `authorization_profile_id`,
+`authorization_profile_digest`, `registration_requirement_class`,
+`client_registration_declaration_id`, and
+`client_registration_declaration_digest`. The two packages are exactly the
+Core-tools catalog and invoke v1 packages. The last five fields are null for
+`none` and `static_bearer`; for `oauth_bearer` they name the exact profile and
+same-release inert declaration, with
+`registration_requirement_class=plugin_declaration`. These selectors do not
+substitute for ADR-160's independent declaration and profile validation.
+The fixed shape contains no URL, handler, gateway selector, credential, or
+validated registration coordinate.
+
+The client record has exactly `schema_id=agent.tool.remote_client.v1`,
+`schema_version=1`, `client_id`, `catalog_provider_id`, `invoke_provider_id`,
+`connection_type_ids`, `transport_class=streamable_http`, the same four exact
+package fields as the source, `catalog_agent_tool_policy_digest`, and
+`invoke_agent_tool_policy_digest`. Connection types are a nonempty unique
+scalar-sorted array of at most 256 literal identifiers; no wildcard is valid.
+Registration omits exactly the two policy digests. Core fills them from the
+distinct provider policies after validating each actual handler, provider,
+package sidecar, ownership, activated manifest, and runtime artifact. The
+remote-client runtime binds the two already registered capability-specific
+handlers by these exact provider ids; it exposes no third handler or generic
+invoker. Duplicate client ids and duplicate source ids within a release reject
+the whole contribution. The enclosing active contribution supplies ownership
+and release coordinates; neither record invents them. Each record digest uses
+its schema id and complete canonical payload under the existing tool-value
+digest algorithm. Source payloads are bounded to 8192 canonical UTF-8 bytes;
+client payloads to 65536 bytes. Public names are 1 through 128 UTF-8 bytes.
+
 ## Frozen v2 worker and session envelopes
 
 `agent.run.sequential.binding.v2` retains the complete current native-tool

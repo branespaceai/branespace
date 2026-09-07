@@ -24,10 +24,12 @@ from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
     McpToolInvokeResponse,
 )
 from branespace.plugin_api.runtime.remote_connection_context_v1 import RemoteConnectionContextV1
+from branespace.plugin_api.runtime.remote_tool_client_v1 import RemoteToolClientRegistrationV1
 
 PLUGIN_ID = "ai.branespace.provider.mcp"
 CATALOG_PROVIDER_ID = PLUGIN_ID + ".catalog.v20260728"
 INVOKE_PROVIDER_ID = PLUGIN_ID + ".invoke.v20260728"
+CLIENT_ID = PLUGIN_ID + ".client.v20260728"
 
 
 class McpOutcomeUnknown(RuntimeError):
@@ -169,6 +171,27 @@ def invoke(request, context: RemoteConnectionContextV1):
             operation.close()
 
 
+def _declare_client(context: RemoteToolClientRegistrationV1):
+    context.declare_agent_tool_remote_client(
+        declaration={
+            "schema_id": "agent.tool.remote_client.v1",
+            "schema_version": 1,
+            "client_id": CLIENT_ID,
+            "catalog_provider_id": CATALOG_PROVIDER_ID,
+            "invoke_provider_id": INVOKE_PROVIDER_ID,
+            "connection_type_ids": [
+                "ai.branespace.integration.mcp.public",
+                "ai.branespace.integration.mcp.static_bearer",
+            ],
+            "transport_class": "streamable_http",
+            "catalog_contract_id": MCP_CATALOG_READ_CONTRACT_ID,
+            "catalog_contract_digest": MCP_CATALOG_READ_CONTRACT_DIGEST,
+            "invoke_contract_id": MCP_TOOL_INVOKE_CONTRACT_ID,
+            "invoke_contract_digest": MCP_TOOL_INVOKE_CONTRACT_DIGEST,
+        }
+    )
+
+
 def register(context):
     for provider, capability, contract, digest, risk, policy in (
         (
@@ -232,3 +255,4 @@ def register(context):
                 **policy,
             }
         )
+    _declare_client(context)

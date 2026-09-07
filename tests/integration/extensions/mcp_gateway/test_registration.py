@@ -1,0 +1,303 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.plugin_runtime import (
+    RuntimeRegistrationContext,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.agent_tool_facets import (
+    materialize_function_tool_contributions,
+)
+from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteSource
+from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from tests.support.extensions.mcp_gateway import DIGEST, PLUGIN, load_gateway
+from tools.repository_paths import REPOSITORY_ROOT
+
+OWNER = "ai.branespace.integration.mcp"
+
+
+class RemoteRegistrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.temp.name).resolve()
+        with patch("socket.getaddrinfo", side_effect=AssertionError("registration did DNS")):
+            cls.runtime, cls.handlers = load_gateway(cls.root, include_sources=True)
+        cls.contributions = {
+            item.plugin_id: item for item in cls.runtime.function_tool_contributions
+        }
+        if set(cls.contributions) != {OWNER, PLUGIN}:
+            raise AssertionError(
+                [(item.plugin_id, item.state, item.detail) for item in cls.runtime.plugin_results]
+            )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def fixture(self, plugin=PLUGIN):
+        contribution = self.contributions[plugin]
+        directory = "provider.mcp" if plugin == PLUGIN else "integration.mcp"
+        path = REPOSITORY_ROOT / "plugins" / directory / "plugin.json"
+        manifest = PluginManifest.from_mapping(json.loads(path.read_text()))
+        activated = ActivatedPluginManifest(
+            plugin,
+            manifest.name,
+            manifest.version,
+            str(path),
+            contribution.activated_manifest_digest,
+            manifest,
+            contribution.runtime_artifact_revision,
+        )
+        context = RuntimeRegistrationContext(plugin)
+        for policy in contribution.policies:
+            context.declare_agent_tool_policy(
+                declaration={
+                    key: value
+                    for key, value in policy.payload.items()
+                    if key not in {"activated_manifest_digest", "runtime_artifact_revision"}
+                }
+            )
+        for client in contribution.remote_clients:
+            context.declare_agent_tool_remote_client(
+                declaration={
+                    key: value
+                    for key, value in client.payload.items()
+                    if not key.endswith("agent_tool_policy_digest")
+                }
+            )
+        for facet in contribution.remote_sources:
+            context.declare_agent_tool_remote_source(facet=facet)
+        return activated, {
+            "context": context,
+            "providers": tuple(
+                item
+                for name in ("mcp.catalog.read", "mcp.tool.invoke")
+                for item in self.runtime.active_capabilities.descriptors_for(name)
+                if item.provider_plugin_id == plugin
+            ),
+            "handlers": tuple(
+                item for item in self.runtime.provider_handlers if item.provider_plugin_id == plugin
+            ),
+            "sidecars": tuple(
+                item
+                for item in self.runtime.provider_contract_sidecars
+                if item.provider_plugin_id == plugin
+            ),
+        }
+
+    def source_fixture(self, change, *, authentication="none"):
+        activated, inputs = self.fixture(OWNER)
+        raw = json.loads((REPOSITORY_ROOT / "plugins/integration.mcp/plugin.json").read_text())
+        index = 0 if authentication == "none" else 1
+        change(raw["connection_types"][index])
+        manifest = PluginManifest.from_mapping(raw)
+        activated = replace(
+            activated, manifest=manifest, manifest_digest=manifest_contract_digest(manifest)
+        )
+        facet = self.contributions[OWNER].remote_sources[index]
+        facet = AgentToolRemoteSource(
+            dict(facet.payload)
+            | {
+                "connection_type_declaration_digest": connection_type_digest(
+                    manifest.connection_types[index]
+                )
+            }
+        )
+        context = RuntimeRegistrationContext(OWNER)
+        context.declare_agent_tool_remote_source(facet=facet)
+        return activated, inputs | {"context": context}
+
+    def test_staged_owner_and_gateway_publish_independent_exact_records_without_io(self):
+        owner, gateway = self.contributions[OWNER], self.contributions[PLUGIN]
+        self.assertEqual(len(owner.remote_sources), 2)
+        self.assertEqual(owner.policies, ())
+        self.assertEqual(owner.remote_clients, ())
+        self.assertEqual(gateway.remote_sources, ())
+        (client,) = gateway.remote_clients
+        self.assertEqual(
+            list(client.payload["connection_type_ids"]),
+            sorted(facet.payload["connection_type_id"] for facet in owner.remote_sources),
+        )
+        policies = {item.payload["provider_id"]: item for item in gateway.policies}
+        for role in ("catalog", "invoke"):
+            provider_id = client.payload[f"{role}_provider_id"]
+            policy = policies[provider_id]
+            self.assertEqual(client.payload[f"{role}_agent_tool_policy_digest"], policy.digest)
+            self.assertEqual(
+                policy.payload["activated_manifest_digest"], gateway.activated_manifest_digest
+            )
+            self.assertEqual(
+                policy.payload["runtime_artifact_revision"], gateway.runtime_artifact_revision
+            )
+        for contribution in (owner, gateway):
+            activated, inputs = self.fixture(contribution.plugin_id)
+            self.assertEqual(
+                materialize_function_tool_contributions(activated, **inputs), (contribution,)
+            )
+
+    def test_missing_duplicated_wrong_owner_handler_or_sidecar_rejects_entire_client(self):
+        for name in ("providers", "handlers", "sidecars"):
+            for mode in ("missing", "duplicate", "wrong_owner"):
+                activated, inputs = self.fixture()
+                selected, *rest = inputs[name]
+                replacement = (
+                    ()
+                    if mode == "missing"
+                    else (selected, selected)
+                    if mode == "duplicate"
+                    else (replace(selected, provider_plugin_id=OWNER),)
+                )
+                inputs[name] = (*replacement, *rest)
+                with (
+                    self.subTest(name=name, mode=mode),
+                    self.assertRaises(AgentToolContractValidationError),
+                ):
+                    materialize_function_tool_contributions(activated, **inputs)
+        for field in ("runtime_artifact_revision", "activated_manifest_digest", "contract_digest"):
+            activated, inputs = self.fixture()
+            first, second = inputs["sidecars"]
+            inputs["sidecars"] = (replace(first, **{field: DIGEST}), second)
+            with self.subTest(field=field), self.assertRaises(AgentToolContractValidationError):
+                materialize_function_tool_contributions(activated, **inputs)
+
+    def test_missing_policy_or_duplicate_client_cannot_publish_compatibility(self):
+        for missing_policy in (True, False):
+            activated, inputs = self.fixture()
+            context = inputs["context"]
+            if missing_policy:
+                context._function_tool_policies.pop()
+            else:
+                context.declare_agent_tool_remote_client(
+                    declaration=context._remote_tool_clients[0]
+                )
+            with (
+                self.subTest(missing=missing_policy),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
+                materialize_function_tool_contributions(activated, **inputs)
+
+    def test_release_change_recomputes_both_policies_and_client_digest(self):
+        activated, inputs = self.fixture()
+        sidecars = tuple(
+            replace(item, runtime_artifact_revision=DIGEST) for item in inputs["sidecars"]
+        )
+        (changed,) = materialize_function_tool_contributions(
+            replace(activated, runtime_artifact_revision=DIGEST),
+            **(inputs | {"sidecars": sidecars}),
+        )
+        old = self.contributions[PLUGIN]
+        self.assertNotEqual(changed.remote_clients[0].digest, old.remote_clients[0].digest)
+        self.assertTrue(
+            all(a.digest != b.digest for a, b in zip(changed.policies, old.policies, strict=True))
+        )
+
+    def test_endpoint_projection_requires_exact_owned_declared_bounded_field(self):
+        for change in (
+            lambda item: item["settings_schema"].update(required=[]),
+            lambda item: item["settings_schema"].update(required="endpoint"),
+            lambda item: item["settings_schema"].update(properties=[]),
+            lambda item: item["settings_schema"]["properties"].update(endpoint={"type": "string"}),
+            lambda item: item["settings_schema"]["properties"].update(
+                endpoint={"type": ["string", "null"], "maxLength": 2048}
+            ),
+            lambda item: item["settings_schema"]["properties"]["endpoint"].update(maxLength=2049),
+            lambda item: item["settings_schema"]["properties"]["endpoint"].update(maxLength=True),
+        ):
+            activated, inputs = self.source_fixture(change)
+            with self.assertRaises(AgentToolContractValidationError):
+                materialize_function_tool_contributions(activated, **inputs)
+        activated, inputs = self.fixture(OWNER)
+        for other in (
+            replace(activated, plugin_id=PLUGIN),
+            replace(activated, manifest=replace(activated.manifest, connection_types=())),
+        ):
+            with self.assertRaises(AgentToolContractValidationError):
+                materialize_function_tool_contributions(other, **inputs)
+
+    def test_static_source_requires_only_exact_named_required_bearer_secret(self):
+        for change in (
+            lambda item: item.update(secret_requirements={}),
+            lambda item: item["secret_requirements"]["bearer_token"].update(required=False),
+            lambda item: item["secret_requirements"].update(
+                other=item["secret_requirements"]["bearer_token"]
+            ),
+            lambda item: item.update(
+                secret_requirements={"api_key": item["secret_requirements"]["bearer_token"]}
+            ),
+        ):
+            activated, inputs = self.source_fixture(change, authentication="static_bearer")
+            with self.assertRaises(AgentToolContractValidationError):
+                materialize_function_tool_contributions(activated, **inputs)
+        activated, inputs = self.source_fixture(
+            lambda item: item.update(
+                secret_requirements={
+                    "bearer_token": {
+                        "kind": "bearer_token",
+                        "required": True,
+                        "display_name": "Token",
+                    }
+                }
+            )
+        )
+        with self.assertRaises(AgentToolContractValidationError):
+            materialize_function_tool_contributions(activated, **inputs)
+
+    def test_duplicate_source_and_oauth_selectors_without_evidence_cannot_publish(self):
+        activated, inputs = self.fixture(OWNER)
+        context = inputs["context"]
+        context.declare_agent_tool_remote_source(facet=context._remote_tool_sources[0])
+        with self.assertRaises(AgentToolContractValidationError):
+            materialize_function_tool_contributions(activated, **inputs)
+        activated, inputs = self.fixture(OWNER)
+        context = RuntimeRegistrationContext(OWNER)
+        facet = self.contributions[OWNER].remote_sources[0]
+        context.declare_agent_tool_remote_source(
+            facet=AgentToolRemoteSource(
+                dict(facet.payload)
+                | {
+                    "authentication_class": "oauth_bearer",
+                    "authorization_profile_id": "fixture.oauth",
+                    "authorization_profile_digest": DIGEST,
+                    "registration_requirement_class": "plugin_declaration",
+                    "client_registration_declaration_id": "fixture.registration",
+                    "client_registration_declaration_digest": DIGEST,
+                }
+            )
+        )
+        with self.assertRaisesRegex(AgentToolContractValidationError, "oauth_evidence_unavailable"):
+            materialize_function_tool_contributions(activated, **(inputs | {"context": context}))
+
+    def test_source_manifest_drift_withholds_sources_without_selecting_or_removing_gateway(self):
+        manifest_path = self.root / "plugins/integration.mcp/plugin.json"
+        original = manifest_path.read_text()
+        try:
+            raw = json.loads(original)
+            raw["connection_types"][0]["display_name"] = "Changed source declaration"
+            manifest_path.write_text(json.dumps(raw))
+            runtime = load_plugin_runtime_providers(
+                home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+            )
+            self.assertEqual(
+                [item.plugin_id for item in runtime.function_tool_contributions], [PLUGIN]
+            )
+            self.assertEqual(
+                runtime.function_tool_contributions[0].remote_clients,
+                self.contributions[PLUGIN].remote_clients,
+            )
+        finally:
+            manifest_path.write_text(original)
+
+
+if __name__ == "__main__":
+    unittest.main()

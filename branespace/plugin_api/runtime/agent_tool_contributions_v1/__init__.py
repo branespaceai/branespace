@@ -3,6 +3,7 @@
 from branespace.kernel.domain.agent_tools.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
+    AgentToolRemoteSource,
     ModelToolContractCompatibility,
     validate_agent_tool_projection_declaration,
 )
@@ -10,6 +11,7 @@ from branespace.kernel.domain.agent_tools.facets import (
 __all__ = (
     "AgentToolContractFamily",
     "AgentToolProjection",
+    "AgentToolRemoteSource",
     "ModelToolContractCompatibility",
     "validate_agent_tool_projection_declaration",
 )

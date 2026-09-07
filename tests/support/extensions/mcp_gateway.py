@@ -96,12 +96,12 @@ class Context:
         return object()
 
 
-def load_gateway(root):
+def load_gateway(root, *, include_sources=False):
     root = root.resolve()
     home = ensure_home(root / "home")
     initialize_database(home)
     plugins = root / "plugins"
-    for name in ("provider.mcp", "core.tools"):
+    for name in ("provider.mcp", "core.tools", *(("integration.mcp",) if include_sources else ())):
         source = plugins / name
         shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
         if name == "core.tools":
