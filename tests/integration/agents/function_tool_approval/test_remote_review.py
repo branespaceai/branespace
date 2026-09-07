@@ -18,6 +18,9 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.function_tools.cli_presenter import (
+    FunctionToolCliOperationPresenter,
+)
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolAdmissionError
 from branespace.app.services.agent_tools.function_tool_local_execution import (
     ToolInvocationOutcomeUnknown,
@@ -134,6 +137,10 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         review = self.owner.prepare(**self.command)
         self.assertIs(type(review), FunctionToolOperationReview)
         self.assertEqual(review, self.owner.refresh())
+        with self.assertRaises(FunctionToolOperationApprovalUnavailable):
+            self.owner.decide_from_controlling_terminal()
+        with self.assertRaises(FunctionToolOperationApprovalUnavailable):
+            FunctionToolCliOperationPresenter(approvals=self.owner)
         rendered_arguments = review.rendering.split("Arguments (complete JSON):\n")[1]
         self.assertEqual(json.loads(rendered_arguments), self.arguments)
         self.assertNotIn("\x1b", review.rendering)

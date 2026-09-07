@@ -1976,6 +1976,59 @@ preparation/start, and active Turn/Run provenance still need their joins. These
 are focused R&D results, not ordinary conversation-submission eligibility or
 release qualification.
 
+### Controlling-Terminal Function-Tool Operation Consent — 2026-09-07
+
+R&D mode. The accepted `local.cli` operation-approval branch now uses a fresh
+Run-owned presenter identity and the existing canonical approval record, CAS,
+budget reservation, invocation seal, and MCP executor. It grants no authority
+and accepts no caller-supplied approval Boolean. Core renders the complete
+escaped arguments and destination, then the controlling terminal requires the
+exact `APPROVE TOOL <prepared-approval digest>` phrase. CLI records keep the
+Web-proof digest null. CLI and Web presenter types reject each other's owners.
+
+The Run thread rechecks the exact proposal, rendering, grants, binding,
+catalog, and deadlines after terminal input and before the approval CAS.
+Denial, noninteractive use, expiry, and leaf revocation produce acknowledged
+pre-Move refusals. Lost approved readback remains uncertain and cannot dispatch
+or retry. One bounded timer interrupts terminal input at the local monotonic
+deadline without writing durable state. Local close also wakes a waiting
+terminal and retires its private pending references on the Run thread; durable
+Run/turn cancellation remains a separate unfinished join.
+
+The actual v2 worker, live host currentness, callback delivery, tool approval,
+MCP invocation, and model continuation also pass together using the CLI
+presenter. That test retains the older explicit fixture initial-session seam;
+it does not claim the managed initial-owner/worker composition is finished.
+The presenter lives with the Run-specific function-tool host so that the
+shared `agent_tools` package remains within its existing direct-child limit.
+No package budget, durable schema, old Web proof, or kernel authority changed.
+
+Verification:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_cli_review
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_cli_review tests.integration.agents.function_tool_approval.test_remote_review.RemoteToolOperationReviewTests.test_exact_rendering_and_real_web_decision_drive_three_completed_moves tests.integration.agents.function_tool_approval.test_remote_review.RemoteToolOperationReviewTests.test_lost_approved_readback_cannot_publish_consent_or_retry
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_cli_worker
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_cli_review.FunctionToolCliReviewTests.test_local_close_wakes_pending_terminal_and_does_not_dispatch tests.integration.agents.function_tool_approval.test_cli_review.FunctionToolCliReviewTests.test_noninteractive_use_invalidates_the_proposal_without_a_tool_move tests.integration.agents.function_tool_approval.test_cli_worker
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The initial scenario reproduced the missing presenter as an import failure;
+its implemented MCP/model round trip passed in 27.927 seconds. The 10-case
+CLI/Web regression run took 240.110 seconds: 8 passed and 2 fixture cases
+incorrectly passed text to the terminal's fixed-message exception constructors.
+After correcting those constructors, both cases and the final worker route
+passed, 3 tests in 93.962 seconds. The initial worker check passed in 49.118
+seconds. The first architecture run had 19 passes and one package-layout
+failure in 13.120 seconds; moving the new presenter resolved that failure,
+with all 20 checks passing in 12.956 seconds. Ruff and formatting checks cover
+all changed Python files. Inventory discovery records 8,575 tests in 906 modules.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-cli-*.log`.
+All terminal decisions and provider responses are synthetic; network traffic
+uses disposable local fixtures. No saved API key, real account, user home,
+main checkout, release artifacts, or exhaustive qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

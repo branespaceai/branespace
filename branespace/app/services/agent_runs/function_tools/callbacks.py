@@ -11,6 +11,9 @@ from __future__ import annotations
 from threading import Event, current_thread
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.function_tools.cli_presenter import (
+    FunctionToolCliOperationPresenter,
+)
 from branespace.app.services.agent_runs.function_tools.rejections import (
     FunctionToolProposalRejections,
 )
@@ -74,7 +77,8 @@ class FunctionToolWorkerCallbacks:
         if (
             type(model_moves) is not FunctionToolModelMoves
             or type(remote_executor) is not RemoteFunctionToolExecutor
-            or type(presenter) is not FunctionToolOperationPresenter
+            or type(presenter)
+            not in (FunctionToolOperationPresenter, FunctionToolCliOperationPresenter)
         ):
             raise FunctionToolWorkerCallbackUnavailable("function_tool_callback_binding_invalid")
         bound, owner = model_moves._bound, presenter._owner

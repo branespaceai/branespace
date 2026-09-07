@@ -3,7 +3,8 @@
 The trusted host authors the entire rendering. A Web decision requires the
 separate Job/page presenter key and an acknowledged canonical approval CAS.
 This Run-thread owner neither dispatches a tool nor turns uncertain persistence into a
-failure observation. CLI presentation and credential-bearing lanes are separate.
+failure observation. CLI decisions require the controlling terminal; they never
+accept an approval Boolean from the caller. Credential-bearing lanes are separate.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import json
 import time
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
-from threading import Event, current_thread
+from threading import Event, RLock, Timer, current_thread
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.http_authority_scope import (
@@ -62,6 +63,7 @@ from branespace.kernel.domain.agent_tools.worker_values import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 MAX_TRUSTED_ARGUMENT_RENDERING_BYTES = 393_216
+_CLI_GUARD = object()
 
 
 class FunctionToolOperationApprovalUnavailable(RuntimeError):
@@ -90,6 +92,12 @@ class _Pending:
     deadline_monotonic: float
 
 
+@dataclass(frozen=True, slots=True)
+class _CliPresenterSession:
+    presenter_session_id: str
+    expires_at: str
+
+
 class FunctionToolOperationApprovals:
     def __init__(
         self,
@@ -97,14 +105,18 @@ class FunctionToolOperationApprovals:
         admission: FunctionToolRunAdmission,
         journal: FunctionToolInvocationJournal,
         custody: RunToolCustody,
-        presenters: InMemoryWebShellPresenterRegistry,
+        presenters: InMemoryWebShellPresenterRegistry | None,
         presenter_session_id: str | None,
+        _cli_guard: object | None = None,
     ):
+        cli = _cli_guard is _CLI_GUARD and presenters is None and presenter_session_id is None
         if (
             type(admission) is not FunctionToolRunAdmission
             or type(journal) is not FunctionToolInvocationJournal
             or type(custody) is not RunToolCustody
-            or type(presenters) is not InMemoryWebShellPresenterRegistry
+            or not (
+                cli or _cli_guard is None and type(presenters) is InMemoryWebShellPresenterRegistry
+            )
             or not admission._remote_tools
             or admission._requirements is None
             or journal._require_current != admission.require_current
@@ -127,6 +139,14 @@ class FunctionToolOperationApprovals:
         self._presenter_id = (
             None if presenter_session_id is None else require_correlation_id(presenter_session_id)
         )
+        self._cli_session = (
+            _CliPresenterSession(str(uuid4()), journal._limits.payload["deadline"]) if cli else None
+        )
+        self._cli_lock = RLock()
+        self._cli_interruption: Event | None = None
+        self._presenter_origin = "local.cli" if cli else "local.http"
+        if cli:
+            self._presenter_id = self._cli_session.presenter_session_id
         self._store = SQLiteToolOperationApprovalStore(
             admission._connection,
             transactions=admission._transactions,
@@ -138,6 +158,20 @@ class FunctionToolOperationApprovals:
         self._presenter_attached = False
         self._presenter = self._resolve_presenter()
         journal._operation_approvals = self
+
+    @classmethod
+    def for_controlling_terminal(cls, *, admission, journal, custody):
+        """Bind a fresh local presenter identity, without approving a proposal."""
+        if cls is not FunctionToolOperationApprovals:
+            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_binding_invalid")
+        return cls(
+            admission=admission,
+            journal=journal,
+            custody=custody,
+            presenters=None,
+            presenter_session_id=None,
+            _cli_guard=_CLI_GUARD,
+        )
 
     def prepare(self, *, proposal, tool, arguments, result_limit_bytes=MAX_RESULT_BYTES):
         """Return one acknowledged review, or a proven pre-Move presenter refusal."""
@@ -249,7 +283,7 @@ class FunctionToolOperationApprovals:
                     "effect_class": value["effective_policy"]["effect_floor"],
                     "data_egress_class": value["effective_policy"]["data_egress_floor"],
                     "result_disclosure_class": RESULT_DISCLOSURE_CLASS,
-                    "presenter_origin": "local.http",
+                    "presenter_origin": self._presenter_origin,
                     "presenter_session_id": self._presenter_id,
                     "presenter_decision_proof_digest": None,
                     "issued_at": _timestamp(now),
@@ -328,7 +362,11 @@ class FunctionToolOperationApprovals:
     def decide(self, proof: ToolOperationPresenterProof):
         """Return approved metadata or an acknowledged no-Move refusal."""
         self._check()
-        if self._pending is None or type(proof) is not ToolOperationPresenterProof:
+        if (
+            self._pending is None
+            or type(proof) is not ToolOperationPresenterProof
+            or self._presenter_origin != "local.http"
+        ):
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
         self._busy = True
         try:
@@ -347,20 +385,89 @@ class FunctionToolOperationApprovals:
                 raise
             except FunctionToolAdmissionError:
                 return self._terminate("invalidated", "binding_drifted")
-            pending = self._pending
-            if decided.payload["state"] == "denied":
-                return self._publish_refusal(pending, "approval_denied")
-            self._approved = replace(
-                pending,
-                review=FunctionToolOperationReview(decided, pending.review.rendering),
-            )
-            self._pending = None
-            return decided
+            return self._acknowledge_decision(decided)
         finally:
             self._busy = False
 
+    def decide_from_controlling_terminal(self):
+        """Read exact human consent locally, then recheck and CAS this proposal."""
+        from branespace.app.runtime.computer_execution_terminal import (
+            ComputerExecutionControllingTerminalInputError,
+            ComputerExecutionControllingTerminalInterruptedError,
+            ComputerExecutionControllingTerminalUnavailableError,
+        )
+        from branespace.app.services.agent_runs.function_tools.cli_presenter import (
+            _confirm_exact_cli_review,
+        )
+
+        self._check()
+        if self._pending is None or self._presenter_origin != "local.cli":
+            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
+        self._busy = True
+        try:
+            current = self._refresh()
+            if type(current) is ToolInvocationResult:
+                return current
+            with self._cli_lock:
+                if self._closed.is_set():
+                    raise FunctionToolOperationApprovalUnavailable(
+                        "tool_operation_review_unavailable"
+                    )
+                interrupted = self._cli_interruption = Event()
+            expiry = Timer(
+                max(0.0, self._pending.deadline_monotonic - self._journal._monotonic_time()),
+                interrupted.set,
+            )
+            expiry.daemon = True
+            expiry.start()
+            try:
+                approved = _confirm_exact_cli_review(current, interruption_event=interrupted)
+            except (
+                ComputerExecutionControllingTerminalInputError,
+                ComputerExecutionControllingTerminalInterruptedError,
+                ComputerExecutionControllingTerminalUnavailableError,
+            ):
+                current = self._refresh()
+                if type(current) is ToolInvocationResult:
+                    return current
+                return self._terminate("invalidated", "presenter_unavailable")
+            finally:
+                expiry.cancel()
+                with self._cli_lock:
+                    self._cli_interruption = None
+            if type(approved) is not bool:
+                return self._terminate("invalidated", "presenter_unavailable")
+            current = self._refresh()
+            if type(current) is ToolInvocationResult:
+                return current
+            now = self._journal._now()
+            replacement = current.approval.transition(
+                "approved" if approved else "denied",
+                expected_revision=current.approval.payload["revision"],
+                now=now,
+            )
+            try:
+                decided = self._decide_cas(current.approval, replacement, now)
+            except FunctionToolAdmissionError:
+                return self._terminate("invalidated", "binding_drifted")
+            return self._acknowledge_decision(decided)
+        finally:
+            self._busy = False
+
+    def _acknowledge_decision(self, decided):
+        pending = self._pending
+        if decided.payload["state"] == "denied":
+            return self._publish_refusal(pending, "approval_denied")
+        self._approved = replace(
+            pending,
+            review=FunctionToolOperationReview(decided, pending.review.rendering),
+        )
+        self._pending = None
+        return decided
+
     def _decide_cas(self, expected, replacement, timestamp):
-        # The registry holds its lock. No registry call or dispatch is allowed here.
+        # The presenter verified this exact request. No presenter call or
+        # dispatch is allowed inside the following transaction.
         pending = self._pending
         if pending is None or expected != pending.review.approval:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_changed")
@@ -494,6 +601,12 @@ class FunctionToolOperationApprovals:
         )
 
     def _resolve_presenter(self):
+        if self._presenter_origin == "local.cli":
+            return (
+                self._cli_session
+                if current_thread() is self._thread and not self._closed.is_set()
+                else None
+            )
         if self._presenter_id is None:
             return None
         session = self._presenters.resolve_tool_operation_session(
@@ -590,6 +703,14 @@ class FunctionToolOperationApprovals:
                 raise FunctionToolAdmissionError("tool_operation_presenter_unavailable")
             return operation()
 
+        if self._presenter_origin == "local.cli":
+            with self._cli_lock:
+                if (
+                    self._resolve_presenter() != self._presenter
+                    or self._journal._now() >= self._presenter.expires_at
+                ):
+                    raise FunctionToolAdmissionError("tool_operation_presenter_unavailable")
+                return admitted()
         try:
             return self._presenters.run_while_tool_operation_session_active(
                 job_id=self._admission._job_id,
@@ -611,11 +732,16 @@ class FunctionToolOperationApprovals:
 
     def close(self):
         self._closed.set()
+        if self._presenter_origin == "local.cli":
+            with self._cli_lock:
+                self._cli_session = None
+                if self._cli_interruption is not None:
+                    self._cli_interruption.set()
         # A request thread may revoke authority immediately, but the Run thread
         # alone clears state that its in-flight admission still references.
         if current_thread() is self._thread:
             self._pending = self._approved = None
-        if self._presenter_id is not None:
+        if self._presenters is not None and self._presenter_id is not None:
             self._presenters.retire_tool_operation_session(
                 job_id=self._admission._job_id,
                 presenter_session_id=self._presenter_id,

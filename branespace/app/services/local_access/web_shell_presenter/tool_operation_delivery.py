@@ -69,7 +69,10 @@ class FunctionToolOperationPresenter:
     """One Job, one live review, one queued decision and finite replay metadata."""
 
     def __init__(self, *, approvals: FunctionToolOperationApprovals):
-        if type(approvals) is not FunctionToolOperationApprovals:
+        if (
+            type(approvals) is not FunctionToolOperationApprovals
+            or approvals._presenter_origin != "local.http"
+        ):
             raise FunctionToolPresenterUnavailable("tool_presenter_owner_invalid")
         approvals._check()
         if approvals._presenter_attached:
