@@ -3648,6 +3648,174 @@ callback cannot execute through v2. A normal failed tool observation travels
 in a successful IPC envelope; callback-integrity failures use the closed
 `agent.run.sequential.callback_error.v2`, never a recoverable observation.
 
+## Frozen initial function-tool consent variant
+
+The existing sequential initial-challenge ceremony admits the exact variants
+below. Each uses `schema_version=1`; no existing schema tag accepts their added
+fields. Packet, displayed plan, result and decision tags must agree, and a
+legacy packet cannot authorize a function-tool binding. The durable record
+remains `agent.run.supervised_challenge.sequential_trusted_host.v1`, with the
+existing prepared/approved/consumed/expired/invalidated state machine and the
+exact two function-tool profile/request pairs. There is no new durable consent
+object or generic invocation route.
+
+The closed field inventories are:
+
+```json
+{
+  "agent.run.prepare_request.sequential_function_tools_trusted_host.v1": [
+    "agent_provider_id",
+    "computer_allowance",
+    "computer_cwd",
+    "computer_predicates",
+    "delegation_lifetime_seconds",
+    "function_tool_binding_set_digest",
+    "image_generation_model_id",
+    "image_generation_provider_id",
+    "image_generation_provider_plugin_id",
+    "memory_mode",
+    "memory_observe_provider_id",
+    "memory_recall_provider_id",
+    "memory_scope_id",
+    "model_id",
+    "model_provider_id",
+    "presenter_session_id",
+    "request",
+    "resource_reference",
+    "saved_profile_id",
+    "saved_profile_revision",
+    "schema_id",
+    "schema_version",
+    "web_search_model_id",
+    "web_search_provider_id",
+    "web_search_provider_plugin_id"
+  ],
+  "agent.run.plan.sequential_function_tools_trusted_host.v1": [
+    "actor_id",
+    "agent_binding_digest",
+    "agent_provider_id",
+    "agent_provider_plugin_id",
+    "agent_runtime_artifact_revision",
+    "agent_worker_containment",
+    "agent_worker_trust_class",
+    "approval_method",
+    "authority_scope",
+    "challenge_expires_at",
+    "challenge_id",
+    "command_name",
+    "command_origin",
+    "computer_allowance",
+    "computer_binding_digest",
+    "computer_cwd",
+    "computer_output_flow_id",
+    "computer_predicates",
+    "concurrency",
+    "delegation_lifetime_seconds",
+    "execution_profile",
+    "function_tool_binding_set_digest",
+    "function_tool_bindings",
+    "function_tool_warning_id",
+    "host_generation_id",
+    "invocation_id",
+    "issued_at",
+    "limits_digest",
+    "memory_mode",
+    "memory_observe_provider_id",
+    "memory_plugin_id",
+    "memory_recall_provider_id",
+    "memory_scope_id",
+    "model_data_egress_class",
+    "model_id",
+    "model_provider_class",
+    "model_provider_id",
+    "model_provider_plugin_id",
+    "policy_digest",
+    "presenter_id",
+    "presenter_nonce",
+    "presenter_session_id",
+    "principal_class",
+    "request",
+    "request_schema_id",
+    "resource_descriptor_digest",
+    "resource_reference",
+    "saved_profile_id",
+    "saved_profile_revision",
+    "schema_id",
+    "schema_version",
+    "warning_id"
+  ],
+  "agent.run.challenge_packet.sequential_function_tools_trusted_host.v1": [
+    "challenge_id",
+    "challenge_token",
+    "prepare_request",
+    "safe_computer_resource_descriptor",
+    "schema_id",
+    "schema_version"
+  ],
+  "agent.run.prepare_result.sequential_function_tools_trusted_host.v1": [
+    "challenge_packet",
+    "fingerprint",
+    "plan",
+    "plan_commitment",
+    "schema_id",
+    "schema_version"
+  ],
+  "agent.run.approval_decision.sequential_function_tools_trusted_host.v1": [
+    "challenge_packet",
+    "decision",
+    "presenter_proof",
+    "schema_id",
+    "schema_version"
+  ]
+}
+```
+
+The saved profile id and revision must equal the actual conversation-turn
+request metadata; the selected Agent identity must agree as well. The full,
+ordered `function_tool_bindings` array revalidates as `agent.tool.binding.v1`
+records and its `agent.tool.binding_set.v1` digest must equal
+`function_tool_binding_set_digest` in both packet and plan. At live composition,
+the complete array, digest, execution profile and `agent_binding_digest` must
+match the exact current `agent.run.sequential.binding.v2`. Computer identity,
+policy, limits, presenter, output flow and predicates retain their existing
+exact correlation checks. Client labels never replace these evidence joins.
+
+This first exact transient variant has disabled Memory, absent native image/Web
+selections, and only `per_operation` function-tool selections. It grants no
+`agent.run.tool_delegation_allowance.v1`. A typed `run_delegated` selection is
+rejected unless a separately closed initial variant displays and seals the
+complete materialized request set described above. Neither contextual profile
+carries inline attachment bytes in these packets; contextual artifact custody
+retains the existing separate host boundary. No unsupported role is silently
+dropped or converted to another profile.
+
+The plan envelope contains exactly `canonical_json_protocol`, `digest_protocol`
+and `plan`. Its canonical JSON protocol remains `branespace.canonical_json.v1`;
+the digest protocol is
+`agent.run.plan_commitment.function_tools.hmac_sha256.v1`. The commitment uses
+the existing raw 32-byte challenge token as the HMAC-SHA-256 key over the entire
+canonical envelope, including the saved revision and full tool inventory. The
+wire value remains `hmac-sha256:` plus lowercase hex, and the fingerprint and
+controlling-terminal `run <fingerprint>` phrase retain the existing rules.
+
+Existing limits remain exact: the challenge expires 300 seconds after issue;
+prepare requests are at most 2,000,000 canonical bytes, packets and displayed
+plan envelopes 2,097,152 bytes, and prepare results and initial decisions
+4,194,304 bytes. The request itself remains bounded by 1,048,576 bytes.
+`function_tool_warning_id` is
+`agent.run.warning.function_tools_trusted_host.v1`; trusted rendering explains
+definition/result disclosure to the selected model, separate exact operation
+approval, unclassified MCP effects, and the absence of function-tool Run
+delegation. All scalar data is escaped by the existing trusted renderer; the
+token is not displayed. Durable challenge metadata contains neither raw request
+content nor tool definitions, credentials, the token or a presenter key.
+
+Approval is still one-use. Denial, expiry, stale live composition or loss of the
+trusted presenter creates no Run and dispatches nothing. HTTP transport
+credentials alone do not approve a request; Web proof remains the existing
+phase-specific ceremony. This contract does not make an unjoined transport,
+retained role or callback eligible for production.
+
 ## Frozen Run approval and consumer records
 
 The following field inventories close the metadata records described above.

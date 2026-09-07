@@ -1,0 +1,199 @@
+"""Actual saved roles prepare a private packet and content-free durable consent."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime
+
+from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    FunctionToolInitialConsentUnavailable,
+    prepare_function_tool_initial_consent,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+    apply_cli_sequential_run_challenge_decision_with_receipt,
+    prepare_durable_sequential_run_challenge,
+    read_durable_sequential_run_challenge,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+    render_sequential_run_initial_challenge,
+)
+from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    prepare_function_tool_profile,
+)
+from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunDisplayedPlan,
+    SequentialRunPrepareRequest,
+    SequentialRunSupervisedChallengeState,
+    build_sequential_run_prepare_result,
+    new_prepared_sequential_run_challenge,
+    new_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.integration.agents.function_tool_preparation import test_profile_preparation as fixture
+from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+
+
+class FunctionToolInitialConsentTests(unittest.TestCase):
+    def harness(self, **options):
+        support = fixture.FunctionToolProfilePreparationTests()
+        self.addCleanup(support.doCleanups)
+        h = support.harness(**options)
+        profile = prepare_function_tool_profile(**support.arguments(h))
+        computer = support.computer(h)
+        _, request, _ = consent_fixture.payloads(h.profile)
+        turn = request["request"]["metadata"]["branespace.conversation_turn.v1"]
+        turn.update(
+            preset_id=h.preset.preset_id,
+            preset_revision=h.preset.revision,
+            conversation_authority_agent_provider_id=h.document.agent_provider_id,
+            conversation_authority_agent_provider_plugin_id=h.document.agent_provider_plugin_id,
+        )
+        inputs = dict(
+            profile=profile,
+            computer=computer,
+            request=request["request"],
+            computer_cwd=request["computer_cwd"],
+            computer_predicates=request["computer_predicates"],
+        )
+        return support, h, inputs
+
+    def test_actual_profile_packet_persists_and_decides_without_creating_a_run_or_effect(self):
+        _, h, inputs = self.harness()
+        before = h.events.list_events()
+        prepared = prepare_function_tool_initial_consent(**inputs)
+        prepared.require_current()
+        self.assertEqual(h.events.list_events(), before)
+        result = prepared.prepare_result
+        self.assertEqual(result.plan.payload["function_tool_binding_set_digest"], h.bindings.digest)
+        self.assertEqual(result.plan.payload["saved_profile_revision"], h.preset.revision)
+        display, phrase = render_sequential_run_initial_challenge(result)
+        self.assertIn(b"document.read", display)
+        self.assertNotIn(
+            result.challenge_packet.challenge_token.to_transport_value().encode(), display
+        )
+        challenge = new_prepared_sequential_run_challenge(
+            result,
+            physical_resource_lock_id=inputs["computer"].physical_resource_lock_id,
+        )
+        stored = prepare_durable_sequential_run_challenge(
+            app_home=h.home,
+            challenge=challenge,
+            now=result.plan.payload["issued_at"],
+        )
+        self.assertEqual(stored.challenge, challenge)
+        receipt = apply_cli_sequential_run_challenge_decision_with_receipt(
+            app_home=h.home,
+            expected=challenge,
+            prepare_result=result,
+            approval_phrase=phrase.decode(),
+            transitioned_at=result.plan.payload["issued_at"],
+        )
+        self.assertTrue(receipt.applied)
+        self.assertIs(receipt.challenge.state, SequentialRunSupervisedChallengeState.APPROVED)
+        self.assertEqual(
+            read_durable_sequential_run_challenge(
+                app_home=h.home,
+                challenge_id=challenge.challenge_id,
+            ),
+            receipt.challenge,
+        )
+        again = apply_cli_sequential_run_challenge_decision_with_receipt(
+            app_home=h.home,
+            expected=challenge,
+            prepare_result=result,
+            approval_phrase=phrase.decode(),
+            transitioned_at=result.plan.payload["issued_at"],
+        )
+        self.assertFalse(again.applied)
+        self.assertEqual(again.challenge, receipt.challenge)
+        self.assertEqual(h.events.list_events(), before)
+        self.assertEqual(h.requests(), [])
+        self.assertFalse(h.computer_calls.exists())
+        durable = json.dumps(to_json_compatible(receipt.challenge.payload))
+        for private in (
+            "Earlier request",
+            "Read one local document.",
+            result.challenge_packet.challenge_token.to_transport_value(),
+        ):
+            self.assertNotIn(private, durable)
+
+    def test_profile_and_computer_drift_expiry_and_foreign_thread_refuse_currentness(self):
+        support, h, inputs = self.harness(profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+        prepared = prepare_function_tool_initial_consent(**inputs)
+        prepared.require_current()
+        deadline = datetime.fromisoformat(
+            prepared.prepare_result.plan.payload["challenge_expires_at"]
+        )
+        with self.assertRaisesRegex(
+            FunctionToolInitialConsentUnavailable, "^function_tool_initial_consent_unavailable$"
+        ):
+            prepared.require_current(now=deadline)
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            self.assertRaises(FunctionToolInitialConsentUnavailable),
+        ):
+            worker.submit(prepared.require_current).result()
+        support.replace_profile(h, display_name="Revised tools")
+        before = h.events.list_events()
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            prepared.require_current()
+        self.assertEqual(h.events.list_events(), before)
+        self.assertEqual(h.requests(), [])
+        self.assertFalse(h.computer_calls.exists())
+
+    def test_authenticated_but_substituted_tool_inventory_and_revoked_resource_are_refused(self):
+        _, h, inputs = self.harness()
+        prepared = prepare_function_tool_initial_consent(**inputs)
+        result = prepared.prepare_result
+        request = to_json_compatible(result.challenge_packet.prepare_request.payload)
+        plan = to_json_compatible(result.plan.payload)
+        request["function_tool_binding_set_digest"] = SavedToolBindingSet(()).digest
+        plan.update(
+            function_tool_binding_set_digest=request["function_tool_binding_set_digest"],
+            function_tool_bindings=[],
+        )
+        packet = new_sequential_run_challenge_packet(
+            challenge_id=result.challenge_packet.challenge_id,
+            safe_computer_resource_descriptor=result.challenge_packet.safe_computer_resource_descriptor,
+            challenge_token=result.challenge_packet.challenge_token,
+            prepare_request=SequentialRunPrepareRequest(request),
+        )
+        forged = replace(
+            prepared,
+            prepare_result=build_sequential_run_prepare_result(
+                packet, SequentialRunDisplayedPlan(plan)
+            ),
+        )
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            forged.require_current()
+        changed_computer = to_json_compatible(prepared.computer_plan.payload)
+        changed_computer["approved_cwd"] = "/another/path"
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            replace(
+                prepared, computer_plan=type(prepared.computer_plan)(changed_computer)
+            ).require_current()
+        before = h.events.list_events()
+        inputs["computer"]._revoke_initial_challenge_preparation()
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            prepared.require_current()
+        self.assertEqual(h.events.list_events(), before)
+        self.assertEqual(h.requests(), [])
+
+    def test_unimplemented_native_roles_and_naive_clock_are_not_silently_dropped(self):
+        _, h, inputs = self.harness(native=True)
+        before = h.events.list_events()
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            prepare_function_tool_initial_consent(**inputs)
+        self.assertEqual(h.events.list_events(), before)
+        self.assertEqual(h.requests(), [])
+        self.assertFalse(h.computer_calls.exists())
+        # A caller-supplied local/naive clock cannot be mistaken for UTC authority.
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            prepare_function_tool_initial_consent(
+                **inputs, now=datetime.now(UTC).replace(tzinfo=None)
+            )

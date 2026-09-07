@@ -20,7 +20,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+    function_tool_challenge_schema,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecision,
     SequentialRunApprovalDecisionValue,
     SequentialRunPrepareResult,
@@ -280,6 +285,12 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
             prepare_result=prepare_result,
         )
         decision = SequentialRunApprovalDecision(
+            schema_id=function_tool_challenge_schema(
+                "approval_decision",
+                function_tools=prepare_result.plan.payload["schema_id"]
+                == FUNCTION_TOOL_PLAN_SCHEMA_ID,
+                legacy=SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
+            ),
             challenge_packet=prepare_result.challenge_packet,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
         )

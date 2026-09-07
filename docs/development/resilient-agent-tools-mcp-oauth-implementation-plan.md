@@ -1799,6 +1799,76 @@ transient function-tool challenge variant, trusted presentation, currentness,
 atomic consent consumption and ordinary conversation dispatch are still being
 implemented. Installed homes and release evidence remain untouched.
 
+### Initial Function-Tool Consent Packet And Live Preparation — 2026-09-07
+
+The existing challenge ceremony now has an exact transient function-tool
+variant with separate prepare-request, plan, packet, result and decision tags
+and a separate plan HMAC domain. Its full ordered tool inventory and saved
+profile revision are committed alongside the existing Agent, model, computer,
+request, presenter and policy facts. The profile identity must match the
+conversation request. Legacy tags still reject the new fields, mixed envelopes
+are rejected, and durable challenge storage still receives only the existing
+content-free metadata. The exact field inventories are in ADR-159's companion.
+
+This first variant accepts per-operation tool selections with disabled Memory
+and absent native image/Web selections. It creates no typed Run delegation
+allowance. The trusted terminal renderer explains definition/result egress,
+separate operation approval, unclassified remote effects and untrusted tool
+content, displays every scalar, and excludes the token. The shared durable CLI
+CAS selects the matching exact decision schema and retains its single-winner
+readback and uncertain-outcome behavior.
+
+`prepare_function_tool_initial_consent` now joins the actual saved revision,
+mounted Agent/model/typed or remote selections, and selected computer into that
+packet. Its currentness check re-resolves the exact roles and resource, checks
+expiry and owner thread, and rejects a substituted tool inventory or computer
+plan even if its transient HMAC is otherwise valid. It creates no durable
+challenge, grant, Job, Run, worker or effect. A disposable integration joins its
+packet to the real challenge store and CLI decision/readback without creating
+another Run or calling a provider. The submitted conversation metadata in this
+fixture is synthetic; public turn materialization and launch remain separate.
+
+Shared legacy scalar checks moved into the existing challenge primitives; the
+function-tool validation lives in the existing tool domain. No package or file
+budget increased, and the old 1,040-line plan-module exception was removed.
+Initial architecture attempts exposed the exact direct-child budget and mixed
+hub/leaf restriction; their failure logs are retained. The final organization
+passes both restrictions and preserves the existing public import path.
+
+Verification (all commands used `.venv/bin/python -B -m unittest`):
+
+- The initial exact-variant reproduction failed one test with two subtest
+  errors in 0.017 seconds. The first fix passed it in 0.071 seconds.
+- The final domain/presenter command covered
+  `tests.unit.kernel.domain.agents.test_function_tool_initial_challenges`,
+  `test_sequential_run_challenges`, `test_sequential_run_verified_web_transition`,
+  `test_sequential_response_construction_challenge_plans`,
+  `test_sequential_response_construction_challenge_states`, and
+  `tests.unit.app.cli.test_sequential_response_construction_initial_challenge_presenter`:
+  45 tests passed in 0.612 seconds.
+- The application command covered
+  `tests.integration.agents.function_tool_preparation.test_initial_consent`, plus
+  `tests.integration.agents.runs.test_sequential_agent_initial_challenge.SequentialAgentInitialChallengeTests.test_exact_phrase_is_one_atomic_consumption_and_one_use_custody`,
+  and `tests.integration.agents.runs.test_sequential_agent_challenge_transaction_boundaries.SequentialAgentChallengeTransactionBoundaryTests` methods
+  `test_approval_waiting_for_write_lock_cannot_use_stale_prelock_time` and
+  `test_approval_strict_readback_failure_is_outcome_unknown`:
+  seven tests passed in 79.129 seconds.
+- After the final module organization, the same 45 domain/presenter checks plus
+  `tests.architecture.repository.test_repository_architecture_policy`,
+  `tests.architecture.capabilities.test_accepted_agent_tools_adrs`,
+  `tests.architecture.repository.test_import_and_core_boundaries`, and
+  `tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli`
+  passed all 96 tests in 23.913 seconds. The actual saved-profile preparation,
+  durable approval and readback scenario was rerun separately afterward.
+
+Evidence is `/private/tmp/branespace-mcp-function-tool-initial-consent-*.log`.
+Discovery records 8,554 tests in 902 modules; it is not a suite run. Changed-file
+Ruff, formatting and whitespace checks pass. This is focused R&D evidence, not
+release qualification. Actual function-tool consent consumption with current
+grants, ordinary conversation execution/publication and all remaining tools/MCP
+and OAuth work continue. No installed home, saved credential, paid model,
+dependent pin or release artifact was changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

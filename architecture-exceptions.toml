@@ -723,14 +723,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/kernel/domain/agents/sequential_run_challenge_plans.py"
-ceiling = 1040
-owner = "ADR-123"
-reason = "Keep the closed sequential challenge-plan variants, bounded payload validation, operation ordering, role requirements, and canonical encoding in one cohesive kernel contract module."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
 path = "branespace/kernel/domain/extensions/domain_records.py"
 ceiling = 1054
 owner = "ADR-150/ADR-151/ADR-154"

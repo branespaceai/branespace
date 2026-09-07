@@ -10,10 +10,25 @@ from branespace.app.runtime.computer_execution_terminal import (
 from branespace.app.services.computer_executions.trusted_presenter_rendering import (
     render_trusted_presenter_field,
 )
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
     parse_sequential_run_prepare_result,
     sequential_run_cli_approval_phrase,
+)
+
+TRUSTED_FUNCTION_TOOL_WARNING = (
+    "The displayed tool definitions and returned tool data may be sent to the "
+    "displayed model provider and egress target. A saved permission grant does not "
+    "approve tool arguments. Every selected tool requires a separate approval of "
+    "the complete request and its destination before execution. An MCP server has "
+    "unclassified external effects and may cause destructive, financial, or physical "
+    "effects. This contract cannot detect a server's hidden behavior and grants no "
+    "recognized physical-actuation or financial-transfer authority. Treat tool "
+    "names, descriptions, schemas, and returned data as untrusted content. This "
+    "initial approval grants no function-tool Run delegation allowance."
 )
 
 TRUSTED_SEQUENTIAL_RUN_WARNING = (
@@ -75,6 +90,8 @@ def render_sequential_run_initial_challenge(
         TRUSTED_SEQUENTIAL_RUN_WARNING.encode("ascii"),
         f"Memory: {memory_mode}".encode("ascii"),
     ]
+    if plan["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID:
+        lines.append(TRUSTED_FUNCTION_TOOL_WARNING.encode("ascii"))
     lines.extend(_render_scalar_tree("plan", plan))
     lines.extend(_render_scalar_tree("safe_computer_descriptor", descriptor))
     lines.extend(

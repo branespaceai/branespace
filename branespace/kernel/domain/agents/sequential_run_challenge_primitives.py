@@ -7,8 +7,8 @@ import binascii
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, final
@@ -21,18 +21,35 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
     AgentRunSequentialContractValidationError,
     canonical_limit,
+    exact_array,
+    exact_object,
     free_text,
+    integer,
+    literal,
     optional_uuid,
+    profile,
+    required_true,
+    schema,
+    sha256,
     strict_json_snapshot,
     text,
     timestamp,
     uuid,
+)
+from branespace.kernel.domain.agents.sequential_run_delegations import (
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
+    AGENT_RUN_SEQUENTIAL_MAX_PREDICATES,
 )
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceDescriptor,
@@ -666,4 +683,295 @@ def _require_exact_type(field_name: str, value: Any, expected: type[Any]) -> Non
     if type(value) is not expected:
         raise SequentialRunChallengeValidationError(
             f"{field_name} must be an exact {expected.__name__}."
+        )
+
+
+_PREPARE_REQUEST_V1_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "agent_provider_id",
+        "model_provider_id",
+        "model_id",
+        "presenter_session_id",
+        "memory_mode",
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id",
+        "resource_reference",
+        "computer_cwd",
+        "computer_predicates",
+        "computer_allowance",
+        "delegation_lifetime_seconds",
+        "request",
+    }
+)
+_TOOL_PREPARE_FIELDS = frozenset(
+    {
+        "image_generation_provider_id",
+        "image_generation_provider_plugin_id",
+        "image_generation_model_id",
+        "web_search_provider_id",
+        "web_search_provider_plugin_id",
+        "web_search_model_id",
+    }
+)
+_PREPARE_REQUEST_V2_FIELDS = _PREPARE_REQUEST_V1_FIELDS | _TOOL_PREPARE_FIELDS
+# Private compatibility alias used by the frozen response-construction validator.
+_PREPARE_REQUEST_FIELDS = _PREPARE_REQUEST_V1_FIELDS
+_DISPLAYED_PLAN_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "execution_profile",
+        "challenge_id",
+        "invocation_id",
+        "host_generation_id",
+        "command_name",
+        "command_origin",
+        "actor_id",
+        "authority_scope",
+        "presenter_id",
+        "approval_method",
+        "warning_id",
+        "presenter_nonce",
+        "presenter_session_id",
+        "agent_worker_trust_class",
+        "agent_worker_containment",
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "agent_runtime_artifact_revision",
+        "model_provider_id",
+        "model_provider_plugin_id",
+        "model_id",
+        "model_provider_class",
+        "model_data_egress_class",
+        "memory_mode",
+        "memory_plugin_id",
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id",
+        "resource_reference",
+        "resource_descriptor_digest",
+        "principal_class",
+        "computer_cwd",
+        "computer_predicates",
+        "computer_allowance",
+        "delegation_lifetime_seconds",
+        "concurrency",
+        "agent_binding_digest",
+        "computer_binding_digest",
+        "policy_digest",
+        "limits_digest",
+        "computer_output_flow_id",
+        "issued_at",
+        "challenge_expires_at",
+        "request_schema_id",
+        "request",
+    }
+)
+
+_EXACT_EXECUTABLE_PREDICATE_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "predicate_ordinal",
+        "approval_requirement",
+        "predicate_kind",
+        "executable",
+    }
+)
+_ADVERTISED_SHELL_PREDICATE_FIELDS = frozenset(
+    _EXACT_EXECUTABLE_PREDICATE_FIELDS
+    | {
+        "shell_profile_id",
+        "executable_revision",
+        "dialect_id",
+        "arbitrary_shell_script",
+    }
+)
+_MEMORY_PLAN_FIELDS = (
+    "memory_plugin_id",
+    "memory_recall_provider_id",
+    "memory_observe_provider_id",
+    "memory_scope_id",
+)
+_MEMORY_PREPARE_FIELDS = (
+    "memory_recall_provider_id",
+    "memory_observe_provider_id",
+    "memory_scope_id",
+)
+
+
+def _validate_computer_predicates(value: Any) -> Sequence[Mapping[str, Any]]:
+    predicates = exact_array(value, "computer_predicates")
+    if not 1 <= len(predicates) <= AGENT_RUN_SEQUENTIAL_MAX_PREDICATES:
+        raise SequentialRunChallengeValidationError("computer_predicates cardinality is invalid.")
+    normalized: list[Mapping[str, Any]] = []
+    executables: set[str] = set()
+    for expected_ordinal, item in enumerate(predicates, start=1):
+        if type(item) is not dict:
+            # strict_json_snapshot has already reduced accepted JSON objects to dict.
+            raise SequentialRunChallengeValidationError(
+                "computer_predicates must contain exact objects."
+            )
+        kind = item.get("predicate_kind")
+        if kind == "exact_executable":
+            fields = _EXACT_EXECUTABLE_PREDICATE_FIELDS
+        elif kind == "advertised_shell":
+            fields = _ADVERTISED_SHELL_PREDICATE_FIELDS
+        else:
+            raise SequentialRunChallengeValidationError("predicate_kind is unsupported.")
+        predicate = exact_object(item, fields, "computer predicate")
+        schema(predicate, AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID)
+        literal("predicate_ordinal", predicate["predicate_ordinal"], expected_ordinal)
+        if predicate["approval_requirement"] not in {"run_delegated", "per_operation"}:
+            raise SequentialRunChallengeValidationError("approval_requirement is unsupported.")
+        executable = text("executable", predicate["executable"], maximum=4_096)
+        if executable in executables:
+            raise SequentialRunChallengeValidationError("computer_predicates repeat executable.")
+        executables.add(executable)
+        if kind == "advertised_shell":
+            for field_name in ("shell_profile_id", "executable_revision", "dialect_id"):
+                text(field_name, predicate[field_name])
+            required_true("arbitrary_shell_script", predicate["arbitrary_shell_script"])
+        normalized.append(predicate)
+    return normalized
+
+
+def _validate_optional_tool_provider_group(
+    payload: Mapping[str, Any],
+    *,
+    prefix: str,
+) -> None:
+    fields = (
+        f"{prefix}_provider_id",
+        f"{prefix}_provider_plugin_id",
+        f"{prefix}_model_id",
+    )
+    values = tuple(payload[field_name] for field_name in fields)
+    if all(value is None for value in values):
+        return
+    if any(value is None for value in values):
+        raise SequentialRunChallengeValidationError(
+            f"{prefix} provider selection must be wholly null or wholly populated."
+        )
+    for field_name, value in zip(fields, values, strict=True):
+        text(field_name, value)
+
+
+def _validate_common_prepare_fields(payload: dict[str, Any], *, native_tools: bool) -> None:
+    for field_name in ("agent_provider_id", "model_provider_id", "model_id"):
+        text(field_name, payload[field_name])
+    optional_uuid("presenter_session_id", payload["presenter_session_id"])
+    _validate_memory_group(payload, fields=_MEMORY_PREPARE_FIELDS)
+    if native_tools:
+        _validate_optional_tool_provider_group(payload, prefix="image_generation")
+        _validate_optional_tool_provider_group(payload, prefix="web_search")
+    uuid("resource_reference", payload["resource_reference"])
+    payload["computer_cwd"] = text(
+        "computer_cwd",
+        payload["computer_cwd"],
+        maximum=4_096,
+    )
+    payload["computer_predicates"] = _validate_computer_predicates(payload["computer_predicates"])
+    integer(
+        "computer_allowance",
+        payload["computer_allowance"],
+        minimum=1,
+        maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
+    )
+    integer(
+        "delegation_lifetime_seconds",
+        payload["delegation_lifetime_seconds"],
+        minimum=1,
+        maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
+    )
+    payload["request"] = _validate_agent_request(payload["request"])
+    request_metadata = payload["request"].get("metadata", {})
+    operation_workspace = request_metadata.get("branespace.operation_workspace.v1")
+    if (
+        operation_workspace is not None
+        and operation_workspace["working_directory"] != payload["computer_cwd"]
+    ):
+        raise SequentialRunChallengeValidationError(
+            "operation workspace and approved computer working directory differ."
+        )
+
+
+def _validate_common_displayed_plan_fields(payload: dict[str, Any]) -> None:
+    profile(payload)
+    for field_name in ("challenge_id", "invocation_id", "host_generation_id"):
+        uuid(field_name, payload[field_name])
+    literal("command_name", payload["command_name"], SEQUENTIAL_RUN_COMMAND_NAME)
+    _command_origin(payload["command_origin"])
+    literal("actor_id", payload["actor_id"], SEQUENTIAL_RUN_ACTOR_ID)
+    _authority_scope(payload["authority_scope"])
+    _validate_presenter_shape(payload)
+    literal("warning_id", payload["warning_id"], SEQUENTIAL_RUN_COMPUTER_WARNING_ID)
+    _canonical_base64url_32("presenter_nonce", payload["presenter_nonce"])
+    literal(
+        "agent_worker_trust_class",
+        payload["agent_worker_trust_class"],
+        SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
+    )
+    literal(
+        "agent_worker_containment",
+        payload["agent_worker_containment"],
+        SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
+    )
+    for field_name in (
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "model_provider_id",
+        "model_provider_plugin_id",
+        "model_id",
+    ):
+        text(field_name, payload[field_name])
+    sha256("agent_runtime_artifact_revision", payload["agent_runtime_artifact_revision"])
+    if payload["agent_provider_plugin_id"] == payload["model_provider_plugin_id"]:
+        raise SequentialRunChallengeValidationError(
+            "agent and model providers must be owned by different plugins."
+        )
+    _validate_model_class_pair(payload)
+    _validate_memory_group(payload, fields=_MEMORY_PLAN_FIELDS)
+    uuid("resource_reference", payload["resource_reference"])
+    sha256("resource_descriptor_digest", payload["resource_descriptor_digest"])
+    literal("principal_class", payload["principal_class"], SEQUENTIAL_RUN_PRINCIPAL_CLASS)
+    payload["computer_cwd"] = text(
+        "computer_cwd",
+        payload["computer_cwd"],
+        maximum=4_096,
+    )
+    payload["computer_predicates"] = _validate_computer_predicates(payload["computer_predicates"])
+    integer(
+        "computer_allowance",
+        payload["computer_allowance"],
+        minimum=1,
+        maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
+    )
+    integer(
+        "delegation_lifetime_seconds",
+        payload["delegation_lifetime_seconds"],
+        minimum=1,
+        maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
+    )
+    literal("concurrency", payload["concurrency"], 1)
+    for field_name in (
+        "agent_binding_digest",
+        "computer_binding_digest",
+        "policy_digest",
+        "limits_digest",
+    ):
+        sha256(field_name, payload[field_name])
+    literal(
+        "computer_output_flow_id",
+        payload["computer_output_flow_id"],
+        SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    )
+    issued = _time("issued_at", payload["issued_at"])
+    expires = _time("challenge_expires_at", payload["challenge_expires_at"])
+    if expires != issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS):
+        raise SequentialRunChallengeValidationError(
+            "challenge_expires_at must be exactly 300 seconds after issued_at."
         )

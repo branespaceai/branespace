@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+)
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
@@ -46,6 +49,19 @@ def _require_initial_composition(
     computer = binding.computer_binding
     policy = computer_policy.payload
     descriptor = prepare_result.challenge_packet.safe_computer_resource_descriptor.payload
+    function_tools = plan["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID
+    if function_tools != (binding.payload["schema_id"] == "agent.run.sequential.binding.v2") or (
+        function_tools
+        and (
+            plan["execution_profile"] != binding.payload["execution_profile"]
+            or plan["function_tool_binding_set_digest"]
+            != binding.payload["function_tool_binding_set_digest"]
+            or plan["function_tool_bindings"] != binding.payload["function_tool_bindings"]
+            or binding.payload["image_generation_binding"] is not None
+            or binding.payload["web_search_binding"] is not None
+        )
+    ):
+        raise ValueError("initial Run function-tool composition is inconsistent.")
     pairs = (
         (plan["command_origin"], expected_command_origin),
         (plan["authority_scope"], authority_scope),

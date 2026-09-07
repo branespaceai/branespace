@@ -45,6 +45,39 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_initial_consent_variant_matches_its_exact_companion(self) -> None:
+        from branespace.kernel.domain.agent_tools.initial_consent import (
+            FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
+        )
+        from branespace.kernel.domain.agents.sequential_run_challenges import (
+            SequentialRunApprovalDecision,
+        )
+        from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+
+        result = consent.prepared()
+        decision = SequentialRunApprovalDecision(
+            schema_id=f"agent.run.approval_decision.{consent.SUFFIX}",
+            challenge_packet=result.challenge_packet,
+            decision="approve",
+        )
+        payloads = (
+            result.challenge_packet.prepare_request.payload,
+            result.plan.payload,
+            result.challenge_packet.to_transport_payload(),
+            result.to_transport_payload(),
+            decision.to_transport_payload(),
+        )
+        inventory = json_section(159, "Frozen initial function-tool consent variant")
+        self.assertEqual(set(inventory), {value["schema_id"] for value in payloads})
+        for value in payloads:
+            self.assertEqual(inventory[value["schema_id"]], sorted(value))
+            self.assertEqual(value["schema_version"], 1)
+        self.assertEqual(
+            result.plan.commitment_envelope["digest_protocol"],
+            FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
+        )
+        self.assertIn(FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL, companion(159))
+
     def test_host_credential_response_policy_remains_finite_and_grants_no_authority(self) -> None:
         from branespace.kernel.domain.governance.credential_response_policy import (
             require_unreflected_credential_response,
