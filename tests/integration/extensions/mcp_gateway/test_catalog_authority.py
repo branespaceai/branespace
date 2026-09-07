@@ -26,7 +26,7 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import load_gateway
+from tests.support.extensions.mcp_gateway import load_gateway, save_client_selection
 
 OWNER = "ai.branespace.integration.mcp"
 ENDPOINT = "https://mcp.example/endpoint"
@@ -58,6 +58,9 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         }
         self.addCleanup(self.authority.close)
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        save_client_selection(
+            self.authority, query=self.query, options=self.authority.client_options(**self.query)
+        )
 
     def new_authority(self):
         return RemoteCatalogAuthority(
@@ -151,6 +154,12 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
             self.command("authorize", inspection)
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertEqual(self.command("revoke", inspection).grant_status, "revoked")
+        save_client_selection(
+            self.authority,
+            query=self.query,
+            options=self.authority.client_options(**self.query),
+            expected_revision=1,
+        )
         current = self.inspect()
         self.assertNotEqual(current.grant, inspection.grant)
         self.assertEqual(current.grant_status, "missing")
@@ -226,6 +235,13 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
 
     def test_bearer_source_cannot_gain_grant_without_recipient_acceptance_or_resolve_a_secret(self):
         connection = self.create(static=True)
+        query = {
+            "source_id": OWNER + ".source.static_bearer",
+            "connection_id": connection.connection_id,
+        }
+        save_client_selection(
+            self.authority, query=query, options=self.authority.client_options(**query)
+        )
         before = last_event_sequence(self.home)
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("inspection did DNS")),

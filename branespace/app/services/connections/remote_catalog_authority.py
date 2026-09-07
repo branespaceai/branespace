@@ -46,6 +46,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.remote_tools.client_selections import SavedRemoteClientSelection
 from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
@@ -88,6 +89,7 @@ class _Requirement:
     grant: ScopedPermissionGrant
     generation: PluginRuntimeLoadingResult = field(compare=False)
     deadline: float
+    saved_selection: SavedRemoteClientSelection
 
 
 class RemoteCatalogAuthority:
@@ -125,6 +127,17 @@ class RemoteCatalogAuthority:
         with self._lock, _boundary():
             self._expire()
             return self._options.issue(source_id=source_id, connection_id=connection_id)
+
+    def read_client_selection(self, *, source_id: str, connection_id: str):
+        return self._options.read_selection(source_id=source_id, connection_id=connection_id)
+
+    def save_client_selection(self, **values):
+        with self._lock:
+            return self._options.save_selection(**values)
+
+    def clear_client_selection(self, **values):
+        with self._lock:
+            return self._options.clear_selection(**values)
 
     def inspect(
         self,
@@ -219,6 +232,7 @@ class RemoteCatalogAuthority:
             app_home=self._home, source_roots=self._roots
         )
         selection = self._options.resolve(**query)
+        saved_selection = self._options._require_saved_selection(selection)
         authority, grant = self._derive_authority(selection, generation)
         return _Requirement(
             str(uuid.uuid4()),
@@ -230,6 +244,7 @@ class RemoteCatalogAuthority:
                 self._clock() + SNAPSHOT_LIFETIME_SECONDS,
                 self._options._deadline_for_selection(selection),
             ),
+            saved_selection,
         )
 
     def _derive_authority(self, selection, generation):
@@ -321,6 +336,7 @@ class RemoteCatalogAuthority:
         )
         if (
             current.selection != selected
+            or current.saved_selection != requirement.saved_selection
             or current.authority != requirement.authority
             or current.grant != requirement.grant
             or current.generation is not requirement.generation
@@ -333,6 +349,11 @@ class RemoteCatalogAuthority:
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
         self._options._revalidate_selection(requirement.selection, requirement.generation)
+        if (
+            self._options._require_saved_selection(requirement.selection)
+            != requirement.saved_selection
+        ):
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
         authority, grant = self._derive_authority(requirement.selection, requirement.generation)
         if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")

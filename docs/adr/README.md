@@ -254,6 +254,11 @@ join. Publication never selects a client or creates connection authority.
 Normalized source/client commitments stay independent; remote connection
 currentness additionally fences the latest canonical lifecycle event, including
 updates with coincident timestamps, without changing ADR-074's digest protocol.
+Its same-date gateway-selection clarification makes the explicit saved choice
+an event-backed brane for one source and connection. Exact save/clear revisions
+fence captured discovery custody; replay restores intent only. Normalized
+source/client commitments and ADR-160's registration and credential joins stay
+independent. The existing companion declares the closed selection facts.
 Its same-date custom-source amendment retains complete closed source metadata
 in creation/replacement facts for replay and binds the connection's unique
 earlier creation event through the existing relation participant type. Source

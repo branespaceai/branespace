@@ -30,7 +30,7 @@ from branespace.kernel.domain.remote_tools.catalog import (
 )
 from branespace.kernel.domain.remote_tools.operations import CatalogOperationRecord
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import load_gateway
+from tests.support.extensions.mcp_gateway import load_gateway, save_client_selection
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -70,6 +70,7 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             "connection_id": self.connection.connection_id,
         }
         options = self.authority.client_options(**query)
+        save_client_selection(self.authority, query=query, options=options)
         self.inspection = self.authority.inspect(
             **query,
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,

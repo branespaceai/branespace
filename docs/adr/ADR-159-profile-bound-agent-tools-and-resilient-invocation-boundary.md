@@ -109,6 +109,14 @@ and snapshot-fenced. A connection owner contributes an inert source facet;
 custom sources are event-backed branes with exact connection relations and
 revision CAS. Source, registration, then selection are acyclic commitments.
 
+Clarification on 2026-09-07: the explicit gateway choice is an event-backed
+selection brane for one source and connection, separate from both normalized
+source and client commitments. Save and clear use an exact predecessor revision;
+clearing or replacing the selection invalidates its captured discovery custody.
+Restart preserves inspectable intent, never an options token, grant, handler,
+catalog definition, or dispatch context. The companion closes these selection
+events and their typed relation to existing connection events.
+
 Clarification on 2026-09-07: remote source and client registration use closed
 inert records. Core derives the client's two policy digests only after joining
 its distinct ordinary providers, retained handlers, and exact package sidecars

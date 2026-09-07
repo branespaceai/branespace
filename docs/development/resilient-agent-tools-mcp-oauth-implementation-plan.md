@@ -2369,6 +2369,68 @@ management, credentials, OAuth, and the complete disposable rehearsal remain
 required. No saved key, live account, main checkout, provider pin, release
 artifact, or exhaustive qualification was used or changed.
 
+### Durable Gateway Choice Before Catalog Authority — 2026-09-07
+
+R&D mode. The explicit remote-client choice now has canonical selected/cleared
+events and a brane for one source and connection. Both normalized source/client
+records remain independent. Exact revision CAS, original connection-event
+provenance, bounded metadata, and a typed relation make the choice inspectable
+and rebuildable after restart. The existing options owner performs explicit
+save/clear with command idempotency. Saving uses a fresh exact option and keeps
+the entire transaction within mounted operation custody; clearing needs no
+live provider. No new table, migration, credential, grant, or network effect
+was added.
+
+Catalog grant inspection now requires this saved choice. Its exact revision
+stays captured through grant authorization and catalog currentness. Clearing
+and reselecting identical source/client metadata cannot revive prior
+requirements or transient catalog definitions. Existing durable grant scopes
+are independently preserved. Explicit fixture saves now precede catalog
+authority, discovery, Profile selection, and the complete public conversation.
+
+ADR-159, its existing companion, the Current Decision Spine, and executable
+conformance checks clarify this already-required persistent choice. The
+admission gate does not justify another ADR number: the durable ownership and
+explicit-selection decision already exist; the missing closed events and CAS
+mechanics belong to that boundary. No normalized source/client schema, OAuth
+registration identity, or retired ADR identity changed.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_client_selections.RemoteClientSelectionTests.test_saved_choice_restarts_as_intent_and_duplicate_cannot_reverse_clear
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_client_selections
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_client_selections tests.integration.extensions.mcp_gateway.test_catalog_authority
+.venv/bin/python -B -m unittest tests.contract.tools.test_client_selections tests.architecture.capabilities.test_accepted_agent_tools_adrs
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_operations tests.integration.extensions.mcp_gateway.test_catalog_discovery tests.integration.agents.function_tools.test_remote_catalog_options
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_submission.FunctionToolPublicRunTests
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_client_selections.RemoteClientSelectionTests
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first real-connection case exposed incorrect UUID validation of existing
+`conn_` identities in 9.511 seconds; the implementation and exact schema now
+retain that established identity. The first four-case run found a fixture
+attempting to update the append-only event log in 10.308 seconds; the corrected
+adversarial case appends a foreign-actor fact. All four cases then passed in
+10.178 seconds. All 18 selection/catalog-authority cases passed in 37.326
+seconds, and all 23 contract/ADR checks passed in 1.047 seconds. All 34 catalog
+journal, discovery, and saved-Profile compatibility cases passed in 119.102
+seconds. The complete public model/tool/model conversation passed in 77.374
+seconds. The final five persistence regressions passed in 10.279 seconds,
+including a caught relation-write failure that leaves no partial choice in its
+caller's still-open transaction. Discovery records 8,632 tests in 914 modules.
+The five focused architecture checks passed in 24.380 seconds. Ruff,
+formatting, and diff checks cover all changed Python sources and documentation.
+
+Logs are disposable `/private/tmp/branespace-mcp-client-selection-*.log`.
+Public source/client/catalog routes and production host ownership remain to be
+joined; this slice does not claim CLI/Shell readiness or cold-start execution
+of a saved MCP Profile. Retained roles, prompt cancellation controls, typed
+tools, credentials, OAuth, and the complete disposable rehearsal remain
+required. No saved key, live account, main checkout, provider pin, release
+artifact, or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

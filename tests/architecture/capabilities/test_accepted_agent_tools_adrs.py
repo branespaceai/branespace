@@ -45,6 +45,33 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_saved_gateway_choice_matches_its_exact_companion_and_preserves_source_identity(self):
+        from branespace.kernel.domain.remote_tools.client_selections import (
+            REMOTE_CLIENT_SELECTION_EVENTS,
+            REMOTE_CLIENT_SELECTION_RELATION,
+            SavedRemoteClientSelection,
+            remote_client_selection_event,
+        )
+        from tests.contract.tools.test_client_selections import selection_record
+
+        selected = selection_record()
+        self.assertEqual(
+            sorted(selected.payload),
+            sorted(json_section(159, "Frozen saved remote client selection")),
+        )
+        cleared = SavedRemoteClientSelection(dict(selected.payload, state="cleared", revision=2))
+        text = companion(159)
+        for prior, record in ((None, selected), (selected, cleared)):
+            kind, payload = remote_client_selection_event(prior, record)
+            self.assertIn(kind, REMOTE_CLIENT_SELECTION_EVENTS)
+            row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
+            for name in set(payload) - {"schema_version", "revision"}:
+                self.assertIn(name, row)
+        self.assertIn(REMOTE_CLIENT_SELECTION_RELATION, text)
+        self.assertIn("clear/reselect cannot revive old custody", text)
+        self.assertIn("a fresh, exact option", text)
+        self.assertIn("gateway-selection clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_initial_turn_run_binding_matches_its_exact_companion(self) -> None:
         from branespace.kernel.domain.agent_tools.initial_consent import (
             FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,

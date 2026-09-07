@@ -30,7 +30,13 @@ from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as fixture
 from tests.integration.agents.function_tools.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.test_tool_options import QUERY
-from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
+from tests.support.extensions.mcp_gateway import (
+    fault_server,
+    reply,
+    save_client_selection,
+    stage_gateway,
+    tool,
+)
 
 
 class RemoteFunctionToolPreparationTests(unittest.TestCase):
@@ -73,6 +79,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             connection_id=connection.connection_id,
         )
         options = self.authority.client_options(**query)
+        save_client_selection(self.authority, query=query, options=options)
         inspected = self.authority.inspect(
             **query,
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,

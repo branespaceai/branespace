@@ -23,7 +23,14 @@ from branespace.app.services.connections.remote_catalog_discovery import (
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import fault_server, load_gateway, public_dns, reply, tool
+from tests.support.extensions.mcp_gateway import (
+    fault_server,
+    load_gateway,
+    public_dns,
+    reply,
+    save_client_selection,
+    tool,
+)
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -75,6 +82,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
             "connection_id": self.connection.connection_id,
         }
         options = self.authority.client_options(**self.query)
+        save_client_selection(self.authority, query=self.query, options=options)
         self.inspection = self.authority.inspect(
             **self.query,
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
@@ -487,6 +495,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
             )
             query = dict(self.query, connection_id=connection.connection_id)
             options = self.authority.client_options(**query)
+            save_client_selection(self.authority, query=query, options=options)
             inspection = self.authority.inspect(
                 **query,
                 remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,

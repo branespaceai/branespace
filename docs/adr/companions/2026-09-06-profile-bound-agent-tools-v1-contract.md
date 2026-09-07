@@ -3568,6 +3568,64 @@ This metadata fence is sealed separately and does not change ADR-074's existing
 connection-binding digest protocol. Options or prepared operations become stale
 after a later connection lifecycle event even when timestamp and content agree.
 
+## Frozen saved remote client selection
+
+The explicit gateway choice uses `agent.tool.remote_client.selection.v1` and
+the following closed record. Bindings are the complete validated normalized
+metadata records above; no endpoint value, setting, secret reference, grant,
+registration, credential, handler, or catalog definition is stored here.
+
+```json
+{
+  "schema_id": "agent.tool.remote_client.selection.v1",
+  "schema_version": 1,
+  "selection_id": "UUID",
+  "revision": 1,
+  "state": "selected",
+  "source_binding": {},
+  "client_binding": {},
+  "connection_id": "conn_ followed by 32 lowercase hex characters",
+  "connection_revision": 1,
+  "connection_event_id": "UUID",
+  "connection_binding_digest": "sha256:...",
+  "endpoint_projection_digest": "sha256:...",
+  "remote_client_options_snapshot_id": "UUID",
+  "option_id": "UUID"
+}
+```
+
+The record is at most 32768 canonical UTF-8 bytes. `selection_id` is UUIDv5
+with namespace the UUID encoded by the 32 hexadecimal characters after the
+validated connection id's `conn_` prefix and name
+`agent.tool.remote_client.selection.v1/` followed by the exact normalized
+source id. This distinguishes the same plugin source on different connections.
+Both normalized bindings have the same connection type and transport. Revision
+and connection revision are positive signed-64-bit integers; the latter names
+the exact earlier active connection lifecycle event, whose UUID is also stored.
+The record digest is H under its schema id.
+
+`selected` and `cleared` are the only states. The first explicit save creates
+revision 1 with expected revision 0. Each subsequent save or clear advances the
+exact predecessor by one; clear requires a selected predecessor and preserves
+every field except state and revision. Save requires a fresh, exact option
+from a live host snapshot and canonical connection/source/client revalidation
+inside its transaction. Clear requires no live provider. Neither grants nor
+discovers anything. Duplicate command keys are metadata inspection only and
+cannot reapply a choice after it was cleared or replaced.
+
+The first event creates the selection brane with this schema id. Its relation
+`agent.tool.remote_client.selection.connection.v1` uses UUIDv5 with namespace
+`selection_id` and that relation type as its name. It has schema version 1,
+weight 1, and exactly position 1 role `selection` type `brane`, then position 2
+role `connection` type `event`. The target is the selected connection lifecycle
+event. Each save atomically replaces this relation under the save event; clear
+retains the previous relation. Replay validates the closed lineage and exact
+connection event and can rebuild these brane/relation projections without
+creating a token or effect. Capture and discovery currentness require the same
+selected record and revision, so clear/reselect cannot revive old custody even
+when all normalized digests match. No normalized source/client schema or OAuth
+registration-selection binding changes.
+
 ## Frozen v2 worker and session envelopes
 
 `agent.run.sequential.binding.v2` retains the complete current native-tool
@@ -4164,6 +4222,8 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.remote_source.updated | source_brane_id, expected_revision, content, content_digest, connection_id, connection_created_event_id, source_binding_digest | exact live predecessor; revision=expected+1; replace relation atomically if changed |
 | kernel.agent_tool.remote_source.disabled | source_brane_id, expected_revision | exact live predecessor; revision=expected+1 |
 | kernel.agent_tool.remote_source.deleted | source_brane_id, expected_revision | exact nondeleted predecessor; revision=expected+1; terminal logical deletion |
+| kernel.agent_tool.remote_client.selected | selection_id, expected_revision, record, record_digest | exact null-or-current predecessor; closed selected record; atomic selection brane and connection-event relation |
+| kernel.agent_tool.remote_client.cleared | selection_id, expected_revision, record, record_digest | exact selected predecessor; only state/revision change; no provider or effect authority |
 | kernel.agent_tool.catalog.reserved | operation_id, source_binding_digest, client_binding_digest, record, record_digest | revision=1; absent operation; exact current catalog grant and connection; atomic operation brane and causal relation |
 | kernel.agent_tool.catalog.dispatch_started | operation_id, source_binding_digest, client_binding_digest, expected_revision, record_digest, dispatched_at_epoch_ms, dispatch_fence_digest | revision=2; exact reserved predecessor; current source/client/connection/grant and conditional credential fence; one-use durable marker before request or credential release |
 | kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |

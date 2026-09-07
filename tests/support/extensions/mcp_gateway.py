@@ -10,6 +10,7 @@ from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
@@ -27,6 +28,18 @@ from tools.repository_paths import REPOSITORY_ROOT
 PLUGIN = "ai.branespace.provider.mcp"
 DIGEST = "sha256:" + "1" * 64
 TOKEN = "fictional-development-token"
+
+
+def save_client_selection(authority, *, query, options, expected_revision=0):
+    """Exercise the explicit save step before a fixture may inspect catalog grants."""
+    return authority.save_client_selection(
+        **query,
+        remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
+        option_id=options.options[0].option_id,
+        expected_revision=expected_revision,
+        idempotency_key=str(uuid4()),
+        command_origin="local.cli",
+    )
 
 
 def projection(authentication="none"):

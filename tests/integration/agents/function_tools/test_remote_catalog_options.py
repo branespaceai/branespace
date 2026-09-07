@@ -36,7 +36,13 @@ from tests.integration.agents.function_tools.test_saved_presets import (
     ORIGIN,
 )
 from tests.integration.agents.function_tools.test_tool_options import MODEL_ID, MODEL_PROVIDER
-from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
+from tests.support.extensions.mcp_gateway import (
+    fault_server,
+    reply,
+    save_client_selection,
+    stage_gateway,
+    tool,
+)
 
 SOURCE = "ai.branespace.integration.mcp"
 
@@ -84,6 +90,7 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         )
         query = {"source_id": SOURCE + ".source.public", "connection_id": connection.connection_id}
         options = self.authority.client_options(**query)
+        save_client_selection(self.authority, query=query, options=options)
         inspection = self.authority.inspect(
             **query,
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
