@@ -99,11 +99,15 @@ class LocalFunctionToolExecutor:
             or type(custody) is not RunToolCustody
             or type(journal) is not FunctionToolInvocationJournal
             or type(prepared) is not tuple
-            or len(prepared) != len(bindings.bindings)
         ):
             raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+        typed_bindings = tuple(
+            item for item in bindings.bindings if item.payload["source_class"] == "typed_capability"
+        )
+        if len(prepared) != len(typed_bindings):
+            raise LocalToolExecutionError("local_tool_execution_binding_invalid")
         self._prepared = {}
-        for binding, pair in zip(bindings.bindings, prepared, strict=True):
+        for binding, pair in zip(typed_bindings, prepared, strict=True):
             if type(pair) is not tuple or len(pair) != 2:
                 raise LocalToolExecutionError("local_tool_execution_binding_invalid")
             resolved, reader = pair

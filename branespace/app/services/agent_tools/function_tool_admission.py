@@ -21,6 +21,7 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
+from branespace.app.services.connections.remote_catalog_bindings import PreparedRemoteFunctionTool
 from branespace.app.services.plugin_runtime.dtos import AgentRunSequentialWorkerHandlerDeclaration
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
 from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
@@ -118,6 +119,7 @@ class FunctionToolRunAdmission:
         read_current_boundary: Callable[
             [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
         ],
+        remote_tools: tuple[PreparedRemoteFunctionTool, ...] = (),
     ) -> None:
         if (
             type(binding) is not SequentialAgentRunBinding
@@ -136,12 +138,22 @@ class FunctionToolRunAdmission:
             or any(type(item) is not FunctionToolLeafScope for item in leaf_scopes)
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
-        # Remote/OAuth dispatch has its own additional currentness and custody
-        # gates. Until composed, this concrete gate admits only the local lane.
+        selected_remote = tuple(
+            item for item in self._bindings.bindings if item.payload["source_class"] == "remote_mcp"
+        )
+        if (
+            type(remote_tools) is not tuple
+            or any(type(item) is not PreparedRemoteFunctionTool for item in remote_tools)
+            or tuple(item.binding for item in remote_tools) != selected_remote
+        ):
+            raise FunctionToolAdmissionError("tool_remote_preparation_required")
+        self._remote_tools = {item.binding.digest: item for item in remote_tools}
         if any(
-            item.payload["source_class"] != "typed_capability"
-            or item.payload["authentication_class"] != "none"
-            or item.payload["connection_binding_digest"] is not None
+            item.payload["authentication_class"] != "none"
+            or (
+                item.payload["source_class"] == "typed_capability"
+                and item.payload["connection_binding_digest"] is not None
+            )
             for item in self._bindings.bindings
         ):
             raise FunctionToolAdmissionError("tool_run_admission_lane_unavailable")
@@ -320,18 +332,17 @@ class FunctionToolRunAdmission:
                 if model_only or (selected is not None and binding.digest != selected):
                     continue
                 found = True
-                resolved = resolve_typed_tool_projection(
-                    runtime, projection_id=binding.payload["projection_id"]
-                )
-                resolved.require_saved_binding(binding)
+                risk = self._require_leaf(evidence, binding, leaf)
                 provider_manifest = _exact_manifest(
                     evidence,
                     binding.payload["provider_plugin_id"],
                     binding.payload["activated_manifest_digest"],
                     binding.payload["runtime_artifact_revision"],
                 )
-                # This local lane has no provider-context secret or connection.
-                if provider_manifest.manifest.connection_types:
+                if (
+                    binding.payload["source_class"] == "typed_capability"
+                    and provider_manifest.manifest.connection_types
+                ):
                     raise FunctionToolAdmissionError("tool_connection_scope_unavailable")
                 _require_provided_package(
                     provider_manifest,
@@ -339,20 +350,14 @@ class FunctionToolRunAdmission:
                     steward=binding.payload["contract_steward_plugin_id"],
                     contract_id=binding.payload["contract_id"],
                     contract_digest=binding.payload["contract_digest"],
-                    risk=resolved.provider.risk_class,
-                )
-                _exact_manifest(
-                    evidence,
-                    binding.payload["contract_steward_plugin_id"],
-                    binding.payload["steward_activated_manifest_digest"],
-                    binding.payload["steward_runtime_artifact_revision"],
+                    risk=risk,
                 )
                 self._require_grant(
                     "agent.run.tool_use", RiskClass.CRITICAL, use.schema_id, use.payload
                 )
                 self._require_grant(
                     binding.payload["capability_name"],
-                    RiskClass(resolved.effective_policy["risk_floor"]),
+                    RiskClass(binding.payload["effective_policy"]["risk_floor"]),
                     leaf.schema_id,
                     leaf.payload,
                 )
@@ -386,6 +391,31 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable") from None
         finally:
             self._checking = False
+
+    def _require_leaf(self, evidence, binding, leaf):
+        value = binding.payload
+        if value["source_class"] == "remote_mcp":
+            prepared = self._remote_tools[binding.digest]
+            prepared.require_current()
+            expected = prepared.authority_scope
+            if prepared._route._runtime_snapshot is not evidence.runtime or (
+                leaf.schema_id,
+                leaf.digest,
+                leaf.payload,
+            ) != (expected.schema_id, expected.digest, expected.payload):
+                raise FunctionToolAdmissionError("tool_remote_scope_stale")
+            return prepared._route._provider.risk_class
+        resolved = resolve_typed_tool_projection(
+            evidence.runtime, projection_id=value["projection_id"]
+        )
+        resolved.require_saved_binding(binding)
+        _exact_manifest(
+            evidence,
+            value["contract_steward_plugin_id"],
+            value["steward_activated_manifest_digest"],
+            value["steward_runtime_artifact_revision"],
+        )
+        return resolved.provider.risk_class
 
     def _require_live_parents(self) -> None:
         store = SQLiteRuntimeStore(self._connection)
@@ -541,13 +571,18 @@ class FunctionToolRunAdmission:
         self, capability: str, risk: RiskClass, schema_id: str, payload: Mapping[str, Any]
     ) -> None:
         digest = scoped_authority_scope_digest(payload)
-        record = SQLiteScopedPermissionGrantStore(self._connection).get(
+        key = dict(
             caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
             capability_name=capability,
             risk_class=risk,
             authority_scope_schema_id=schema_id,
             authority_scope_digest=digest,
         )
+        store = SQLiteScopedPermissionGrantStore(self._connection)
+        if self._remote_tools:
+            record, _ = store.get_current_with_event_revision(**key)
+        else:
+            record = store.get(**key)
         if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
             raise FunctionToolAdmissionError("tool_scoped_grant_required")
         if canonical_json_bytes(record.authority_scope) != canonical_json_bytes(payload):

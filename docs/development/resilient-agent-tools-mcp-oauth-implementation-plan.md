@@ -984,6 +984,69 @@ Focused saved-remote preparation evidence (2026-09-07):
   endpoint, saved API key, installed home, dependent pin or release evidence
   was used. These are R&D checks, not release qualification.
 
+The unauthenticated MCP invocation owner now composes actual saved-tool
+preparation, exact Run admission, operation approval, durable invocation
+intent, the gateway's one-use marker and private result custody. A selected
+remote tool derives the frozen MCP leaf scope from its saved coordinates;
+Agent-use, leaf, model and context grants remain separate. A Run containing
+remote tools requires canonical grant facts to agree with their projections.
+The original typed executor now selects only the typed subset of a mixed
+binding set, while preserving its existing package and no-egress restrictions.
+
+The host binds one affine, nonserializable context to the exact gateway handler
+and operation. The same immutable schema is in its accessor and correlated
+request. Host destination admission and current Run/source/provider/grant
+checks precede the durable marker, and its acknowledged cutoff tightens the
+gateway's shared monotonic budget. Credential accessors remain closed in this
+slice. Context access ends when the handler returns; successful bounded text
+and structured JSON enter custody only after post-response admission and a
+committed, acknowledged settlement. A later model call consumes the existing
+private release path and untrusted result frames.
+
+A provably unconsumed marker can settle a known no-effect failure and disable
+that tool. A missing marker acknowledgement, correlated arbitrary remote
+failure, invalid response after possible dispatch, or failed final admission
+erases live custody and preserves the running unresolved prefix without a
+retry. A known success whose settlement acknowledgement is lost discloses
+nothing; inspection retains whatever canonical settlement actually committed.
+The host adds no Job/Run terminal state or transport containment guarantee.
+
+Focused remote-invocation evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_remote_execution -v` passed the
+  first model -> gateway -> model scenario in 19.755 seconds, then all eight
+  initial scenarios in 148.005 seconds. A separate reader at the disposable
+  server verified the dispatch marker had committed before receiving bytes.
+  Coverage includes partial remote errors, pre-marker destination/grant
+  refusal, model revocation after the response, lost marker/settlement
+  acknowledgements, no replay, private receipts, and actual context lifetime,
+  copying, serialization and cross-thread rejection.
+- The first attempt stopped at canonical grant validation (14.897 seconds):
+  the inherited outer test fixture had directly seeded grant projections.
+  The corrected fixture uses `ScopedPermissionGrantService`; no production
+  grant check was weakened. Details are in
+  `/private/tmp/branespace-mcp-remote-admission-debug.log`.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_remote_execution.RemoteFunctionToolExecutionTests.test_typed_selection_in_a_mixed_profile_keeps_its_existing_local_executor
+  tests.integration.agents.function_tools.test_invocation_journal
+  tests.integration.agents.function_tools.test_run_admission
+  tests.integration.agents.function_tools.test_local_execution
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 54 checks (334.847 seconds). This includes the ninth remote-Profile
+  scenario and two new journal deadline/currentness checks.
+- Logs are `/private/tmp/branespace-mcp-remote-execution-*.log`. Ruff, formatting
+  and whitespace checks pass. Inventory discovery finds 8,416 cases in 885
+  modules; no complete suite or release qualification was run.
+
+Outer Run consent and operation presentation in these tests remain explicit
+fixture seams. Production conversation/worker callback and presenter
+composition, pre-Run grant surfaces, catalog quarantine and source management,
+static bearer custody, OAuth, and CLI/HTTP/Shell integration remain required.
+The saved API key, live home, external endpoints, dependent pins and canonical
+release evidence were not touched.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -14,6 +14,7 @@ from branespace.app.services.plugin_runtime.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
 from branespace.kernel.domain.agent_tools.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
@@ -181,6 +182,55 @@ class PreparedRemoteFunctionTool:
     def _require_route_current(self) -> None:
         _revalidate_exact_provider_runtime_route(
             runtime_snapshot=self._route._runtime_snapshot, seal=self._route
+        )
+
+    @property
+    def authority_scope(self) -> McpAuthorityScope:
+        """Derive the fixed leaf scope from this selected binding, without granting it."""
+        value = self.binding.payload
+        return McpAuthorityScope(
+            "mcp.tool.invoke.authority_scope.v1",
+            {
+                "schema_version": 1,
+                "provider": {
+                    key: value[key]
+                    for key in (
+                        "provider_id",
+                        "provider_plugin_id",
+                        "activated_manifest_digest",
+                        "runtime_artifact_revision",
+                        "contract_steward_plugin_id",
+                        "contract_id",
+                        "contract_digest",
+                    )
+                },
+                "remote_source_id": value["source_id"],
+                **{
+                    key: value[key]
+                    for key in (
+                        "remote_client_binding_digest",
+                        "remote_source_binding_digest",
+                        "endpoint_digest",
+                        "observed_catalog_digest",
+                        "remote_tool_id",
+                        "definition_digest",
+                        "arguments_schema_digest",
+                        "result_schema_digest",
+                        "agent_tool_policy_digest",
+                    )
+                },
+                **{
+                    key: value[key]
+                    for key in CONNECTION_COMMITMENT_FIELDS
+                    - {
+                        "oauth_protected_resource_compatibility_digest",
+                        "oauth_protected_resource_network_policy_digest",
+                    }
+                },
+                "network_policy_class": value["effective_policy"]["network_policy_class"],
+                "data_egress_class": value["effective_policy"]["data_egress_floor"],
+                "effect_class": value["effective_policy"]["effect_floor"],
+            },
         )
 
 

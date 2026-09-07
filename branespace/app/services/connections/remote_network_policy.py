@@ -1,6 +1,6 @@
 """Host-side destination admission for the accepted remote_mcp_strict policy.
 
-This bounded DNS adapter is part of the catalog's already-authorized operation.
+This bounded DNS adapter runs within an already-authorized catalog or tool operation.
 It exposes no transport to a plugin and grants no permission. The selected
 registered gateway independently pins its HTTPS connection and validates TLS.
 """
@@ -62,7 +62,7 @@ class CatalogEndpointPin:
 
 
 class CatalogNetworkPolicy:
-    """At most four outstanding resolver threads per mounted discovery owner.
+    """At most four outstanding resolver threads per operation owner.
 
     Timeout cannot cancel an OS resolver. Its slot stays occupied until the
     daemon thread exits; there is no replacement resolver or unbounded queue.

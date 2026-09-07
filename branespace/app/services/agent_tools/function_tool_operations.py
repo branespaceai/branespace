@@ -309,6 +309,36 @@ class FunctionToolInvocationJournal:
         finally:
             self._busy = False
 
+    def operation_deadline_ns(self, seal: _InvocationSeal) -> int:
+        """Conservatively anchor the remaining journal budget to the shared host clock."""
+        anchor = time.monotonic_ns()
+        record = self.inspect(seal)
+        if self._seal_deadline_monotonic is None:
+            raise ToolInvocationJournalError("tool_journal_deadline_expired")
+        remaining = min(
+            self._seal_deadline_monotonic - self._monotonic_time(),
+            (
+                tool_timestamp(record.reservation.payload["deadline"]) - tool_timestamp(self._now())
+            ).total_seconds(),
+            MAX_TOOL_OPERATION_SECONDS,
+        )
+        if remaining <= 0:
+            raise ToolInvocationJournalError("tool_journal_deadline_expired")
+        return anchor + int(remaining * 1_000_000_000)
+
+    def revalidate(self, seal: _InvocationSeal) -> None:
+        """Read current authority and the exact canonical prefix without dispatch."""
+        expected = self.inspect(seal)
+        self._busy = True
+        try:
+            with self._transactions.transaction() as scope:
+                if self._require_current(scope, expected.reservation.approval) is not None:
+                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
+                if self._store.get(expected.reservation.payload["invocation_id"]) != expected:
+                    raise ToolInvocationJournalError("tool_journal_prefix_changed")
+        finally:
+            self._busy = False
+
     def require_not_dispatched(self, seal: _InvocationSeal) -> ToolInvocationRecord:
         """Prove absence from the ledger, never from a stale process-local record.
 

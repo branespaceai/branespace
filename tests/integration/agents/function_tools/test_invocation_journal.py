@@ -7,6 +7,7 @@ import copy
 import hmac
 import pickle
 import sqlite3
+import time
 import unittest
 from contextlib import closing
 from datetime import datetime
@@ -471,6 +472,38 @@ class ToolInvocationJournalTests(unittest.TestCase):
         result = self.journal.settle(seal, observation=self.observation(stage="dispatch"))
         self.assertIsNone(result.dispatch)
         self.assertEqual(result.settlement["effect_certainty"], "no_effect")
+
+    def test_transport_deadline_uses_remaining_budget_without_extending_either_clock(self):
+        seal = self.reserve()
+        start = time.monotonic_ns()
+        deadline = self.journal.operation_deadline_ns(seal)
+        self.assertGreater(deadline, start)
+        self.assertLessEqual(deadline, time.monotonic_ns() + 60_000_000_000)
+        self.monotonic_now += 40
+        self.journal._utc_now = lambda: datetime.fromisoformat(ISSUED)
+        tightened = self.journal.operation_deadline_ns(seal)
+        self.assertLess(tightened, deadline)
+        self.assertLessEqual(tightened, time.monotonic_ns() + 20_000_000_000)
+        self.monotonic_now += 21
+        with self.assertRaisesRegex(ToolInvocationJournalError, "deadline_expired"):
+            self.journal.operation_deadline_ns(seal)
+        self.assertIsNone(self.journal.inspect(seal).dispatch)
+
+    def test_read_only_operation_revalidation_requires_authority_and_exact_canonical_prefix(self):
+        seal = self.reserve()
+        before = self.events.list_events()
+        self.journal.revalidate(seal)
+        self.currentness.assert_called()
+        with (
+            patch.object(self.journal._store, "get", return_value=None),
+            self.assertRaisesRegex(ToolInvocationJournalError, "prefix_changed"),
+        ):
+            self.journal.revalidate(seal)
+        self.currentness.side_effect = ToolInvocationJournalError("fixture_authority_revoked")
+        with self.assertRaisesRegex(ToolInvocationJournalError, "fixture_authority_revoked"):
+            self.journal.revalidate(seal)
+        self.assertEqual(self.events.list_events(), before)
+        self.assertIsNone(self.journal.inspect(seal).dispatch)
 
     def test_invalid_or_lost_settlement_rolls_back_completion_and_preserves_dispatch(self):
         seal = self.reserve()

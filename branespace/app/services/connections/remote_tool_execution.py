@@ -1,0 +1,500 @@
+"""Serial, unauthenticated MCP effects through exact Run authority and durable intent.
+
+The gateway owns MCP and HTTPS. This host owns one-call context custody, strict
+destination admission, approval/journal joins, and result publication. It does
+not retry, access credentials, launch a worker, or close an uncertain Run.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Mapping
+from threading import Event, current_thread
+from typing import Any
+
+from branespace.app.services.agent_tools.function_tool_admission import (
+    FunctionToolAdmissionError,
+    FunctionToolRunAdmission,
+)
+from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
+from branespace.app.services.agent_tools.function_tool_local_execution import (
+    ToolInvocationOutcomeUnknown,
+)
+from branespace.app.services.agent_tools.function_tool_operations import (
+    FunctionToolInvocationJournal,
+)
+from branespace.app.services.connections.remote_catalog_bindings import (
+    RemoteFunctionToolUnavailable,
+)
+from branespace.app.services.connections.remote_network_policy import (
+    CatalogNetworkPolicy,
+    RemoteNetworkPolicyUnavailable,
+)
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.exchange import ModelToolResultFrame
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES, tool_timestamp
+from branespace.kernel.domain.agent_tools.worker_values import (
+    ToolHandle,
+    ToolInvocationResult,
+    ToolObservation,
+    ToolProposalHandle,
+)
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.remote_tools.invocation import (
+    McpToolInvokeRequest,
+    McpToolInvokeResponse,
+    validate_mcp_tool_invoke_response_for_request,
+)
+
+
+class RemoteToolExecutionUnavailable(RuntimeError):
+    """Fixed failure without a remote settlement claim."""
+
+
+class RemoteToolSettlementUnavailable(RuntimeError):
+    """Known response publication was not acknowledged; inspect, never replay."""
+
+
+class _InvokeContext:
+    __slots__ = (
+        "_owner",
+        "_prepared",
+        "_scope",
+        "_seal",
+        "_pin",
+        "_schema",
+        "_commitment",
+        "_cutoff",
+        "_thread",
+        "_open",
+        "_attempted",
+        "_acknowledged",
+        "_poisoned",
+        "_admission_failed",
+    )
+
+    def __init__(self, owner, prepared, scope, seal, pin, cutoff, commitment):
+        self._owner, self._prepared, self._scope = owner, prepared, scope
+        self._seal, self._pin, self._cutoff = seal, pin, cutoff
+        self._schema = AgentToolArgumentsSchema.from_canonical_json(
+            prepared.binding.payload["arguments_schema_canonical_json"]
+        )
+        self._commitment, self._thread = commitment, current_thread()
+        self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
+        self._admission_failed = False
+
+    def _require_live(self):
+        # Affinity precedes locks. No joined callback thread can borrow this call.
+        if (
+            current_thread() is not self._thread
+            or not self._open
+            or self._poisoned
+            or self._owner._closed.is_set()
+            or self._owner._live is not self
+            or self._prepared._catalog._closed.is_set()
+            or self._prepared._catalog._authority._closed
+            or time.monotonic_ns() >= self._cutoff
+        ):
+            raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
+        self._scope._run_while_active(lambda: None)
+        if self._owner._deadline(self._seal, self._cutoff) <= time.monotonic_ns():
+            raise RemoteToolExecutionUnavailable("remote_tool_context_unavailable")
+
+    @property
+    def endpoint_projection(self):
+        self._require_live()
+        return self._pin.projection
+
+    def require_arguments_schema(self):
+        self._require_live()
+        return self._schema
+
+    def mark_dispatch_started(self, request_commitment_digest):
+        try:
+            self._require_live()
+            if self._attempted:
+                raise ValueError
+            self._attempted = True
+            if (
+                type(request_commitment_digest) is not str
+                or request_commitment_digest != self._commitment
+            ):
+                raise ValueError
+            cutoff = self._scope._run_while_active(lambda: self._owner._mark(self))
+            if type(cutoff) is not int or not time.monotonic_ns() < cutoff <= self._cutoff:
+                raise ValueError
+            self._cutoff, self._acknowledged = cutoff, True
+            return cutoff
+        except Exception:
+            self._poisoned = True
+            raise RemoteToolExecutionUnavailable("remote_tool_dispatch_unavailable") from None
+
+    def require_secret(self, requirement_name):
+        return self._unavailable()
+
+    def require_oauth_access_token(self):
+        return self._unavailable()
+
+    def admit_bearer_response(self, bounded_response_bytes):
+        return self._unavailable()
+
+    def _unavailable(self):
+        self._poisoned = True
+        raise RemoteToolExecutionUnavailable("remote_tool_credential_unavailable")
+
+    def _close(self):
+        self._open = False
+
+    def __repr__(self):
+        return "<private remote tool operation context>"
+
+    def __copy__(self):
+        raise TypeError("remote_tool_context_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("remote_tool_context_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("remote_tool_context_is_nonserializable")
+
+
+class RemoteFunctionToolExecutor:
+    def __init__(
+        self,
+        *,
+        admission: FunctionToolRunAdmission,
+        journal: FunctionToolInvocationJournal,
+        custody: RunToolCustody,
+    ):
+        if (
+            type(admission) is not FunctionToolRunAdmission
+            or type(journal) is not FunctionToolInvocationJournal
+            or type(custody) is not RunToolCustody
+            or not admission._remote_tools
+            or admission._requirements is None
+            or journal._require_current != admission.require_current
+            or journal._transactions is not admission._transactions
+            or journal._store._connection is not admission._connection
+            or journal._bindings != admission._bindings
+            or (journal._run_id, journal._worker_generation, journal._model_scope)
+            != (admission._run_id, admission._worker_generation, admission.model_scope)
+        ):
+            raise RemoteToolExecutionUnavailable("remote_tool_execution_binding_invalid")
+        custody.require_run_binding(
+            run_id=admission._run_id,
+            worker_generation=admission._worker_generation,
+            bindings=admission._bindings,
+            model_scope=admission.model_scope,
+        )
+        self._admission, self._journal, self._custody = admission, journal, custody
+        self._network = CatalogNetworkPolicy()
+        self._thread, self._closed, self._busy, self._live = current_thread(), Event(), False, None
+
+    def invoke(
+        self,
+        *,
+        proposal: ToolProposalHandle,
+        tool: ToolHandle,
+        arguments: Mapping[str, Any],
+        approval: ToolOperationApproval,
+        result_limit_bytes: int = MAX_RESULT_BYTES,
+    ) -> ToolInvocationResult:
+        if self._closed.is_set() or self._busy or current_thread() is not self._thread:
+            raise RemoteToolExecutionUnavailable("remote_tool_execution_unavailable")
+        self._busy = True
+        try:
+            arguments = bounded_json_value(arguments)
+            binding, commitment, model_move, model_call = self._custody.require_proposal(
+                proposal,
+                tool=tool,
+                arguments=arguments,
+            )
+            if (
+                type(approval) is not ToolOperationApproval
+                or (
+                    approval.payload["canonical_request_digest"],
+                    approval.payload["source_model_move_id"],
+                    approval.payload["proposal_id"],
+                    approval.payload["saved_profile_tool_binding_digest"],
+                )
+                != (commitment, model_move, model_call, binding.digest)
+                or binding.digest not in self._admission._remote_tools
+            ):
+                raise RemoteToolExecutionUnavailable("remote_tool_proposal_substituted")
+            prepared = self._admission._remote_tools[binding.digest]
+            value = binding.payload
+            request = McpToolInvokeRequest(
+                {
+                    "schema_version": 1,
+                    **{
+                        key: value[key]
+                        for key in (
+                            "observed_catalog_digest",
+                            "remote_tool_id",
+                            "definition_digest",
+                            "arguments_schema_digest",
+                            "arguments_schema_canonical_json",
+                        )
+                    },
+                    "arguments_canonical_json": canonical_json_bytes(arguments).decode("utf-8"),
+                    "request_commitment_digest": commitment,
+                }
+            )
+            # Only this exact Run's concrete admission gate can consume approval.
+            seal = self._journal.reserve(
+                approval=approval, arguments=arguments, result_limit_bytes=result_limit_bytes
+            )
+            context, entered = None, False
+            try:
+                with prepared._catalog._mounted.open_operation_scope() as scope:
+
+                    def prepare():
+                        self._journal.revalidate(seal)
+                        prepared.require_current()
+                        item = prepared._catalog._binding_observation_at(
+                            value["observed_catalog_revision"]
+                        )
+                        cutoff = self._deadline(seal)
+                        pin = self._network.prepare(
+                            item.requirement.selection.endpoint_projection, deadline_ns=cutoff
+                        )
+                        return _InvokeContext(self, prepared, scope, seal, pin, cutoff, commitment)
+
+                    context = scope._run_while_active(prepare)
+                    self._live = context
+                    envelope = self._envelope(context, request, approval)
+
+                    def dispatch():
+                        nonlocal entered
+                        context._require_live()
+                        prepared._require_route_current()
+                        entered = True
+                        return prepared._route._handler_callable(envelope, context)
+
+                    raw = scope._run_while_active(dispatch)
+                    # Context access ends with the selected handler's synchronous call.
+                    context._close()
+                    if context._poisoned:
+                        raise ValueError
+                    result = self._response(raw, envelope, request)
+                    if result["dispatch_evidence"] == "proven_no_bytes_sent":
+                        self._journal.require_not_dispatched(seal)
+                        if result["status"] != "failed" or context._acknowledged:
+                            raise ValueError
+                        return self._no_effect(
+                            seal, proposal, model_call, binding, diagnostic=result["failure_code"]
+                        )
+                    if (
+                        not context._acknowledged
+                        or result["status"] != "succeeded"
+                        or self._journal.inspect(seal).dispatch is None
+                    ):
+                        raise ValueError
+                    scope._run_while_active(lambda: self._require_current(context))
+                    frame = self._result_frame(
+                        result, model_call, binding.definition.payload["tool_alias"]
+                    )
+                    size = sum(
+                        len(frame.payload[key].encode("utf-8"))
+                        for key in ("text_content", "canonical_json_content")
+                        if key in frame.payload
+                    )
+                    if size > result_limit_bytes:
+                        raise ValueError
+                    observation = self._observation(model_call, binding, succeeded=True)
+                    return self._settle(seal, proposal, observation, frame, size)
+            except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
+                raise
+            except BaseException:
+                try:
+                    self._journal.require_not_dispatched(seal)
+                except Exception:
+                    self._unknown()
+                if entered and not context._admission_failed:
+                    self._close_custody()
+                    raise RemoteToolExecutionUnavailable(
+                        "remote_tool_response_integrity_failure"
+                    ) from None
+                return self._no_effect(seal, proposal, model_call, binding)
+            finally:
+                if context is not None:
+                    context._close()
+                self._live = None
+        finally:
+            self._busy = False
+
+    def _deadline(self, seal, cutoff=None):
+        # The journal enforces both of its clocks. The transport also observes
+        # real UTC and uses the same process monotonic clock as the gateway.
+        anchor = time.monotonic_ns()
+        record = self._journal.inspect(seal)
+        utc_deadline = (
+            int(tool_timestamp(record.reservation.payload["deadline"]).timestamp()) * 1_000_000_000
+        )
+        result = min(
+            self._journal.operation_deadline_ns(seal),
+            anchor + utc_deadline - time.time_ns(),
+            anchor + 60_000_000_000,
+            cutoff if cutoff is not None else anchor + 60_000_000_000,
+        )
+        if result <= time.monotonic_ns():
+            raise RemoteToolExecutionUnavailable("remote_tool_deadline_expired")
+        return result
+
+    def _require_current(self, context):
+        if self._closed.is_set() or context._prepared._catalog._closed.is_set():
+            raise RemoteToolExecutionUnavailable("remote_tool_execution_closed")
+        self._network.require_current(
+            context._pin, deadline_ns=self._deadline(context._seal, context._cutoff)
+        )
+        context._prepared.require_current()
+        self._journal.revalidate(context._seal)
+
+    def _mark(self, context):
+        try:
+            self._require_current(context)
+            self._journal.mark_dispatch_started(context._seal)
+        except (
+            FunctionToolAdmissionError,
+            RemoteFunctionToolUnavailable,
+            RemoteNetworkPolicyUnavailable,
+            RemoteToolExecutionUnavailable,
+        ):
+            # This flag is no dispatch proof. Settlement still requires a fresh
+            # canonical read proving that the exact marker was not committed.
+            context._admission_failed = True
+            raise
+        return self._deadline(context._seal, context._cutoff)
+
+    def _envelope(self, context, request, approval):
+        provider = context._prepared._route._provider
+        record = self._journal.inspect(context._seal)
+        return CapabilityInvocationRequestEnvelope(
+            invocation_id=record.reservation.payload["invocation_id"],
+            command_name="agent.run.tool_use",
+            command_origin=approval.payload["presenter_origin"],
+            caller_plugin_id=self._journal.caller_for(context._seal),
+            capability_name="mcp.tool.invoke",
+            requested_provider_id=provider.provider_id,
+            selected_provider_id=provider.provider_id,
+            selected_provider_plugin_id=provider.provider_plugin_id,
+            selected_capability_name=provider.capability_name,
+            selected_risk_class=provider.risk_class.value,
+            payload=request.payload,
+        )
+
+    @staticmethod
+    def _response(raw, envelope, request):
+        if type(raw) is CapabilityInvocationResponseEnvelope:
+            if (
+                raw.invocation_id,
+                raw.provider_id,
+                raw.provider_plugin_id,
+                raw.capability_name,
+            ) != (
+                envelope.invocation_id,
+                envelope.selected_provider_id,
+                envelope.selected_provider_plugin_id,
+                envelope.selected_capability_name,
+            ):
+                raise ValueError
+            raw = raw.data
+        if type(raw) is McpToolInvokeResponse:
+            raw = raw.payload
+        return validate_mcp_tool_invoke_response_for_request(raw, request.payload)
+
+    @staticmethod
+    def _result_frame(result, model_call, alias):
+        fields = {
+            target: result[source]
+            for source, target in (
+                ("result_text", "text_content"),
+                ("result_canonical_json", "canonical_json_content"),
+            )
+            if source in result
+        }
+        kind = (
+            "text_and_canonical_json"
+            if len(fields) == 2
+            else "text"
+            if "text_content" in fields
+            else "canonical_json"
+        )
+        return ModelToolResultFrame(
+            {
+                "schema_version": 1,
+                "model_call_id": model_call,
+                "tool_alias": alias,
+                "settlement": "succeeded",
+                "content_class": kind,
+                **fields,
+            }
+        )
+
+    @staticmethod
+    def _observation(model_call, binding, *, succeeded, diagnostic="dispatch_not_started"):
+        return ToolObservation(
+            {
+                "schema_id": "agent.run.sequential.tool_observation.v1",
+                "schema_version": 1,
+                "model_call_id": model_call,
+                "tool_alias": binding.definition.payload["tool_alias"],
+                "settlement": "succeeded" if succeeded else "failed",
+                "failure_kind": None if succeeded else "unavailable",
+                "effect_certainty": "confirmed" if succeeded else "no_effect",
+                "stage": "response" if succeeded else "connection",
+                "recovery": "engine_may_replan" if succeeded else "tool_disabled_for_run",
+                "diagnostic_code": None if succeeded else diagnostic,
+            }
+        )
+
+    def _no_effect(self, seal, proposal, model_call, binding, diagnostic="dispatch_not_started"):
+        self._journal.require_not_dispatched(seal)
+        observation = self._observation(model_call, binding, succeeded=False, diagnostic=diagnostic)
+        return self._settle(seal, proposal, observation, None, 0)
+
+    def _settle(self, seal, proposal, observation, frame, size):
+        try:
+            move_id = self._journal.inspect(seal).reservation.payload["move_id"]
+            staged = self._custody.prepare_known_result(
+                proposal,
+                source_move_id=move_id,
+                frame=frame if frame is not None else observation.to_model_frame(),
+            )
+            self._journal.settle(seal, observation=observation, result_bytes=size)
+            result, transcript = self._custody.publish_known_result(staged)
+            return ToolInvocationResult(observation, result, transcript)
+        except BaseException:
+            self._close_custody()
+            raise RemoteToolSettlementUnavailable("remote_tool_settlement_unavailable") from None
+
+    def _close_custody(self):
+        self._closed.set()
+        self._custody.close()
+        self._journal.close()
+
+    def _unknown(self):
+        self._close_custody()
+        raise ToolInvocationOutcomeUnknown("tool_invocation_outcome_unknown") from None
+
+    def close(self):
+        # Revokes future context access immediately, including during a provider call.
+        self._closed.set()
+
+    def __repr__(self):
+        return "<private remote function tool executor>"
+
+    def __copy__(self):
+        raise TypeError("remote_tool_executor_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("remote_tool_executor_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("remote_tool_executor_is_nonserializable")
