@@ -16,6 +16,7 @@ from branespace.kernel.domain.agent_tools.authority import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.primitives import SIGNED_64_MAX, require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -32,6 +33,7 @@ from branespace.kernel.domain.agents.sequential_contract_primitives import (
 )
 from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
     _DISPLAYED_PLAN_FIELDS,
+    _HMAC_PATTERN,
     _PREPARE_REQUEST_V2_FIELDS,
     _TOOL_PREPARE_FIELDS,
     SEQUENTIAL_RUN_MAX_DISPLAYED_PLAN_ENVELOPE_BYTES,
@@ -56,6 +58,27 @@ FUNCTION_TOOL_CHALLENGE_SCHEMAS = {
 FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID = FUNCTION_TOOL_CHALLENGE_SCHEMAS["prepare_request"]
 FUNCTION_TOOL_PLAN_SCHEMA_ID = FUNCTION_TOOL_CHALLENGE_SCHEMAS["plan"]
 FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL = "agent.run.plan_commitment.function_tools.hmac_sha256.v1"
+FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE = "kernel.conversation.turn.agent_run_bound"
+FUNCTION_TOOL_TURN_RUN_BOUND_FIELDS = frozenset(
+    {
+        "schema_version",
+        "turn_id",
+        "conversation_id",
+        "accepted_event_id",
+        "previous_revision",
+        "generation_id",
+        "host_generation_id",
+        "execution_profile",
+        "preset_id",
+        "preset_revision",
+        "agent_run_invocation_id",
+        "job_id",
+        "run_id",
+        "agent_binding_digest",
+        "initial_challenge_id",
+        "plan_commitment",
+    }
+)
 FUNCTION_TOOL_WARNING_ID = "agent.run.warning.function_tools_trusted_host.v1"
 _PROFILE_FIELDS = frozenset(
     {"saved_profile_id", "saved_profile_revision", "function_tool_binding_set_digest"}
@@ -75,6 +98,48 @@ _PROFILE_REQUEST_SCHEMAS = {
 def function_tool_challenge_schema(kind: str, *, function_tools: bool, legacy: str) -> str:
     """Select by an already validated nested variant, never by a caller's label."""
     return FUNCTION_TOOL_CHALLENGE_SCHEMAS[kind] if function_tools else legacy
+
+
+def validate_function_tool_turn_run_bound(value: Any) -> Mapping[str, Any]:
+    """Validate immutable correlation metadata; this never binds or authorizes a Run."""
+    try:
+        payload = exact_object(
+            strict_json_snapshot(value, "function-tool turn binding"),
+            FUNCTION_TOOL_TURN_RUN_BOUND_FIELDS,
+            "function-tool turn binding",
+        )
+        literal("schema_version", payload["schema_version"], 1)
+        if (
+            payload["execution_profile"] not in _PROFILE_REQUEST_SCHEMAS
+            or type(payload["previous_revision"]) is not int
+            or not 1 <= payload["previous_revision"] < SIGNED_64_MAX
+        ):
+            raise ValueError
+        for key in (
+            "turn_id",
+            "conversation_id",
+            "accepted_event_id",
+            "generation_id",
+            "host_generation_id",
+            "agent_run_invocation_id",
+            "job_id",
+            "run_id",
+            "initial_challenge_id",
+        ):
+            require_correlation_id(payload[key])
+        validate_preset_id(payload["preset_id"])
+        validate_preset_revision(payload["preset_revision"])
+        sha256("agent_binding_digest", payload["agent_binding_digest"])
+        if type(payload["plan_commitment"]) is not str or not _HMAC_PATTERN.fullmatch(
+            payload["plan_commitment"]
+        ):
+            raise ValueError
+        canonical_limit(payload, maximum=8192, label="function-tool turn binding")
+        return freeze(payload)
+    except Exception:
+        raise SequentialRunChallengeValidationError(
+            "function_tool_turn_run_binding_invalid"
+        ) from None
 
 
 def validate_function_tool_prepare_request_payload(value: Any) -> Mapping[str, Any]:

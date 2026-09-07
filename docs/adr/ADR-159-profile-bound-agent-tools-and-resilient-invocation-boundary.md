@@ -80,6 +80,14 @@ Clarification on 2026-09-07: a saved binding's positive catalog revision is the
 canonical `catalog.observed` event sequence, not its three-transition operation
 revision or an in-memory counter. It identifies evidence and grants no authority.
 
+Clarification on 2026-09-07: initial consent consumption for a function-tool
+turn atomically records its exact Job, Run, invocation, and approved binding
+before worker launch. The existing turn projection derives that association
+from a content-free `kernel.conversation.turn.agent_run_bound` event and keeps
+it across interruption or restart. This closes the provenance needed to inspect
+an unclosed Run; it adds no turn state, retry authority, or fabricated Move.
+The existing execution relation retains its exact Move-bearing shape.
+
 ### Two contribution lanes
 
 A typed tool projects one exact registered capability package. Independent

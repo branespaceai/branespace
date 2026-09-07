@@ -14,7 +14,9 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
 )
 from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,  # noqa: F401
+    _consume_initial_challenge_in_transaction,
     _invalidate_if_consumption_seal_changed_in_current_transaction,
+    _require_initialization_turn_readback,
     _scope_seed_matches_approved_challenge,
     _scope_seed_matches_computer_profile,
     _sealed_authorities_match_binding,
@@ -57,7 +59,6 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeState,
-    consume_sequential_run_challenge,
     revalidate_sequential_run_supervised_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
@@ -797,10 +798,9 @@ def _initialize_sequential_agent_session(
                 job_id=job_id,
                 run_id=run_id,
             )
+            events = SQLiteEventStore(connection)
             runtime = RuntimeService(
-                runtime=runtime_store,
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+                runtime=runtime_store, events=events, transactions=transactions
             )
             delegation_store = SQLiteSequentialRunDelegationStore(
                 connection,
@@ -896,23 +896,17 @@ def _initialize_sequential_agent_session(
                         delegation=delegation,
                     )
                     if approved_challenge is not None:
-                        assert prepare_result is not None
-                        assert durable_challenge is not None
-                        consumed_challenge = consume_sequential_run_challenge(
-                            durable_challenge,
-                            prepare_result=prepare_result,
-                            job_id=job.id,
-                            run_id=run.id,
-                            delegation_id=delegation.delegation_id,
-                            transitioned_at=effective_seed.consumed_at,
-                        )
-                        persisted_challenge = challenge_store.compare_and_set(
+                        consumed_challenge = _consume_initial_challenge_in_transaction(
+                            connection=connection,
+                            transactions=transactions,
                             scope=transaction_scope,
-                            expected=durable_challenge,
-                            replacement=consumed_challenge,
+                            challenge_store=challenge_store,
+                            challenge=durable_challenge,
+                            prepare_result=prepare_result,
+                            delegation=delegation,
+                            consumed_at=effective_seed.consumed_at,
+                            authority=sealed_authority,
                         )
-                        if persisted_challenge != consumed_challenge:
-                            raise ValueError("consumed challenge write is inexact.")
             committed = True
     except TransactionOutcomeUnknownError:
         return SequentialAgentSessionInitializationResult(
@@ -972,11 +966,16 @@ def _initialize_sequential_agent_session(
             agent_provider_plugin_id=binding.payload["agent_provider_plugin_id"],
             binding=binding,
             authority_scope=authority_scope,
+            require_turn_binding=sealed_authority is not None
+            and sealed_authority.function_tool_consent is not None,
         )
         if consumed_challenge is not None:
             durable_consumed = _strict_sequential_run_challenge_readback(
                 app_home=app_home,
                 expected=consumed_challenge,
+            )
+            _require_initialization_turn_readback(
+                challenge=durable_consumed, authority=sealed_authority
             )
     except Exception:
         return SequentialAgentSessionInitializationResult(

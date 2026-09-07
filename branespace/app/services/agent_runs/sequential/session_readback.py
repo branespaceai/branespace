@@ -14,6 +14,9 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -22,6 +25,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
+from branespace.kernel.domain.agents.session_turns import AGENT_SESSION_TURN_EVENT_SOURCE
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     JOB_STATE_CHANGED_EVENT_TYPE,
@@ -44,6 +48,7 @@ def _strict_session_initialization_readback(
     agent_provider_plugin_id: str,
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
+    require_turn_binding: bool = False,
 ) -> tuple[Job, Run, SequentialRunDelegation]:
     with closing(connect_readonly_database(database_path(app_home))) as connection:
         runtime = SQLiteRuntimeStore(connection)
@@ -86,6 +91,17 @@ def _strict_session_initialization_readback(
         for event in events
         if event.payload.get("job_id") == job.id or event.payload.get("run_id") == run.id
     )
+    if require_turn_binding:
+        if (
+            not matching_events
+            or matching_events[-1].event_type != FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+            or matching_events[-1].source != AGENT_SESSION_TURN_EVENT_SOURCE
+            or matching_events[-1].actor_id != initiator.actor_id
+        ):
+            raise RuntimeError("sequential session initialization turn binding is missing.")
+        # The caller follows this Root readback with strict consumed-challenge
+        # and canonical turn readback before returning any launch custody.
+        matching_events = matching_events[:-1]
     if tuple(event.event_type for event in matching_events) != (
         JOB_CREATED_EVENT_TYPE,
         JOB_STATE_CHANGED_EVENT_TYPE,

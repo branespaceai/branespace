@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 from copy import deepcopy
+from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
     render_sequential_run_initial_challenge,
@@ -14,6 +15,9 @@ from branespace.kernel.domain.agent_tools.authority import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    validate_function_tool_turn_run_bound,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecision,
     SequentialRunApprovalDecisionValue,
@@ -96,7 +100,58 @@ def prepared(profile=FUNCTION_TOOLS_PROFILE):
     return build_sequential_run_prepare_result(packet, SequentialRunDisplayedPlan(plan))
 
 
+def turn_run_binding_payload(profile=FUNCTION_TOOLS_PROFILE):
+    result = prepared(profile)
+    plan = result.plan.payload
+    return {
+        "schema_version": 1,
+        "previous_revision": 2,
+        "execution_profile": profile,
+        "preset_id": plan["saved_profile_id"],
+        "preset_revision": plan["saved_profile_revision"],
+        "agent_run_invocation_id": plan["invocation_id"],
+        "agent_binding_digest": plan["agent_binding_digest"],
+        "initial_challenge_id": plan["challenge_id"],
+        "plan_commitment": result.plan_commitment,
+        **{
+            key: str(uuid4())
+            for key in (
+                "turn_id",
+                "conversation_id",
+                "accepted_event_id",
+                "generation_id",
+                "host_generation_id",
+                "job_id",
+                "run_id",
+            )
+        },
+    }
+
+
 class FunctionToolInitialChallengeTests(unittest.TestCase):
+    def test_turn_run_binding_is_closed_content_free_metadata_for_exact_profiles(self):
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            value = turn_run_binding_payload(profile)
+            self.assertEqual(validate_function_tool_turn_run_bound(value), value)
+            for key, invalid in (
+                ("schema_version", True),
+                ("previous_revision", True),
+                ("previous_revision", 0),
+                ("previous_revision", 2**63 - 1),
+                ("execution_profile", "agent.run.sequential.conversation_trusted_host.v1"),
+                ("turn_id", None),
+                ("job_id", "not-a-job"),
+                ("preset_id", "anything"),
+                ("agent_binding_digest", "sha256:bad"),
+                ("plan_commitment", "not-approved"),
+                ("arguments", {"private": "input"}),
+            ):
+                with (
+                    self.subTest(profile=profile, key=key, invalid=invalid),
+                    self.assertRaisesRegex(ValueError, "^function_tool_turn_run_binding_invalid$"),
+                ):
+                    validate_function_tool_turn_run_bound(dict(value) | {key: invalid})
+
     def test_two_exact_profiles_round_trip_and_preserve_the_one_use_state_machine(self):
         for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
             with self.subTest(profile=profile):

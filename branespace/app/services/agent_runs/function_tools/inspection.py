@@ -160,7 +160,11 @@ def _inspect_rows(rows):
         rows.turn, root=root, tail=tail, classification=classification
     )
     if classification == "outcome_unknown":
-        reason = "tool_effect_outcome_unknown"
+        reason = (
+            "tool_effect_outcome_unknown"
+            if turn_summary["quarantined_resource"] is not None
+            else "turn_execution_outcome_unknown"
+        )
     return _response(
         classification,
         reason,

@@ -76,6 +76,11 @@ seal and revalidate accepted turn attachments as durable input truth.
 
 Amended by ADR-159 on 2026-09-06: function-tool turns add event-derived metadata receipts and an orthogonal completed_with_tool_limitations presentation; possible unconfirmed tool effects terminalize only the turn as outcome_unknown with running Job/Run/Move preserved.
 
+ADR-159's 2026-09-07 clarification binds a function-tool turn to its exact
+Job/Run at initial consent consumption through one canonical, content-free
+event. The turn remains running and no Move-bearing relation is fabricated
+before a Move exists. Its lifecycle states and no-retry rule are unchanged.
+
 ## Context
 
 Branespace already has durable conversations, messages, objects, Agent Run

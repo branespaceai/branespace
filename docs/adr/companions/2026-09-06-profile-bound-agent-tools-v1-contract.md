@@ -3648,6 +3648,72 @@ callback cannot execute through v2. A normal failed tool observation travels
 in a successful IPC envelope; callback-integrity failures use the closed
 `agent.run.sequential.callback_error.v2`, never a recoverable observation.
 
+## Frozen function-tool turn and Run binding event
+
+Only the two function-tool conversation profiles admit the content-free event
+`kernel.conversation.turn.agent_run_bound`, version 1. It uses the existing
+`kernel.conversation.runtime` source and the exact local operator actor. Its
+closed payload has these fields:
+
+```json
+[
+  "schema_version",
+  "turn_id",
+  "conversation_id",
+  "accepted_event_id",
+  "previous_revision",
+  "generation_id",
+  "host_generation_id",
+  "execution_profile",
+  "preset_id",
+  "preset_revision",
+  "agent_run_invocation_id",
+  "job_id",
+  "run_id",
+  "agent_binding_digest",
+  "initial_challenge_id",
+  "plan_commitment"
+]
+```
+
+The version is exactly integer 1; `previous_revision` is a positive integer
+strictly below the signed 64-bit maximum so the next revision is representable.
+Turn, conversation, accepted-event, generation, host-generation, invocation,
+Job, Run, and initial-challenge ids are canonical correlation UUIDs. The preset
+identity/revision use their existing exact grammar. `agent_binding_digest` is
+the exact binding-v2 SHA-256 digest and `plan_commitment` is the approved initial
+plan's existing HMAC-SHA-256 commitment. The event payload is bounded to 8,192
+canonical JSON bytes. It contains no request text, arguments, result, token,
+credential, memory, or provider prose.
+
+The writer requires an existing canonical running turn with no earlier Run
+binding, its exact accepted-event and process-generation claim, the approved
+request's turn selectors, current saved Profile revision and selected Agent
+and model coordinates. A cancellation-requested, terminal, absent, foreign,
+or already-bound turn cannot create a new Run through this path. The dispatch
+generation and mounted runtime host generation remain distinct commitments;
+neither is inferred from the other.
+
+Under the initial-consumption transaction's existing lifecycle write lock,
+Core creates Job/Run/delegation, consumes the exact initial approval, appends
+this event, and updates the existing turn projection by revision CAS. The
+projection retains its running state and records the invocation, Job, Run,
+event id/sequence and next revision, with no Move or terminal-output fields.
+Failure rolls back the whole transaction. Strict consumed/session and binding
+readback precede any worker launch; uncertain readback never grants retry or
+launch authority. This is not a separately callable binding or reassignment
+command.
+
+Readers validate this event's single exact association against canonical
+turn/Job/Run facts and the consumed challenge. A bound running turn can be
+inspected with zero Moves; an active Run may subsequently accumulate Moves
+without revising this association. Terminal publication may add the existing
+Move-bearing execution relation. Restart or turn-only uncertainty retains the
+bound Job/Run and never fabricates a settlement, output, or completed Run.
+Older profiles, turn events, and execution-relation participant shapes remain
+unchanged. No additional durable table, turn identity, or lifecycle state is
+introduced.
+
 ## Frozen initial function-tool consent variant
 
 The existing sequential initial-challenge ceremony admits the exact variants

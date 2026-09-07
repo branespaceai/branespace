@@ -37,6 +37,7 @@
     "kernel.conversation.session.deleted",
     "kernel.conversation.turn.accepted",
     "kernel.conversation.turn.dispatch_started",
+    "kernel.conversation.turn.agent_run_bound",
     "kernel.conversation.turn.cancellation_requested",
     "kernel.conversation.turn.cancelled",
     "kernel.conversation.turn.context_selected",

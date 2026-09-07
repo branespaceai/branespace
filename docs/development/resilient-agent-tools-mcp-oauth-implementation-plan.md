@@ -2029,6 +2029,66 @@ All terminal decisions and provider responses are synthetic; network traffic
 uses disposable local fixtures. No saved API key, real account, user home,
 main checkout, release artifacts, or exhaustive qualification was used.
 
+### Atomic Function-Tool Turn And Run Binding — 2026-09-07
+
+R&D mode. Initial consumption now requires the existing canonical Running
+conversation turn, its accepted-event and dispatch-generation claim, and the
+exact saved Profile, Agent, and model selection. The same transaction creates
+the zero-Move Job/Run/delegation, consumes the initial approval, appends
+`kernel.conversation.turn.agent_run_bound`, and CAS-updates the existing turn
+projection. The event contains only the closed correlation metadata frozen by
+ADR-159's dated clarification and reciprocal ADR-134/register updates.
+
+This needs no new table or migration. Dispatch and mounted host generation
+remain separate identities. Strict Root, consumed-challenge, and canonical
+turn readbacks precede transfer; the one-use launch custody retains the updated
+turn claim and rechecks it before launch. Missing or foreign claims refuse
+capture, cancellation before consumption invalidates approval without a Run,
+and cancellation after consumption refuses launch. No refusal grants a retry.
+
+Inspection joins the consumed challenge and binding event even with zero
+Moves. An erased projected link cannot hide that canonical association.
+Restart retains the Job/Run identifiers and reports turn execution uncertainty
+while leaving the actual Running Job/Run and zero-Move prefix intact. It adds
+no invented tool receipt, settlement, output, or resource quarantine. Existing
+Move-bearing execution relations and historical terminal inspection remain
+unchanged. The managed worker/coordinator, public submission, retained roles,
+and durable cancellation after worker launch are still pending joins.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_authority.FunctionToolInitialAuthorityTests.test_production_consumption_requires_the_live_fence_and_creates_one_zero_move_run
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_binding
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_cancellation_after_capture_invalidates_approval_without_a_run tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_cancellation_after_consumption_refuses_the_managed_launch_claim tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_erased_projection_link_cannot_hide_canonical_turn_run_ownership
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_cancellation_after_capture_invalidates_approval_without_a_run tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_cancellation_after_consumption_refuses_the_managed_launch_claim
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_owner.FunctionToolInitialOwnerTests.test_terminal_consent_transfers_exact_custody_once_with_consumed_expiry tests.integration.agents.function_tool_preparation.test_initial_owner.FunctionToolInitialOwnerTests.test_consumed_readback_loss_preserves_one_running_zero_move_run_without_retry tests.integration.agents.function_tool_approval.test_turn_inspection.FunctionToolTurnInspectionTests.test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch tests.integration.agents.function_tool_approval.test_turn_inspection.FunctionToolTurnInspectionTests.test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor
+.venv/bin/python -B -m unittest tests.unit.kernel.domain.agents.test_function_tool_initial_challenges tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.repository.test_accepted_durable_agent_session_adr tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_contains_only_accepted_adrs tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+The initial real-interface case reproduced the missing turn id in 33.779
+seconds. Two iterations exposed the canonical timestamp composition and the
+older four-event initialization readback before the exact scenario passed in
+33.603 seconds. The six-case regression run took 195.487 seconds: three passed,
+two lacked the conversation service's inert source declarations, and one
+fixture attempted a foreign-key-invalid projection edit. The corrected erasure
+case passed in the three-case follow-up (94.087 seconds); both cancellation
+cases then passed in 66.743 seconds after using the parent source root required
+by discovery. The four existing custody/terminal cases passed in 164.148
+seconds. All 36 focused contract, ADR, and architecture checks passed in 12.742
+seconds; the final repository policy check passed in 11.163 seconds. Ruff,
+formatting, diff checks, and inventory discovery cover the final
+change; inventory records 8,583 tests in 907 modules.
+
+A temporary diagnostic runner accidentally selected broad discovery and was
+interrupted with SIGINT. Its partial output supplies no pass, qualification,
+or release evidence. The explicit focused commands above resumed the R&D loop.
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-turn-binding-*.log`.
+The final integrated rehearsal and release qualification remain unrun. No
+saved API key, live account, user home, main checkout, provider pin, or release
+artifact was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

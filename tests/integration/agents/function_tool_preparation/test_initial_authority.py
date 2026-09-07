@@ -33,6 +33,8 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
+from branespace.kernel.domain.agents.session_turns import AgentSessionTurnSelection
+from tests.integration.agents.function_tool_approval import test_turn_inspection as turn_fixture
 from tests.integration.agents.function_tool_preparation import (
     test_profile_preparation as profile_fixture,
 )
@@ -46,8 +48,31 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         self.addCleanup(self.owner.doCleanups)
         self.owner.setUp()
         profile, computer = self.owner.profile, self.owner.computer
+        binding = profile.bind_memory_disabled(computer=computer)
+        selection = AgentSessionTurnSelection(
+            preset_id=profile.record.preset_id,
+            preset_revision=profile.record.revision,
+            preset_display_name=profile.record.document.display_name,
+            **{
+                key: binding.payload[key]
+                for key in (
+                    "agent_provider_id",
+                    "agent_provider_plugin_id",
+                    "model_provider_id",
+                    "model_provider_plugin_id",
+                    "model_id",
+                )
+            },
+        )
+        self.turn = turn_fixture.queued_and_running_turn(
+            profile.home, binding.payload, selection=selection
+        )
         _, request, _ = consent_fixture.payloads(profile.record.document.execution_profile)
         request["request"]["metadata"]["branespace.conversation_turn.v1"].update(
+            turn_id=self.turn.turn_id,
+            conversation_id=self.turn.conversation_id,
+            accepted_event_id=self.turn.accepted_event_id,
+            claimed_generation_id=self.turn.claimed_generation_id,
             preset_id=profile.record.preset_id,
             preset_revision=profile.record.revision,
             conversation_authority_agent_provider_id=profile.record.document.agent_provider_id,
@@ -184,6 +209,8 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         self.assertEqual(inspection["classification"], "running")
         self.assertEqual(inspection["record"]["move_count"], 0)
         self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+        self.assertEqual(inspection["record"]["turn_id"], self.turn.turn_id)
+        self.assertEqual(inspection["record"]["turn_state"], "running")
         before_retry = self.owner.harness.events.list_events()
         retry = self.consume(approved, authority)
         self.assertEqual(retry.state, "unavailable")

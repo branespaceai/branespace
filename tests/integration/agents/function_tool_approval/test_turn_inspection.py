@@ -361,7 +361,7 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
             )
 
 
-def queued_and_running_turn(home, binding):
+def queued_and_running_turn(home, binding, *, selection=None):
     # This uses the existing canonical turn event, brane, relation and projection
     # writers before the fixture's outer Run admission. It is not public Profile
     # submission or a production conversation coordinator.
@@ -405,7 +405,7 @@ def queued_and_running_turn(home, binding):
                         for i, (role, identity) in enumerate(participants, 1)
                     ),
                 )
-            selection = AgentSessionTurnSelection(
+            selection = selection or AgentSessionTurnSelection(
                 preset_id="preset_" + "1" * 32,
                 preset_revision="rev_" + "2" * 32,
                 preset_display_name="Disposable tool profile",

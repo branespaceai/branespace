@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    validate_function_tool_turn_run_bound,
+)
 from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -291,6 +294,47 @@ class SQLiteAgentSessionTurnStore:
         if cursor.rowcount != 1:
             raise AgentSessionTurnValidationError("queued turn claim is no longer current.")
         return self._required(turn_id)
+
+    def mark_function_tool_run_bound(
+        self, *, expected, payload, event_id, event_sequence, timestamp
+    ) -> AgentSessionTurnRecord:
+        value = validate_function_tool_turn_run_bound(payload)
+        event_id = validate_uuid("event_id", event_id)
+        timestamp = validate_timestamp(timestamp)
+        if (
+            value["turn_id"] != expected.turn_id
+            or value["previous_revision"] != expected.revision
+            or value["generation_id"] != expected.claimed_generation_id
+            or type(event_sequence) is not int
+            or event_sequence <= expected.latest_event_sequence
+        ):
+            raise AgentSessionTurnValidationError("function-tool turn binding is invalid.")
+        cursor = self._connection.execute(
+            """UPDATE conversation_agent_turns SET
+                revision = revision + 1, agent_run_invocation_id = ?, job_id = ?, run_id = ?,
+                latest_event_id = ?, latest_event_sequence = ?, updated_at = ?,
+                reason_code = 'agent_run_bound', reason = 'Core bound the approved Agent Run.'
+            WHERE turn_id = ? AND state = 'running' AND revision = ?
+                AND latest_event_id = ? AND claimed_generation_id = ?
+                AND execution_profile = ? AND agent_run_invocation_id IS NULL
+                AND job_id IS NULL AND run_id IS NULL AND move_id IS NULL""",
+            (
+                value["agent_run_invocation_id"],
+                value["job_id"],
+                value["run_id"],
+                event_id,
+                event_sequence,
+                timestamp,
+                expected.turn_id,
+                expected.revision,
+                expected.latest_event_id,
+                value["generation_id"],
+                value["execution_profile"],
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise AgentSessionTurnValidationError("function-tool turn binding is not current.")
+        return self._required(expected.turn_id)
 
     def mark_cancellation_requested(
         self,

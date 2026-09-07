@@ -47,6 +47,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
+    consume_sequential_run_challenge,
     invalidate_sequential_run_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
@@ -244,6 +245,12 @@ def _capture_sequential_run_consumption_authority_snapshot(
             closing(connect_readonly_database(path)) as connection,
             sqlite_read_snapshot(connection),
         ):
+            if function_tool_consent is not None:
+                from branespace.app.services.agent_sessions.function_tool_run_binding import (
+                    require_unbound_function_tool_turn,
+                )
+
+                require_unbound_function_tool_turn(connection, consent=function_tool_consent)
             lifecycle_store = SQLitePluginLifecycleStore(connection)
             statuses = activation_statuses_from_events(
                 SQLiteEventStore(connection).list_events_by_type(
@@ -580,10 +587,15 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         from branespace.app.services.agent_runs.function_tools.initial_preparation import (
             FunctionToolInitialConsentUnavailable,
         )
+        from branespace.app.services.agent_sessions.function_tool_run_binding import (
+            FunctionToolTurnBindingUnavailable,
+            require_unbound_function_tool_turn,
+        )
 
         try:
             consent.require_current(now=datetime.fromisoformat(transitioned_at))
-        except FunctionToolInitialConsentUnavailable:
+            require_unbound_function_tool_turn(connection, consent=consent)
+        except FunctionToolInitialConsentUnavailable, FunctionToolTurnBindingUnavailable:
             drift_code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     if drift_code is None:
         return None
@@ -659,6 +671,55 @@ def _require_function_tool_consent(value, *, binding_digest, physical_resource_l
     ):
         raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
     return value
+
+
+def _consume_initial_challenge_in_transaction(
+    *,
+    connection,
+    transactions,
+    scope,
+    challenge_store,
+    challenge,
+    prepare_result,
+    delegation,
+    consumed_at,
+    authority,
+):
+    consumed = consume_sequential_run_challenge(
+        challenge,
+        prepare_result=prepare_result,
+        job_id=delegation.scope.job_id,
+        run_id=delegation.scope.run_id,
+        delegation_id=delegation.delegation_id,
+        transitioned_at=consumed_at,
+    )
+    persisted = challenge_store.compare_and_set(
+        scope=scope, expected=challenge, replacement=consumed
+    )
+    if persisted != consumed:
+        raise ValueError("consumed challenge write is inexact.")
+    if authority is not None and authority.function_tool_consent is not None:
+        from branespace.app.services.agent_sessions.function_tool_run_binding import (
+            bind_consumed_function_tool_turn,
+        )
+
+        bind_consumed_function_tool_turn(
+            connection=connection,
+            transactions=transactions,
+            scope=scope,
+            consent=authority.function_tool_consent,
+            challenge=consumed,
+        )
+    return consumed
+
+
+def _require_initialization_turn_readback(*, challenge, authority):
+    if authority is not None and authority.function_tool_consent is not None:
+        from branespace.app.services.agent_sessions.function_tool_run_binding import (
+            read_bound_function_tool_turn,
+        )
+
+        read_bound_function_tool_turn(consent=authority.function_tool_consent, challenge=challenge)
 
 
 def _strict_sequential_run_challenge_readback(

@@ -4,10 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from branespace.data_layer.sqlite.agent_run_challenges import SQLiteSequentialRunChallengeStore
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunSupervisedChallenge,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
@@ -33,6 +41,7 @@ from branespace.kernel.domain.substrate.events import Event
 TURN_LIFECYCLE_EVENTS = (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
@@ -55,6 +64,7 @@ class FunctionToolTurnRows:
     lifecycle: tuple[Event, ...]
     relations: tuple[Relation, ...]
     relation_events: tuple[Event, ...]
+    challenge: SequentialRunSupervisedChallenge | None = None
 
 
 def function_tool_turn_for_run(connection, *, job_id, run_id):
@@ -93,12 +103,12 @@ def function_tool_turn_by_id(connection, *, turn_id):
     rows = connection.execute(
         f"""SELECT id FROM events WHERE
             event_type IN ({",".join("?" for _ in TURN_LIFECYCLE_EVENTS)})
-            AND json_extract(payload_json, '$.turn_id') = ? ORDER BY sequence LIMIT 5""",
+            AND json_extract(payload_json, '$.turn_id') = ? ORDER BY sequence LIMIT 6""",
         (*TURN_LIFECYCLE_EVENTS, turn_id),
     ).fetchall()
     if turn is None and not rows:
         return None
-    if turn is None or not 1 <= len(rows) <= 4:
+    if turn is None or not 1 <= len(rows) <= 5:
         raise ValueError("function_tool_turn_history_invalid")
     events = SQLiteEventStore(connection)
     brane = SQLiteBraneStore(connection).get_brane(turn_id)
@@ -118,7 +128,21 @@ def function_tool_turn_by_id(connection, *, turn_id):
     )
     if any(event is None for event in (brane_event, *lifecycle, *relation_events)):
         raise ValueError("function_tool_turn_facts_missing")
-    return FunctionToolTurnRows(turn, brane, brane_event, lifecycle, relations, relation_events)
+    bound = tuple(
+        event for event in lifecycle if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+    )
+    if len(bound) > 1:
+        raise ValueError("function_tool_turn_binding_not_unique")
+    challenge = (
+        None
+        if not bound
+        else SQLiteSequentialRunChallengeStore(
+            connection, transactions=SQLiteUnitOfWork(connection)
+        ).get(bound[0].payload["initial_challenge_id"])
+    )
+    return FunctionToolTurnRows(
+        turn, brane, brane_event, lifecycle, relations, relation_events, challenge
+    )
 
 
 def _creation_event(connection, events, record, event_type, identity_field):

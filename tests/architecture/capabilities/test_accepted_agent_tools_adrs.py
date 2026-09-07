@@ -45,6 +45,24 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_initial_turn_run_binding_matches_its_exact_companion(self) -> None:
+        from branespace.kernel.domain.agent_tools.initial_consent import (
+            FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+            validate_function_tool_turn_run_bound,
+        )
+        from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+
+        value = validate_function_tool_turn_run_bound(consent.turn_run_binding_payload())
+        self.assertEqual(
+            sorted(json_section(159, "Frozen function-tool turn and Run binding event")),
+            sorted(value),
+        )
+        self.assertIn(FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE, companion(159))
+        manifest = json.loads(
+            (REPOSITORY_ROOT / "plugins/core.conversations/plugin.json").read_text()
+        )
+        self.assertIn(FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE, manifest["event_types"])
+
     def test_initial_consent_variant_matches_its_exact_companion(self) -> None:
         from branespace.kernel.domain.agent_tools.initial_consent import (
             FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,

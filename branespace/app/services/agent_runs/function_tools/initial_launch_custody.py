@@ -8,6 +8,9 @@ from threading import RLock, current_thread
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionCustody,
 )
+from branespace.app.services.agent_sessions.function_tool_run_binding import (
+    read_bound_function_tool_turn,
+)
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
@@ -39,6 +42,7 @@ class FunctionToolInitialLaunchCustody:
             }
         )
         self._prepared, self._token, self._session = prepared, token, session
+        self._turn = read_bound_function_tool_turn(consent=prepared, challenge=token.challenge)
         self._runtime_scope = runtime_scope
         self._thread, self._lock = current_thread(), RLock()
         self._claimed = self._closed = False
@@ -63,6 +67,11 @@ class FunctionToolInitialLaunchCustody:
             != self._token.challenge_token_transport_value
         ):
             raise RuntimeError(_UNAVAILABLE)
+        if (
+            read_bound_function_tool_turn(consent=prepared, challenge=self._token.challenge)
+            != self._turn
+        ):
+            raise RuntimeError(_UNAVAILABLE)
         return (
             prepared,
             self._token,
@@ -81,6 +90,7 @@ class FunctionToolInitialLaunchCustody:
                 self._runtime_scope.revoke()
             self._closed = True
             self._prepared = self._token = self._session = self._computer_plan = None
+            self._turn = None
 
     def __repr__(self):
         return "<private function-tool initial launch custody>"

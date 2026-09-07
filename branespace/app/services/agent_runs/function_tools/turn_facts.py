@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+    validate_function_tool_turn_run_bound,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunSupervisedChallengeState,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
@@ -55,7 +62,7 @@ def require_function_tool_turn(rows, *, root=None, last_move=None):
     ):
         raise ValueError("function_tool_turn_root_invalid")
     state = AgentSessionTurnState.QUEUED
-    generation = None
+    generation = bound = None
     terminal_types = {
         AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE: AgentSessionTurnState.COMPLETED,
         AGENT_SESSION_TURN_FAILED_EVENT_TYPE: AgentSessionTurnState.FAILED,
@@ -85,6 +92,11 @@ def require_function_tool_turn(rows, *, root=None, last_move=None):
             if state is not AgentSessionTurnState.QUEUED:
                 raise ValueError
             state, generation = AgentSessionTurnState.RUNNING, value.get("generation_id")
+        elif event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE:
+            if state is not AgentSessionTurnState.RUNNING or bound is not None:
+                raise ValueError
+            _require_binding(rows, event=event, generation=generation)
+            bound = event
         elif event.event_type == AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE:
             if (
                 state is not AgentSessionTurnState.RUNNING
@@ -107,9 +119,19 @@ def require_function_tool_turn(rows, *, root=None, last_move=None):
             raise ValueError
     if state is not turn.state or generation != turn.claimed_generation_id:
         raise ValueError("function_tool_turn_projection_invalid")
+    if bound is None and (
+        rows.challenge is not None
+        or turn.state
+        in {AgentSessionTurnState.RUNNING, AgentSessionTurnState.CANCELLATION_REQUESTED}
+        and any(
+            getattr(turn, key) is not None
+            for key in ("job_id", "run_id", "agent_run_invocation_id")
+        )
+    ):
+        raise ValueError("function_tool_turn_binding_missing")
     _require_relations(rows, actors=actors)
     if root is not None:
-        _require_run(rows, root=root, last_move=last_move)
+        _require_run(rows, root=root, last_move=last_move, bound=bound)
     return turn
 
 
@@ -132,30 +154,37 @@ def function_tool_run_turn_summary(rows, *, root, tail, classification):
         if turn.state in known and classification != known[turn.state]:
             raise ValueError("function_tool_turn_terminal_state_mismatch")
         if turn.state is AgentSessionTurnState.OUTCOME_UNKNOWN and classification == "running":
+            classification = "outcome_unknown"
             if (
                 tail is None
                 or tail.tool is None
                 or tail.tool.dispatch_event_id is None
                 or tail.tool.settlement_event_id is not None
             ):
-                raise ValueError("function_tool_turn_unresolved_dispatch_missing")
-            dispatch = next(
-                event for event in root.invocation_events if event.id == tail.tool.dispatch_event_id
-            )
-            if dispatch.sequence >= rows.lifecycle[-1].sequence:
-                raise ValueError("function_tool_turn_uncertainty_precedes_dispatch")
-            classification = "outcome_unknown"
-            quarantined = {
-                "scope": "run",
-                "run_id": root.run.id,
-                "move_id": tail.move.id,
-                "binding_digest": tail.tool.reservation.approval.payload[
-                    "saved_profile_tool_binding_digest"
-                ],
-                "connection_binding_digest": tail.tool.reservation.approval.payload[
-                    "connection_binding_digest"
-                ],
-            }
+                if not any(
+                    event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+                    for event in rows.lifecycle
+                ):
+                    raise ValueError("function_tool_turn_unresolved_dispatch_missing")
+            else:
+                dispatch = next(
+                    event
+                    for event in root.invocation_events
+                    if event.id == tail.tool.dispatch_event_id
+                )
+                if dispatch.sequence >= rows.lifecycle[-1].sequence:
+                    raise ValueError("function_tool_turn_uncertainty_precedes_dispatch")
+                quarantined = {
+                    "scope": "run",
+                    "run_id": root.run.id,
+                    "move_id": tail.move.id,
+                    "binding_digest": tail.tool.reservation.approval.payload[
+                        "saved_profile_tool_binding_digest"
+                    ],
+                    "connection_binding_digest": tail.tool.reservation.approval.payload[
+                        "connection_binding_digest"
+                    ],
+                }
     return classification, {
         "turn_id": None if turn is None else turn.turn_id,
         "session_id": None if turn is None else turn.conversation_id,
@@ -252,7 +281,7 @@ def _require_relations(rows, *, actors):
         seen.add(relation.relation_type)
 
 
-def _require_run(rows, *, root, last_move):
+def _require_run(rows, *, root, last_move, bound):
     turn, metadata = rows.turn, root.job.payload
     binding = metadata["binding"]
     if (
@@ -273,9 +302,38 @@ def _require_run(rows, *, root, last_move):
         or len(rows.lifecycle) < 2
         or rows.lifecycle[1].event_type != AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE
         or rows.lifecycle[1].sequence >= root.root_events[0].sequence
-        or last_move is None
-        or turn.move_id != last_move.id
+        or turn.move_id is not None
+        and (last_move is None or turn.move_id != last_move.id)
     ):
+        raise ValueError("function_tool_turn_run_mismatch")
+    if bound is not None:
+        value, challenge = bound.payload, rows.challenge.payload
+        if (
+            bound.sequence <= root.root_events[-1].sequence
+            or value["agent_binding_digest"] != metadata["binding_digest"]
+            or value["host_generation_id"] != binding["host_generation_id"]
+            or value["plan_commitment"] != metadata["plan_commitment"]
+            or challenge["delegation_id"] != root.delegation.delegation_id
+            or any(
+                challenge[key] != binding[key]
+                for key in (
+                    "agent_provider_id",
+                    "agent_provider_plugin_id",
+                    "model_provider_id",
+                    "model_provider_plugin_id",
+                    "model_id",
+                )
+            )
+        ):
+            raise ValueError("function_tool_turn_binding_run_mismatch")
+        if turn.state in {
+            AgentSessionTurnState.RUNNING,
+            AgentSessionTurnState.CANCELLATION_REQUESTED,
+        }:
+            if turn.move_id is not None:
+                raise ValueError
+            return
+    elif last_move is None or turn.move_id != last_move.id:
         raise ValueError("function_tool_turn_run_mismatch")
     terminal = rows.lifecycle[-1]
     if terminal.payload.get("reason_code") == "process_generation_lost":
@@ -284,14 +342,9 @@ def _require_run(rows, *, root, last_move):
             or terminal.payload.get("previous_generation_id") != turn.claimed_generation_id
         ):
             raise ValueError
-    elif any(
+    elif turn.move_id != (None if last_move is None else last_move.id) or any(
         terminal.payload.get(key) != getattr(turn, key)
-        for key in (
-            "job_id",
-            "run_id",
-            "agent_run_invocation_id",
-            "move_id",
-        )
+        for key in ("job_id", "run_id", "agent_run_invocation_id", "move_id")
     ):
         raise ValueError("function_tool_turn_terminal_provenance_invalid")
     if turn.state is AgentSessionTurnState.COMPLETED and any(
@@ -299,6 +352,47 @@ def _require_run(rows, *, root, last_move):
         for key in ("output_message_id", "output_content_object_id")
     ):
         raise ValueError
+
+
+def _require_binding(rows, *, event, generation):
+    turn, challenge = rows.turn, rows.challenge
+    value = validate_function_tool_turn_run_bound(event.payload)
+    if (
+        event.actor_id != "local.node.operator"
+        or challenge is None
+        or challenge.state is not SequentialRunSupervisedChallengeState.CONSUMED
+        or any(
+            value[key] != getattr(turn, key)
+            for key in (
+                "turn_id",
+                "conversation_id",
+                "accepted_event_id",
+                "execution_profile",
+                "job_id",
+                "run_id",
+                "agent_run_invocation_id",
+            )
+        )
+        or value["generation_id"] != generation
+        or value["preset_id"] != turn.selection.preset_id
+        or value["preset_revision"] != turn.selection.preset_revision
+        or value["initial_challenge_id"] != challenge.challenge_id
+        or value["agent_run_invocation_id"] != challenge.payload["invocation_id"]
+        or any(
+            value[key] != challenge.payload[key]
+            for key in (
+                "job_id",
+                "run_id",
+                "agent_binding_digest",
+                "host_generation_id",
+                "execution_profile",
+                "plan_commitment",
+            )
+        )
+        or challenge.payload["actor_id"] != "local.node.operator"
+        or challenge.payload["command_origin"] != turn.command_origin
+    ):
+        raise ValueError("function_tool_turn_binding_invalid")
 
 
 def _participant(role, target_type, target_id, position):
