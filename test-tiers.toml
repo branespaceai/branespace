@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8485
-test_id_sha256 = "0e638116277313f708b13d7417f8557096cb0bcd88455a13ece5969836bd5f05"
+test_count = 8492
+test_id_sha256 = "77744f5aa0087a0941daccbe506ddc24951981dccad703360a52694689025e1a"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -8,28 +8,28 @@ test_count = 2028
 test_id_sha256 = "8c414d28956e62492970a506a9a983262aec32e9db852a69285c720bf96336b0"
 
 [lanes.contract]
-test_count = 745
-test_id_sha256 = "239a50a9fa4783f0d43b31e013c3ee894512aa764a55671356b1e8e2dbac107f"
+test_count = 747
+test_id_sha256 = "2092b1595ecab27eb448113e9d413d602fbaa28b86605822811f40efebd6dbc9"
 
 [lanes.architecture]
 test_count = 434
 test_id_sha256 = "f99fffdcd976a44a0b21819f99248964325c3a839c318b67ab56cc76dee937d6"
 
 [lanes.fast]
-test_count = 3207
-test_id_sha256 = "261483a6cd4dc8095bf09897900251c0a5d133fef1e64d2f86963fa06227de26"
+test_count = 3209
+test_id_sha256 = "1fbb38695f8154465457c5a28dc3e65f20b9eda5e1e7a7da664a2c306c196e77"
 
 [lanes.integration]
-test_count = 4526
-test_id_sha256 = "d08ca02a033eedd099a78b78c111bd57333b58cca94b372ea32cea8e05f35c2c"
+test_count = 4531
+test_id_sha256 = "92e19dca0b893977774c91a5f092b5779d8d24e0478237247309120befc377d2"
 
 [lanes.system]
 test_count = 751
 test_id_sha256 = "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"
 
 [lanes.extended]
-test_count = 5277
-test_id_sha256 = "ea75b269f24312619cf28fdb67e5eca406a0344696f59c60f9349a55d360474f"
+test_count = 5282
+test_id_sha256 = "61fb73f78b55d1f43e251dd378e05c5e4b813c502ccee351a38e16a571b84ad7"
 
 [lanes.live]
 test_count = 1
@@ -168,6 +168,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tool_approval.test_host_session" = "integration"
 "tests.integration.agents.function_tool_approval.test_live_currentness" = "integration"
 "tests.integration.agents.function_tool_approval.test_presenter_bridge" = "integration"
+"tests.integration.agents.function_tool_approval.test_rejection_receipts" = "integration"
 "tests.integration.agents.function_tool_approval.test_remote_review" = "integration"
 "tests.integration.agents.function_tool_approval.test_remote_worker" = "integration"
 "tests.integration.agents.function_tool_preparation.test_agent_preparation" = "integration"

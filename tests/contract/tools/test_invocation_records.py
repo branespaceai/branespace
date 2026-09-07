@@ -11,6 +11,7 @@ from branespace.kernel.domain.agent_tools.operations import (
     tool_invocation_settlement_fact,
     validate_tool_invocation_dispatch_fact,
     validate_tool_invocation_settlement_fact,
+    validate_tool_proposal_rejection_fact,
 )
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
@@ -74,6 +75,53 @@ def observation(reservation, *, success=False, confirmed=False, stage="response"
 
 
 class ToolInvocationRecordContractTests(unittest.TestCase):
+    def test_rejection_fact_excludes_payloads_uncertainty_and_invalid_ordinal_revisions(self):
+        value = {
+            "schema_version": 1,
+            "revision": 1,
+            "run_id": IDENTITY,
+            "source_model_move_id": OTHER_IDENTITY,
+            "proposal_ordinal": 1,
+            "binding_digest": DIGEST,
+            "diagnostic_code": "approval_denied",
+        }
+        self.assertEqual(validate_tool_proposal_rejection_fact(value), value)
+        for changes in (
+            {"schema_version": True},
+            {"revision": True},
+            {"revision": 2},
+            {"proposal_ordinal": True},
+            {"proposal_ordinal": 0},
+            {"proposal_ordinal": 33},
+            {"arguments": {"private": "input"}},
+            {"result": "private result"},
+            {"diagnostic_code": "outcome_unknown"},
+            {"diagnostic_code": "provider_failed"},
+            {"binding_digest": None},
+            {"source_model_move_id": "not-a-move"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(AgentToolContractValidationError):
+                validate_tool_proposal_rejection_fact(value | changes)
+
+    def test_unresolved_alias_and_malformed_proposal_have_no_invented_binding(self):
+        for diagnostic in (
+            "unknown_tool_alias",
+            "proposal_batch_unsupported",
+            "proposal_malformed",
+        ):
+            value = {
+                "schema_version": 1,
+                "revision": 1,
+                "run_id": IDENTITY,
+                "source_model_move_id": OTHER_IDENTITY,
+                "proposal_ordinal": 32,
+                "binding_digest": None,
+                "diagnostic_code": diagnostic,
+            }
+            self.assertEqual(validate_tool_proposal_rejection_fact(value), value)
+            with self.assertRaises(AgentToolContractValidationError):
+                validate_tool_proposal_rejection_fact(value | {"binding_digest": DIGEST})
+
     def test_reservation_replays_exact_content_free_commitments(self):
         reservation = ToolInvocationReservation(reservation_payload())
         self.assertEqual(

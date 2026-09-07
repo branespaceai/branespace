@@ -8,10 +8,12 @@ from typing import Any
 
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.exchange import MALFORMED_PROPOSAL_CODES
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
 from branespace.kernel.domain.agent_tools.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_EXCHANGE_BYTES,
+    MAX_PROPOSALS,
     MAX_RESULT_BYTES,
     MAX_TOOL_CALLS,
     MAX_TOOL_OPERATION_SECONDS,
@@ -28,6 +30,7 @@ TOOL_INVOCATION_EVENT_SOURCE = "kernel.agent_tools"
 TOOL_INVOCATION_RESERVED_EVENT = "kernel.agent_tool.invocation.reserved"
 TOOL_INVOCATION_DISPATCH_EVENT = "kernel.agent_tool.invocation.dispatch_started"
 TOOL_INVOCATION_SETTLED_EVENT = "kernel.agent_tool.invocation.settled"
+TOOL_PROPOSAL_REJECTED_EVENT = "kernel.agent_tool.proposal.rejected"
 TOOL_INVOCATION_MOVE_TYPE = "agent.run.tool_invocation.v1"
 TOOL_INVOCATION_RESERVATION_SCHEMA_ID = "agent.run.tool_invocation.reservation.v1"
 TOOL_INVOCATION_RELATION_TYPE = "agent.run.tool_invocation.causal.v1"
@@ -72,6 +75,55 @@ _RESERVED_FACT_FIELDS = frozenset(
         "record_digest",
     }
 )
+
+
+def validate_tool_proposal_rejection_fact(payload: Any) -> Mapping[str, Any]:
+    """Closed immutable receipt, shared by the canonical writer and reader."""
+    value = bounded_json_value(payload, maximum_bytes=4096)
+    if not isinstance(value, Mapping) or set(value) != {
+        "schema_version",
+        "revision",
+        "run_id",
+        "source_model_move_id",
+        "proposal_ordinal",
+        "binding_digest",
+        "diagnostic_code",
+    }:
+        raise AgentToolContractValidationError("tool_proposal_rejection_invalid")
+    unbound = MALFORMED_PROPOSAL_CODES | {"unknown_tool_alias"}
+    bound = {
+        "invalid_arguments_json",
+        "arguments_schema_invalid",
+        "arguments_limit_exceeded",
+        "tool_unavailable",
+        "binding_drifted",
+        "authority_denied",
+        "approval_denied",
+        "approval_expired",
+        "presenter_unavailable",
+        "budget_exhausted",
+        "catalog_stale",
+        "authorization_required",
+        "authorization_reconciliation_required",
+        "provider_unavailable",
+    }
+    if (
+        type(value["schema_version"]) is not int
+        or value["schema_version"] != 1
+        or type(value["revision"]) is not int
+        or value["revision"] != 1
+        or type(value["proposal_ordinal"]) is not int
+        or not 1 <= value["proposal_ordinal"] <= MAX_PROPOSALS
+        or type(value["diagnostic_code"]) is not str
+        or value["diagnostic_code"] not in unbound | bound
+        or (value["binding_digest"] is None) != (value["diagnostic_code"] in unbound)
+    ):
+        raise AgentToolContractValidationError("tool_proposal_rejection_invalid")
+    require_correlation_id(value["run_id"])
+    require_correlation_id(value["source_model_move_id"])
+    if value["binding_digest"] is not None:
+        require_digest(value["binding_digest"])
+    return value
 
 
 def _invalid() -> None:

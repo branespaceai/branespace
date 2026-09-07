@@ -13,6 +13,7 @@ import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -50,6 +51,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.agents.function_tool_approval import test_remote_review as review_fixture
 from tests.integration.agents.function_tools import test_model_moves as model_fixture
 from tests.integration.agents.function_tools import test_remote_execution as remote_fixture
+from tests.integration.agents.function_tools.test_session_authority import initialize_session
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
     RecordingHostCallbacks,
     _semantic_input,
@@ -129,6 +131,11 @@ class _FixtureEnvelope(RecordingHostCallbacks):
 
 class RemoteFunctionToolWorkerTests(unittest.TestCase):
     def setUp(self, *, session_initializer=None, currentness_initializer=None):
+        if session_initializer is None:
+
+            def session_initializer(**values):
+                return initialize_session(**values, now=datetime.now(UTC).replace(microsecond=0))
+
         self.callback_failure = None
         self.currentness_initializer = currentness_initializer
         self.session_id = str(uuid4())

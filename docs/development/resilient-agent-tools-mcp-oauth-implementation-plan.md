@@ -1425,6 +1425,63 @@ retained effect roles, proposal-rejection receipts, public surfaces, typed tools
 and credentials/OAuth remain part of the required workflow. No release gate,
 account credential or paid model call was used.
 
+### R&D progress — canonical pre-Move rejection receipts
+
+Malformed, invalid-argument and unavailable-tool proposals, plus acknowledged
+pre-Move operation refusals, now write ADR-159's existing
+`kernel.agent_tool.proposal.rejected` event before their worker observation is
+published. The immutable receipt contains only its version/revision, Run and
+completed source Model Move, proposal ordinal, optional exact binding digest
+and closed diagnostic. Unknown aliases and malformed proposals invent no
+binding. The shared closed-payload validator belongs with the existing kernel
+tool values because both canonical writing and independent reading must enforce
+the same Core-owned metadata contract; no plugin owns this authority evidence.
+
+SQLite appends and reads these bounded events directly without a new table,
+schema identity or shadow truth. The store verifies the saved Run binding,
+completed source Model Move, source order, actor, unique proposal, absence of a
+tool reservation, and terminal status of any operation approval. A pending
+approval cannot become a refusal receipt. The invocation journal also refuses
+to reserve a tool from a source Model Move already rejected. Known failures
+after reservation retain their ordinary Tool Move settlement and receive no
+pre-Move rejection event. Receipt readback loss closes callback custody and
+stops publication without retrying or pretending that acknowledgement succeeded.
+
+The real host repair scenario first reproduced two absent receipts (53.030
+seconds). The first implementation run wrote them; one assertion incorrectly
+expected `invalid_arguments_json` instead of the existing
+`arguments_schema_invalid` diagnostic and was corrected. The companion older
+worker repair scenario passed in that same two-case run. Worker callback
+fixtures now initialize an actual canonical session claim even when their
+outer-currentness policy remains a fixture.
+
+Five actual-worker scenarios pass (224.713 seconds): proposal repair before one
+tool call; denial/disabled reuse with fresh-connection readback, duplicate-history
+rejection and reservation exclusion; lost acknowledgement with no refusal frame
+or Tool Move; a known post-reservation failure with contradictory-receipt
+rejection; and refusal to record a still-pending approval. Verification commands:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_rejection_receipts
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_invocation_journal
+.venv/bin/python -B -m unittest tests.contract.tools.test_invocation_records
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_live_currentness.FunctionToolLiveCurrentnessTests.test_catalog_custody_loss_after_denial_still_allows_model_continuation
+```
+
+The journal, contract and architecture commands pass 18, 10 and 34 tests in
+160.803, 0.207 and 26.856 seconds respectively. The catalog-loss continuation
+case passes in 40.214 seconds. Logs, including the original missing-receipt
+failure, remain under `/private/tmp/branespace-mcp-rejection-receipts-*.log`.
+Discovery contains 8,492 tests in 892 modules. Ruff, formatting and whitespace
+checks pass. No source/package budget, dependency or exception was increased.
+
+These are focused R&D results from disposable MCP and synthetic model/browser
+data, not release qualification. Public receipt projection, full Run inspection
+and terminalization, outer consent/launch, retained roles, typed tools and
+credential/OAuth integration remain required. No account credential or paid
+model request was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

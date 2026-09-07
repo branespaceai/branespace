@@ -11,6 +11,9 @@ from __future__ import annotations
 from threading import Event, current_thread
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.function_tools.rejections import (
+    FunctionToolProposalRejections,
+)
 from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
@@ -103,6 +106,7 @@ class FunctionToolWorkerCallbacks:
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._last_operation = 0
         self._host_attached = False
+        self._rejections = FunctionToolProposalRejections(model_moves=model_moves)
         self._pending: ValidatedToolProposal | None = None
         self._failure_kind: str | None = None
         custody._worker_callbacks_attached = True
@@ -169,6 +173,20 @@ class FunctionToolWorkerCallbacks:
                         arguments_canonical_json=canonical_json_bytes(admitted.arguments).decode(),
                     )
                 elif type(admitted) is ModelToolObservationFrame:
+                    self._rejections.record(
+                        source_model_move_id=result.move.id,
+                        proposal_ordinal=frame["proposal_ordinal"],
+                        binding_digest=next(
+                            (
+                                item.digest
+                                for item in self._custody._bindings.bindings
+                                if item.definition.payload["tool_alias"]
+                                == admitted.payload["tool_alias"]
+                            ),
+                            None,
+                        ),
+                        diagnostic_code=admitted.payload["diagnostic_code"],
+                    )
                     frame.update(
                         response_kind="rejected",
                         observation=ToolObservation.proposal_rejection(admitted).payload,
@@ -204,7 +222,9 @@ class FunctionToolWorkerCallbacks:
             arguments = parse_bounded_json(
                 value["arguments_canonical_json"], require_canonical=True
             )
-            self._custody.require_proposal(proposal.handle, tool=proposal.tool, arguments=arguments)
+            binding, _, source_move, _ = self._custody.require_proposal(
+                proposal.handle, tool=proposal.tool, arguments=arguments
+            )
             command = dict(proposal=proposal.handle, tool=proposal.tool, arguments=arguments)
             decision = self._presenter.present(**command)
             if type(decision) is ToolOperationApproval:
@@ -219,6 +239,13 @@ class FunctionToolWorkerCallbacks:
                 or result.transcript is not self._custody.transcript_handle()
             ):
                 raise ValueError
+            if type(decision) is ToolInvocationResult:
+                self._rejections.record(
+                    source_model_move_id=source_move,
+                    proposal_ordinal=value["proposal_ordinal"],
+                    binding_digest=binding.digest,
+                    diagnostic_code=result.observation.payload["diagnostic_code"],
+                )
             frame = validate_worker_tool_response(
                 {
                     "schema_id": "agent.run.tool_use.response.v1",
@@ -285,6 +312,7 @@ class FunctionToolWorkerCallbacks:
 
     def close(self):
         self._closed.set()
+        self._rejections.close()
         self._presenter.close()
         self._executor.close()
         self._model.close()

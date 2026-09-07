@@ -26,6 +26,7 @@ from branespace.kernel.domain.agent_tools.operations import (
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
+    TOOL_PROPOSAL_REJECTED_EVENT,
     RunToolLimits,
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
@@ -376,6 +377,15 @@ class SQLiteToolInvocationStore:
         for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
             require_correlation_id(identity)
         require_digest(binding_digest)
+        if (
+            self._connection.execute(
+                """SELECT 1 FROM events WHERE event_type = ?
+               AND json_extract(payload_json, '$.source_model_move_id') = ? LIMIT 1""",
+                (TOOL_PROPOSAL_REJECTED_EVENT, source_model_move_id),
+            ).fetchone()
+            is not None
+        ):
+            raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
         if (
             type(limits) is not RunToolLimits
             or type(argument_bytes) is not int

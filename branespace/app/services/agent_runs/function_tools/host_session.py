@@ -325,7 +325,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             evidence = _require_agent_run_sequential_worker_termination_evidence(
                 worker, worker.termination_evidence
             )
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE) from None
         if (evidence.run_id, evidence.session_id, evidence.worker_generation_id) != (
             self._run.id,
