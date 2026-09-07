@@ -76,6 +76,10 @@ unavailable; it cannot switch contracts, rewrite saved bindings, or borrow the
 other profile's grants. Changing this selection requires a complete Profile
 replacement from a fresh matching snapshot under the existing revision fence.
 
+Clarification on 2026-09-07: a saved binding's positive catalog revision is the
+canonical `catalog.observed` event sequence, not its three-transition operation
+revision or an in-memory counter. It identifies evidence and grants no authority.
+
 ### Two contribution lanes
 
 A typed tool projects one exact registered capability package. Independent

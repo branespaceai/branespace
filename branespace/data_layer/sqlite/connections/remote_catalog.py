@@ -117,12 +117,13 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return current
 
-    def require_observation_current(self, expected: CatalogOperation) -> None:
+    def require_observation_current(self, expected: CatalogOperation) -> int:
         """A later observed mismatch permanently invalidates this observation.
 
         Compare the same source/client/connection across operation identities,
         including observations by another host owner. A later change back does
-        not revive an older catalog. This read performs no refresh or dispatch.
+        not revive an older catalog. Return its canonical observation event
+        sequence; this read performs no refresh or dispatch.
         """
         with self._read_snapshot():
             if type(expected) is not CatalogOperation or expected.state != "observed":
@@ -166,6 +167,7 @@ class SQLiteCatalogOperationStore:
                 if current is None or current.state != "observed":
                     raise ValueError
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
+            return own["sequence"]
 
     def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
         with self._mutation(scope):

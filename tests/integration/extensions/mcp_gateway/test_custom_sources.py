@@ -11,11 +11,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.function_tool_options import (
-    FunctionToolOptionsUnavailable,
-    RemoteToolClientOptionsCatalog,
-)
 from branespace.app.services.connections import create_connection, disable_connection
+from branespace.app.services.connections.remote_client_options import (
+    RemoteToolClientOptionsCatalog,
+    RemoteToolClientOptionsUnavailable,
+)
 from branespace.app.services.connections.remote_sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceConflict,
@@ -347,7 +347,7 @@ class CustomRemoteSourceTests(unittest.TestCase):
             )
             self.assertEqual(selected.source_binding, source.binding)
             updated = self.update(source)
-            with self.assertRaises(FunctionToolOptionsUnavailable):
+            with self.assertRaises(RemoteToolClientOptionsUnavailable):
                 catalog.resolve(
                     **query,
                     remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
@@ -355,14 +355,14 @@ class CustomRemoteSourceTests(unittest.TestCase):
                 )
             other = self.new_connection()
             self.update(updated, connection_id=other.connection_id)
-            with self.assertRaises(FunctionToolOptionsUnavailable):
+            with self.assertRaises(RemoteToolClientOptionsUnavailable):
                 catalog.issue(**query)
             query["connection_id"] = other.connection_id
             current = catalog.issue(**query)
             disable_custom_remote_source(
                 **self.base, source_brane_id=source.source_brane_id, expected_revision=3
             )
-            with self.assertRaises(FunctionToolOptionsUnavailable):
+            with self.assertRaises(RemoteToolClientOptionsUnavailable):
                 catalog.resolve(
                     **query,
                     remote_client_options_snapshot_id=current.remote_client_options_snapshot_id,

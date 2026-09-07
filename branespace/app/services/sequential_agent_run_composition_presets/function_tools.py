@@ -17,6 +17,7 @@ from branespace.app.services.agent_tools.function_tool_options import (
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
+from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.plugin_runtime.computer_mount_state import (
     MountedComputerResourcesUnavailable,
@@ -103,13 +104,17 @@ class FunctionToolPresetService:
         home: Path | None,
         plugin_source_roots: tuple[Path, ...] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
+        remote_catalog: RemoteCatalogDiscovery | None = None,
     ) -> None:
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
         self._catalog = (
             FunctionToolOptionsCatalog(
-                home=self._home, plugin_source_roots=self._roots, mounted_runtime=mounted_runtime
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=mounted_runtime,
+                remote_catalog=remote_catalog,
             )
             if type(mounted_runtime) is MountedPluginRuntime
             else None
@@ -123,6 +128,7 @@ class FunctionToolPresetService:
         execution_profile: str,
         preset_id: str | None = None,
         preset_revision: str | None = None,
+        remote_catalog_operation_ids: Sequence[str] = (),
     ) -> FunctionToolOptionsResult:
         with _errors():
             model_contract = _model_contract(execution_profile)
@@ -133,6 +139,7 @@ class FunctionToolPresetService:
                 model_contract_id=model_contract,
                 preset_id=preset_id,
                 preset_revision=preset_revision,
+                remote_catalog_operation_ids=remote_catalog_operation_ids,
             )
 
     def get(self, preset_id: str) -> SequentialAgentRunFunctionToolPresetResult:

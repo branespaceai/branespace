@@ -11,15 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugin_runtime_artifacts import resolve_plugin_runtime_artifact_stage
-from branespace.app.services.agent_tools.function_tool_options import (
-    FunctionToolOptionsConflict,
-    FunctionToolOptionsUnavailable,
-    RemoteToolClientOptionsCatalog,
-)
 from branespace.app.services.connections import (
     create_connection,
     disable_connection,
     update_connection,
+)
+from branespace.app.services.connections.remote_client_options import (
+    RemoteToolClientOptionsCatalog,
+    RemoteToolClientOptionsConflict,
+    RemoteToolClientOptionsUnavailable,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
@@ -36,7 +36,7 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
 
 OWNER = "ai.branespace.integration.mcp"
-MODULE = "branespace.app.services.agent_tools.function_tool_options"
+MODULE = "branespace.app.services.connections.remote_client_options"
 ENDPOINT = "https://mcp.example/endpoint"
 
 
@@ -108,7 +108,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             for option_id in (None, "", snapshot.options[0].client_id, str(uuid.uuid4())):
                 with (
                     self.subTest(option_id=option_id),
-                    self.assertRaises(FunctionToolOptionsConflict),
+                    self.assertRaises(RemoteToolClientOptionsConflict),
                 ):
                     self.select(snapshot, option_id=option_id)
             selected = self.select(snapshot)
@@ -140,7 +140,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             selected.endpoint_projection.payload["authentication_class"], "static_bearer"
         )
         self.assertNotIn("MCP_TEST_BEARER", repr(snapshot) + repr(selected))
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.catalog.issue(
                 source_id=self.query["source_id"], connection_id=connection.connection_id
             )
@@ -148,7 +148,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
     def test_connection_change_disablement_and_other_connection_stale_the_selection(self):
         snapshot = self.catalog.issue(**self.query)
         other = self.create()
-        with self.assertRaises(FunctionToolOptionsConflict):
+        with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot, connection_id=other.connection_id)
         update_connection(
             home=self.home,
@@ -159,7 +159,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             secret_refs={},
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        with self.assertRaises(FunctionToolOptionsConflict):
+        with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot)
         current = self.catalog.issue(**self.query)
         disable_connection(
@@ -167,7 +167,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             connection_id=self.connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.select(current)
 
     def test_same_content_event_stales_the_snapshot_even_with_identical_timestamp(self):
@@ -198,7 +198,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             )
             self.assertEqual(record, after)
             self.assertGreater(current, revision)
-        with self.assertRaises(FunctionToolOptionsConflict):
+        with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot)
 
     def test_projection_only_endpoint_mutation_is_not_current_connection_evidence(self):
@@ -211,14 +211,14 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 ),
             )
             database.commit()
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.catalog.issue(**self.query)
 
     def test_expiry_capacity_and_cross_catalog_ids_never_auto_select_or_evict(self):
         snapshot = self.catalog.issue(**self.query)
         other = self.new_catalog()
         try:
-            with self.assertRaises(FunctionToolOptionsConflict):
+            with self.assertRaises(RemoteToolClientOptionsConflict):
                 other.resolve(
                     **self.query,
                     remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
@@ -228,15 +228,15 @@ class RemoteClientOptionsTests(unittest.TestCase):
             other.close()
         for _ in range(15):
             self.catalog.issue(**self.query)
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.catalog.issue(**self.query)
         self.select(snapshot)
         self.now[0] += 60
-        with self.assertRaises(FunctionToolOptionsConflict):
+        with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot)
         self.catalog.issue(**self.query)
         self.catalog.close()
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.catalog.issue(**self.query)
 
     def test_stopped_or_replaced_mounted_generation_invalidates_existing_options(self):
@@ -246,11 +246,11 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 expected_loading_result=self.runtime, candidate_loading_result=replace(self.runtime)
             )
         )
-        with self.assertRaises(FunctionToolOptionsConflict):
+        with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot)
         current = self.catalog.issue(**self.query)
         asyncio.run(self.mounted.stop())
-        with self.assertRaises(FunctionToolOptionsUnavailable):
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.select(current)
 
     def test_source_gateway_artifact_and_steward_package_drift_prevent_selection(self):
@@ -285,7 +285,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
                     path.chmod(mode)
                 with (
                     self.subTest(path=path.name),
-                    self.assertRaises(FunctionToolOptionsUnavailable),
+                    self.assertRaises(RemoteToolClientOptionsUnavailable),
                 ):
                     self.select(snapshot)
             finally:
@@ -330,7 +330,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):
                     snapshot = catalog.issue(**self.query)
                     self.assertEqual(len(snapshot.options), len(clients))
-                    with self.assertRaises(FunctionToolOptionsConflict):
+                    with self.assertRaises(RemoteToolClientOptionsConflict):
                         catalog.resolve(
                             **self.query,
                             remote_client_options_snapshot_id=snapshot.remote_client_options_snapshot_id,
@@ -361,7 +361,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 with (
                     patch(MODULE + ".load_plugin_runtime_providers", return_value=changed),
                     self.subTest(name=name, count=len(replacement)),
-                    self.assertRaises(FunctionToolOptionsUnavailable),
+                    self.assertRaises(RemoteToolClientOptionsUnavailable),
                 ):
                     self.catalog.issue(**self.query)
 
@@ -394,7 +394,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             try:
                 with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):
                     if count == 257:
-                        with self.assertRaises(FunctionToolOptionsUnavailable):
+                        with self.assertRaises(RemoteToolClientOptionsUnavailable):
                             catalog.issue(**self.query)
                         self.assertEqual(catalog._snapshots, {})
                     else:

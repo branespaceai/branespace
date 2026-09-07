@@ -365,6 +365,21 @@ class RemoteCatalogDiscovery:
                 "remote_catalog_observation_unavailable"
             ) from None
 
+    def _binding_observation(self, operation_id):
+        """Private metadata join for explicit Profile options; no new authority."""
+        result = self.observation(operation_id=operation_id)
+        with self._lock:
+            self._expire()
+            item = self._observations[operation_id]
+            if item.result is not result:
+                raise ValueError
+        with closing(connect_readonly_database(self._path)) as database:
+            revision = SQLiteCatalogOperationStore(
+                database,
+                transactions=SQLiteUnitOfWork(database),
+            ).require_observation_current(item.journal)
+        return item, revision
+
     def inspect_operation(self, *, operation_id: str):
         """Durable metadata only, including prefixes interrupted by process loss."""
         try:

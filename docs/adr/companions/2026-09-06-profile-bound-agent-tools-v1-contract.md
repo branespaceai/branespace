@@ -3421,7 +3421,10 @@ The projection, both projection digests, contract-policy digest, and steward
 release coordinates are non-null exactly for typed tools. Remote source/client,
 endpoint projection/endpoint, observed catalog revision/digest, observed remote
 definition, remote-client snapshot, and remote tool id are non-null exactly for
-MCP. Catalog revision is a positive integer. The remote invoke package remains
+MCP. Catalog revision is the positive canonical event sequence of the exact
+`kernel.agent_tool.catalog.observed` fact. It is not the catalog operation's
+state-machine revision, an in-memory counter, or a provider-supplied version.
+The remote invoke package remains
 the exact Core-tools coordinate; neither the catalog package nor a substitute
 provider package can occupy it. Typed steward release coordinates identify the
 independent activation that admitted the projections and contract policy; the

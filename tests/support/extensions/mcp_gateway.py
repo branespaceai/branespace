@@ -96,7 +96,7 @@ class Context:
         return object()
 
 
-def load_gateway(root, *, include_sources=False, include_catalog_caller=False):
+def stage_gateway(root, *, include_sources=False, include_catalog_caller=False):
     root = root.resolve()
     home = ensure_home(root / "home")
     initialize_database(home)
@@ -128,6 +128,13 @@ def load_gateway(root, *, include_sources=False, include_catalog_caller=False):
             manifest=manifest,
             runtime_artifact_revision=revision,
         )
+    return home, plugins
+
+
+def load_gateway(root, *, include_sources=False, include_catalog_caller=False):
+    home, plugins = stage_gateway(
+        root, include_sources=include_sources, include_catalog_caller=include_catalog_caller
+    )
     runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
     handlers = {item.capability_name: item.handler for item in runtime.provider_handlers}
     if set(handlers) != {"mcp.catalog.read", "mcp.tool.invoke"}:

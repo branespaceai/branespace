@@ -881,6 +881,62 @@ credential custody, OAuth, persisted selection/expired-grant management, and
 the conversation/CLI/HTTP/Shell composition remain required. No live home,
 external API, dependent repin, release build or qualification was touched.
 
+Admitted unauthenticated catalogs now participate in the existing host-service
+Profile tool-options workflow when their operation ids are explicitly supplied.
+No catalog or sole available tool is automatically selected. The same mounted
+owner revalidates each observation, canonical history, source/client/connection,
+and exact invocation-provider policy before producing scope-free candidates.
+The saved binding records the critical/unclassified remote policy, separate
+model-facing and observed definition digests, endpoint/source/client commitments,
+and canonical observation event sequence. Catalog discovery creates no invoke
+grant, and Profile save/reopen performs no MCP or model invocation.
+
+ADR-159's dated clarification identifies the positive saved catalog revision as
+the exact `kernel.agent_tool.catalog.observed` event sequence, distinct from the
+operation's three-transition revision or a transient counter. The register,
+exact companion and structural assertions are aligned; no package fields or
+ADR identities were added. Source/client options moved from the aggregate tool
+options module to the connection services, retaining their existing checks and
+fixed diagnostics while avoiding a circular service dependency. Aggregate
+snapshot currentness now commits each already-validated binding's digest,
+keeping full catalogs within the snapshot's independent node budget. Selected
+sets still retain all exact binding data and the existing 32-tool limit.
+
+Focused mixed-Profile evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_remote_catalog_options -v`
+  initially passed five of six scenarios (69.554 seconds). The 128-tool fixture
+  exceeded the existing 4,096 raw JSON-token limit in a single response. Its
+  corrected sixteen-page scenario passed with
+  `tests.integration.agents.function_tools.test_remote_catalog_options.RemoteCatalogProfileOptionsTests.test_complete_128_tool_catalog_is_selectable_with_the_existing_32_tool_profile_limit`
+  (12.708 seconds), selecting 32 of 128 remote candidates alongside two typed
+  candidates without raising any limit. Early test setup/DTO mismatches were
+  corrected before the mixed save/reopen scenario passed (11.769 seconds).
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_client_options
+  tests.integration.extensions.mcp_gateway.test_custom_sources
+  tests.integration.extensions.mcp_gateway.test_catalog_authority -v` passed
+  34 checks (34.316 seconds), including the relocated source/client checks.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_tool_options
+  tests.integration.agents.function_tools.test_preset_commands
+  tests.integration.agents.function_tools.test_http_presets
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 45 checks (191.776 seconds). Existing duplicate OpenAPI operation-id
+  warnings remain outside this change.
+- Logs are `/private/tmp/branespace-mcp-remote-profile-*.log`. Ruff, formatting
+  and whitespace checks pass. Inventory discovery finds 8,399 cases in 883
+  modules; the complete suite was not executed.
+
+The default HTTP composition still has no catalog owner or remote-id input;
+the new mixed-source workflow is currently exercised through transport-neutral
+services. Remote Run preparation/invocation, approval presentation, the broader
+Agent v2 composition, static/OAuth custody, source management surfaces and Shell
+remain pending. No installed home, external provider API, dependent pin,
+canonical release evidence or release build was changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

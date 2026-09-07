@@ -11,13 +11,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.app.services.agent_tools.function_tool_options import (
+from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
+from branespace.app.services.connections.remote_client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,
     RemoteToolClientOptionsCatalog,
     RemoteToolClientSelection,
 )
-from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     load_plugin_runtime_providers,

@@ -255,6 +255,8 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
         self.assertIn("Clarification on 2026-09-06", text)
         self.assertIn("cannot switch contracts, rewrite saved bindings", text)
+        self.assertIn("canonical `catalog.observed` event sequence", text)
+        self.assertIn("Catalog revision is the positive canonical event sequence", companion(159))
         self.assertIn(
             "Create and complete-replace\nrequests explicitly supply this selection", companion(159)
         )
