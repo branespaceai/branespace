@@ -25,10 +25,15 @@ from branespace.app.services.agent_runs.sequential.session_challenge_initializat
 from branespace.app.services.agent_runs.sequential.session_contracts import (
     _delegation_scope_seed_for_consumed_challenge,
 )
-from branespace.app.services.agent_sessions.function_tool_context import _selection_payload
+from branespace.app.services.agent_sessions.commands import AgentSessionService
+from branespace.app.services.agent_sessions.function_tool_context import (
+    _selection_payload,
+    prepare_function_tool_cli_turn,
+)
 from branespace.app.services.agent_sessions.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.agent_sessions.submission import submit_function_tool_cli_turn
 from branespace.app.services.agent_sessions.turn_context import (
     conversation_context,
     operation_workspace,
@@ -53,10 +58,11 @@ from tests.integration.agents.function_tool_preparation import (
 )
 from tests.integration.agents.function_tool_preparation import test_remote_authority as fixture
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+from tools.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolInitialAuthorityTests(unittest.TestCase):
-    def setUp(self, *, with_context=True):
+    def setUp(self, *, with_context=True, public_submission=False):
         self.owner = fixture.RemoteFunctionToolAuthorityTests()
         self.addCleanup(self.owner.doCleanups)
         self.owner.setUp()
@@ -78,12 +84,32 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             },
         )
         _, request, _ = consent_fixture.payloads(profile.record.document.execution_profile)
-        self.turn = turn_fixture.queued_and_running_turn(
-            profile.home,
-            binding.payload,
-            selection=selection,
-            text_blocks=tuple(block["text"] for block in request["request"]["goal"]),
-        )
+        text_blocks = tuple(block["text"] for block in request["request"]["goal"])
+        if public_submission:
+            sessions = AgentSessionService(
+                app_home=profile.home,
+                plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+            )
+            created = sessions.create_session(
+                command_origin="local.cli",
+                authority_scope=f"app_home:{profile.home}",
+                idempotency_key=str(uuid4()),
+            )
+            _, self.turn = submit_function_tool_cli_turn(
+                service=sessions,
+                profile=profile,
+                session_id=created.session.session_id,
+                text_blocks=text_blocks,
+                generation_id=str(uuid4()),
+                idempotency_key=str(uuid4()),
+            )
+        else:
+            self.turn = turn_fixture.queued_and_running_turn(
+                profile.home,
+                binding.payload,
+                selection=selection,
+                text_blocks=text_blocks,
+            )
         request["request"]["metadata"]["branespace.conversation_turn.v1"].update(
             turn_id=self.turn.turn_id,
             conversation_id=self.turn.conversation_id,
@@ -95,7 +121,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             conversation_authority_agent_provider_plugin_id=profile.record.document.agent_provider_plugin_id,
         )
         workspace = None
-        if with_context:
+        if with_context and not public_submission:
             # Seed only the empty-history fixture through the canonical writer.
             # The production materializer and its grants are tested separately.
             source = AgentRunConversationHistorySource((), False)
@@ -116,14 +142,23 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 }
             )
             request["computer_cwd"] = str(workspace.work)
-        self.prepared = prepare_function_tool_initial_consent(
-            profile=profile,
-            computer=computer,
-            request=request["request"],
-            computer_cwd=request["computer_cwd"],
-            computer_predicates=request["computer_predicates"],
-            operation_workspace=workspace,
-        )
+        if public_submission:
+            self.owner.authorize(self.owner.grants.inspect())
+            self.prepared = prepare_function_tool_cli_turn(
+                profile=profile,
+                computer=computer,
+                claimed=self.turn,
+                computer_predicates=request["computer_predicates"],
+            )
+        else:
+            self.prepared = prepare_function_tool_initial_consent(
+                profile=profile,
+                computer=computer,
+                request=request["request"],
+                computer_cwd=request["computer_cwd"],
+                computer_predicates=request["computer_predicates"],
+                operation_workspace=workspace,
+            )
 
     def approve(self):
         result = self.prepared.prepare_result

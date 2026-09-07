@@ -36,11 +36,11 @@ from tools.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolCoordinatorTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, public_submission=False):
         self.f = fixture.FunctionToolInitialAuthorityTests()
         self.addCleanup(self.f.doCleanups)
         with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
-            self.f.setUp()
+            self.f.setUp(public_submission=public_submission)
         self.f.owner.authorize(self.f.owner.grants.inspect())
         self.owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(self.owner.close)

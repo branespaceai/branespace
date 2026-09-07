@@ -2324,6 +2324,51 @@ tools, credentials, OAuth, and the complete disposable rehearsal remain
 required. No saved key, live account, main checkout, provider pin, release
 artifact, or exhaustive qualification was used or changed.
 
+### Public Application Submission And Foreground Claim — 2026-09-07
+
+R&D mode. `submit_function_tool_cli_turn` accepts an exact prepared saved
+Profile and atomically claims the new conversation turn for its foreground
+owner. The ordinary submission and worker now share their existing acceptance
+and claim writers with this application entry. No committed queued interval
+allows the legacy worker to claim a function-tool turn. A duplicate request
+returns the existing turn without another execution claim. Profile replacement
+before acceptance or before commit rolls back acceptance and idempotency.
+
+An actual application submission now completes preparation, controlling-terminal
+consent, model/tool/model execution, three durable Moves, and object-backed
+conversation publication. A fault in the real claim writer proves acceptance
+and idempotency roll back together. A lost rollback acknowledgement reproduced
+an incorrect unavailable classification; the shared submission writer now
+preserves transaction uncertainty without replaying the claim.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_acceptance_is_idempotent_busy_safe_and_restart_readable tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_explicit_standard_v5_sequential_preset_is_sealed_for_the_turn tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_sequential_turn_rejects_companion_replaced_before_acceptance tests.integration.agents.sessions.test_http_sequential_presenter_preflight tests.integration.agents.sessions.test_cli_agent_sessions.CliDurableAgentSessionTests.test_create_submit_list_and_show_share_the_core_service
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_submission.FunctionToolSubmissionTests
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_submission.FunctionToolSubmissionTests.test_lost_rollback_acknowledgement_is_unknown_without_a_replayed_claim
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_submission.FunctionToolSubmissionTests.test_lost_rollback_acknowledgement_is_unknown_without_a_replayed_claim tests.integration.agents.function_tool_preparation.test_submission.FunctionToolPublicRunTests
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The five legacy checks passed after extraction in 47.167 seconds and again
+after the complete change in 48.691 seconds. The first two submission cases
+passed in 52.744 seconds. The lost-acknowledgement reproduction errored as
+expected in 17.946 seconds; its corrected case and the complete public
+application Run passed together in 93.312 seconds. All four submission
+regressions passed in 90.292 seconds. The five focused architecture checks
+passed in 21.860 seconds. Ruff, formatting, and diff checks cover the changed
+sources. Discovery records 8,621 tests in 912 modules. The existing session
+commands line exception decreased from 3,817 to 3,472.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-submission-*.log`.
+This is the public application entry; CLI parser, HTTP, and Shell execution
+routing and production host preparation still require integration. Retained
+roles, prompt cancellation controls, typed tools, source/catalog/grant
+management, credentials, OAuth, and the complete disposable rehearsal remain
+required. No saved key, live account, main checkout, provider pin, release
+artifact, or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
