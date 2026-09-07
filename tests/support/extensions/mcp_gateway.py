@@ -42,6 +42,21 @@ def save_client_selection(authority, *, query, options, expected_revision=0):
     )
 
 
+def catalog_grant_command(authority, *, action, authority_requirement_id):
+    """Review current grant revisions before one explicit fixture command."""
+    reviewed = authority.inspect_requirement(authority_requirement_id=authority_requirement_id)
+    getattr(authority, action)(
+        authority_requirement_id=reviewed.authority_requirement_id,
+        source_id=reviewed.source_id,
+        connection_id=reviewed.connection_id,
+        expected_selection_revision=reviewed.selection_revision,
+        expected_grant_revision=reviewed.grant_revision,
+        idempotency_key=str(uuid4()),
+        command_origin="local.cli",
+    )
+    return authority.inspect_requirement(authority_requirement_id=authority_requirement_id)
+
+
 def projection(authentication="none"):
     return AgentToolRemoteEndpointProjection(
         {

@@ -31,6 +31,7 @@ from tests.integration.agents.function_tool_preparation import test_profile_prep
 from tests.integration.agents.function_tools.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.test_tool_options import QUERY
 from tests.support.extensions.mcp_gateway import (
+    catalog_grant_command,
     fault_server,
     reply,
     save_client_selection,
@@ -89,7 +90,11 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             authority_requirement_id=inspected.authority_requirement_id,
             command_origin=ORIGIN["command_origin"],
         )
-        self.authority.authorize(**self.command)
+        catalog_grant_command(
+            self.authority,
+            action="authorize",
+            authority_requirement_id=inspected.authority_requirement_id,
+        )
         with fault_server(
             self.http, lambda body, _: reply(body, {"tools": [tool("first"), tool("second")]})
         ):

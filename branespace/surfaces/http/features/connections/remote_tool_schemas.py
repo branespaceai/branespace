@@ -66,3 +66,42 @@ class RemoteClientChoiceMutationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     selection: RemoteClientChoiceResponse
     duplicate: bool
+
+
+class RemoteCatalogGrantRequest(RemoteClientQuery):
+    authority_requirement_id: OpaqueId
+    expected_selection_revision: int = Field(ge=1, lt=2**63)
+    expected_grant_revision: int | None = Field(ge=1, lt=2**63)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class RemoteCatalogGrantResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    authority_requirement_id: OpaqueId
+    source_id: SourceId
+    connection_id: ConnectionId
+    client_id: str = Field(min_length=1, max_length=255)
+    endpoint: str = Field(min_length=1, max_length=2048)
+    authentication_class: Literal["none"]
+    selection_revision: int = Field(ge=1, lt=2**63)
+    grant_revision: int | None = Field(ge=1, lt=2**63)
+    grant_status: Literal["missing", "active", "revoked"]
+    caller_plugin_id: Literal["ai.branespace.core.remote_tool_catalog_caller"]
+    capability_name: Literal["mcp.catalog.read"]
+    risk_class: Literal["high", "critical"]
+    authority_scope_schema_id: Literal["mcp.catalog.read.authority_scope.v1"]
+    authority_scope_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    provider_id: str = Field(min_length=1, max_length=255)
+    provider_plugin_id: str = Field(min_length=1, max_length=255)
+    network_policy_class: str = Field(min_length=1, max_length=128)
+    data_egress_class: str = Field(min_length=1, max_length=128)
+    expires_in_seconds: int = Field(ge=0, le=60)
+
+
+class RemoteCatalogGrantMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    authority_requirement_id: OpaqueId
+    source_id: SourceId
+    connection_id: ConnectionId
+    action: Literal["authorize", "revoke"]
+    duplicate: bool

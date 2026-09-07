@@ -24,6 +24,7 @@ from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import (
+    catalog_grant_command,
     fault_server,
     load_gateway,
     public_dns,
@@ -90,9 +91,10 @@ class CatalogDiscoveryTests(unittest.TestCase):
         )
 
     def authorize(self):
-        self.authority.authorize(
+        catalog_grant_command(
+            self.authority,
+            action="authorize",
             authority_requirement_id=self.inspection.authority_requirement_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
 
     def discover(self):
@@ -162,9 +164,10 @@ class CatalogDiscoveryTests(unittest.TestCase):
         marker = self.discovery._mark
 
         def revoke(context):
-            self.authority.revoke(
+            catalog_grant_command(
+                self.authority,
+                action="revoke",
                 authority_requirement_id=self.inspection.authority_requirement_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             return marker(context)
 
@@ -266,9 +269,10 @@ class CatalogDiscoveryTests(unittest.TestCase):
         self.authorize()
 
         def behavior(body, _):
-            self.authority.revoke(
+            catalog_grant_command(
+                self.authority,
+                action="revoke",
                 authority_requirement_id=self.inspection.authority_requirement_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             return reply(body, {"tools": [tool()]})
 
@@ -505,7 +509,11 @@ class CatalogDiscoveryTests(unittest.TestCase):
                 authority_requirement_id=inspection.authority_requirement_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            self.authority.authorize(**fields)
+            catalog_grant_command(
+                self.authority,
+                action="authorize",
+                authority_requirement_id=inspection.authority_requirement_id,
+            )
             second = self.discovery.discover(**fields)
         self.assertEqual((first.status, second.status), ("observed", "observed"))
         self.assertEqual(self.discovery.observation(operation_id=first.operation_id), first)

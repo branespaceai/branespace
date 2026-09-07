@@ -27,6 +27,10 @@ from .remote_tool_contracts import (
     RemoteToolEndpointUnavailable,
 )
 from .remote_tool_schemas import (
+    OpaqueId,
+    RemoteCatalogGrantMutationResponse,
+    RemoteCatalogGrantRequest,
+    RemoteCatalogGrantResponse,
     RemoteClientChoiceMutationResponse,
     RemoteClientChoiceResponse,
     RemoteClientClearRequest,
@@ -103,6 +107,76 @@ async def delete_client_choice(
     return no_store_model(RemoteClientChoiceMutationResponse.model_validate(asdict(projection)))
 
 
+@router.get("/{source_id}/catalog-authority", response_model=RemoteCatalogGrantResponse)
+async def get_catalog_authority(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    return await _grant_review(request, services, source_id)
+
+
+@router.get(
+    "/{source_id}/catalog-authority/{authority_requirement_id}",
+    response_model=RemoteCatalogGrantResponse,
+)
+async def inspect_catalog_authority(
+    request: Request,
+    source_id: str,
+    authority_requirement_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    try:
+        identity = TypeAdapter(OpaqueId).validate_python(authority_requirement_id)
+    except ValidationError:
+        raise_http_error(422, "Catalog authority identity is invalid.")
+    return await _grant_review(request, services, source_id, identity)
+
+
+@router.put("/{source_id}/catalog-authority", response_model=RemoteCatalogGrantMutationResponse)
+async def authorize_catalog(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    body = await _body(request, RemoteCatalogGrantRequest)
+    projection = await _call(_endpoint(services).authorize_catalog, source_id=source_id, **body)
+    return no_store_model(RemoteCatalogGrantMutationResponse.model_validate(asdict(projection)))
+
+
+@router.delete("/{source_id}/catalog-authority", response_model=RemoteCatalogGrantMutationResponse)
+async def revoke_catalog(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    body = await _body(request, RemoteCatalogGrantRequest)
+    projection = await _call(_endpoint(services).revoke_catalog, source_id=source_id, **body)
+    return no_store_model(RemoteCatalogGrantMutationResponse.model_validate(asdict(projection)))
+
+
+async def _grant_review(request, services, source_id, identity=None):
+    source_id = _source_id(source_id)
+    query = await _query(request)
+    projection = await _call(
+        _endpoint(services).catalog_grant_requirement,
+        source_id=source_id,
+        authority_requirement_id=identity,
+        **query,
+    )
+    return no_store_model(RemoteCatalogGrantResponse.model_validate(asdict(projection)))
+
+
 def _source_id(value):
     try:
         return TypeAdapter(SourceId).validate_python(value)
@@ -148,11 +222,11 @@ async def _call(operation, **values):
     try:
         return await run_in_threadpool(operation, **values)
     except RemoteToolEndpointConflict:
-        raise_http_error(409, "Remote client selection changed; refresh before choosing again.")
+        raise_http_error(409, "Remote tool settings changed; inspect the current choice and grant.")
     except RemoteToolEndpointOutcomeUnknown:
         raise_http_error(
             503,
-            "Remote client selection outcome is unknown; inspect the saved choice before retrying.",
+            "Remote tool command outcome is unknown; inspect the current choice and grant before retrying.",
         )
     except RemoteToolEndpointUnavailable:
         raise_http_error(503, "Remote tool setup is unavailable.")

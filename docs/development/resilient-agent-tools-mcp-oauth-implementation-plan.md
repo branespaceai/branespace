@@ -2476,6 +2476,50 @@ credentials, OAuth, and the complete disposable rehearsal remain required.
 No saved key, live account, main checkout, provider pin, release artifact,
 or exhaustive qualification was used or changed.
 
+### Catalog Grant Commands And HTTP Review — 2026-09-07
+
+R&D mode. Catalog grant review now resolves the explicit saved gateway choice
+without silently selecting an available client. It presents the exact source,
+connection, endpoint, registered gateway/risk, egress policy, saved-choice
+revision, and canonical grant event revision. The authenticated HTTP surface
+exposes fresh review, exact-token inspection, authorization and revocation.
+Authorization starts no network operation. Bearer sources remain refused until
+their recipient and credential custody path is implemented.
+
+Grant commands require the reviewed source/connection, choice and grant
+revisions, opaque requirement, and bounded command key. Command reservation,
+existing scoped-permission mutation and completion share one transaction.
+Duplicate commands return only metadata, including after token expiry or owner
+closure, and cannot restore a subsequently revoked grant. Lost acknowledgement
+remains unknown; failed transactions roll back both the grant and reservation.
+Revocation can still withdraw the exact reviewed old scope without a current
+provider. HTTP authenticates before parsing, rejects unknown/duplicate fields,
+and returns no-store metadata with fixed errors.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_authority.RemoteCatalogAuthorityTests.test_real_registered_caller_inspection_grant_reopen_and_revoke_without_network
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_grant_commands
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_http_catalog_grants.RemoteCatalogGrantHttpTests.test_review_authorize_inspect_revoke_and_retry_do_not_dispatch_or_restore_authority
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_grant_commands tests.integration.extensions.mcp_gateway.test_http_catalog_grants tests.integration.extensions.mcp_gateway.test_catalog_authority tests.integration.extensions.mcp_gateway.test_http_client_selection
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_operations tests.integration.extensions.mcp_gateway.test_catalog_discovery tests.integration.agents.function_tools.test_remote_catalog_options tests.integration.agents.function_tool_preparation.test_remote_preparation
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+These passed 1, 4, 1, 24, 39 and 5 tests in 10.328, 11.752, 10.164,
+53.782, 216.584 and 24.697 seconds. An initial command used a nonexistent test
+class and produced only a loader error; the exact corrected scenario is above.
+Discovery records 8,644 tests in 917 modules, without executing the complete
+inventory. Changed-file Ruff, formatting and diff whitespace checks pass.
+Logs are disposable `/private/tmp/branespace-mcp-catalog-grant-*.log`.
+
+This slice adds no kernel abstraction, storage schema, runtime reload, saved
+credential access or live model call. Public discovery, source inventory/CRUD,
+Run controls, Shell/CLI setup, retained roles, typed tools, bearer custody,
+OAuth and the complete disposable rehearsal remain required. No dependent
+repository repin, main-checkout change or release qualification was performed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

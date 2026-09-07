@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8636
-test_id_sha256 = "d54167064b793c5ab317dc3ce1bd54fed416b25e11b19dfb3f7a10647d2852bc"
+test_count = 8644
+test_id_sha256 = "920ba912a0c6a7400e13b97e00545f9c86a9602f1b74dec46591f5de75bcd505"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -20,16 +20,16 @@ test_count = 3227
 test_id_sha256 = "3a5b7340a2751ecdbd546b0489ad1e422b523d7faeff83db1aa92256f92cfa0c"
 
 [lanes.integration]
-test_count = 4654
-test_id_sha256 = "02dddea73cff8af165a440c045aa269e22d24120115a02fe67e718a8077575c9"
+test_count = 4662
+test_id_sha256 = "e6bfd8642b55d375a2ec2110627f79e01d8fe080608c6d88857973e039e83acf"
 
 [lanes.system]
 test_count = 754
 test_id_sha256 = "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"
 
 [lanes.extended]
-test_count = 5408
-test_id_sha256 = "d9f7c9151e495d98bde54df78e5ea6f073c3059bd08b23db2c13b0f66c064847"
+test_count = 5416
+test_id_sha256 = "6c338f42e4150b9d7024ee46f8dac5da77828aef89079857df0c0c5da226f149"
 
 [lanes.live]
 test_count = 1
@@ -416,11 +416,13 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.lifecycle.test_plugin_owned_migrations_sqlite" = "integration"
 "tests.integration.extensions.mcp_gateway.test_catalog_authority" = "integration"
 "tests.integration.extensions.mcp_gateway.test_catalog_discovery" = "integration"
+"tests.integration.extensions.mcp_gateway.test_catalog_grant_commands" = "integration"
 "tests.integration.extensions.mcp_gateway.test_catalog_operations" = "integration"
 "tests.integration.extensions.mcp_gateway.test_client_options" = "integration"
 "tests.integration.extensions.mcp_gateway.test_client_selections" = "integration"
 "tests.integration.extensions.mcp_gateway.test_custom_sources" = "integration"
 "tests.integration.extensions.mcp_gateway.test_gateway" = "integration"
+"tests.integration.extensions.mcp_gateway.test_http_catalog_grants" = "integration"
 "tests.integration.extensions.mcp_gateway.test_http_client_selection" = "integration"
 "tests.integration.extensions.mcp_gateway.test_registration" = "integration"
 "tests.integration.extensions.mcp_gateway.test_transport" = "integration"

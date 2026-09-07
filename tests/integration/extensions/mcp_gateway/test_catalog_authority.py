@@ -26,7 +26,11 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import load_gateway, save_client_selection
+from tests.support.extensions.mcp_gateway import (
+    catalog_grant_command,
+    load_gateway,
+    save_client_selection,
+)
 
 OWNER = "ai.branespace.integration.mcp"
 ENDPOINT = "https://mcp.example/endpoint"
@@ -91,9 +95,10 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         )
 
     def command(self, action, inspection, authority=None):
-        return getattr(authority or self.authority, action)(
+        return catalog_grant_command(
+            authority or self.authority,
+            action=action,
             authority_requirement_id=inspection.authority_requirement_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
 
     def test_real_registered_caller_inspection_grant_reopen_and_revoke_without_network(self):

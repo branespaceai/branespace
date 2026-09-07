@@ -30,7 +30,11 @@ from branespace.kernel.domain.remote_tools.catalog import (
 )
 from branespace.kernel.domain.remote_tools.operations import CatalogOperationRecord
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import load_gateway, save_client_selection
+from tests.support.extensions.mcp_gateway import (
+    catalog_grant_command,
+    load_gateway,
+    save_client_selection,
+)
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -76,9 +80,10 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
             option_id=options.options[0].option_id,
         )
-        self.authority.authorize(
+        catalog_grant_command(
+            self.authority,
+            action="authorize",
             authority_requirement_id=self.inspection.authority_requirement_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         with closing(connect_existing_database(database_path(self.home))) as database:
             _, connection_revision = SQLiteConnectionStore(database).get_active_with_event_revision(
@@ -178,9 +183,10 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
     ):
         reserved = self.reserve()
         dispatched = self.dispatch(reserved)
-        self.authority.revoke(
+        catalog_grant_command(
+            self.authority,
+            action="revoke",
             authority_requirement_id=self.inspection.authority_requirement_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         self.assertEqual(self.read(), dispatched)
         before = last_event_sequence(self.home)
@@ -263,10 +269,9 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
         reserved = self.reserve()
         command = {
             "authority_requirement_id": self.inspection.authority_requirement_id,
-            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
         }
-        self.authority.revoke(**command)
-        self.authority.authorize(**command)
+        catalog_grant_command(self.authority, action="revoke", **command)
+        catalog_grant_command(self.authority, action="authorize", **command)
         before = last_event_sequence(self.home)
         with self.assertRaises(CatalogPersistenceUnavailable):
             self.dispatch(reserved)
@@ -275,9 +280,10 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
 
     def test_revocation_after_dispatch_blocks_observation_but_retains_possibly_sent_prefix(self):
         dispatched = self.dispatch(self.reserve())
-        self.authority.revoke(
+        catalog_grant_command(
+            self.authority,
+            action="revoke",
             authority_requirement_id=self.inspection.authority_requirement_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         before = last_event_sequence(self.home)
         with self.assertRaises(CatalogPersistenceUnavailable):

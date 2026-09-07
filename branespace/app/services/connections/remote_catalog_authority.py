@@ -8,6 +8,7 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
@@ -25,6 +26,7 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
 from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
@@ -36,8 +38,16 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
 from branespace.kernel.domain.agent_tools.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.agent_tools.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.agent_tools.json_values import bounded_text
 from branespace.kernel.domain.agent_tools.policy import combine_agent_tool_policy
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyRecordState,
+    CommandIdempotencyReservationState,
+    CommandIdempotencyScope,
+    command_idempotency_request_digest,
+    validate_idempotency_key,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -48,6 +58,8 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.remote_tools.client_selections import SavedRemoteClientSelection
 from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
@@ -70,6 +82,14 @@ class RemoteCatalogAuthorityUnavailable(RuntimeError):
     """Fixed diagnostic; provider errors and connection material are never echoed."""
 
 
+class RemoteCatalogAuthorityConflict(RemoteCatalogAuthorityUnavailable):
+    """An exact selector, reviewed revision or command key changed."""
+
+
+class RemoteCatalogAuthorityOutcomeUnknown(RemoteCatalogAuthorityUnavailable):
+    """An unconfirmed grant command must be inspected without replay."""
+
+
 @dataclass(frozen=True, slots=True)
 class RemoteCatalogGrantInspection:
     authority_requirement_id: str
@@ -78,7 +98,23 @@ class RemoteCatalogGrantInspection:
     endpoint: str = field(repr=False)
     grant: ScopedPermissionGrant
     grant_status: str
+    connection_id: str
+    selection_revision: int
+    grant_revision: int | None
+    provider_id: str
+    provider_plugin_id: str
+    network_policy_class: str
+    data_egress_class: str
     expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogGrantMutation:
+    authority_requirement_id: str
+    source_id: str
+    connection_id: str
+    action: str
+    duplicate: bool
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -161,71 +197,248 @@ class RemoteCatalogAuthority:
                     )
                 )
             with closing(connect_readonly_database(database_path(self._home))) as database:
-                record, _ = SQLiteScopedPermissionGrantStore(
+                record, revision = SQLiteScopedPermissionGrantStore(
                     database
                 ).get_current_with_event_revision(**asdict(requirement.grant))
                 self._require_record(requirement, record)
             self._requirements[requirement.identity] = requirement
-            return _view(requirement, record, self._clock())
+            return _view(requirement, record, revision, self._clock())
 
-    def authorize(self, *, authority_requirement_id: str, command_origin: str | None):
-        _admit("authorize", command_origin)
+    def inspect_saved(self, *, source_id: str, connection_id: str):
+        """Prepare a fresh grant review for the operator's existing saved choice."""
+        with self._lock, _boundary():
+            saved = self._options.read_selection(source_id=source_id, connection_id=connection_id)
+            if saved is None or saved.payload["state"] != "selected":
+                raise RemoteCatalogAuthorityUnavailable("remote_client_selection_required")
+            options = self.client_options(source_id=source_id, connection_id=connection_id)
+            matches = tuple(
+                item
+                for item in options.options
+                if item.client_id == saved.payload["client_binding"]["client_id"]
+            )
+            if len(matches) != 1:
+                raise RemoteCatalogAuthorityUnavailable("remote_client_selection_required")
+            return self.inspect(
+                source_id=source_id,
+                connection_id=connection_id,
+                remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
+                option_id=matches[0].option_id,
+            )
+
+    def inspect_requirement(self, *, authority_requirement_id: str):
+        """Read exact grant metadata without requiring a still-current provider."""
         with self._lock, _boundary():
             requirement = self._require(authority_requirement_id)
-            with self._mounted.open_operation_scope() as operation:
-                return operation._run_while_active(lambda: self._authorize(requirement))
+            with closing(connect_readonly_database(database_path(self._home))) as database:
+                record, revision = SQLiteScopedPermissionGrantStore(
+                    database
+                ).get_current_with_event_revision(**asdict(requirement.grant))
+                self._require_record(requirement, record)
+            return _view(requirement, record, revision, self._clock())
 
-    def _authorize(self, requirement):
+    def authorize(
+        self,
+        *,
+        authority_requirement_id,
+        command_origin,
+        source_id=None,
+        connection_id=None,
+        expected_selection_revision=None,
+        expected_grant_revision=None,
+        idempotency_key=None,
+    ):
+        return self._grant_command(
+            "authorize",
+            command_origin,
+            idempotency_key,
+            {
+                "authority_requirement_id": authority_requirement_id,
+                "source_id": source_id,
+                "connection_id": connection_id,
+                "expected_selection_revision": expected_selection_revision,
+                "expected_grant_revision": expected_grant_revision,
+            },
+        )
+
+    def revoke(
+        self,
+        *,
+        authority_requirement_id,
+        command_origin,
+        source_id=None,
+        connection_id=None,
+        expected_selection_revision=None,
+        expected_grant_revision=None,
+        idempotency_key=None,
+    ):
+        return self._grant_command(
+            "revoke",
+            command_origin,
+            idempotency_key,
+            {
+                "authority_requirement_id": authority_requirement_id,
+                "source_id": source_id,
+                "connection_id": connection_id,
+                "expected_selection_revision": expected_selection_revision,
+                "expected_grant_revision": expected_grant_revision,
+            },
+        )
+
+    def _grant_command(self, action, origin, key, payload):
+        _admit(action, origin)
+        with self._lock, _boundary():
+            command_scope, digest = self._command(action, origin, key, payload)
+            if self._completed(command_scope, digest, key):
+                return self._result(action, payload, duplicate=True)
+            requirement = self._require(payload["authority_requirement_id"])
+            if (
+                requirement.authority.payload["remote_source_id"],
+                requirement.selection.connection_id,
+                requirement.saved_selection.payload["revision"],
+            ) != (
+                payload["source_id"],
+                payload["connection_id"],
+                payload["expected_selection_revision"],
+            ):
+                raise RemoteCatalogAuthorityConflict("remote_catalog_selection_conflict")
+
+            def operation():
+                return self._mutate_grant(action, key, payload, command_scope, digest, requirement)
+
+            if action == "authorize":
+                with self._mounted.open_operation_scope() as scope:
+                    return scope._run_while_active(operation)
+            return operation()
+
+    @staticmethod
+    def _command(action, origin, key, payload):
+        validate_idempotency_key(key)
+        require_correlation_id(payload["authority_requirement_id"])
+        bounded_text(payload["source_id"], 255, minimum=1)
+        validate_connection_id(payload["connection_id"])
+        for name in ("expected_selection_revision", "expected_grant_revision"):
+            value = payload[name]
+            if name == "expected_grant_revision" and value is None:
+                continue
+            if type(value) is not int or not 1 <= value < 2**63:
+                raise RemoteCatalogAuthorityConflict("remote_catalog_revision_conflict")
+        scope = CommandIdempotencyScope(
+            command_name="kernel.agent_tools.catalog." + action,
+            command_origin=origin,
+            authority_scope="local_operator",
+            profile_namespace="agent_tools.catalog_grants",
+        )
+        return scope, command_idempotency_request_digest(scope=scope, payload=payload)
+
+    def _completed(self, scope, digest, key):
+        with closing(connect_readonly_database(database_path(self._home))) as database:
+            record = SQLiteCommandIdempotencyRegistry(database).get(
+                scope=scope, idempotency_key=key
+            )
+        if record is None:
+            return False
+        if record.request_digest != digest:
+            raise RemoteCatalogAuthorityConflict("remote_catalog_idempotency_conflict")
+        if record.state is not CommandIdempotencyRecordState.COMPLETED:
+            raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown")
+        return True
+
+    def _mutate_grant(self, action, key, payload, command_scope, digest, requirement):
+        now = datetime.now(UTC)
+        timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        duplicate = False
         with closing(connect_existing_database(database_path(self._home))) as database:
             transactions = SQLiteUnitOfWork(database)
             grants = SQLiteScopedPermissionGrantStore(database)
+            commands = SQLiteCommandIdempotencyRegistry(database)
             service = ScopedPermissionGrantService(
                 grants=grants, events=SQLiteEventStore(database), transactions=transactions
             )
-            with transactions.transaction() as transaction:
-                self._require_current(requirement)
-                self._require_record(
-                    requirement,
-                    grants.get_current_with_event_revision(**asdict(requirement.grant))[0],
+            with transactions.transaction() as scope:
+                reservation = commands.reserve(
+                    scope=command_scope,
+                    idempotency_key=key,
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=timestamp,
+                    expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 )
-                record = service.grant_in_current_transaction(
-                    scope=transaction,
-                    **asdict(requirement.grant),
-                    authority_scope=requirement.authority.payload,
-                    actor_id=None,
-                )
-                self._require_record(requirement, record)
-                if grants.get_current_with_event_revision(**asdict(requirement.grant))[0] != record:
-                    raise ValueError
-                if self._clock() >= requirement.deadline:
-                    raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_expired")
-            return _view(requirement, record, self._clock())
-
-    def revoke(self, *, authority_requirement_id: str, command_origin: str | None):
-        _admit("revoke", command_origin)
-        with self._lock, _boundary():
-            requirement = self._require(authority_requirement_id)
-            with closing(connect_existing_database(database_path(self._home))) as database:
-                transactions = SQLiteUnitOfWork(database)
-                grants = SQLiteScopedPermissionGrantStore(database)
-                service = ScopedPermissionGrantService(
-                    grants=grants, events=SQLiteEventStore(database), transactions=transactions
-                )
-                with transactions.transaction() as transaction:
-                    self._require_record(
-                        requirement,
-                        grants.get_current_with_event_revision(**asdict(requirement.grant))[0],
+                if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                    duplicate = True
+                elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                    raise RemoteCatalogAuthorityConflict("remote_catalog_idempotency_conflict")
+                else:
+                    record, revision = grants.get_current_with_event_revision(
+                        **asdict(requirement.grant)
                     )
-                    result = service.revoke_in_current_transaction(
-                        scope=transaction, **asdict(requirement.grant), actor_id=None
-                    )
-                    self._require_record(requirement, result.record)
+                    self._require_record(requirement, record)
+                    if revision != payload["expected_grant_revision"]:
+                        raise RemoteCatalogAuthorityConflict(
+                            "remote_catalog_grant_revision_conflict"
+                        )
+                    if action == "authorize":
+                        self._require_current(requirement)
+                        result = service.grant_in_current_transaction(
+                            scope=scope,
+                            **asdict(requirement.grant),
+                            authority_scope=requirement.authority.payload,
+                            actor_id="local.node.operator",
+                        )
+                        self._require_current(requirement)
+                    else:
+                        result = service.revoke_in_current_transaction(
+                            scope=scope,
+                            **asdict(requirement.grant),
+                            actor_id="local.node.operator",
+                        ).record
+                    self._require_record(requirement, result)
+                    after, _ = grants.get_current_with_event_revision(**asdict(requirement.grant))
                     if (
-                        grants.get_current_with_event_revision(**asdict(requirement.grant))[0]
-                        != result.record
+                        after != result
+                        or (
+                            action == "authorize"
+                            and (result is None or result.status.value != "active")
+                        )
+                        or (
+                            action == "revoke"
+                            and result is not None
+                            and result.status.value != "revoked"
+                        )
                     ):
                         raise ValueError
-                return _view(requirement, result.record, self._clock())
+                    if self._clock() >= requirement.deadline:
+                        raise RemoteCatalogAuthorityUnavailable(
+                            "remote_catalog_requirement_expired"
+                        )
+                    commands.complete(
+                        expected_reservation=reservation.record,
+                        scope=command_scope,
+                        idempotency_key=key,
+                        selected_provider_id=None,
+                        invocation_id=None,
+                        trace_event_id=None,
+                        trace_event_sequence=None,
+                        now=timestamp,
+                    )
+        try:
+            if not self._completed(command_scope, digest, key):
+                raise ValueError
+        except Exception:
+            raise RemoteCatalogAuthorityOutcomeUnknown(
+                "remote_catalog_grant_outcome_unknown"
+            ) from None
+        return self._result(action, payload, duplicate=duplicate)
+
+    @staticmethod
+    def _result(action, payload, *, duplicate):
+        return RemoteCatalogGrantMutation(
+            payload["authority_requirement_id"],
+            payload["source_id"],
+            payload["connection_id"],
+            action,
+            duplicate,
+        )
 
     def _derive(self, **query):
         generation = self._mounted.loading_result_for_host(
@@ -431,7 +644,7 @@ def _require_catalog_caller(runtime, manifest):
         raise ValueError
 
 
-def _view(requirement, record, now):
+def _view(requirement, record, revision, now):
     return RemoteCatalogGrantInspection(
         requirement.identity,
         requirement.authority.payload["remote_source_id"],
@@ -439,6 +652,13 @@ def _view(requirement, record, now):
         requirement.selection.endpoint_projection.payload["endpoint"],
         requirement.grant,
         "missing" if record is None else record.status.value,
+        requirement.selection.connection_id,
+        requirement.saved_selection.payload["revision"],
+        revision,
+        requirement.authority.payload["provider"]["provider_id"],
+        requirement.authority.payload["provider"]["provider_plugin_id"],
+        requirement.authority.payload["network_policy_class"],
+        requirement.authority.payload["data_egress_class"],
         expires_in_seconds=max(0, math.ceil(requirement.deadline - now)),
     )
 
@@ -458,6 +678,8 @@ def _admit(action, origin):
 def _boundary():
     try:
         yield
+    except TransactionOutcomeUnknownError:
+        raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown") from None
     except RemoteCatalogAuthorityUnavailable:
         raise
     except Exception:

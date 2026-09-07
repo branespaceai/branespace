@@ -37,6 +37,7 @@ from tests.integration.agents.function_tools.test_saved_presets import (
 )
 from tests.integration.agents.function_tools.test_tool_options import MODEL_ID, MODEL_PROVIDER
 from tests.support.extensions.mcp_gateway import (
+    catalog_grant_command,
     fault_server,
     reply,
     save_client_selection,
@@ -100,7 +101,11 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
             authority_requirement_id=inspection.authority_requirement_id,
             command_origin=ORIGIN["command_origin"],
         )
-        self.authority.authorize(**self.discovery_command)
+        catalog_grant_command(
+            self.authority,
+            action="authorize",
+            authority_requirement_id=inspection.authority_requirement_id,
+        )
 
     def options(self, *identities):
         return self.service.tool_options(
@@ -268,7 +273,11 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
     ):
         with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})):
             observed = self.discovery.discover(**self.discovery_command)
-        self.authority.revoke(**self.discovery_command)
+        catalog_grant_command(
+            self.authority,
+            action="revoke",
+            authority_requirement_id=self.discovery_command["authority_requirement_id"],
+        )
         with patch("socket.getaddrinfo", side_effect=AssertionError("options rediscovered")):
             self.assertEqual(len(self.options(observed.operation_id).options), 3)
             with self.assertRaises(FunctionToolOptionsUnavailable):

@@ -1,4 +1,4 @@
-"""Bounded remote-tool setup projections; no grants, handlers or private custody."""
+"""Bounded remote-tool setup projections; no handlers or private custody."""
 
 from __future__ import annotations
 
@@ -56,6 +56,38 @@ class RemoteClientChoiceMutationProjection:
     duplicate: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogGrantProjection:
+    authority_requirement_id: str
+    source_id: str
+    connection_id: str
+    client_id: str
+    endpoint: str
+    authentication_class: str
+    selection_revision: int
+    grant_revision: int | None
+    grant_status: str
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+    provider_id: str
+    provider_plugin_id: str
+    network_policy_class: str
+    data_egress_class: str
+    expires_in_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogGrantMutationProjection:
+    authority_requirement_id: str
+    source_id: str
+    connection_id: str
+    action: str
+    duplicate: bool
+
+
 class RemoteToolEndpoint(Protocol):
     def client_options(
         self, *, source_id: str, connection_id: str
@@ -84,3 +116,29 @@ class RemoteToolEndpoint(Protocol):
         expected_revision: int,
         idempotency_key: str,
     ) -> RemoteClientChoiceMutationProjection: ...
+
+    def catalog_grant_requirement(
+        self, *, source_id: str, connection_id: str, authority_requirement_id: str | None = None
+    ) -> RemoteCatalogGrantProjection: ...
+
+    def authorize_catalog(
+        self,
+        *,
+        source_id: str,
+        connection_id: str,
+        authority_requirement_id: str,
+        expected_selection_revision: int,
+        expected_grant_revision: int | None,
+        idempotency_key: str,
+    ) -> RemoteCatalogGrantMutationProjection: ...
+
+    def revoke_catalog(
+        self,
+        *,
+        source_id: str,
+        connection_id: str,
+        authority_requirement_id: str,
+        expected_selection_revision: int,
+        expected_grant_revision: int | None,
+        idempotency_key: str,
+    ) -> RemoteCatalogGrantMutationProjection: ...

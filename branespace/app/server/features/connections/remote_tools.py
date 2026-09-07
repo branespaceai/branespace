@@ -7,6 +7,8 @@ from dataclasses import asdict
 
 from branespace.app.services.connections.remote_catalog_authority import (
     RemoteCatalogAuthority,
+    RemoteCatalogAuthorityConflict,
+    RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
 )
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
@@ -16,6 +18,8 @@ from branespace.app.services.connections.remote_client_options import (
     RemoteToolClientSelectionOutcomeUnknown,
 )
 from branespace.surfaces.http.features.connections.remote_tool_contracts import (
+    RemoteCatalogGrantMutationProjection,
+    RemoteCatalogGrantProjection,
     RemoteClientChoiceMutationProjection,
     RemoteClientChoiceProjection,
     RemoteClientOptionProjection,
@@ -74,6 +78,34 @@ class AppRemoteToolEndpoint:
             result = self._authority.clear_client_selection(**values, command_origin="local.http")
             return _mutation(result)
 
+    def catalog_grant_requirement(self, *, source_id, connection_id, authority_requirement_id=None):
+        with _endpoint_errors():
+            if authority_requirement_id is None:
+                result = self._authority.inspect_saved(
+                    source_id=source_id, connection_id=connection_id
+                )
+            else:
+                result = self._authority.inspect_requirement(
+                    authority_requirement_id=authority_requirement_id
+                )
+                if (result.source_id, result.connection_id) != (source_id, connection_id):
+                    raise RemoteCatalogAuthorityConflict("remote_catalog_selection_conflict")
+            values = asdict(result)
+            values.update(values.pop("grant"))
+            values["risk_class"] = result.grant.risk_class.value
+            # Bearer sources are refused by the authority until recipient custody exists.
+            return RemoteCatalogGrantProjection(**values, authentication_class="none")
+
+    def authorize_catalog(self, **values):
+        with _endpoint_errors():
+            result = self._authority.authorize(**values, command_origin="local.http")
+            return RemoteCatalogGrantMutationProjection(**asdict(result))
+
+    def revoke_catalog(self, **values):
+        with _endpoint_errors():
+            result = self._authority.revoke(**values, command_origin="local.http")
+            return RemoteCatalogGrantMutationProjection(**asdict(result))
+
     def close(self):
         try:
             self.catalog.close()
@@ -111,9 +143,9 @@ def _mutation(result):
 def _endpoint_errors():
     try:
         yield
-    except RemoteToolClientSelectionOutcomeUnknown:
+    except RemoteToolClientSelectionOutcomeUnknown, RemoteCatalogAuthorityOutcomeUnknown:
         raise RemoteToolEndpointOutcomeUnknown("remote_client_selection_outcome_unknown") from None
-    except RemoteToolClientOptionsConflict:
+    except RemoteToolClientOptionsConflict, RemoteCatalogAuthorityConflict:
         raise RemoteToolEndpointConflict("remote_client_selection_conflict") from None
     except RemoteToolClientOptionsUnavailable, RemoteCatalogAuthorityUnavailable:
         raise RemoteToolEndpointUnavailable("remote_client_selection_unavailable") from None
