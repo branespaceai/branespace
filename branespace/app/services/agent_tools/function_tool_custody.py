@@ -184,6 +184,7 @@ class RunToolCustody:
         if len(self._sealed_scopes) != len(bindings.bindings):
             raise ToolCustodyError("tool_custody_binding_invalid")
         self._closed = False
+        self._worker_callbacks_attached = False
         self._tools_stopped = False
         self._disabled_bindings: set[str] = set()
         self._proposal_count = 0

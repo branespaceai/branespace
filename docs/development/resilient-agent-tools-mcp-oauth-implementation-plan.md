@@ -1275,6 +1275,61 @@ servers without credentials or paid model requests. Full integration and the
 remaining implementation phases below are still required; this is R&D evidence,
 not release qualification.
 
+### R&D progress — real worker through model, consent and MCP callbacks
+
+A finite host callback adapter now joins the v2 worker frames to actual
+`FunctionToolModelMoves`, Run proposal/transcript custody, the live Web presenter,
+and `RemoteFunctionToolExecutor`. It independently matches wire proposal/tool
+ordinals and canonical arguments to host-held identity, obtains operation consent,
+and emits only the closed safe observation and result-handle ordinal. One custody
+instance accepts one adapter. Model outputs become worker proposals only after
+the Model Move is acknowledged and Core validates the alias and arguments.
+Malformed proposals become repair observations without a Tool Move. Callback
+integrity or uncertainty closes private callback custody; a content-free diagnostic
+survives the worker transport's sanitized failure for later host inspection.
+
+The closest-interface test now launches the exact staged Agent recipe from the
+prepared Profile and uses the resulting real worker generation throughout
+admission, model identity, approvals and the journal. The child imports the public
+v2 API and executes the actual worker IPC. Its model responses, browser decisions,
+outer Run consent/currentness and retained-role envelope remain explicit fixtures.
+The live catalog, saved Profile, canonical grants, model/MCP capability routes,
+approval HMAC and Moves are actual implementations.
+
+Six scenarios pass (151.948 seconds): success with three acknowledged Moves;
+denial followed by a rejected attempt to reuse the disabled tool and a final model
+answer; malformed and invalid-argument proposal repair before one dispatch;
+proven pre-dispatch failure followed by model continuation; an uncertain partial
+remote effect stopping the worker while preserving a running Tool Move and live
+Job/Run; and substituted IPC arguments rejected before approval or invocation.
+Private result material reaches only the bound model's host-authored exchange,
+and stays out of worker frames and invocation receipts. Duplicate adapter binding,
+copy/pickle and foreign-thread inspection are also checked.
+
+Verification commands were:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_remote_worker
+.venv/bin/python -B -m unittest tests.unit.app.services.agent_tools.test_function_tool_custody tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The second command passes 20 tests in 14.156 seconds. Logs are
+`/private/tmp/branespace-mcp-real-worker-regression.log` and
+`/private/tmp/branespace-mcp-real-worker-custody-architecture.log`. Earlier smoke
+failures remain under `/private/tmp/branespace-mcp-real-worker-*.log`: they exposed
+a fixture import error, the adapter's list-versus-tuple constructor mismatch and
+the frozen IPC generation mapping at the existing model API. The corrected
+success path first passed in 27.442 seconds before the six-case regression run.
+Content-free failure locations prevent a secondary browser disconnect from
+hiding the original fixture failure. Discovery reports 8,471 tests in 889 modules;
+Ruff and whitespace checks pass, without package-budget changes.
+
+This slice is limited to secretless remote tools. It does not yet compose the
+production outer session, retained-role callbacks, callback-delivery and
+cancellation proofs, conversation publication, HTTP/Shell delivery, typed-tool
+approval, credentials or OAuth. Those remain required by the complete workflow.
+No live account, API key, paid model request or release-qualification gate was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

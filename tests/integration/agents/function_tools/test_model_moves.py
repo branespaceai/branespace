@@ -92,6 +92,9 @@ AGENT_PROVIDER = AGENT_PLUGIN + ".default"
 PRIVATE_INPUT = "model input must never be durable"
 PRIVATE_OUTPUT = "private model response"
 PRIVATE_TOOL_RESULT = "private collection result"
+WORKER_SOURCE = (
+    'def handle(request, context):\n    raise AssertionError("Fixture worker is not launched.")\n'
+)
 
 
 class _OuterSession:
@@ -189,10 +192,7 @@ def register(context):
         execution_profile={self.profile!r}, staged_module_name="worker",
         handler_name="handle", host_derived_tool_leaf_requirements=True)
 """,
-            extra_files={
-                "worker.py": "def handle(request, context):\n"
-                '    raise AssertionError("Fixture worker is not launched.")\n'
-            },
+            extra_files={"worker.py": WORKER_SOURCE},
         )
         asyncio.run(self.mounted.stop())
         runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))

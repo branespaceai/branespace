@@ -83,7 +83,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
 class RemoteFunctionToolExecutionTests(unittest.TestCase):
-    def setUp(self, *, remote_only=False):
+    def setUp(self, *, remote_only=False, worker_initializer=None):
         self.base = remote_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(self.base.doCleanups)
         self.base.setUp(remote_only=remote_only)
@@ -120,6 +120,8 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                 for item in prepared.remote_tools
             ),
         )
+        if worker_initializer is not None:
+            h.worker = worker_initializer(h, prepared)
         h.admission = FunctionToolRunAdmission(
             connection=h.connection,
             transactions=h.transactions,
@@ -167,6 +169,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         self.addCleanup(h.custody.close)
         h.identity = replace(
             h.identity,
+            worker_generation_id=h.worker,
             binding_digest=h.binding.digest,
             model_authority_scope_schema_id=h.scope.schema_id,
             model_authority_scope_digest=h.scope.digest,
