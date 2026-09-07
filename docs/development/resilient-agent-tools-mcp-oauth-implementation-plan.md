@@ -1923,6 +1923,59 @@ remaining management surfaces, bearer custody and OAuth are still required.
 No installed home, saved credential, paid service, dependent pin or release
 qualification was used.
 
+### Managed Function-Tool Initial Consent Owner — 2026-09-07
+
+R&D mode. The controlling-terminal consent path now retains one actual saved
+Profile/computer preparation on its host thread through challenge persistence,
+the trusted presenter, atomic consumption, strict readback, and a single launch
+claim. It uses the existing durable challenge state machine, computer-owner
+replacement registry, and lifecycle initializer. It introduces no new durable
+object or approval schema and does not use the fixture consumption seam.
+
+Preparation requires the complete current grant set without granting anything.
+The owner holds and transfers an actual mounted runtime operation scope. The
+launch custody correlates the consumed challenge with the initialized session
+and uses the delegation expiry read back from the consumption transaction.
+Both owners reject copying, serialization, foreign-thread claims, and repeated
+claims. Denial, expiry, replacement, missing authority, and stale Profile
+preparation create no new Run through this path. Local cleanup revokes the
+computer preparation and discards the owner's private packet references.
+
+After initialization commits, readback or custody-transfer loss is explicitly
+`outcome_unknown`; it neither authorizes retry nor fabricates a terminal Run.
+Registration loss after the prepared challenge commits is likewise uncertain.
+The focused tests inspect the actual durable challenge and Run projection,
+including one running Run with zero Moves after a lost consumed readback.
+
+Verification:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_owner
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_owner.FunctionToolInitialOwnerTests.test_profile_changed_in_terminal_cannot_create_a_run
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first test reproduced the missing owner as an import failure. Its implemented
+positive scenario passed in 34.027 seconds. The eight-case regression run took
+240.138 seconds: seven passed, while the stale-Profile case incorrectly asserted
+that the fixture had no pre-existing Job. Its assertion now compares the actual
+Job inventory before and after the consent attempt; that focused rerun passed
+in 27.276 seconds. The focused architecture
+and application-boundary checks passed, 2 tests in 12.497 seconds. Ruff and
+format checks cover all three new Python modules; inventory discovery records
+8,566 tests in 904 modules and raises no source-size or layout allowance.
+The positive scenario was rerun after serializing concurrent launch-custody
+cleanup and passed in 33.646 seconds; it also verifies that private references
+are discarded after close.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-initial-owner-*.log`.
+All provider traffic uses disposable local fixtures and synthetic data; no
+saved API key, real account, main checkout, or user home was used. Worker
+composition, controlling-terminal per-operation tool approval, public initial
+preparation/start, and active Turn/Run provenance still need their joins. These
+are focused R&D results, not ordinary conversation-submission eligibility or
+release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

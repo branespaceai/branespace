@@ -1,0 +1,388 @@
+"""Managed controlling-terminal initial consent using the existing challenge CAS.
+
+No caller-supplied approval Boolean, packet reconstruction, fixture consumption
+or worker is admitted here. This owner retains the exact live preparation and
+transfers it once, only after canonical initialization and strict readback.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from threading import RLock, current_thread
+
+from branespace.app.services.agent_runs.function_tools.initial_authority import (
+    capture_function_tool_initial_authority,
+)
+from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
+    FunctionToolInitialLaunchCustody,
+    _transfer_function_tool_initial_launch,
+)
+from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    PreparedFunctionToolInitialConsent,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge import (
+    SequentialRunInitialChallengeState,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+    SequentialRunInitialChallengePersistenceOutcomeUnknownError,
+    access_durable_sequential_run_challenge,
+    apply_cli_sequential_run_challenge_decision_with_receipt,
+    prepare_durable_sequential_run_challenge,
+    read_durable_sequential_run_challenge,
+)
+from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+    LocalSequentialRunInitialChallengePresenter,
+)
+from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+    _consume_approved_challenge_and_initialize_sequential_agent_session,
+)
+from branespace.app.services.agent_runs.sequential.session_contracts import (
+    _delegation_scope_seed_for_consumed_challenge,
+)
+from branespace.app.services.computer_executions.live_challenge_owners import (
+    claim_live_computer_challenge_owner_transition,
+    live_computer_challenge_transition,
+    reconcile_live_computer_challenge_owner,
+    register_sequential_live_computer_challenge_owner,
+    release_live_computer_challenge_owner,
+    revoke_live_computer_challenge_owner,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunChallengeTokenCustody,
+    SequentialRunSupervisedChallenge,
+    SequentialRunSupervisedChallengeState,
+    new_prepared_sequential_run_challenge,
+    sequential_run_cli_approval_phrase,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    sequential_agent_run_authority_scope,
+)
+from branespace.kernel.ports.sequential_run_challenges import SequentialRunChallengePreparationState
+
+_GUARD = object()
+_UNAVAILABLE = "function_tool_initial_owner_unavailable"
+_UNKNOWN = "function_tool_initial_owner_outcome_unknown"
+_State = SequentialRunInitialChallengeState
+_ChallengeState = SequentialRunSupervisedChallengeState
+
+
+class FunctionToolInitialOwnerUnavailable(RuntimeError):
+    """No new Run was proved to commit through this failed operation."""
+
+
+class FunctionToolInitialOwnerOutcomeUnknown(RuntimeError):
+    """A durable initial write may have committed; this is never retry authority."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolInitialStartResult:
+    state: SequentialRunInitialChallengeState
+    challenge: SequentialRunSupervisedChallenge | None = field(default=None, repr=False)
+    custody: FunctionToolInitialLaunchCustody | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        if (
+            type(self.state) is not SequentialRunInitialChallengeState
+            or (
+                self.challenge is not None
+                and type(self.challenge) is not SequentialRunSupervisedChallenge
+            )
+            or (
+                (self.state is _State.INITIALIZED)
+                != (type(self.custody) is FunctionToolInitialLaunchCustody)
+            )
+            or (self.custody is not None and self.challenge is None)
+            or (
+                self.custody is not None
+                and (
+                    type(self.custody) is not FunctionToolInitialLaunchCustody
+                    or self.challenge.state is not _ChallengeState.CONSUMED
+                )
+            )
+        ):
+            raise TypeError(_UNAVAILABLE)
+
+    def __repr__(self):
+        return f"<function-tool initial start state={self.state.value}>"
+
+
+class FunctionToolInitialRunOwner:
+    """One owning thread from preparation through the controlling terminal."""
+
+    def __init__(self, *, guard, prepared):
+        if guard is not _GUARD or type(prepared) is not PreparedFunctionToolInitialConsent:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        prepared.require_current()
+        self._prepared = prepared
+        self._thread, self._lock = current_thread(), RLock()
+        self._state = "ready"
+        self._presented = self._consumption_attempted = False
+        self._preparation_written = False
+        self._challenge = new_prepared_sequential_run_challenge(
+            prepared.prepare_result,
+            physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
+        )
+        self._token = SequentialRunChallengeTokenCustody(
+            prepare_result=prepared.prepare_result, prepared_challenge=self._challenge
+        )
+        self._key = {
+            "app_home": prepared.profile.home,
+            "authority_scope": self._challenge.payload["authority_scope"],
+            "physical_resource_lock_id": self._challenge.payload["physical_resource_lock_id"],
+        }
+        self._identity = {
+            **self._key,
+            "challenge_id": self._challenge.challenge_id,
+            "profile": "sequential",
+        }
+        self._runtime_scope = prepared.profile.mounted_runtime.open_operation_scope()
+
+    @property
+    def prepare_result(self):
+        self._require_ready()
+        return self._prepared.prepare_result
+
+    def _prepare(self):
+        with live_computer_challenge_transition(**self._key):
+
+            def persist():
+                self._require_ready()
+                capture_function_tool_initial_authority(self._prepared)
+                return prepare_durable_sequential_run_challenge(
+                    app_home=self._key["app_home"],
+                    challenge=self._challenge,
+                    now=self._prepared.prepare_result.plan.payload["issued_at"],
+                )
+
+            persisted = self._runtime_scope._run_while_active(persist)
+            self._preparation_written = (
+                persisted.state is SequentialRunChallengePreparationState.PREPARED
+            )
+            reconcile_live_computer_challenge_owner(**self._key)
+            if persisted.state is not SequentialRunChallengePreparationState.PREPARED:
+                raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+            if persisted.challenge != self._challenge:
+                raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN)
+            try:
+                register_sequential_live_computer_challenge_owner(
+                    **self._key,
+                    challenge_id=self._challenge.challenge_id,
+                    expires_at=self._challenge.payload["expires_at"],
+                    owner=self,
+                    utc_clock=lambda: datetime.now(UTC),
+                )
+            except Exception:
+                raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
+
+    def present_and_consume(self):
+        self._require_ready()
+        with self._lock:
+            if self._presented:
+                raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+            self._presented = True
+        try:
+            result = self._present_and_consume()
+        except (
+            SequentialRunInitialChallengePersistenceOutcomeUnknownError,
+            FunctionToolInitialOwnerOutcomeUnknown,
+        ):
+            result = FunctionToolInitialStartResult(_State.OUTCOME_UNKNOWN)
+        except Exception:
+            result = FunctionToolInitialStartResult(
+                _State.OUTCOME_UNKNOWN if self._consumption_attempted else _State.UNAVAILABLE
+            )
+        except BaseException:
+            self.close()
+            raise
+        if result.state is not _State.INITIALIZED:
+            self.close()
+        return result
+
+    def _present_and_consume(self):
+        current = self._read_current()
+        if current != self._challenge or current.state is not _ChallengeState.PREPARED:
+            return _not_approved(current)
+        self._runtime_scope._run_while_active(self._prepared.require_current)
+        approved = LocalSequentialRunInitialChallengePresenter().present(
+            self._prepared.prepare_result
+        )
+        if type(approved) is not bool:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        self._require_ready()
+        receipt = apply_cli_sequential_run_challenge_decision_with_receipt(
+            app_home=self._key["app_home"],
+            expected=current,
+            prepare_result=self._prepared.prepare_result,
+            approval_phrase=(
+                sequential_run_cli_approval_phrase(self._prepared.prepare_result.plan_commitment)
+                if approved
+                else None
+            ),
+            transitioned_at=_now(),
+        )
+        if not receipt.applied or receipt.challenge.state is not _ChallengeState.APPROVED:
+            return _not_approved(receipt.challenge)
+        transition = claim_live_computer_challenge_owner_transition(**self._identity)
+        try:
+            self._require_ready()
+            return self._runtime_scope._run_while_active(lambda: self._consume(receipt.challenge))
+        finally:
+            transition.release()
+
+    def _consume(self, approved):
+        current = self._read_current()
+        if current != approved:
+            return _not_approved(current)
+        prepared = self._prepared
+        sealed = capture_function_tool_initial_authority(prepared)
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        authority = sequential_agent_run_authority_scope(
+            initiator=initiator,
+            binding=prepared.binding,
+            plan_commitment=prepared.prepare_result.plan_commitment,
+        )
+        seed = _delegation_scope_seed_for_consumed_challenge(
+            challenge=current,
+            binding=prepared.binding,
+            consumed_at=_now(),
+            lifetime_seconds=prepared.computer.policy.payload["delegation_lifetime_seconds"],
+        )
+        self._consumption_attempted = True
+        initialized = _consume_approved_challenge_and_initialize_sequential_agent_session(
+            app_home=prepared.profile.home,
+            initiator=initiator,
+            binding=prepared.binding,
+            authority_scope=authority,
+            delegation_scope_seed=seed,
+            computer_policy=prepared.computer.policy,
+            computer_limits=prepared.computer.limits,
+            approved_challenge=current,
+            prepare_result=prepared.prepare_result,
+            sealed_worker_settings=prepared.profile.worker_settings,
+            sealed_authority=sealed,
+        )
+        if initialized.state != "initialized":
+            if initialized.state == "invalidated":
+                return _not_approved(initialized.invalidated_challenge)
+            return FunctionToolInitialStartResult(
+                _State.OUTCOME_UNKNOWN
+                if initialized.state == "outcome_unknown"
+                else _State.UNAVAILABLE
+            )
+        # Everything after initialization is post-commit, even a failed read or
+        # loss of local custody. No exception here can authorize another Run.
+        consumed = read_durable_sequential_run_challenge(
+            app_home=prepared.profile.home, challenge_id=current.challenge_id
+        )
+        if (
+            consumed is None
+            or consumed.state is not _ChallengeState.CONSUMED
+            or consumed != initialized.consumed_challenge
+            or initialized.custody is None
+        ):
+            raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN)
+        custody = _transfer_function_tool_initial_launch(
+            prepared=prepared,
+            token=self._token.claim_consumed(consumed),
+            session=initialized.custody,
+            authority=authority,
+            runtime_scope=self._runtime_scope,
+        )
+        result = FunctionToolInitialStartResult(_State.INITIALIZED, consumed, custody)
+        release_live_computer_challenge_owner(**self._identity)
+        with self._lock:
+            self._state = "transferred"
+            self._prepared = self._token = self._runtime_scope = None
+        return result
+
+    def _read_current(self):
+        current = access_durable_sequential_run_challenge(
+            app_home=self._key["app_home"], challenge_id=self._challenge.challenge_id, now=_now()
+        )
+        if current is None:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        self._token.validate_snapshot(current)
+        return current
+
+    def _require_ready(self):
+        with self._lock:
+            if current_thread() is not self._thread or self._state != "ready":
+                raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+            self._runtime_scope.ensure_active()
+
+    def _revoke_for_live_challenge_registry(self):
+        with self._lock:
+            if self._state in {"revoked", "transferred"}:
+                return
+            self._state = "revoking"
+        try:
+            self._prepared.computer._revoke_initial_challenge_preparation()
+            self._runtime_scope.revoke()
+        except Exception:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
+        with self._lock:
+            self._state = "revoked"
+            self._prepared = self._token = self._runtime_scope = None
+
+    def close(self):
+        with self._lock:
+            if self._state == "transferred":
+                return
+        try:
+            revoke_live_computer_challenge_owner(**self._identity)
+        finally:
+            self._revoke_for_live_challenge_registry()
+
+    def __repr__(self):
+        return "<private function-tool initial owner>"
+
+    def __copy__(self):
+        raise TypeError(_UNAVAILABLE)
+
+    def __deepcopy__(self, memo):
+        raise TypeError(_UNAVAILABLE)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(_UNAVAILABLE)
+
+
+def prepare_function_tool_cli_initial_run(prepared):
+    """Adopt the exact preparation; no reconstruction from a serialized plan."""
+    owner = None
+    try:
+        owner = FunctionToolInitialRunOwner(guard=_GUARD, prepared=prepared)
+        owner._prepare()
+        return owner
+    except (
+        SequentialRunInitialChallengePersistenceOutcomeUnknownError,
+        FunctionToolInitialOwnerOutcomeUnknown,
+    ):
+        if owner is not None:
+            owner.close()
+        raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
+    except Exception:
+        if owner is not None:
+            owner.close()
+            if owner._preparation_written:
+                raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
+        raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
+    except BaseException:
+        if owner is not None:
+            owner.close()
+        raise
+
+
+def _not_approved(challenge):
+    if challenge is None:
+        return FunctionToolInitialStartResult(_State.UNAVAILABLE)
+    state = {
+        _ChallengeState.EXPIRED: _State.EXPIRED,
+        _ChallengeState.INVALIDATED: _State.DENIED,
+    }.get(challenge.state, _State.ALREADY_DECIDED)
+    return FunctionToolInitialStartResult(state, challenge)
+
+
+def _now():
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
