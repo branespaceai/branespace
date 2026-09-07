@@ -3911,8 +3911,8 @@ publishes neither a partial event nor a usable seal.
 
 | Event | Subject and closed additional payload | Admission |
 | --- | --- | --- |
-| kernel.agent_tool.remote_source.created | source_brane_id, content_digest, connection_id, source_binding_digest | revision=1, absent source, one source-to-connection relation |
-| kernel.agent_tool.remote_source.updated | source_brane_id, expected_revision, content_digest, connection_id, source_binding_digest | exact live predecessor; revision=expected+1; replace relation atomically if changed |
+| kernel.agent_tool.remote_source.created | source_brane_id, content, content_digest, connection_id, connection_created_event_id, source_binding_digest | revision=1, absent source, one source-to-connection relation |
+| kernel.agent_tool.remote_source.updated | source_brane_id, expected_revision, content, content_digest, connection_id, connection_created_event_id, source_binding_digest | exact live predecessor; revision=expected+1; replace relation atomically if changed |
 | kernel.agent_tool.remote_source.disabled | source_brane_id, expected_revision | exact live predecessor; revision=expected+1 |
 | kernel.agent_tool.remote_source.deleted | source_brane_id, expected_revision | exact nondeleted predecessor; revision=expected+1; terminal logical deletion |
 | kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |
@@ -3923,6 +3923,51 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest, result_bytes, settled_at | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
 | kernel.agent_tool.recipient_acceptance.invalidated | source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
+
+For custom sources, `content` is a closed object of at most 8,192 canonical
+UTF-8 bytes. Its fields are exactly the frozen remote-source facet fields,
+except `schema_id=agent.tool.remote_source.custom.v1` and `source_id` is absent.
+The owning event supplies that UUID identity. OAuth content requires
+`registration_requirement_class=local_operator`, exact authorization-profile
+coordinates, and null client-registration-declaration coordinates; non-OAuth
+content retains all five null fields. This is source metadata only: no endpoint
+value, connection settings, secret reference, validated registration, client
+selection, or credential is included. `content_digest` is
+`H("agent.tool.remote_source.custom.v1", content)`; a digest-only fact cannot
+reconstruct the source and is ineligible. Content admission must still join the
+exact active connection declaration before creation or replacement.
+
+`connection_created_event_id` names the unique earlier
+`kernel.connection.created` event from `kernel.connections` whose closed payload
+contains the exact `connection_id`. The relation has type
+`agent.tool.remote_source.connection.v1`, schema version 1, weight 1, and exactly
+two ordered participants: position 1, role `source`, target type `brane`, target
+id `source_brane_id`; position 2, role `connection`, target type `event`, target
+id `connection_created_event_id`. Its stable id is UUIDv5 with namespace
+`source_brane_id` and name `agent.tool.remote_source.connection.v1`. Its semantic
+`source_relation_digest` is
+`H("agent.tool.remote_source.connection.v1", relation_metadata)`, where
+`relation_metadata` has exactly `schema_version=1`, `source_brane_id`,
+`connection_id`, and `connection_created_event_id`. This commits the original connection
+identity, not one mutable connection snapshot. Connection revision and binding
+digest remain separate currentness fences. No connection brane or target-type
+extension is required.
+
+The initial source event creates the source brane and relation atomically. A
+replacement updates the relation projection atomically only if the connection
+changes; its `source_event_id` is the most recent source event that changed
+those participants. The source brane retains its initial event id. A live
+predecessor means `active`; creation starts active, replacement preserves
+active, disable moves active to disabled, and deletion moves active or disabled
+to deleted. There is no re-enable transition. Disabled and deleted records
+retain metadata and the relation for inspection but are never selectable.
+Every transition advances the positive signed-64-bit revision exactly once,
+including unchanged-content replacements. Identity reuse, missing predecessors,
+wrong expected revisions, changed immutable identities, overflow, nonmatching
+digests, and a connection event that is missing, ambiguous, or later than its
+source event reject. Rebuild validates the complete history before replacing
+only these projections; it never reads a credential, selects a gateway,
+refreshes a catalog, or dispatches an effect.
 
 For approval transitions, `record` is the complete closed content-free approval
 record and `record_digest` must match it. The initial event creates its subject

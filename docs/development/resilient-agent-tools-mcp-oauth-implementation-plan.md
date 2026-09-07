@@ -620,6 +620,56 @@ checkout and installed homes available for session/embedding retests.
   remain pending. No API key, live endpoint, installed home or release gate
   was used.
 
+
+- Custom MCP sources now use the accepted host-owned source brane, complete
+  canonical metadata facts, revision CAS, and one exact source-to-connection
+  relation. A bounded in-place ADR-159 amendment corrects the former digest-only
+  creation/replacement facts so the source can actually be reconstructed. The
+  relation uses the existing event participant type to name the connection's
+  unique earlier creation event; no connection identity, relation-target type,
+  credential-bearing source payload, or selection authority is introduced.
+- Trusted transport-neutral create/read/replace/disable/delete commands join the
+  exact active declaration under the source write transaction. Migration 0048
+  adds only a rebuildable source projection and its canonical-lineage index.
+  Creation and relation replacement are atomic, including when a caller catches
+  a failed adapter write inside its transaction. Same-content replacement
+  advances the revision. Disable has no re-enable path; deletion is terminal
+  and source identities cannot be reused. Rebuild validates all event
+  predecessors and connection identities before replacing source, brane,
+  relation and adjacency projections; it neither revives a source nor performs
+  credential or network access.
+- The explicit gateway-client catalog now accepts either a plugin facet or a
+  current custom-source brane. Custom content/revision/relation changes, inactive
+  sources, connection changes, corrupted projections, and absent or ambiguous
+  connection lineage withhold or stale the entire selection. Remote catalog,
+  invocation and custom-source pure values now form one private
+  `kernel/domain/remote_tools` leaf package. Existing plugin API leaf identities
+  and wire package bytes remain exact; no package ceiling was raised.
+- The first disposable real-interface scenario passed create, reopened readback,
+  explicit gateway selection and disable with DNS prohibited. The initial
+  custom-source regression module plus pure contract tests passed 16 cases
+  (9.723 seconds). After reviewing the final layout, the custom-source tests
+  plus existing binding-authority and policy/projection contracts passed 38
+  cases (9.723 seconds), including a later-than-source connection creation
+  rejection. Two actual staged gateway regressions passed (8.486 seconds) on
+  disposable localhost servers with synthetic bearer fixtures. These are not
+  production OAuth credential tests.
+- `.venv/bin/python -B -m unittest
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.contract.tools.test_remote_facets tests.contract.tools.test_mcp_contracts
+  tests.integration.extensions.mcp_gateway.test_client_options
+  tests.integration.extensions.mcp_gateway.test_registration
+  tests.integration.connections.test_connections_sqlite -v` passed 61 checks
+  (71.735 seconds). The repository architecture-policy check passed
+  (10.909 seconds). The final write-transaction placement was rechecked with
+  `tests.contract.tools.test_custom_sources` and
+  `tests.integration.extensions.mcp_gateway.test_custom_sources`; all 16 passed.
+  Logs are `/private/tmp/branespace-mcp-custom-sources-*.log`. Ruff, formatting,
+  and whitespace pass. Discovery finds 8,329 cases in 876 modules without
+  running an exhaustive suite. Authorized catalog publication, production
+  remote contexts, OAuth custody, and conversation/surface integration remain
+  pending. No API key or installed home was accessed.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

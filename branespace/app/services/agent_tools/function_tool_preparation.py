@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from branespace.app.services.connections.contract_resolution import (
@@ -33,6 +33,10 @@ from branespace.kernel.domain.agent_tools.policy import (
     combine_agent_tool_policy,
 )
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.remote_tools.sources import (
+    CustomRemoteSource,
+    CustomRemoteSourceContent,
+)
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
@@ -44,8 +48,8 @@ from branespace.kernel.services.capabilities.registry import ActiveCapabilityPro
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ResolvedRemoteToolSource:
-    facet: AgentToolRemoteSource
-    owner: FunctionToolRuntimeContribution
+    facet: AgentToolRemoteSource | CustomRemoteSourceContent
+    owner: FunctionToolRuntimeContribution | None
     binding: AgentToolRemoteSourceBinding
     endpoint_projection: AgentToolRemoteEndpointProjection
     connection_id: str
@@ -67,8 +71,35 @@ def resolve_remote_tool_source(
     source_id: str,
     connection: ConnectionRecord,
     declaration: ResolvedConnectionType,
+    custom_source: CustomRemoteSource | None = None,
 ) -> ResolvedRemoteToolSource:
     """Read-only exact joins. Never consult a connection default or resolve a credential."""
+    if custom_source is not None:
+        _current_contributions(runtime)
+        if (
+            type(custom_source) is not CustomRemoteSource
+            or custom_source.state != "active"
+            or custom_source.source_brane_id != source_id
+            or custom_source.connection_id != connection.connection_id
+            or not runtime.active_capabilities.has_plugin(declaration.plugin_id)
+            or runtime_admission_unavailable_reason(runtime, caller_plugin_id=declaration.plugin_id)
+            is not None
+        ):
+            raise AgentToolContractValidationError("remote_source_unavailable")
+        projection = validate_custom_remote_source_connection(
+            custom_source.content,
+            connection=connection,
+            declaration=declaration,
+            binding=custom_source.binding,
+        )
+        return ResolvedRemoteToolSource(
+            custom_source.content,
+            None,
+            custom_source.binding,
+            projection,
+            connection.connection_id,
+            connection_binding_digest(connection),
+        )
     matches = [
         (owner, facet)
         for owner in _current_contributions(runtime)
@@ -140,6 +171,89 @@ def resolve_remote_tool_source(
         projection,
         connection.connection_id,
         connection_binding_digest(connection),
+    )
+
+
+def validate_custom_remote_source_connection(
+    content: CustomRemoteSourceContent,
+    *,
+    connection: ConnectionRecord,
+    declaration: ResolvedConnectionType,
+    binding: AgentToolRemoteSourceBinding,
+) -> AgentToolRemoteEndpointProjection:
+    """Join an explicit custom source to its exact declared endpoint and secret shape."""
+    if (
+        type(content) is not CustomRemoteSourceContent
+        or type(connection) is not ConnectionRecord
+        or type(declaration) is not ResolvedConnectionType
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    value = content.payload
+    if (
+        connection.status is not ConnectionStatus.ACTIVE
+        or (
+            connection.connection_type_id,
+            connection.connection_type_digest,
+            connection.declaring_plugin_id,
+        )
+        != (declaration.connection_type_id, declaration.digest, declaration.plugin_id)
+        or (value["connection_type_id"], value["connection_type_declaration_digest"])
+        != (declaration.connection_type_id, declaration.digest)
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    schema, field = declaration.settings_schema, value["endpoint_setting_field"]
+    properties, required = schema.get("properties", {}), schema.get("required", ())
+    if (
+        not isinstance(properties, Mapping)
+        or not isinstance(required, Sequence)
+        or isinstance(required, str | bytes)
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    endpoint_schema = properties.get(field, {})
+    if (
+        field not in required
+        or field in declaration.allowed_secret_names
+        or not isinstance(endpoint_schema, Mapping)
+        or endpoint_schema.get("type") != "string"
+        or type(endpoint_schema.get("maxLength")) is not int
+        or not 1 <= endpoint_schema["maxLength"] <= 2048
+    ):
+        raise AgentToolContractValidationError("remote_source_unavailable")
+    authentication = value["authentication_class"]
+    if (
+        (authentication == "none" and declaration.allowed_secret_names)
+        or (
+            authentication == "static_bearer"
+            and (
+                declaration.required_secret_names != {"bearer_token"}
+                or declaration.allowed_secret_names != {"bearer_token"}
+            )
+        )
+        or authentication == "oauth_bearer"
+    ):
+        # OAuth metadata alone cannot establish ADR-160 authorization-profile evidence.
+        raise AgentToolContractValidationError("remote_source_authentication_unavailable")
+    settings = validate_connection_settings_against_schema(connection.settings, schema)
+    validate_secret_ref_map(
+        connection.secret_refs,
+        required_names=declaration.required_secret_names,
+        allowed_names=declaration.allowed_secret_names,
+    )
+    return AgentToolRemoteEndpointProjection(
+        {
+            "schema_version": 1,
+            **{
+                name: value[name]
+                for name in (
+                    "connection_type_id",
+                    "connection_type_declaration_digest",
+                    "transport_class",
+                    "authentication_class",
+                )
+            },
+            "endpoint_field_projection_digest": binding.payload["endpoint_field_projection_digest"],
+            "endpoint": settings[field],
+        }
     )
 
 

@@ -17,14 +17,14 @@ from branespace.kernel.domain.agent_tools.primitives import (
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.agent_tools.remote_catalog import (
-    MCP_CATALOG_READ_CONTRACT_DIGEST,
-)
-from branespace.kernel.domain.agent_tools.remote_invocation import (
-    MCP_TOOL_INVOKE_CONTRACT_DIGEST,
-)
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
+)
+from branespace.kernel.domain.remote_tools.catalog import (
+    MCP_CATALOG_READ_CONTRACT_DIGEST,
+)
+from branespace.kernel.domain.remote_tools.invocation import (
+    MCP_TOOL_INVOKE_CONTRACT_DIGEST,
 )
 
 CONTRACT_POLICY_SCHEMA_ID = "agent.tool.contract_policy.v1"

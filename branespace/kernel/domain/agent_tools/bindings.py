@@ -25,8 +25,8 @@ from branespace.kernel.domain.agent_tools.primitives import (
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.agent_tools.remote_invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 
 SAVED_TOOL_BINDING_SCHEMA_ID = "agent.tool.binding.v1"
 TOOL_BINDING_SET_SCHEMA_ID = "agent.tool.binding_set.v1"

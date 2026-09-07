@@ -24,14 +24,6 @@ from branespace.kernel.domain.agent_tools.projections import (
     AgentToolRequestProjection,
     AgentToolResponseProjection,
 )
-from branespace.kernel.domain.agent_tools.remote_catalog import (
-    MCP_CATALOG_READ_CONTRACT_DIGEST,
-    MCP_CATALOG_READ_CONTRACT_ID,
-)
-from branespace.kernel.domain.agent_tools.remote_invocation import (
-    MCP_TOOL_INVOKE_CONTRACT_DIGEST,
-    MCP_TOOL_INVOKE_CONTRACT_ID,
-)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
@@ -43,6 +35,14 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
+)
+from branespace.kernel.domain.remote_tools.catalog import (
+    MCP_CATALOG_READ_CONTRACT_DIGEST,
+    MCP_CATALOG_READ_CONTRACT_ID,
+)
+from branespace.kernel.domain.remote_tools.invocation import (
+    MCP_TOOL_INVOKE_CONTRACT_DIGEST,
+    MCP_TOOL_INVOKE_CONTRACT_ID,
 )
 
 TOOL_PROJECTION_FACET_ID = "agent.tool.projection.v1"
@@ -360,32 +360,47 @@ def _base(value, fields, schema_id):
         raise AgentToolContractValidationError("remote_tool_facet_invalid")
 
 
+def validate_remote_source_content(value: Any, *, custom: bool) -> Mapping[str, Any]:
+    """The two accepted source origins share metadata, never provenance or authority."""
+    value = bounded_json_value(value, maximum_bytes=8192)
+    _base(
+        value,
+        _SOURCE_FIELDS - {"source_id"} if custom else _SOURCE_FIELDS,
+        "agent.tool.remote_source.custom.v1" if custom else REMOTE_SOURCE_FACET_ID,
+    )
+    if not custom:
+        require_identifier(value["source_id"])
+    require_identifier(value["connection_type_id"])
+    bounded_text(value["endpoint_setting_field"], 128, minimum=1)
+    bounded_text(value["public_name"], 128, minimum=1)
+    require_digest(value["connection_type_declaration_digest"])
+    authentication = value["authentication_class"]
+    if authentication not in ("none", "static_bearer", "oauth_bearer"):
+        raise AgentToolContractValidationError("remote_tool_facet_invalid")
+    if authentication == "oauth_bearer":
+        if value["registration_requirement_class"] != (
+            "local_operator" if custom else "plugin_declaration"
+        ):
+            raise AgentToolContractValidationError("remote_tool_facet_invalid")
+        for name in _OAUTH_FIELDS - {"registration_requirement_class"}:
+            if custom and name.startswith("client_registration_"):
+                if value[name] is not None:
+                    raise AgentToolContractValidationError("remote_tool_facet_invalid")
+            else:
+                (require_digest if name.endswith("digest") else require_identifier)(value[name])
+    elif any(value[name] is not None for name in _OAUTH_FIELDS):
+        raise AgentToolContractValidationError("remote_tool_facet_invalid")
+    return value
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class AgentToolRemoteSource:
     payload: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        value = bounded_json_value(self.payload, maximum_bytes=8192)
-        _base(value, _SOURCE_FIELDS, REMOTE_SOURCE_FACET_ID)
-        for name in ("source_id", "connection_type_id"):
-            require_identifier(value[name])
-        bounded_text(value["endpoint_setting_field"], 128, minimum=1)
-        bounded_text(value["public_name"], 128, minimum=1)
-        require_digest(value["connection_type_declaration_digest"])
-        authentication = value["authentication_class"]
-        if authentication not in ("none", "static_bearer", "oauth_bearer"):
-            raise AgentToolContractValidationError("remote_tool_facet_invalid")
-        if authentication == "oauth_bearer":
-            if value["registration_requirement_class"] != "plugin_declaration":
-                raise AgentToolContractValidationError("remote_tool_facet_invalid")
-            for name in _OAUTH_FIELDS - {"registration_requirement_class"}:
-                if name.endswith("digest"):
-                    require_digest(value[name])
-                else:
-                    require_identifier(value[name])
-        elif any(value[name] is not None for name in _OAUTH_FIELDS):
-            raise AgentToolContractValidationError("remote_tool_facet_invalid")
-        object.__setattr__(self, "payload", value)
+        object.__setattr__(
+            self, "payload", validate_remote_source_content(self.payload, custom=False)
+        )
 
     @property
     def digest(self) -> str:

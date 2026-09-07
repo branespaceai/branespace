@@ -23,10 +23,10 @@ from branespace.kernel.domain.agent_tools.policy import (
     remote_tool_policy_floor,
 )
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agent_tools.remote_catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
-from branespace.kernel.domain.agent_tools.remote_invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
+from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.contract.tools.test_policy_and_projections import (
     contract_policy,

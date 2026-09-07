@@ -79,6 +79,33 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("Publication creates no selection or", text)
         self.assertIn("OAuth selectors alone cannot establish registration eligibility", text)
 
+    def test_custom_source_events_retain_replayable_metadata_and_existing_relation_types(
+        self,
+    ) -> None:
+        from branespace.kernel.domain.remote_tools.sources import remote_source_event_payload
+        from tests.contract.tools.test_custom_sources import source_record
+
+        source = source_record()
+        kind, payload = remote_source_event_payload(None, source)
+        text = companion(159)
+        row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
+        for field in set(payload) - {"schema_version", "revision"}:
+            self.assertIn(field, row)
+        for phrase in (
+            "a digest-only fact cannot",
+            "connection_created_event_id",
+            "unique earlier",
+            "position 1, role `source`",
+            "position 2, role `connection`",
+            "target type `event`",
+            "There is no re-enable transition",
+            "positive signed-64-bit revision",
+        ):
+            self.assertIn(phrase, text)
+        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("Amended in place on 2026-09-07", adr)
+        self.assertIn("rather than\nits digest alone", adr)
+
     def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
         from branespace.plugin_api.runtime.remote_connection_context_v1 import (
             RemoteConnectionContextV1,

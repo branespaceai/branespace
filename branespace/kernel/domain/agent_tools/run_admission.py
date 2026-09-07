@@ -22,7 +22,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.agent_tools.remote_invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
+from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 
 LEAF_CONSUMER_REQUIREMENT_SCHEMA_ID = "agent.run.tool_leaf_consumer_requirement.v1"
 _FIELDS = frozenset(

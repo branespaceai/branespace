@@ -109,6 +109,16 @@ connection-revision fence uses the latest canonical connection lifecycle event,
 so coincident timestamps cannot preserve a stale selection. This leaves
 ADR-074's existing connection-binding digest unchanged.
 
+Amended in place on 2026-09-07: the custom-source creation and replacement
+facts now include the complete closed non-secret source content, rather than
+its digest alone, so canonical events can reconstruct the accepted brane.
+The exact connection relation targets that connection's unique earlier
+creation event using the existing event participant type. Its digest commits
+the connection id and creation-event id; no second connection identity or
+credential-bearing source object is introduced. Disabled sources cannot be
+updated or re-enabled; deletion remains terminal. The companion fixes replay
+and projection mechanics under the existing ownership and CAS rules.
+
 Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only
 catalog-caller exception: no runtime, provider, stewardship, or invoke authority.
 `ai.branespace.core.tools` stewards the fixed MCP packages. MCP wire/session

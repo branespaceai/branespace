@@ -28,8 +28,10 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
@@ -544,14 +546,32 @@ class RemoteToolClientOptionsCatalog:
             connection, connection_revision = SQLiteConnectionStore(
                 database
             ).get_active_with_event_revision(connection_id)
+            try:
+                require_correlation_id(source_id)
+            except ValueError:
+                custom_source = None
+            else:
+                custom_source = SQLiteRemoteSourceStore(
+                    database, transactions=SQLiteUnitOfWork(database)
+                ).get(source_id)
+                if custom_source is None:
+                    raise ValueError
         declaration = resolve_activated_connection_type(
             self._home, self._roots, connection.connection_type_id
         )
         source = resolve_remote_tool_source(
-            fresh, source_id=source_id, connection=connection, declaration=declaration
+            fresh,
+            source_id=source_id,
+            connection=connection,
+            declaration=declaration,
+            custom_source=custom_source,
         )
         mounted_source = resolve_remote_tool_source(
-            generation, source_id=source_id, connection=connection, declaration=declaration
+            generation,
+            source_id=source_id,
+            connection=connection,
+            declaration=declaration,
+            custom_source=custom_source,
         )
         if source != mounted_source:
             raise ValueError

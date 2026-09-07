@@ -251,6 +251,10 @@ join. Publication never selects a client or creates connection authority.
 Normalized source/client commitments stay independent; remote connection
 currentness additionally fences the latest canonical lifecycle event, including
 updates with coincident timestamps, without changing ADR-074's digest protocol.
+Its same-date custom-source amendment retains complete closed source metadata
+in creation/replacement facts for replay and binds the connection's unique
+earlier creation event through the existing relation participant type. Source
+revisions, terminal deletion, and connection ownership remain unchanged.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,
