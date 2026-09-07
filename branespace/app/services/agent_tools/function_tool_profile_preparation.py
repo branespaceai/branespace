@@ -422,6 +422,19 @@ def _require_computer_source(profile, computer):
         sequential=computer.binding, direct=computer._direct_binding_for_currentness()
     ):
         raise ValueError
+    context = computer._web_presenter_context_for_operation_approval()
+    if (
+        context is not None
+        and context.registry.resolve_active_successor(
+            presenter_session_id=context.session.presenter_session_id,
+            shell_origin=context.shell_origin,
+            actor_id="local.node.operator",
+            authority_scope=f"app_home:{profile.home}",
+            host_generation_id=computer.binding["host_generation_id"],
+        )
+        is None
+    ):
+        raise ValueError
     runtime = profile.agent.generation
     fresh = load_plugin_runtime_providers(
         home=profile.home, plugin_source_roots=profile.source_roots

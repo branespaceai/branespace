@@ -61,9 +61,17 @@ from branespace.surfaces.http.features.agent_runs.contracts import (
 LOCAL_OPERATOR_ACTOR_ID = "local.node.operator"
 
 
-def compose_agent_run_metadata_endpoints(app_home, plugin_source_roots, mounted_runtime):
+def compose_agent_run_metadata_endpoints(
+    app_home, plugin_source_roots, mounted_runtime, *, presenter_registry=None, shell_origin=None
+):
     """Assemble Profile, model-authority and durable inspection endpoints together."""
-    presets, tool_presets = compose_preset_endpoints(app_home, plugin_source_roots, mounted_runtime)
+    presets, tool_presets = compose_preset_endpoints(
+        app_home,
+        plugin_source_roots,
+        mounted_runtime,
+        presenter_registry=presenter_registry,
+        shell_origin=shell_origin,
+    )
     return {
         "agent_run_model_authority_endpoint": AppAgentRunModelAuthorityEndpoint(
             app_home=app_home,

@@ -97,6 +97,9 @@ from branespace.app.server.features.plugin_runtime.composition import (
     AppPluginRuntimeInspectionReader,
     AppPluginRuntimeObservationRecorder,
 )
+from branespace.app.server.features.plugin_runtime.composition import (
+    runtime_loaded_plugin_ids as runtime_loaded_plugin_ids,
+)
 from branespace.app.server.features.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.server.features.relevance_federation import (
     AppRelevanceFederationEndpoint,
@@ -192,8 +195,6 @@ from branespace.app.services.plugin_registry_sources import (
     plugin_registry_source_recommendation_from_environment,
 )
 from branespace.app.services.plugin_runtime import (
-    PluginRuntimeInspectionResult,
-    PluginRuntimeLoadState,
     current_runtime_loading_result,
     load_and_mount_plugin_runtime,
 )
@@ -573,7 +574,11 @@ def create_server_app(
             )
 
     agent_run_endpoints = compose_agent_run_metadata_endpoints(
-        app_home, source_roots, mounted_runtime
+        app_home,
+        source_roots,
+        mounted_runtime,
+        presenter_registry=web_shell_presenter_registry,
+        shell_origin=trusted_shell_origin,
     )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
@@ -979,16 +984,6 @@ def _has_explicit_empty_port(netloc: str) -> bool:
 
 def _contains_c0_or_del_control_character(value: str) -> bool:
     return any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
-
-
-def runtime_loaded_plugin_ids(
-    runtime_inspection: PluginRuntimeInspectionResult,
-) -> tuple[str, ...]:
-    return tuple(
-        result.plugin_id
-        for result in runtime_inspection.plugin_results
-        if result.state is PluginRuntimeLoadState.LOADED
-    )
 
 
 def require_server_dependency(module_name: str) -> None:

@@ -8,6 +8,7 @@ from branespace.app.services.plugin_runtime import (
     AppLifecycleSignalDeliveryInspectionResult,
     MountedPluginRuntime,
     PluginRuntimeInspectionResult,
+    PluginRuntimeLoadState,
     PluginRuntimeObservationResult,
     record_plugin_runtime_observation,
 )
@@ -21,6 +22,16 @@ from branespace.surfaces.http.features.plugin_runtime.contracts import (
     PluginRuntimeLoadProjection,
     ProviderContractSidecarRuntimeProjection,
 )
+
+
+def runtime_loaded_plugin_ids(
+    runtime_inspection: PluginRuntimeInspectionResult,
+) -> tuple[str, ...]:
+    return tuple(
+        result.plugin_id
+        for result in runtime_inspection.plugin_results
+        if result.state is PluginRuntimeLoadState.LOADED
+    )
 
 
 class AppPluginRuntimeInspectionReader:

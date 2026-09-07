@@ -44,19 +44,23 @@ from branespace.surfaces.http.features.sequential_agent_run_composition_presets.
 )
 
 from .composition import AppSequentialAgentRunCompositionPresetEndpoint, _preset_projection
+from .function_tool_grants import AppFunctionToolGrantReviews
 
 
 def compose_preset_endpoints(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
+    *,
+    presenter_registry=None,
+    shell_origin=None,
 ) -> tuple[AppSequentialAgentRunCompositionPresetEndpoint, AppFunctionToolPresetEndpoint]:
     """Keep the legacy and opt-in surfaces on the same explicitly mounted host."""
     options = dict(
         app_home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
     )
     return AppSequentialAgentRunCompositionPresetEndpoint(**options), AppFunctionToolPresetEndpoint(
-        **options
+        **options, presenter_registry=presenter_registry, shell_origin=shell_origin
     )
 
 
@@ -67,6 +71,8 @@ class AppFunctionToolPresetEndpoint:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime | None = None,
+        presenter_registry=None,
+        shell_origin=None,
     ) -> None:
         self.remote_tools = (
             AppRemoteToolEndpoint(
@@ -83,6 +89,24 @@ class AppFunctionToolPresetEndpoint:
             mounted_runtime=mounted_runtime,
             remote_catalog=None if self.remote_tools is None else self.remote_tools.catalog,
         )
+
+        self.grants = AppFunctionToolGrantReviews(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            remote_catalog=None if self.remote_tools is None else self.remote_tools.catalog,
+            presenter_registry=presenter_registry,
+            shell_origin=shell_origin,
+        )
+
+    def inspect_grant_requirements(self, **query):
+        return self.grants.inspect_grant_requirements(**query)
+
+    def authorize_grant_requirements(self, **command):
+        return self.grants.authorize_grant_requirements(**command)
+
+    def revoke_grant_requirement(self, **command):
+        return self.grants.revoke_grant_requirement(**command)
 
     def composition_choices(self, *, execution_profile: str):
         with _endpoint_errors():
@@ -179,10 +203,13 @@ class AppFunctionToolPresetEndpoint:
 
     def close(self) -> None:
         try:
-            self._service.close()
+            self.grants.close()
         finally:
-            if self.remote_tools is not None:
-                self.remote_tools.close()
+            try:
+                self._service.close()
+            finally:
+                if self.remote_tools is not None:
+                    self.remote_tools.close()
 
 
 def _projection(result) -> FunctionToolPresetProjection:

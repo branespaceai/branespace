@@ -1,0 +1,202 @@
+"""Exact live Profile/computer preparation shared by grant review and Run setup.
+
+All policy selectors are explicit. Preparing roles creates no challenge, grant,
+turn, Run or effect. The caller must keep this context open through review or
+transfer to the existing initial-consent owner; closing revokes unused custody.
+"""
+
+from __future__ import annotations
+
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from threading import get_ident
+
+from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+    SequentialRunComputerResourcePreparation,
+    prepare_sequential_run_computer_resource,
+)
+from branespace.app.services.agent_runs.sequential.preparation_surface import (
+    _LOCAL_CLI_SURFACE,
+    _local_http_surface,
+    _resolve_presenter_session,
+    _SequentialPreparationSurface,
+    _surface_authority_scope,
+    _web_presenter_context,
+)
+from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    PreparedFunctionToolProfile,
+    prepare_function_tool_profile,
+)
+from branespace.app.services.computer_executions.queries import (
+    durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeOperationScope
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
+    SequentialRunChallengeToken,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+
+_UNAVAILABLE = "function_tool_run_roles_unavailable"
+
+
+class FunctionToolRunRolesUnavailable(RuntimeError):
+    """Content-free pre-Run refusal; no implied settlement or retry authority."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedFunctionToolRunRoles:
+    profile: PreparedFunctionToolProfile = field(repr=False)
+    computer: SequentialRunComputerResourcePreparation = field(repr=False)
+    binding: SequentialAgentRunBinding = field(repr=False)
+    _scope: PluginRuntimeOperationScope = field(repr=False)
+    _surface: _SequentialPreparationSurface = field(repr=False)
+    _challenge_expires: datetime = field(repr=False)
+    _owner_thread: int
+
+    def require_current(self):
+        try:
+            if self._owner_thread != get_ident():
+                raise ValueError
+            self._scope._run_while_active(self._require_current)
+        except Exception:
+            raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
+
+    def _require_current(self):
+        if datetime.now(UTC) >= self._challenge_expires:
+            raise ValueError
+        _surface_authority_scope(self._surface, app_home=self.profile.home)
+        _resolve_presenter_session(
+            self._surface,
+            mounted_runtime=self.profile.mounted_runtime,
+            challenge_expires=self._challenge_expires,
+            delegation_lifetime_seconds=self.computer.policy.payload["delegation_lifetime_seconds"],
+        )
+        if self.profile.bind_memory_disabled(computer=self.computer) != self.binding:
+            raise ValueError
+
+    def __repr__(self):
+        return "<private prepared function-tool Run roles>"
+
+    def __copy__(self):
+        raise TypeError(_UNAVAILABLE)
+
+    def __deepcopy__(self, memo):
+        raise TypeError(_UNAVAILABLE)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(_UNAVAILABLE)
+
+
+def prepare_function_tool_cli_roles(**selectors):
+    """Use the exact controlling-terminal policy, never a caller's presenter label."""
+    return _prepare_roles(surface=_LOCAL_CLI_SURFACE, **selectors)
+
+
+def prepare_function_tool_web_roles(
+    *,
+    verified_authority_scope,
+    shell_origin,
+    presenter_registry,
+    presenter_session_id,
+    **selectors,
+):
+    """Require the live host-owned Web presenter before computer preparation."""
+    try:
+        if presenter_session_id is None:
+            raise ValueError
+        surface = _local_http_surface(
+            verified_authority_scope=verified_authority_scope,
+            shell_origin=shell_origin,
+            presenter_registry=presenter_registry,
+            presenter_session_id=presenter_session_id,
+            computer_predicates=(),
+        )
+    except Exception:
+        raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
+    return _prepare_roles(surface=surface, **selectors)
+
+
+@contextmanager
+def _prepare_roles(
+    *,
+    surface,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    preset_id,
+    expected_revision,
+    predicate_count,
+    computer_allowance,
+    delegation_lifetime_seconds,
+    remote_catalog=None,
+):
+    with ExitStack() as resources:
+        try:
+            if type(mounted_runtime) is not MountedPluginRuntime or any(
+                type(value) is not int or not 1 <= value <= maximum
+                for value, maximum in (
+                    (predicate_count, 16),
+                    (computer_allowance, 16),
+                    (delegation_lifetime_seconds, 3600),
+                )
+            ):
+                raise ValueError
+            scope = resources.enter_context(mounted_runtime.open_operation_scope())
+            profile = scope._run_while_active(
+                lambda: prepare_function_tool_profile(
+                    home=home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    preset_id=preset_id,
+                    expected_revision=expected_revision,
+                    remote_catalog=remote_catalog,
+                )
+            )
+            _surface_authority_scope(surface, app_home=profile.home)
+            expires = datetime.now(UTC) + timedelta(
+                seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS
+            )
+            presenter = _resolve_presenter_session(
+                surface,
+                mounted_runtime=mounted_runtime,
+                challenge_expires=expires,
+                delegation_lifetime_seconds=delegation_lifetime_seconds,
+            )
+            catalog = mounted_runtime.computer_resources
+            raw = catalog.prepare_resource_for_challenge(
+                resource_reference=profile.computer_resource_reference,
+                durable_quarantined_physical_resource_lock_ids=(
+                    durable_quarantined_computer_resource_lock_ids(home=profile.home)
+                ),
+            )
+            # Register cleanup before deriving policy: any later failure must
+            # withdraw this exact preparation without invalidating another one.
+            resources.callback(catalog.revoke_prepared_resource_for_challenge, raw)
+            computer = prepare_sequential_run_computer_resource(
+                app_home=profile.home,
+                catalog=catalog,
+                prepared_resource=raw,
+                presenter_id=surface.presenter_id,
+                approval_method=surface.approval_method,
+                predicate_count=predicate_count,
+                computer_allowance=computer_allowance,
+                delegation_lifetime_seconds=delegation_lifetime_seconds,
+                challenge_token=SequentialRunChallengeToken.generate().to_transport_value(),
+                web_presenter=_web_presenter_context(surface, presenter_session=presenter),
+            )
+            resources.callback(computer._revoke_initial_challenge_preparation)
+            roles = PreparedFunctionToolRunRoles(
+                profile,
+                computer,
+                profile.bind_memory_disabled(computer=computer),
+                scope,
+                surface,
+                expires,
+                get_ident(),
+            )
+            roles.require_current()
+        except Exception:
+            raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
+        yield roles

@@ -7,18 +7,33 @@ import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
+from datetime import UTC, datetime, timedelta
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agent_sessions import function_tool_preparation as roles_module
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    FunctionToolRunRolesUnavailable,
+    prepare_function_tool_cli_roles,
+    prepare_function_tool_web_roles,
+)
 from branespace.app.services.agent_tools.function_tool_options import _with_ordinal
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+    FunctionToolGrantReviews,
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
@@ -94,6 +109,281 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             events=self.harness.events,
             transactions=self.harness.transactions,
         ).revoke(**asdict(requirement.grant), actor_id="local.node.operator")
+
+    def role_selectors(self, **changes):
+        return (
+            dict(
+                home=self.profile.home,
+                plugin_source_roots=self.profile.source_roots,
+                mounted_runtime=self.profile.mounted_runtime,
+                preset_id=self.profile.record.preset_id,
+                expected_revision=self.profile.record.revision,
+                remote_catalog=self.catalog,
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            )
+            | changes
+        )
+
+    def test_role_preparation_matches_granted_policy_across_fresh_computer_custody(self):
+        before = self.harness.events.list_events()
+        with patch(
+            "socket.getaddrinfo", side_effect=AssertionError("Role preparation performed DNS")
+        ):
+            with prepare_function_tool_cli_roles(**self.role_selectors()) as roles:
+                roles.require_current()
+                self.assertEqual(roles.binding, self.grants._binding)
+                self.assertNotEqual(
+                    roles.computer._challenge_token_for_currentness(),
+                    self.computer._challenge_token_for_currentness(),
+                )
+                self.assertEqual(self.harness.events.list_events(), before)
+                self.authorize(self.grants.inspect())
+                authority = FunctionToolProfileAuthority(
+                    profile=roles.profile, computer=roles.computer
+                )
+                self.addCleanup(authority.close)
+                self.assertTrue(
+                    all(item.grant_status == "active" for item in authority.inspect().requirements)
+                )
+                with (
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                    self.assertRaises(FunctionToolRunRolesUnavailable),
+                ):
+                    pool.submit(roles.require_current).result()
+                for operation in (lambda: pickle.dumps(roles), lambda: copy.copy(roles)):
+                    with self.assertRaises(TypeError):
+                        operation()
+            with self.assertRaises(FunctionToolRunRolesUnavailable):
+                roles.require_current()
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                authority.inspect()
+            # A different computer policy gets a distinct context grant; the
+            # model/tools permission never stands in for complete Run authority.
+            with prepare_function_tool_cli_roles(
+                **self.role_selectors(computer_allowance=2)
+            ) as changed:
+                self.assertNotEqual(changed.binding.digest, self.grants._binding.digest)
+                authority = FunctionToolProfileAuthority(
+                    profile=changed.profile, computer=changed.computer
+                )
+                self.addCleanup(authority.close)
+                statuses = {
+                    item.role: item.grant_status for item in authority.inspect().requirements
+                }
+                self.assertEqual(statuses["model_tools"], "active")
+                self.assertEqual(statuses["conversation_context"], "missing")
+            self.grants.inspect()  # Exact cleanup did not revoke the original preparation.
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_web_role_preparation_requires_current_presenter_and_fences_grant_writes(self):
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{self.profile.home}"
+        generation = self.profile.mounted_runtime.computer_resources.host_generation_id
+        now = [datetime.now(UTC).replace(microsecond=0)]
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            utc_now=lambda: now[0],
+        )
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            host_generation_id=generation,
+        )
+        selectors = self.role_selectors() | dict(
+            verified_authority_scope=scope,
+            shell_origin=origin,
+            presenter_registry=registry,
+            presenter_session_id=session.presenter_session_id,
+        )
+        catalog = self.profile.mounted_runtime.computer_resources
+        before = self.harness.events.list_events()
+        with patch.object(
+            type(catalog),
+            "prepare_resource_for_challenge",
+            side_effect=AssertionError("Invalid presenter reached computer preparation"),
+        ) as prepare_computer:
+            for change in (
+                {"presenter_session_id": None},
+                {"shell_origin": "http://127.0.0.1:18872"},
+                {"verified_authority_scope": "app_home:/tmp/wrong-fixture"},
+            ):
+                with (
+                    self.subTest(change=tuple(change)),
+                    self.assertRaises(FunctionToolRunRolesUnavailable),
+                    prepare_function_tool_web_roles(**(selectors | change)),
+                ):
+                    self.fail("Invalid presenter was prepared")
+            prepare_computer.assert_not_called()
+        with prepare_function_tool_web_roles(**selectors) as roles:
+            roles.require_current()
+            self.assertNotEqual(roles.binding.digest, self.grants._binding.digest)
+            authority = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+            self.addCleanup(authority.close)
+            reviewed = authority.inspect()
+            now[0] += timedelta(days=1)
+            with self.assertRaises(FunctionToolRunRolesUnavailable):
+                roles.require_current()
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                authority.authorize_all(
+                    grant_requirements_snapshot_id=reviewed.grant_requirements_snapshot_id,
+                    expected_preset_revision=reviewed.preset_revision,
+                    idempotency_key=str(uuid4()),
+                    command_origin="local.http",
+                )
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_role_preparation_releases_exact_custody_on_failure_and_rejects_invalid_policy(self):
+        catalog = self.profile.mounted_runtime.computer_resources
+        before = set(catalog._preparations)
+        events = self.harness.events.list_events()
+        with (
+            patch.object(
+                roles_module,
+                "prepare_sequential_run_computer_resource",
+                side_effect=RuntimeError("private setup failure"),
+            ),
+            self.assertRaisesRegex(
+                FunctionToolRunRolesUnavailable, "^function_tool_run_roles_unavailable$"
+            ),
+            prepare_function_tool_cli_roles(**self.role_selectors()),
+        ):
+            self.fail("Failed policy preparation succeeded")
+        self.assertEqual(set(catalog._preparations), before)
+        for changes in (
+            {"computer_allowance": True},
+            {"predicate_count": 0},
+            {"delegation_lifetime_seconds": 3601},
+        ):
+            with (
+                self.subTest(changes=changes),
+                self.assertRaises(FunctionToolRunRolesUnavailable),
+                prepare_function_tool_cli_roles(**self.role_selectors(**changes)),
+            ):
+                self.fail("Invalid policy was prepared")
+        with (
+            self.assertRaisesRegex(RuntimeError, "caller failure"),
+            prepare_function_tool_cli_roles(**self.role_selectors()) as roles,
+        ):
+            raise RuntimeError("caller failure")
+        self.assertEqual(set(catalog._preparations), before)
+        with self.assertRaises(FunctionToolRunRolesUnavailable):
+            roles.require_current()
+        self.assertEqual(self.harness.events.list_events(), events)
+        self.grants.inspect()
+
+    def test_hosted_grant_review_keeps_preparation_affine_and_releases_it_on_close(self):
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{self.profile.home}"
+        generation = self.profile.mounted_runtime.computer_resources.host_generation_id
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+        )
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            host_generation_id=generation,
+        )
+        clock = [100.0]
+        service = FunctionToolGrantReviews(
+            home=self.profile.home,
+            plugin_source_roots=self.profile.source_roots,
+            mounted_runtime=self.profile.mounted_runtime,
+            remote_catalog=self.catalog,
+            presenter_registry=registry,
+            shell_origin=origin,
+            monotonic=lambda: clock[0],
+        )
+        self.addCleanup(service.close)
+        surface = dict(
+            authority_scope=scope,
+            shell_origin=origin,
+            presenter_session_id=session.presenter_session_id,
+        )
+        selection = dict(
+            preset_id=self.profile.record.preset_id,
+            expected_revision=self.profile.record.revision,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
+        resources = self.profile.mounted_runtime.computer_resources
+        before = set(resources._preparations)
+        events = self.harness.events.list_events()
+        with patch(
+            "socket.getaddrinfo", side_effect=AssertionError("Grant endpoint performed DNS")
+        ):
+            review = service.inspect(**surface, **selection)
+            self.assertEqual(review.computer_allowance, 1)
+            self.assertEqual(review.predicate_count, 1)
+            self.assertEqual(review.computer_approval_class, "per_operation")
+            self.assertEqual(
+                review.computer_resource_reference, self.profile.computer_resource_reference
+            )
+            self.assertNotEqual(review.inspection.binding_digest, self.grants._binding.digest)
+            self.assertEqual(self.harness.events.list_events(), events)
+            command = dict(
+                preset_id=selection["preset_id"],
+                grant_requirements_snapshot_id=review.inspection.grant_requirements_snapshot_id,
+                expected_preset_revision=selection["expected_revision"],
+                idempotency_key=str(uuid4()),
+            )
+            for changed_surface in (
+                surface | {"shell_origin": None},
+                surface | {"presenter_session_id": str(uuid4())},
+            ):
+                with self.assertRaises(FunctionToolAuthorityUnavailable):
+                    service.authorize_all(**changed_surface, **command)
+            granted = service.authorize_all(**surface, **command)
+            self.assertFalse(granted.duplicate)
+            events = self.harness.events.list_events()
+            self.assertTrue(service.authorize_all(**surface, **command).duplicate)
+            self.assertEqual(self.harness.events.list_events(), events)
+            current = service.inspect(**surface, **selection).inspection
+            self.assertTrue(all(item.grant_status == "active" for item in current.requirements))
+            leaf = next(item for item in current.requirements if item.role == "leaf_effect")
+            result = service.revoke(
+                **surface,
+                preset_id=current.preset_id,
+                requirement_id=leaf.requirement_id,
+                expected_preset_revision=current.preset_revision,
+                expected_grant_revision=leaf.grant_revision,
+                idempotency_key=str(uuid4()),
+            )
+            self.assertFalse(result.duplicate)
+            # Idle review expiry releases both captured computer preparations;
+            # it needs neither another request nor a server restart.
+            released = Event()
+            original_expire = service._expire
+
+            def expire():
+                original_expire()
+                if not service._reviews:
+                    released.set()
+
+            with patch.object(service, "_expire", expire):
+                clock[0] += 61
+                self.assertTrue(released.wait(2), "Idle review custody did not expire")
+            service.close()
+            self.assertEqual(set(resources._preparations), before)
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                service.inspect(**surface, **selection)
+        self.grants.inspect()
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
 
     def test_exact_complete_grant_set_persists_without_running_tools_or_model(self):
         before = self.harness.events.list_events()

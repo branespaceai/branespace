@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .contracts import SequentialAgentRunCompositionPresetProjection
+
+if TYPE_CHECKING:
+    from .function_tool_grant_contracts import (
+        FunctionToolGrantMutationProjection,
+        FunctionToolGrantReviewProjection,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +141,12 @@ class FunctionToolLeafDependentsProjection:
 
 
 class FunctionToolPresetEndpoint(Protocol):
+    def inspect_grant_requirements(self, **query) -> FunctionToolGrantReviewProjection: ...
+
+    def authorize_grant_requirements(self, **command) -> FunctionToolGrantMutationProjection: ...
+
+    def revoke_grant_requirement(self, **command) -> FunctionToolGrantMutationProjection: ...
+
     def leaf_dependents(
         self,
         *,

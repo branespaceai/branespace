@@ -111,6 +111,9 @@ from branespace.surfaces.http.features.relevance_federation.routes import (
     router as relevance_federations_router,
 )
 from branespace.surfaces.http.features.secrets.routes import router as secrets_router
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_routes import (
+    router as function_tool_grants_router,
+)
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_routes import (
     router as function_tool_presets_router,
 )
@@ -191,6 +194,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(secrets_router)
     app.include_router(sequential_agent_run_composition_presets_router)
     app.include_router(function_tool_presets_router)
+    app.include_router(function_tool_grants_router)
     app.include_router(connections_router)
     app.include_router(remote_tools_router)
     app.include_router(computer_executions_router)

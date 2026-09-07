@@ -1,0 +1,85 @@
+"""Project the thread-owned grant-review service through fixed HTTP operations."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import asdict
+
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolAuthorityConflict,
+    FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityUnavailable,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+    FunctionToolGrantReviews,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+    SequentialAgentRunCompositionPresetEndpointConflict,
+    SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
+    SequentialAgentRunCompositionPresetEndpointUnavailable,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+    FunctionToolGrantKeyProjection,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_contracts import (
+    FunctionToolGrantMutationProjection,
+    FunctionToolGrantRequirementProjection,
+    FunctionToolGrantReviewProjection,
+)
+
+
+class AppFunctionToolGrantReviews:
+    def __init__(self, **configuration):
+        self._service = FunctionToolGrantReviews(**configuration)
+
+    def inspect_grant_requirements(self, **query):
+        with _errors():
+            result = self._service.inspect(**query)
+            inspection = result.inspection
+            return FunctionToolGrantReviewProjection(
+                **{
+                    key: value for key, value in asdict(inspection).items() if key != "requirements"
+                },
+                requirements=tuple(
+                    FunctionToolGrantRequirementProjection(
+                        **{key: value for key, value in asdict(item).items() if key != "grant"},
+                        grant=FunctionToolGrantKeyProjection(
+                            **(asdict(item.grant) | {"risk_class": item.grant.risk_class.value}),
+                        ),
+                    )
+                    for item in inspection.requirements
+                ),
+                presenter_session_id=query["presenter_session_id"],
+                **{key: value for key, value in asdict(result).items() if key != "inspection"},
+            )
+
+    def authorize_grant_requirements(self, **command):
+        with _errors():
+            return FunctionToolGrantMutationProjection(
+                **asdict(self._service.authorize_all(**command))
+            )
+
+    def revoke_grant_requirement(self, **command):
+        with _errors():
+            return FunctionToolGrantMutationProjection(**asdict(self._service.revoke(**command)))
+
+    def close(self):
+        self._service.close()
+
+
+@contextmanager
+def _errors():
+    try:
+        yield
+    except FunctionToolAuthorityOutcomeUnknown:
+        raise SequentialAgentRunCompositionPresetEndpointOutcomeUnknown(
+            "function_tool_grant_outcome_unknown"
+        ) from None
+    except FunctionToolAuthorityConflict:
+        raise SequentialAgentRunCompositionPresetEndpointConflict(
+            "function_tool_grant_conflict"
+        ) from None
+    except FunctionToolAuthorityUnavailable:
+        raise SequentialAgentRunCompositionPresetEndpointUnavailable(
+            "function_tool_grant_unavailable"
+        ) from None

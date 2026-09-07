@@ -2914,6 +2914,75 @@ retained roles, typed authority preparation, bearer custody, OAuth and the full
 disposable integrated rehearsal are still required; release qualification has
 not been run.
 
+### Live role preparation and public grant review — 2026-09-08
+
+The application now prepares the saved function-tool Profile and its exact
+current computer resource through one managed context for CLI or Web callers.
+Computer policy limits are explicit; no fallback presenter or resource is
+selected. Preparation creates no challenge, grant, turn, Run or tool invocation.
+Fresh challenge tokens do not change an otherwise identical binding or grant;
+a changed computer policy produces a different complete v3 context-egress
+scope. Web preparation requires the host-owned presenter, and binding
+currentness now also checks that presenter's live successor chain. Expiry or
+revocation blocks subsequent grant writes. Closing or failed preparation
+withdraws exactly its own resource custody.
+
+A bounded application owner retains up to sixteen immutable grant reviews on
+one thread, admits one request at a time, expires idle reviews without another
+request, and releases all preparation during shutdown before catalog/runtime
+teardown. The production HTTP composition passes the existing live Shell
+presenter registry and the same remote catalog used by Profile setup. Three
+fixed routes now expose review, atomic authorize-all and individual revoke;
+they accept only saved-profile/review/requirement selectors and revision fences.
+The closed response verifies model/context and Agent-use/MCP leaf pairs, exact
+caller, critical MCP risk and shared-revocation semantics. Grant commands remain
+idempotent, do no network work and create no operation approval.
+
+For this first HTTP review lane, GET requires `expected_revision`,
+`computer_allowance` (1..16), `delegation_lifetime_seconds` (1..3600), and the
+existing `Branespace-Presenter-Session-Id` header. The host fixes one computer
+predicate with per-operation approval and returns those reviewed limits,
+current resource identity, display label and binding digest. This supplies the
+complete policy-dependent context scope instead of silently guessing a Run's
+computer policy. Mutations require the exact configured Origin and current
+presenter; GET permits the ordinary absent Origin header while still resolving
+the exact presenter against the configured Origin. No caller supplies a scope,
+risk, destination, provider or authority digest. The existing fixed-Memory and
+native-role grants remain separate, and typed leaf scope preparation is still
+unavailable in this initial review owner.
+
+Focused R&D evidence:
+
+- Three exact role-preparation scenarios initially ran in 73.221 s. CLI grant
+  reuse/policy changes and failed-setup cleanup passed; the Web fixture rejected
+  a test clock that was not an exact UTC whole second. After correcting that
+  fixture, the Web expiry/grant-write test passed in 26.000 s.
+- The host-owned grant review scenario passed in 33.464 s, including review,
+  authorize, duplicate command readback, individual revoke and resource cleanup.
+- The actual HTTP adapter/routes with disposable mounted Profile, model and MCP
+  catalog passed review, atomic grant, replay and revoke, plus authority-before-
+  parsing checks: 2 tests in 33.538 s. Tests reject foreign selectors, injected
+  risk, unknown/duplicate parameters, noncanonical or out-of-bounds limits and
+  GET bodies. Model and computer invocation counts remain zero.
+- The final idle-expiry owner regression, both HTTP shutdown cases, existing
+  Profile create/replace/delete lifecycle, repository policy and the same four
+  focused app-service boundary checks as the preceding slice passed: 9 tests
+  in 69.131 s. Shutdown composition proves the grant owner shares the actual
+  server presenter registry and catalog. The small loaded-plugin-id projection
+  moved unchanged into the existing plugin-runtime HTTP composition module,
+  retaining its prior main-module export; no file-size exception was added.
+- Ruff and formatting pass. Discovery only (no exhaustive execution) records
+  8,670 tests in the same 922 modules. Temporary evidence is
+  `/private/tmp/branespace-function-tool-run-role-*.log`,
+  `/private/tmp/branespace-function-tool-hosted-grant-review.log`, and
+  `/private/tmp/branespace-function-tool-grants-*.log`.
+
+This is focused backend conformance. Shell permission controls are next, along
+with full Run controls, typed and retained-role preparation, bearer custody,
+OAuth and the complete disposable integrated rehearsal. No saved API key, live
+external service, installed home, release artifact or qualification gate was
+used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -5367,6 +5436,14 @@ selected binding. It does not extend the existing strict v1-v4 sequential
 preset union. The legacy routes never emit the new family, and their bytes and
 discriminators remain unchanged. A new Shell merges the two bounded lists; an
 old Shell sees only the legacy list and never receives an unknown discriminator.
+
+The current GET review implementation additionally receives explicit computer
+allowance and delegation lifetime, expected Profile revision, and the existing
+presenter-session header. It fixes one per-operation computer predicate, returns
+the exact prepared resource/policy summary, and owns that preparation until the
+review expires. Subsequent Run preparation must match the full reviewed binding;
+different limits require a fresh context-egress grant. This is an exposure of
+the complete v2 binding rule, not a profile-only substitute for it.
 
 Preset grant requirements are Core-derived opaque entries. The set contains
 exactly one profile-level `model.infer.tools.authority_scope.v1` or
