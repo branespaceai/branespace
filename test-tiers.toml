@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 8371
-test_id_sha256 = "e7aa6683454089c61d887a0772065898b261b9e3f197045882f0a05d2c1b409d"
+test_count = 8393
+test_id_sha256 = "38db723a2c7be5371517b705c99b6dc98e6655826573fc1a26433ce36291d569"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2020
-test_id_sha256 = "488d715abe6bfc3064ce6f438b18ae7dd0d064fdac707b870ba6621c00805bff"
+test_count = 2025
+test_id_sha256 = "16fb960a01ab5bb972ec29f9b6d0ce6bcb2069ab7240f93a9e87abf7f21180b9"
 
 [lanes.contract]
 test_count = 745
@@ -16,20 +16,20 @@ test_count = 434
 test_id_sha256 = "f99fffdcd976a44a0b21819f99248964325c3a839c318b67ab56cc76dee937d6"
 
 [lanes.fast]
-test_count = 3199
-test_id_sha256 = "fc65bf000950376281c75a12b5dd347eb8c59abc8a13f11e87a9b9cad9595fe3"
+test_count = 3204
+test_id_sha256 = "688a4dc01af44f6af85e2b80325c7456b9542553d9ff01c27b6de853cc045bab"
 
 [lanes.integration]
-test_count = 4420
-test_id_sha256 = "9a699c218cd87ebb4fbfa4dcb05684b752d417ce169f50c2cefdf02510419e9e"
+test_count = 4437
+test_id_sha256 = "a0f768d40084157c25803050596d03f55c7f11be4049a78babca4c0320eee686"
 
 [lanes.system]
 test_count = 751
 test_id_sha256 = "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"
 
 [lanes.extended]
-test_count = 5171
-test_id_sha256 = "4dfe39c7f373f343f91f832bf1305238dbfc6375a6a6d0f1e3bc1bd5a4a31240"
+test_count = 5188
+test_id_sha256 = "2e891ae56b0e0b058d2e7966ee62527bac7a5bf251f13180e78e1735091b1cbf"
 
 [lanes.live]
 test_count = 1
@@ -386,6 +386,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.lifecycle.test_plugin_lifecycle_sqlite" = "integration"
 "tests.integration.extensions.lifecycle.test_plugin_owned_migrations_sqlite" = "integration"
 "tests.integration.extensions.mcp_gateway.test_catalog_authority" = "integration"
+"tests.integration.extensions.mcp_gateway.test_catalog_discovery" = "integration"
 "tests.integration.extensions.mcp_gateway.test_catalog_operations" = "integration"
 "tests.integration.extensions.mcp_gateway.test_client_options" = "integration"
 "tests.integration.extensions.mcp_gateway.test_custom_sources" = "integration"
@@ -804,6 +805,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.connections.test_bound_provider_connection_context" = "unit"
 "tests.unit.connections.test_connection_binding_digest" = "unit"
 "tests.unit.connections.test_connections_domain" = "unit"
+"tests.unit.connections.test_remote_network_policy" = "unit"
 "tests.unit.construction_flows.test_app_construction_flow_adversarial" = "unit"
 "tests.unit.construction_flows.test_app_construction_flow_coordinator" = "unit"
 "tests.unit.construction_flows.test_app_zero_stage_runtime_fence" = "unit"

@@ -822,6 +822,65 @@ grant. Those host joins and the broader pending workflow above remain required.
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 
+The unauthenticated production catalog coordinator now joins explicit source/
+client selection, the active source-only caller, exact registered policy and
+route, the canonical grant and connection revisions, and host destination
+admission before invoking the staged gateway. Its private five-method context
+is one-call, thread-affine, noncopyable and unpersisted. The dispatch callback
+rechecks authority and the complete DNS set, commits and reads back the exact
+journal transition, then acknowledges the original or tighter monotonic cutoff.
+Neither an expired options selector nor journal replay can mint another context.
+Static/OAuth accessors remain unavailable in this unauthenticated lane.
+
+Complete response validation and acknowledged observation precede catalog
+custody. The owner holds at most sixteen observations for at most 300 seconds;
+restart, close, expiry, source/client drift or a later conflicting canonical
+observation makes old custody unusable. The history check spans host owners and
+never revives an older observation if the catalog changes back. It distinguishes
+different connections and performs no discovery request. Missing or lost marker/
+observation acknowledgement releases no content; fresh journal inspection
+preserves possibly dispatched or unknown evidence without replaying transport.
+
+Both host and gateway now independently reject unsupported noncanonical endpoint
+syntax before DNS. Neither rewrites an already granted endpoint. Each pins and
+rechecks its own complete public A/AAAA set; the closed context does not claim
+that their separate resolver observations are shared. Timed-out host DNS jobs
+retain one of four resolver slots until the OS call returns. These cooperative
+plugin checks do not claim forcible cancellation or process containment.
+
+Focused production-discovery evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_catalog_discovery
+  tests.integration.extensions.mcp_gateway.test_catalog_operations
+  tests.unit.connections.test_remote_network_policy
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 50 checks (43.377 seconds).
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_transport
+  tests.integration.extensions.mcp_gateway.test_gateway
+  tests.integration.extensions.mcp_gateway.test_catalog_discovery.CatalogDiscoveryTests.test_real_discover_journals_before_bytes_and_publishes_complete_catalog_after_commit
+  -v` passed 24 checks (27.104 seconds) after the final gateway URI correction.
+- The preceding discovery/authority/journal/network regression passed 42 checks
+  (41.948 seconds). A real two-page discovery proved the marker was committed
+  before either request reached the disposable server. All transport tests use
+  local fixtures and synthetic data, with no external service or model calls.
+- Failed reproductions are preserved in
+  `/private/tmp/branespace-mcp-catalog-discovery-drift-reproduction.log` and
+  `/private/tmp/branespace-mcp-catalog-gateway-uri-reproduction.log`. The first
+  history lookup used the response field name instead of the journal field;
+  the resulting three admission errors were corrected and rerun. Final logs
+  are the adjacent `-final.log`, `-drift-fixed.log` and `-uri-fixed.log` files.
+  Ruff/format/whitespace pass. Inventory discovery finds 8,393 cases in 882
+  modules without executing the complete suite.
+
+This completes the unauthenticated host-service discovery slice, not the whole
+MCP/tools plan. Saved remote tool selection, per-tool Agent invocation, static
+credential custody, OAuth, persisted selection/expired-grant management, and
+the conversation/CLI/HTTP/Shell composition remain required. No live home,
+external API, dependent repin, release build or qualification was touched.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

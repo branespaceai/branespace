@@ -17,6 +17,8 @@ from urllib.parse import urlsplit
 MAX_BYTES = 1_048_576
 MAX_HEADERS = 16_384
 _DNS_SLOTS = BoundedSemaphore(4)
+_UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+_PATH_ASCII = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/")
 _BLOCKED = tuple(
     ipaddress.ip_network(value)
     for value in (
@@ -132,7 +134,7 @@ def _resolve(host, port, budget):
         try:
             answers = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
             # Truncate nothing: an unverifiable or excessive answer set rejects.
-            result.put(answers if len(answers) <= 64 else None)
+            result.put(answers if type(answers) is list and 1 <= len(answers) <= 64 else None)
         except Exception:
             result.put(None)
         finally:
@@ -155,7 +157,8 @@ def _resolve(host, port, budget):
             family not in (socket.AF_INET, socket.AF_INET6)
             or kind != socket.SOCK_STREAM
             or protocol not in (0, socket.IPPROTO_TCP)
-            or len(sockaddr) not in (2, 4)
+            or type(sockaddr) is not tuple
+            or len(sockaddr) != (2 if family == socket.AF_INET else 4)
             or sockaddr[1] != port
             or (family == socket.AF_INET6 and (sockaddr[2] != 0 or sockaddr[3] != 0))
         ):
@@ -169,44 +172,71 @@ def _resolve(host, port, budget):
 
 
 def prepare_endpoint(value, budget):
-    if (
-        type(value) is not str
-        or not 1 <= len(value) <= 2048
-        or any(ord(char) < 33 or ord(char) > 126 for char in value)
-        or "\\" in value
-        or "?" in value
-        or "#" in value
-        or not value.startswith("https://")
-    ):
-        raise TransportRejected
     try:
+        host, port = _canonical_endpoint(value)
         parsed = urlsplit(value)
-        port = 443 if parsed.port is None else parsed.port
-        host = parsed.hostname
-        if (
-            not host
-            or not parsed.path.startswith("/")
-            or parsed.username is not None
-            or parsed.password is not None
-            or not 1 <= port <= 65535
-            or "%" in host
-            or parsed.netloc.endswith(":")
-        ):
-            raise TransportRejected
-        try:
-            literal = ipaddress.ip_address(host)
-        except ValueError:
-            literal = None
-            if len(host) > 253 or any(
-                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-                for label in host.split(".")
-            ):
-                raise TransportRejected from None
-        if literal is not None:
-            public_address(str(literal))
         return Endpoint(host, port, parsed.path, parsed.netloc, _resolve(host, port, budget))
-    except TypeError, ValueError:
+    except Exception:
         raise TransportRejected from None
+
+
+def _canonical_endpoint(value):
+    """Require canonical supported syntax without rewriting a granted endpoint."""
+    if type(value) is not str or not 1 <= len(value) <= 2048 or not value.startswith("https://"):
+        raise ValueError
+    if any(not 33 <= ord(char) <= 126 for char in value) or any(char in value for char in "\\?#"):
+        raise ValueError
+    parsed = urlsplit(value)
+    host, port = parsed.hostname, parsed.port or 443
+    if (
+        not host
+        or len(host) > 253
+        or parsed.username is not None
+        or parsed.password is not None
+        or not 1 <= port <= 65535
+        or not parsed.path.startswith("/")
+    ):
+        raise ValueError
+    if any(
+        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+        for label in host.split(".")
+    ):
+        raise ValueError
+    if all(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)", label) for label in host.split(".")):
+        raise ValueError
+    authority = host if port == 443 else host + ":" + str(port)
+    if parsed.netloc != authority:
+        raise ValueError
+    path = parsed.path
+    decoded, canonical = bytearray(), []
+    index = 0
+    while index < len(path):
+        char = path[index]
+        if char == "%":
+            escape = path[index + 1 : index + 3]
+            if len(escape) != 2 or re.fullmatch(r"[0-9A-Fa-f]{2}", escape) is None:
+                raise ValueError
+            byte = int(escape, 16)
+            if byte < 32 or byte == 127 or byte in b"/\\%":
+                raise ValueError
+            decoded.append(byte)
+            canonical.append(chr(byte) if byte in _UNRESERVED else "%" + escape.upper())
+            index += 3
+        else:
+            if ord(char) not in _PATH_ASCII:
+                raise ValueError
+            decoded.append(ord(char))
+            canonical.append(char)
+            index += 1
+    decoded.decode("utf-8", "strict")
+    canonical_path = "".join(canonical)
+    if (
+        canonical_path != path
+        or "//" in path
+        or any(part in (".", "..") for part in path.split("/"))
+    ):
+        raise ValueError
+    return host, port
 
 
 def _open_connection(endpoint, budget):

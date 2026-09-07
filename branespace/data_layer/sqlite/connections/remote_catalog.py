@@ -117,6 +117,56 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return current
 
+    def require_observation_current(self, expected: CatalogOperation) -> None:
+        """A later observed mismatch permanently invalidates this observation.
+
+        Compare the same source/client/connection across operation identities,
+        including observations by another host owner. A later change back does
+        not revive an older catalog. This read performs no refresh or dispatch.
+        """
+        with self._read_snapshot():
+            if type(expected) is not CatalogOperation or expected.state != "observed":
+                raise ValueError
+            value = expected.record.payload
+            if self.get(value["operation_id"]) != expected:
+                raise ValueError
+            own = self._connection.execute(
+                """SELECT sequence FROM events WHERE event_type IN (
+                       'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
+                       'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
+                   AND json_extract(payload_json, '$.operation_id') = ?
+                   AND event_type = 'kernel.agent_tool.catalog.observed'""",
+                (value["operation_id"],),
+            ).fetchone()
+            conflict = self._connection.execute(
+                """SELECT later.payload_json FROM events AS later JOIN events AS reserved
+                   ON reserved.event_type = 'kernel.agent_tool.catalog.reserved'
+                   AND json_extract(reserved.payload_json, '$.operation_id') =
+                       json_extract(later.payload_json, '$.operation_id')
+                   WHERE later.event_type = 'kernel.agent_tool.catalog.observed'
+                   AND later.sequence > ?
+                   AND json_extract(later.payload_json, '$.source_binding_digest') = ?
+                   AND json_extract(later.payload_json, '$.client_binding_digest') = ?
+                   AND json_extract(reserved.payload_json, '$.record.connection_id') = ?
+                   AND coalesce(json_extract(later.payload_json, '$.catalog_digest'), '') != ?
+                   ORDER BY later.sequence LIMIT 1""",
+                (
+                    own["sequence"],
+                    value["authority_scope"]["remote_source_binding_digest"],
+                    value["authority_scope"]["remote_client_binding_digest"],
+                    value["connection_id"],
+                    expected.terminal_fact["catalog_digest"],
+                ),
+            ).fetchone()
+            if conflict is not None:
+                fact = parse_bounded_json(conflict["payload_json"], maximum_bytes=32_768)
+                # Validate the conflicting canonical lineage and projections
+                # before interpreting it. Corruption also blocks admission.
+                current = self.get(fact["operation_id"])
+                if current is None or current.state != "observed":
+                    raise ValueError
+                raise CatalogPersistenceUnavailable("catalog_observation_changed")
+
     def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
         with self._mutation(scope):
             fact = catalog_reservation_fact(record)

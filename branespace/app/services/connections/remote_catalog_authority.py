@@ -219,6 +219,20 @@ class RemoteCatalogAuthority:
             app_home=self._home, source_roots=self._roots
         )
         selection = self._options.resolve(**query)
+        authority, grant = self._derive_authority(selection, generation)
+        return _Requirement(
+            str(uuid.uuid4()),
+            selection,
+            authority,
+            grant,
+            generation,
+            min(
+                self._clock() + SNAPSHOT_LIFETIME_SECONDS,
+                self._options._deadline_for_selection(selection),
+            ),
+        )
+
+    def _derive_authority(self, selection, generation):
         if selection.endpoint_projection.payload["authentication_class"] != "none":
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_recipient_acceptance_required")
         fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
@@ -274,7 +288,7 @@ class RemoteCatalogAuthority:
                     }
                 ),
                 "connection_binding_digest": selection.connection_binding_digest,
-                "remote_source_id": query["source_id"],
+                "remote_source_id": selection.source_binding.payload["source_id"],
                 "remote_source_binding_digest": selection.source_binding.digest,
                 "remote_client_binding_digest": client.binding.digest,
                 "endpoint_digest": selection.endpoint_projection.endpoint_digest,
@@ -295,17 +309,7 @@ class RemoteCatalogAuthority:
             is not generation
         ):
             raise ValueError
-        return _Requirement(
-            str(uuid.uuid4()),
-            selection,
-            authority,
-            grant,
-            generation,
-            min(
-                self._clock() + SNAPSHOT_LIFETIME_SECONDS,
-                self._options._deadline_for_selection(selection),
-            ),
-        )
+        return authority, grant
 
     def _require_current(self, requirement):
         selected = requirement.selection
@@ -322,6 +326,15 @@ class RemoteCatalogAuthority:
             or current.generation is not requirement.generation
             or self._clock() >= requirement.deadline
         ):
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+
+    def _require_operation_current(self, requirement):
+        """Read-only currentness for a separately sealed live discovery operation."""
+        if self._closed:
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
+        self._options._revalidate_selection(requirement.selection, requirement.generation)
+        authority, grant = self._derive_authority(requirement.selection, requirement.generation)
+        if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
     def _require(self, identity):

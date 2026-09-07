@@ -518,6 +518,27 @@ class RemoteToolClientOptionsCatalog:
                 raise FunctionToolOptionsConflict("remote_client_options_stale")
             return selected[0]
 
+    def _revalidate_selection(self, selection, generation):
+        """Check sealed operation metadata without renewing its original selection token.
+
+        The owning operation must separately retain its private identity and deadline.
+        A fabricated or replayed selection passed here gains no authority.
+        """
+        with self._lock:
+            self._expire()
+            if type(selection) is not RemoteToolClientSelection:
+                raise FunctionToolOptionsConflict("remote_client_selection_conflict")
+            _, selections, current_generation, _ = self._capture(
+                selection.remote_client_options_snapshot_id,
+                selection.source_binding.payload["source_id"],
+                selection.connection_id,
+            )
+            if (
+                current_generation is not generation
+                or sum(item == selection for item in selections) != 1
+            ):
+                raise FunctionToolOptionsConflict("remote_client_selection_stale")
+
     def _deadline_for_selection(self, selection: RemoteToolClientSelection) -> float:
         """Host metadata only; never extend an explicitly selected snapshot's lifetime."""
         with self._lock:
