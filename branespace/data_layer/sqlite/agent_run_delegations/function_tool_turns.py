@@ -21,6 +21,7 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
     AGENT_SESSION_TURN_FAILED_EVENT_TYPE,
     AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE,
@@ -143,6 +144,16 @@ def function_tool_turn_by_id(connection, *, turn_id):
     return FunctionToolTurnRows(
         turn, brane, brane_event, lifecycle, relations, relation_events, challenge
     )
+
+
+def function_tool_turn_context_events(connection, *, turn_id):
+    rows = connection.execute(
+        """SELECT id FROM events WHERE event_type = ?
+           AND json_extract(payload_json, '$.turn_id') = ? ORDER BY sequence LIMIT 2""",
+        (AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE, turn_id),
+    ).fetchall()
+    events = SQLiteEventStore(connection)
+    return tuple(events.get_event(row["id"]) for row in rows)
 
 
 def _creation_event(connection, events, record, event_type, identity_field):

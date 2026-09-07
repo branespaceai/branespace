@@ -10,6 +10,10 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agents.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
 )
@@ -209,6 +213,8 @@ _CONTEXT_SELECTION_PAIR_KEYS = frozenset(
 )
 _CONTEXT_SELECTION_EXECUTION_PROFILES = frozenset(
     {
+        FUNCTION_TOOLS_PROFILE,
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
         AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
@@ -383,9 +389,7 @@ class AgentSessionTurnOutputArtifact:
         )
         if (
             type(self.size_bytes) is not int
-            or not 0
-            <= self.size_bytes
-            <= AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES
+            or not 0 <= self.size_bytes <= AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES
         ):
             raise AgentSessionTurnValidationError("output artifact size_bytes is invalid.")
 

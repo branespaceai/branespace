@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
@@ -50,6 +50,11 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
 
 _UNAVAILABLE = "function_tool_initial_consent_unavailable"
 
+if TYPE_CHECKING:
+    from branespace.app.services.agent_sessions.operation_workspace import (
+        AgentSessionOperationWorkspace,
+    )
+
 
 class FunctionToolInitialConsentUnavailable(RuntimeError):
     """A content-free refusal, never an approval or a Run outcome."""
@@ -63,6 +68,7 @@ class PreparedFunctionToolInitialConsent:
     prepare_result: SequentialRunPrepareResult = field(repr=False)
     computer_plan: AgentRunSequentialComputerPlan = field(repr=False)
     owner_thread: int
+    operation_workspace: AgentSessionOperationWorkspace | None = field(default=None, repr=False)
 
     def require_current(self, *, now: datetime | None = None) -> None:
         try:
@@ -102,6 +108,7 @@ def prepare_function_tool_initial_consent(
     computer_cwd: str,
     computer_predicates: Sequence[Mapping[str, Any]],
     now: datetime | None = None,
+    operation_workspace: AgentSessionOperationWorkspace | None = None,
 ) -> PreparedFunctionToolInitialConsent:
     """Prepare the first controlling-terminal variant from exact current roles."""
     try:
@@ -237,6 +244,7 @@ def prepare_function_tool_initial_consent(
             prepare_result,
             _computer_plan(prepare_result),
             get_ident(),
+            operation_workspace,
         )
         result.require_current(now=issued)
         return result

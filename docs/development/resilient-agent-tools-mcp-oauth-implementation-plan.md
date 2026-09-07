@@ -2265,6 +2265,65 @@ disposable rehearsal remain required. No saved key, live account, main
 checkout, provider pin, release artifact, or exhaustive qualification was used
 or changed.
 
+### Canonical History And Workspace Preparation — 2026-09-07
+
+R&D mode. The managed CLI request builder now accepts an exact claimed turn,
+prepared Profile, and computer. It reads the stored goal, selects completed
+history with the existing bounded whole-pair algorithm, records the existing
+content-free context-selection event, and creates the turn's private operation
+workspace. Both the exact tool-aware model grant and context-egress v3 grant
+are checked from canonical grant events before content materialization. The
+complete preparation runs within the mounted runtime's active operation scope.
+
+The selection-event validator now admits the two Accepted function-tool
+profiles without changing its schema, limits, or content-free fields. The two
+conversation runtimes share only the existing closed metadata serializers.
+Initial capture, consumption, and launch verify the unique selection event,
+its dispatch/binding ordering, the selected object-backed history, current
+Profile context owner, exact metadata, and actual private workspace custody.
+Substituted context or paths, missing selected objects, duplicate selection
+events, and replaced output directories cannot initialize a Run. A lost
+selection commit acknowledgement remains distinct uncertainty; the committed
+event is retained and preparation cannot silently replay it.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_context.FunctionToolTurnContextTests.test_current_function_profile_can_attest_bounded_empty_history
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_context.FunctionToolTurnContextTests.test_builder_uses_stored_goal_and_real_workspace_without_starting_a_run tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_completed_run_publishes_its_object_backed_answer_and_turn_graph
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_context.FunctionToolTurnHistoryTests
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_context.FunctionToolTurnContextTests
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_context.FunctionToolTurnContextTests.test_lost_selection_acknowledgement_preserves_the_event_without_replaying_it
+.venv/bin/python -B -m unittest tests.unit.agents.runs.test_context_selection_event_schema tests.unit.app.services.agent_sessions.test_sequential_presenter_binding tests.integration.agents.sessions.test_context_selection_event_schema tests.integration.agents.sessions.test_conversation_history_limits
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_owner.FunctionToolInitialOwnerTests.test_terminal_consent_transfers_exact_custody_once_with_consumed_expiry tests.integration.agents.function_tool_preparation.test_turn_input tests.integration.agents.function_tool_preparation.test_cancellation.FunctionToolCancellationTests.test_cancel_after_dispatch_preserves_known_effect_without_delivering_result
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+The actual session selector first reproduced the missing profile admission in
+26.900 seconds and passed after correction in 27.049 seconds. The request
+builder and managed publication passed together in 103.277 seconds. A real
+completed predecessor Run then supplied exactly one user/assistant context
+pair while preserving the new goal's whitespace; that case, including loss of
+a selected prior object, passed in 85.573 seconds. All six context/workspace
+regressions passed in 190.714 seconds, and the added lost-acknowledgement case
+passed in 26.992 seconds. The 24 schema, legacy presenter, and bounded-history
+checks passed in 10.013 seconds. All seven managed-consent, submitted-input,
+and in-flight cancellation compatibility checks passed in 247.675 seconds.
+The five focused architecture checks passed in 22.723 seconds and the final
+policy/inventory check in 11.154 seconds. Ruff, formatting, and diff checks
+cover the changed sources. Discovery records 8,616 tests in 911 modules.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-turn-context-*.log`.
+The base managed fixture explicitly seeds only an empty history event; the
+production selector and its conjunctive grants have separate real-interface
+coverage. This builder currently admits text inputs with disabled Memory and
+no native image/Web role. Public Profile submission/execution, retained
+artifact/Memory/native/computer roles, prompt cancellation controls, typed
+tools, credentials, OAuth, and the complete disposable rehearsal remain
+required. No saved key, live account, main checkout, provider pin, release
+artifact, or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -365,7 +365,9 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
             )
 
 
-def queued_and_running_turn(home, binding, *, selection=None, text_blocks=None):
+def queued_and_running_turn(
+    home, binding, *, selection=None, text_blocks=None, conversation_id=None
+):
     # This uses the existing canonical turn event, brane, relation and projection
     # writers before the fixture's outer Run admission. It is not public Profile
     # submission or a production conversation coordinator.
@@ -382,7 +384,13 @@ def queued_and_running_turn(home, binding, *, selection=None, text_blocks=None):
                     scope=scope, brane_type=kind, actor_id=ACTOR
                 )
 
-            conversation = brane("core.conversation")
+            conversation = (
+                brane("core.conversation")
+                if conversation_id is None
+                else registry.get_brane(conversation_id)
+            )
+            if conversation is None or conversation.brane_type != "core.conversation":
+                raise ValueError("fixture_conversation_unavailable")
             submitted_id = (
                 brane("core.message").id
                 if content is None

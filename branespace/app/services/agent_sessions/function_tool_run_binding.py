@@ -152,11 +152,21 @@ def _turn_for_consent(connection, consent):
         }
     ):
         raise ValueError
-    _require_submitted_input(connection, consent=consent, turn=turn)
+    request = AgentRunRequest.from_sequential_payload(
+        consent.prepare_result.plan.payload["request"]
+    )
+    _require_submitted_input(
+        connection, home=consent.profile.home, turn=turn, text_blocks=request.text_goals
+    )
+    from branespace.app.services.agent_sessions.function_tool_context import (
+        require_function_tool_turn_context,
+    )
+
+    require_function_tool_turn_context(connection, consent=consent, rows=rows)
     return rows
 
 
-def _require_submitted_input(connection, *, consent, turn):
+def _require_submitted_input(connection, *, home, turn, text_blocks):
     events, branes, relations = (
         SQLiteEventStore(connection),
         SQLiteBraneStore(connection),
@@ -231,11 +241,8 @@ def _require_submitted_input(connection, *, consent, turn):
             }
         ):
             raise ValueError
-    request = AgentRunRequest.from_sequential_payload(
-        consent.prepare_result.plan.payload["request"]
-    )
-    expected = message_content_bytes_from_text_blocks(request.text_goals)
-    content = LocalObjectStore(root=consent.profile.home / "objects").get_bounded(
+    expected = message_content_bytes_from_text_blocks(text_blocks)
+    content = LocalObjectStore(root=home / "objects").get_bounded(
         ObjectId(turn.submitted_content_object_id), max_bytes=len(expected)
     )
     if content != expected:

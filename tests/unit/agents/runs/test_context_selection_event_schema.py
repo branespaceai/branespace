@@ -3,6 +3,10 @@ from __future__ import annotations
 import copy
 import unittest
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
@@ -83,6 +87,21 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
                 payload = context_selection_event_payload(value)
 
                 self.assertEqual(payload["execution_profile"], profile)
+
+    def test_function_tool_profiles_preserve_the_exact_closed_selection_contract(self):
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            with self.subTest(profile=profile):
+                value = valid_context_selection_payload()
+                value["execution_profile"] = profile
+                result = context_selection_event_payload(value)
+                self.assertEqual(result["schema_id"], AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID)
+                self.assertEqual(
+                    result["hard_limit_digest"], AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST
+                )
+                self.assertEqual(result["selected_pairs"], value["selected_pairs"])
+                value["private_history"] = "must never be durable"
+                with self.assertRaises(AgentSessionTurnValidationError):
+                    context_selection_event_payload(value)
 
     def test_rejects_unknown_or_content_bearing_fields_at_every_level(self) -> None:
         invalid_values = []

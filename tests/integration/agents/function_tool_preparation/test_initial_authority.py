@@ -6,6 +6,7 @@ import unittest
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
 from branespace.app.services.agent_runs.function_tools.initial_authority import (
     capture_function_tool_initial_authority,
 )
@@ -24,6 +25,14 @@ from branespace.app.services.agent_runs.sequential.session_challenge_initializat
 from branespace.app.services.agent_runs.sequential.session_contracts import (
     _delegation_scope_seed_for_consumed_challenge,
 )
+from branespace.app.services.agent_sessions.function_tool_context import _selection_payload
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspace,
+)
+from branespace.app.services.agent_sessions.turn_context import (
+    conversation_context,
+    operation_workspace,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
@@ -33,7 +42,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnSelection
+from branespace.kernel.domain.agents.session_turns import (
+    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+    AGENT_SESSION_TURN_EVENT_SOURCE,
+    AgentSessionTurnSelection,
+)
 from tests.integration.agents.function_tool_approval import test_turn_inspection as turn_fixture
 from tests.integration.agents.function_tool_preparation import (
     test_profile_preparation as profile_fixture,
@@ -43,7 +56,7 @@ from tests.unit.kernel.domain.agents import test_function_tool_initial_challenge
 
 
 class FunctionToolInitialAuthorityTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, with_context=True):
         self.owner = fixture.RemoteFunctionToolAuthorityTests()
         self.addCleanup(self.owner.doCleanups)
         self.owner.setUp()
@@ -81,12 +94,35 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             conversation_authority_agent_provider_id=profile.record.document.agent_provider_id,
             conversation_authority_agent_provider_plugin_id=profile.record.document.agent_provider_plugin_id,
         )
+        workspace = None
+        if with_context:
+            # Seed only the empty-history fixture through the canonical writer.
+            # The production materializer and its grants are tested separately.
+            source = AgentRunConversationHistorySource((), False)
+            with self.owner.harness.transactions.transaction():
+                self.owner.harness.events.append(
+                    event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+                    source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload=_selection_payload(self.turn, source, []),
+                )
+            workspace = AgentSessionOperationWorkspace.prepare(
+                home=profile.home, turn_id=self.turn.turn_id, attachments=()
+            )
+            request["request"]["metadata"].update(
+                {
+                    "branespace.conversation_context.v1": conversation_context(source),
+                    "branespace.operation_workspace.v1": operation_workspace(workspace),
+                }
+            )
+            request["computer_cwd"] = str(workspace.work)
         self.prepared = prepare_function_tool_initial_consent(
             profile=profile,
             computer=computer,
             request=request["request"],
             computer_cwd=request["computer_cwd"],
             computer_predicates=request["computer_predicates"],
+            operation_workspace=workspace,
         )
 
     def approve(self):
