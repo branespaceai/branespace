@@ -32,6 +32,7 @@ from .remote_tool_schemas import (
     RemoteCatalogGrantMutationResponse,
     RemoteCatalogGrantRequest,
     RemoteCatalogGrantResponse,
+    RemoteCatalogLatestResponse,
     RemoteCatalogOperationResponse,
     RemoteClientChoiceMutationResponse,
     RemoteClientChoiceResponse,
@@ -290,6 +291,20 @@ async def discover_catalog(
     body = await _body(request, RemoteCatalogDiscoverRequest)
     projection = await _call(_endpoint(services).discover_catalog, source_id=source_id, **body)
     return no_store_model(RemoteCatalogOperationResponse.model_validate(asdict(projection)))
+
+
+@router.get("/{source_id}/catalog-operations", response_model=RemoteCatalogLatestResponse)
+async def latest_catalog(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    query = await _query(request)
+    projection = await _call(_endpoint(services).latest_catalog, source_id=source_id, **query)
+    return no_store_model(RemoteCatalogLatestResponse.model_validate(asdict(projection)))
 
 
 @router.get(

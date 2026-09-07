@@ -102,6 +102,13 @@ class RemoteCatalogOperationProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoteCatalogLatestProjection:
+    source_id: str
+    connection_id: str
+    operation: RemoteCatalogOperationProjection | None
+
+
+@dataclass(frozen=True, slots=True)
 class RemoteSourceProjection:
     source_id: str
     origin_class: str
@@ -246,3 +253,7 @@ class RemoteToolEndpoint(Protocol):
         connection_id: str,
         operation_id: str,
     ) -> RemoteCatalogOperationProjection: ...
+
+    def latest_catalog(
+        self, *, source_id: str, connection_id: str
+    ) -> RemoteCatalogLatestProjection: ...

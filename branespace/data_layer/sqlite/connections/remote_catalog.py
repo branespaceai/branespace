@@ -42,6 +42,7 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
+    validate_connection_id,
 )
 
 
@@ -139,6 +140,30 @@ class SQLiteCatalogOperationStore:
             ):
                 raise ValueError
             return current
+
+    def latest_for_source(self, *, source_id: str, connection_id: str):
+        """Read the latest canonical reservation, including an interrupted prefix."""
+        validate_connection_id(connection_id)
+        if type(source_id) is not str or not 1 <= len(source_id) <= 255:
+            raise ValueError
+        with self._read_snapshot():
+            row = self._connection.execute(
+                """SELECT payload_json FROM events WHERE source = ? AND event_type = ?
+                   AND json_extract(payload_json, '$.record.authority_scope.remote_source_id') = ?
+                   AND json_extract(payload_json, '$.record.connection_id') = ?
+                   ORDER BY sequence DESC LIMIT 1""",
+                (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[0], source_id, connection_id),
+            ).fetchone()
+            if row is None:
+                return None
+            fact = parse_bounded_json(row["payload_json"], maximum_bytes=32_768)
+            result = self.get(fact["operation_id"])
+            if result is None or (
+                result.record.payload["authority_scope"]["remote_source_id"],
+                result.record.payload["connection_id"],
+            ) != (source_id, connection_id):
+                raise ValueError
+            return result
 
     def require_observation_current(self, expected: CatalogOperation) -> int:
         """A later observed mismatch permanently invalidates this observation.

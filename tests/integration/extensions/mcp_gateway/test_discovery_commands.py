@@ -98,6 +98,12 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
         def behavior(body, _):
             responses.append(self.discover())
+            latest = self.f.discovery.inspect_latest(
+                source_id=self.command["source_id"], connection_id=self.command["connection_id"]
+            )
+            self.assertEqual(latest.operation_id, responses[-1].operation_id)
+            self.assertEqual(latest.status, "dispatch_started")
+            self.assertIsNone(latest.response)
             with self.assertRaises(RemoteCatalogDiscoveryConflict):
                 self.discover(source_id="fixture.other-source")
             return reply(body, {"tools": [tool()]})

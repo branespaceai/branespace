@@ -630,6 +630,25 @@ class RemoteCatalogDiscovery:
                 "remote_catalog_operation_unavailable"
             ) from None
 
+    def inspect_latest(self, *, source_id: str, connection_id: str):
+        """Find durable state after response or page loss without live custody."""
+        try:
+            with closing(connect_readonly_database(self._path)) as database:
+                current = SQLiteCatalogOperationStore(
+                    database, transactions=SQLiteUnitOfWork(database)
+                ).latest_for_source(source_id=source_id, connection_id=connection_id)
+            if current is None:
+                return None
+            return self.inspect_operation(
+                operation_id=current.record.payload["operation_id"],
+                source_id=source_id,
+                connection_id=connection_id,
+            )
+        except Exception:
+            raise RemoteCatalogDiscoveryUnavailable(
+                "remote_catalog_operation_unavailable"
+            ) from None
+
     def _expire(self):
         if self._closed.is_set():
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_discovery_closed")

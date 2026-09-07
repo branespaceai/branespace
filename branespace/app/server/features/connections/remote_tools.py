@@ -33,6 +33,7 @@ from branespace.app.services.connections.remote_sources import (
 from branespace.surfaces.http.features.connections.remote_tool_contracts import (
     RemoteCatalogGrantMutationProjection,
     RemoteCatalogGrantProjection,
+    RemoteCatalogLatestProjection,
     RemoteCatalogOperationProjection,
     RemoteClientChoiceMutationProjection,
     RemoteClientChoiceProjection,
@@ -189,6 +190,19 @@ class AppRemoteToolEndpoint:
                 operation_id=operation_id, source_id=source_id, connection_id=connection_id
             )
             return self._catalog_operation(result, source_id=source_id, connection_id=connection_id)
+
+    def latest_catalog(self, *, source_id, connection_id):
+        with _endpoint_errors():
+            result = self.catalog.inspect_latest(source_id=source_id, connection_id=connection_id)
+            return RemoteCatalogLatestProjection(
+                source_id,
+                connection_id,
+                None
+                if result is None
+                else self._catalog_operation(
+                    result, source_id=source_id, connection_id=connection_id
+                ),
+            )
 
     def _catalog_operation(self, result, *, source_id, connection_id):
         available = False

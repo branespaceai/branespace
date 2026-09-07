@@ -2638,6 +2638,31 @@ Shell/CLI setup, public Run controls, retained roles, typed preparation, bearer
 custody, OAuth and the complete disposable rehearsal remain required. No saved
 key, live model, installed home, dependent repin or release qualification was used.
 
+### Read-Only Latest Discovery Recovery — 2026-09-07
+
+R&D mode. The authenticated catalog-operation collection now supports a bounded
+read of the latest canonical reservation for an exact source and connection.
+The lookup validates the selected operation's complete history and projection,
+including an interrupted dispatch prefix. It neither dispatches discovery nor
+needs a command key or live observation owner. After process replacement it
+returns the durable operation with catalog availability correctly false.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_http_catalog_setup tests.integration.extensions.mcp_gateway.test_discovery_commands.CatalogDiscoveryCommandTests.test_in_progress_retry_and_conflicting_or_stale_intents_never_dispatch_again
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first four-test run exposed a missing DAL validator import (three failures,
+53.636 seconds). After correction all four pass in 56.163 seconds, covering
+plugin/custom HTTP setup, authority admission, foreign connection isolation,
+in-flight inspection and recovery without the original operation ID. All five
+architecture checks pass in 26.400 seconds; changed-file Ruff, formatting and
+diff checks pass. Existing test identities are unchanged. Logs are disposable
+`/private/tmp/branespace-mcp-catalog-latest-*.log`. This is focused conformance,
+not release qualification; the remaining implementation scope above is unchanged.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -4989,6 +5014,7 @@ GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority/{authorit
 PUT    /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority
 DELETE /api/v1/agent-tool-remote-sources/{source_id}/catalog-authority
 POST   /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations
+GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations
 GET    /api/v1/agent-tool-remote-sources/{source_id}/catalog-operations/{operation_id}
 GET  /api/v1/agent-run-sequential-function-tool-options
 

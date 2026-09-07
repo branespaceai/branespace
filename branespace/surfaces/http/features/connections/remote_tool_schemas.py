@@ -135,6 +135,13 @@ class RemoteCatalogOperationResponse(BaseModel):
     catalog_available: bool
 
 
+class RemoteCatalogLatestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_id: SourceId
+    connection_id: ConnectionId
+    operation: RemoteCatalogOperationResponse | None
+
+
 class RemoteSourceReadQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

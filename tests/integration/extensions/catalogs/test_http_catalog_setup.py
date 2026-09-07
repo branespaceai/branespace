@@ -117,6 +117,9 @@ class HttpCatalogSetupTests(unittest.TestCase):
     def exercise_public_setup(self):
         with patch("socket.getaddrinfo", side_effect=AssertionError("setup did DNS")):
             command = self.choose_and_authorize()
+            empty = self.client.get(self.base + "/catalog-operations", params=self.query)
+            self.assertEqual(empty.status_code, 200, empty.text)
+            self.assertIsNone(empty.json()["operation"])
         before = last_event_sequence(self.f.home)
         with fault_server(
             self.f.http, lambda body, _: reply(body, {"tools": [tool("http-tool")]})
@@ -137,6 +140,14 @@ class HttpCatalogSetupTests(unittest.TestCase):
                 self.base + "/catalog-operations/" + identity, params=self.query
             )
             self.assertEqual(inspected.json(), observed)
+            latest = self.client.get(self.base + "/catalog-operations", params=self.query)
+            self.assertEqual(latest.status_code, 200, latest.text)
+            self.assertEqual(latest.json()["operation"], observed)
+            unrelated = self.client.get(
+                self.base + "/catalog-operations", params={"connection_id": "conn_" + "0" * 32}
+            )
+            self.assertEqual(unrelated.status_code, 200, unrelated.text)
+            self.assertIsNone(unrelated.json()["operation"])
             foreign = self.client.get(
                 self.base + "/catalog-operations/" + identity,
                 params={"connection_id": "conn_" + "0" * 32},
@@ -173,6 +184,10 @@ class HttpCatalogSetupTests(unittest.TestCase):
             )
             self.profiles.close()
             restarted = self.http(self.endpoint())
+            recovered = restarted.get(self.base + "/catalog-operations", params=self.query)
+            self.assertEqual(recovered.status_code, 200, recovered.text)
+            self.assertEqual(recovered.json()["operation"]["operation_id"], identity)
+            self.assertFalse(recovered.json()["operation"]["catalog_available"])
             durable = restarted.post(self.base + "/catalog-operations", json=command)
             self.assertEqual(durable.status_code, 200, durable.text)
             self.assertTrue(durable.json()["duplicate"])
@@ -186,13 +201,25 @@ class HttpCatalogSetupTests(unittest.TestCase):
             self.assertEqual(
                 stored.json()["function_tool_bindings"], saved["function_tool_bindings"]
             )
-        for response in (discovered, inspected, repeated, options, created, durable, stored):
+        for response in (
+            empty,
+            discovered,
+            latest,
+            recovered,
+            inspected,
+            repeated,
+            options,
+            created,
+            durable,
+            stored,
+        ):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_authority_and_closed_discovery_and_catalog_selectors_precede_effects(self):
         denied = self.http(self.profiles, allowed=False)
         for method, path in (
             ("POST", "/catalog-operations"),
+            ("GET", "/catalog-operations"),
             ("GET", "/catalog-operations/invalid"),
         ):
             with patch(client_http.ROUTES + ".parse_bounded_json_body") as parser:
