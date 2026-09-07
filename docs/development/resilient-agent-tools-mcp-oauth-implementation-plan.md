@@ -670,6 +670,39 @@ checkout and installed homes available for session/embedding retests.
   remote contexts, OAuth custody, and conversation/surface integration remain
   pending. No API key or installed home was accessed.
 
+
+- The host-owned finite credential-response policy now checks the exact private
+  bytes and standard/URL-safe base64 (padded/unpadded) plus lowercase/uppercase
+  hex against the original response and three independent one-pass decoded
+  candidates: JSON byte escapes, percent byte escapes, and numeric HTML Unicode
+  entities. Bounds precede decoding; leading zeros do not create unbounded
+  integers; invalid scalar entities reject. No recursive/composed decoding,
+  normalization, secret hash, matched material, or disclosure handle is returned.
+  This protocol-neutral policy belongs to Core because a returning provider
+  cannot establish its own response-release eligibility. It does not grant
+  release or replace recipient trust, operation currentness, or durable fencing.
+- ADR-160's bounded clarification and exact companion fix byte/scalar and
+  malformed-input handling with eight synthetic conformance vectors. The
+  independent policy cases cover every fixed wrapper and decode, Unicode and
+  oversized/invalid inputs, noncomposition, a separate normalized check, and
+  the inclusive 1 MiB response/8 KiB private-value ceilings. `.venv/bin/python -B
+  -m unittest tests.contract.tools.test_credential_response_policy
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 24 checks (10.817 seconds).
+- The two new `McpGatewayTests` cases
+  `test_host_finite_guard_blocks_wrapped_bearers_on_actual_catalog_and_invoke_returns`
+  and `test_safe_raw_gateway_response_does_not_authorize_a_reflecting_normalized_return`
+  passed (8.544 seconds) against the actual staged gateway and disposable
+  localhost servers. Their authority/credential contexts are still synthetic;
+  one deliberately injects a bad normalization after safe wire data to verify
+  the independent host check. No production context, recipient acceptance or
+  invalidation claim follows from these fixtures. Logs are
+  `/private/tmp/branespace-mcp-credential-policy-*.log`. Ruff, formatting and
+  whitespace pass; discovery finds 8,340 cases in 877 modules. Production remote
+  operation admission, raw-handle/final-digest custody and atomic recipient
+  invalidation remain pending, as do the OAuth and conversation/surface work.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

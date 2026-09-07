@@ -1957,6 +1957,31 @@ fragmentation, encryption, or semantic disclosure and do not establish recipient
 confidentiality. The trusted presenter must disclose that recipients receive a
 bearer and may return content shown to the user and selected model.
 
+For the finite guard, the original candidate byte sequence is checked before
+three independent decoded candidates. Standard and URL-safe base64 are the
+usual RFC 4648 byte encodings, both with padding and with trailing padding
+removed. Hex wrappers are the lowercase and uppercase ASCII representations.
+Exact duplicate patterns may be collapsed. A nonempty private comparison value
+contains at most 8,192 bytes. The response limit is supplied only by the trusted
+owning contract and is checked before decoding or allocation of variants.
+No comparison value, encoded pattern, matched substring, length, or deterministic
+secret hash is returned or placed in a diagnostic.
+
+JSON `\u00HH` and percent `%HH` each decode a matching complete escape to one
+byte. JSON uses lowercase `u`; hex digits may use either case. Numeric HTML
+entities require `&#` followed by decimal digits or `&#x`/`&#X` followed by hex
+digits and a final semicolon. Leading zeros are accepted within the input
+budget. A complete entity must be a Unicode scalar value (0..10FFFF excluding
+surrogates), encoded to UTF-8 without replacement or normalization. Complete
+out-of-range numeric entities reject response admission. Other sequences,
+including named HTML entities and incomplete/nonmatching escape text, remain
+literal for this finite scan; the owning wire parser still independently
+validates its input. Each pass reads only original bytes, never another pass's
+output, and each decoded candidate must fit the same byte budget. Invalid
+types, bounds, or decoding return only `credential_response_unavailable`; any
+exact or fixed-wrapper match returns only `credential_reflection_blocked`.
+Neither result classifies whether an external effect happened.
+
 The host-only raw admission handle binds the exact operation, source/typed
 provider, credential revision, recipient acceptance, raw-response commitment,
 and still-held dispatch/use fence. It is nonserializable, one-use, and cannot
@@ -2181,6 +2206,48 @@ operations preserve the original uncertainty and custody evidence.
       "winner": "refresh_lease",
       "loser": "stale_protected_context",
       "token_released_to_original_operation": false
+    }
+  ],
+  "credential_response": [
+    {
+      "private": "synthetic-test-key",
+      "response": "prefix:synthetic-test-key:suffix",
+      "outcome": "credential_reflection_blocked"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "c3ludGhldGljLXRlc3Qta2V5",
+      "outcome": "credential_reflection_blocked"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "%37%33%37%39%36%65%37%34%36%38%36%35%37%34%36%39%36%33%32%64%37%34%36%35%37%33%37%34%32%64%36%62%36%35%37%39",
+      "outcome": "credential_reflection_blocked"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "\\u0073\\u0079\\u006E\\u0074\\u0068\\u0065\\u0074\\u0069\\u0063\\u002D\\u0074\\u0065\\u0073\\u0074\\u002D\\u006B\\u0065\\u0079",
+      "outcome": "credential_reflection_blocked"
+    },
+    {
+      "private": "é😀",
+      "response": "&#233;&#X1F600;",
+      "outcome": "credential_reflection_blocked"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "&#x110000;",
+      "outcome": "credential_response_unavailable"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "a bounded ordinary response",
+      "outcome": "clear"
+    },
+    {
+      "private": "synthetic-test-key",
+      "response": "%2573%2579%256e%2574%2568%2565%2574%2569%2563%252d%2574%2565%2573%2574%252d%256b%2565%2579",
+      "outcome": "clear"
     }
   ]
 }

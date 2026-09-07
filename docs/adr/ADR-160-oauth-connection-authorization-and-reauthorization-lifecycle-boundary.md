@@ -141,6 +141,14 @@ instructions. Exact-token and fixed reversible-wrapper scanning of bounded raw
 and normalized responses is defense in depth, not proof against a malicious
 recipient or arbitrary encodings.
 
+Clarification on 2026-09-07: the finite comparison policy decodes each supported
+wrapper in one independent pass over the original bounded bytes. JSON byte
+escapes and percent escapes map to single bytes; numeric HTML entities map
+Unicode scalar values to UTF-8. It never chains passes or normalizes arbitrary
+remote content. The companion fixes malformed-input handling and vectors;
+these checks grant no release authority and retain the same confidentiality
+limitations.
+
 The private raw-response handle and normalized result digest join in one
 host-only response-admission commitment before catalog/result custody,
 projection, ordinary caller release, presentation, or model egress. Reflection

@@ -45,6 +45,46 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_host_credential_response_policy_remains_finite_and_grants_no_authority(self) -> None:
+        from branespace.kernel.domain.governance.credential_response_policy import (
+            require_unreflected_credential_response,
+        )
+
+        text = companion(160)
+        for phrase in (
+            "three independent decoded candidates",
+            "never another pass's",
+            "credential_response_unavailable",
+            "credential_reflection_blocked",
+            "surrogates",
+        ):
+            self.assertIn(phrase, text)
+        self.assertEqual(
+            set(inspect.signature(require_unreflected_credential_response).parameters),
+            {"private_value", "response", "maximum_bytes"},
+        )
+        self.assertIsNone(
+            require_unreflected_credential_response(
+                private_value=b"fixture-secret", response=b"safe", maximum_bytes=4
+            )
+        )
+        self.assertIn(
+            "Clarification on 2026-09-07", next(ADR_DIRECTORY.glob("ADR-160-*.md")).read_text()
+        )
+
+        for vector in json_section(160, "Frozen conformance vectors")["credential_response"]:
+            with self.subTest(outcome=vector["outcome"]):
+                arguments = {
+                    "private_value": vector["private"].encode(),
+                    "response": vector["response"].encode(),
+                    "maximum_bytes": 4096,
+                }
+                if vector["outcome"] == "clear":
+                    self.assertIsNone(require_unreflected_credential_response(**arguments))
+                else:
+                    with self.assertRaisesRegex(ValueError, "^" + vector["outcome"] + "$"):
+                        require_unreflected_credential_response(**arguments)
+
     def test_remote_registration_records_preserve_the_inert_release_local_boundary(self) -> None:
         from branespace.plugin_api.runtime import remote_tool_client_v1
         from tests.contract.tools.test_remote_facets import client_payload, source_payload

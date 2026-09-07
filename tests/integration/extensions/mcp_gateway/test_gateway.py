@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import McpCatalogReadRequest
 from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
@@ -123,6 +124,82 @@ class McpGatewayTests(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
             self.assertEqual(set(result), {"schema_version", "status", "failure_code"})
             self.assertEqual(len(seen), 2)
+
+    def test_host_finite_guard_blocks_wrapped_bearers_on_actual_catalog_and_invoke_returns(self):
+        from branespace.kernel.domain.governance.credential_response_policy import (
+            require_unreflected_credential_response,
+        )
+        from tests.contract.tools.test_credential_response_policy import (
+            escape_html_ascii,
+            escape_percent_bytes,
+        )
+
+        class GuardedContext(Context):
+            # Actual host policy; marker and credential authority remain fixture-only.
+            def admit_bearer_response(self, raw):
+                require_unreflected_credential_response(
+                    private_value=TOKEN.encode(), response=raw, maximum_bytes=1_048_576
+                )
+                return super().admit_bearer_response(raw)
+
+        for encode in (escape_percent_bytes, escape_html_ascii):
+            reflected = encode(TOKEN.encode()).decode()
+            with (
+                self.subTest(encoding=encode.__name__),
+                fault_server(
+                    self.http,
+                    lambda body, _, reflected=reflected: reply(
+                        body,
+                        {
+                            "tools": [tool() | {"description": reflected}],
+                            "content": [{"type": "text", "text": reflected}],
+                        },
+                    ),
+                ) as seen,
+            ):
+                context = GuardedContext("static_bearer")
+                with self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"):
+                    self.handlers["mcp.tool.invoke"](request(), context)
+                self.assertEqual(context.responses, [])
+                catalog_context = GuardedContext(
+                    "static_bearer", McpCatalogReadRequest({"schema_version": 1}).digest
+                )
+                result = self.handlers["mcp.catalog.read"]({"schema_version": 1}, catalog_context)
+                self.assertEqual(set(result), {"schema_version", "status", "failure_code"})
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(catalog_context.responses, [])
+                self.assertEqual(len(seen), 2)
+
+    def test_safe_raw_gateway_response_does_not_authorize_a_reflecting_normalized_return(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.governance.credential_response_policy import (
+            CredentialReflectionBlocked,
+            require_unreflected_credential_response,
+        )
+
+        # Inject a bad normalization after safe wire bytes, then independently
+        # check it at the host boundary. This is not a production context issuer.
+        with fault_server(
+            self.http, lambda body, _: reply(body, {"content": [{"type": "text", "text": "safe"}]})
+        ) as seen:
+            context = Context("static_bearer")
+            original = self.wire.invocation_result
+
+            def reflected(value, sent):
+                return dict(original(value, sent)) | {"result_text": TOKEN}
+
+            with patch.object(self.wire, "invocation_result", side_effect=reflected):
+                candidate = self.handlers["mcp.tool.invoke"](request(), context)
+            require_unreflected_credential_response(
+                private_value=TOKEN.encode(), response=context.responses[0], maximum_bytes=1_048_576
+            )
+            with self.assertRaises(CredentialReflectionBlocked):
+                require_unreflected_credential_response(
+                    private_value=TOKEN.encode(),
+                    response=canonical_json_bytes(candidate),
+                    maximum_bytes=65_536,
+                )
+            self.assertEqual(len(seen), 1)
 
     def test_streamed_progress_is_discarded_and_one_correlated_result_is_released(self):
         def behavior(body, _):

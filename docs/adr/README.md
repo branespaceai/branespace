@@ -259,6 +259,9 @@ revisions, terminal deletion, and connection ownership remain unchanged.
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,
 proactive single-flight refresh, and conservative local-only reconciliation.
+Its 2026-09-07 bearer-guard clarification fixes independent one-pass decoding,
+byte/Unicode-scalar handling and bounded failure vectors. It grants no release
+authority and adds no confidentiality guarantee.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,
