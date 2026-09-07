@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   CHOICES,
   DRAFT,
+  DEPENDENCIES,
   OPTIONS,
   PRESET_ID,
   REVISION,
@@ -32,6 +33,54 @@ function bridge() {
 }
 
 describe("function-tool Profile bridge", () => {
+  test("reads only exact revision-fenced MCP dependencies and rejects broader coverage or substituted coordinates", async () => {
+    const { client, operations } = bridge();
+    const query = {
+      presetId: PRESET_ID,
+      expectedRevision: REVISION,
+      toolBindingId: DEPENDENCIES.toolBindingId,
+    };
+    client.get.mockResolvedValueOnce(wire(DEPENDENCIES));
+    await expect(
+      operations.listFunctionToolLeafDependents(query),
+    ).resolves.toEqual(DEPENDENCIES);
+    const url = new URL(client.get.mock.calls[0]![0], "http://fixture.local");
+    expect(url.pathname).toBe(`${ROOT}/${PRESET_ID}/tool-leaf-dependents`);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      expected_revision: REVISION,
+      tool_binding_id: query.toolBindingId,
+      limit: "50",
+    });
+    for (const response of [
+      { ...DEPENDENCIES, toolBindingId: UUID("a") },
+      { ...DEPENDENCIES, presetRevision: `rev_${"a".repeat(32)}` },
+      { ...DEPENDENCIES, otherPathsMayDepend: false },
+      { ...DEPENDENCIES, coverage: "all_consumers" },
+      { ...DEPENDENCIES, grant: { ...DEPENDENCIES.grant, riskClass: "low" } },
+      { ...DEPENDENCIES, examinedProfileCount: 0 },
+      {
+        ...DEPENDENCIES,
+        profiles: [DEPENDENCIES.profiles[0], DEPENDENCIES.profiles[0]],
+      },
+      { ...DEPENDENCIES, nextAfterPresetId: PRESET_ID },
+    ]) {
+      client.get.mockResolvedValueOnce(wire(response));
+      await expect(
+        operations.listFunctionToolLeafDependents(query),
+      ).rejects.toThrow();
+    }
+    client.get.mockResolvedValueOnce(wire(DEPENDENCIES));
+    await expect(
+      operations.listFunctionToolLeafDependents({
+        ...query,
+        afterPresetId: PRESET_ID,
+      }),
+    ).rejects.toThrow();
+    expect(client.post).not.toHaveBeenCalled();
+    expect(client.put).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
   test("uses isolated routes, exact selectors, explicit remote catalogs and no default mutation", async () => {
     const { client, operations } = bridge();
     client.get

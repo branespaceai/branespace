@@ -2,6 +2,7 @@ import {
   FUNCTION_TOOL_FAMILY,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolCompositionOptions,
+  type FunctionToolLeafDependents,
   type FunctionToolOption,
   type FunctionToolOptions,
   type FunctionToolProfile,
@@ -137,6 +138,38 @@ export function fixtureProfile(
     ...overrides,
   };
 }
+
+export const DEPENDENCIES: FunctionToolLeafDependents = {
+  presetId: PRESET_ID,
+  presetRevision: REVISION,
+  presetStatus: "active",
+  toolBindingId: TOOL_OPTIONS[1]!.bindingId,
+  grant: {
+    callerPluginId: DRAFT.agentProviderPluginId,
+    capabilityName: "mcp.tool.invoke",
+    riskClass: "critical",
+    authorityScopeSchemaId: "mcp.tool.invoke.authority_scope.v1",
+    authorityScopeDigest: DIGEST,
+  },
+  profiles: [
+    {
+      presetId: PRESET_ID,
+      presetRevision: REVISION,
+      displayName: DRAFT.displayName,
+      selections: [
+        {
+          bindingId: TOOL_OPTIONS[1]!.bindingId,
+          publicName: TOOL_OPTIONS[1]!.publicName,
+        },
+      ],
+    },
+  ],
+  limit: 50,
+  examinedProfileCount: 1,
+  nextAfterPresetId: null,
+  coverage: "active_saved_function_tool_profiles",
+  otherPathsMayDepend: true,
+};
 
 export function wire(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(wire);

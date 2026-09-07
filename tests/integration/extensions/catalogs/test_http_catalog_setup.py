@@ -200,6 +200,49 @@ class HttpCatalogSetupTests(unittest.TestCase):
                 [item["source_class"] for item in saved["function_tool_bindings"]],
                 ["remote_mcp", "typed_capability"],
             )
+            clone = self.client.post(
+                profile_http.PATH,
+                json=profile_fixture.FunctionToolPresetCommandTests.body(self.f)
+                | {
+                    "display_name": "Another profile sharing the MCP permission",
+                    "tool_options_snapshot_id": options.json()["tool_options_snapshot_id"],
+                    "tool_binding_ids": [remote["binding_id"], typed["binding_id"]],
+                },
+            )
+            self.assertEqual(clone.status_code, 200, clone.text)
+            dependency_path = profile_http.PATH + "/" + saved["preset_id"] + "/tool-leaf-dependents"
+            dependency_query = {
+                "expected_revision": saved["revision"],
+                "tool_binding_id": remote["binding_id"],
+                "limit": 50,
+            }
+            before_dependencies = last_event_sequence(self.f.home)
+            dependencies = self.client.get(dependency_path, params=dependency_query)
+            self.assertEqual(dependencies.status_code, 200, dependencies.text)
+            shared = dependencies.json()
+            self.assertEqual(shared["tool_binding_id"], remote["binding_id"])
+            self.assertEqual(shared["preset_revision"], saved["revision"])
+            self.assertEqual(shared["coverage"], "active_saved_function_tool_profiles")
+            self.assertTrue(shared["other_paths_may_depend"])
+            self.assertEqual(shared["grant"]["risk_class"], "critical")
+            self.assertEqual(
+                {item["preset_id"] for item in shared["profiles"]},
+                {saved["preset_id"], clone.json()["preset"]["preset_id"]},
+            )
+            for item in shared["profiles"]:
+                self.assertEqual(
+                    [tool["binding_id"] for tool in item["selections"]], [remote["binding_id"]]
+                )
+            for update, status in (
+                ({"expected_revision": "rev_" + "0" * 32}, 409),
+                ({"tool_binding_id": str(uuid4())}, 404),
+                ({"tool_binding_id": typed["binding_id"]}, 503),
+                ({"authority_scope": "private-sentinel"}, 422),
+            ):
+                rejected = self.client.get(dependency_path, params=dependency_query | update)
+                self.assertEqual(rejected.status_code, status, rejected.text)
+                self.assertNotIn("private-sentinel", rejected.text)
+            self.assertEqual(last_event_sequence(self.f.home), before_dependencies)
             self.profiles.close()
             restarted = self.http(self.endpoint())
             recovered = restarted.get(self.base + "/catalog-operations", params=self.query)
@@ -219,6 +262,10 @@ class HttpCatalogSetupTests(unittest.TestCase):
             self.assertEqual(
                 stored.json()["function_tool_bindings"], saved["function_tool_bindings"]
             )
+            cold_dependencies = restarted.get(dependency_path, params=dependency_query)
+            self.assertEqual(cold_dependencies.status_code, 200, cold_dependencies.text)
+            self.assertEqual(cold_dependencies.json(), shared)
+            self.assertEqual(last_event_sequence(self.f.home), before_dependencies)
         for response in (
             empty,
             discovered,
@@ -230,6 +277,8 @@ class HttpCatalogSetupTests(unittest.TestCase):
             created,
             durable,
             stored,
+            dependencies,
+            cold_dependencies,
         ):
             self.assertEqual(response.headers["cache-control"], "no-store")
 

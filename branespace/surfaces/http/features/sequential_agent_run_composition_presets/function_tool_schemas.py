@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .function_tool_contracts import (
     FunctionToolCompositionChoicesProjection,
+    FunctionToolLeafDependentsProjection,
     FunctionToolPresetListProjection,
     FunctionToolPresetMutationProjection,
     FunctionToolPresetProjection,
@@ -82,6 +83,79 @@ class FunctionToolCompositionChoicesResponse(FunctionToolCompositionChoicesQuery
         values = asdict(projection)
         for name in ("agent_options", "model_options", "computer_options"):
             values[name] = list(values[name])
+        return cls.model_validate(values)
+
+
+class FunctionToolLeafDependentsQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_revision: PresetRevision
+    tool_binding_id: OpaqueId
+    limit: int = Field(default=50, ge=1, le=100)
+    after_preset_id: PresetId | None = None
+
+
+class FunctionToolGrantKeyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    caller_plugin_id: str = Field(min_length=1, max_length=255)
+    capability_name: Literal["mcp.tool.invoke"]
+    risk_class: Literal["critical"]
+    authority_scope_schema_id: Literal["mcp.tool.invoke.authority_scope.v1"]
+    authority_scope_digest: Digest
+
+
+class FunctionToolDependentSelectionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    binding_id: OpaqueId
+    public_name: str = Field(min_length=1, max_length=128)
+
+
+class FunctionToolDependentProfileResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    preset_id: PresetId
+    preset_revision: PresetRevision
+    display_name: str = Field(min_length=1, max_length=255)
+    selections: list[FunctionToolDependentSelectionResponse] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def unique_bindings(self):
+        values = [item.binding_id for item in self.selections]
+        if len(values) != len(set(values)):
+            raise ValueError("Dependent bindings must be unique.")
+        return self
+
+
+class FunctionToolLeafDependentsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    preset_id: PresetId
+    preset_revision: PresetRevision
+    preset_status: Literal["active", "deleted"]
+    tool_binding_id: OpaqueId
+    grant: FunctionToolGrantKeyResponse
+    profiles: list[FunctionToolDependentProfileResponse] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+    examined_profile_count: int = Field(ge=0, le=100)
+    next_after_preset_id: PresetId | None
+    coverage: Literal["active_saved_function_tool_profiles"]
+    other_paths_may_depend: Literal[True]
+
+    @model_validator(mode="after")
+    def bounded_page(self):
+        ids = [item.preset_id for item in self.profiles]
+        if ids != sorted(set(ids)) or not len(ids) <= self.examined_profile_count <= self.limit:
+            raise ValueError("Dependency page is inconsistent.")
+        if self.next_after_preset_id is not None and (
+            self.examined_profile_count != self.limit
+            or any(identity > self.next_after_preset_id for identity in ids)
+        ):
+            raise ValueError("Dependency continuation is inconsistent.")
+        return self
+
+    @classmethod
+    def from_projection(cls, projection: FunctionToolLeafDependentsProjection):
+        values = asdict(projection)
+        values["profiles"] = [
+            dict(item, selections=list(item["selections"])) for item in values["profiles"]
+        ]
         return cls.model_validate(values)
 
 

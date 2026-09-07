@@ -96,7 +96,55 @@ class FunctionToolPresetListProjection:
     next_after_preset_id: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class FunctionToolGrantKeyProjection:
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolDependentSelectionProjection:
+    binding_id: str
+    public_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolDependentProfileProjection:
+    preset_id: str
+    preset_revision: str
+    display_name: str
+    selections: tuple[FunctionToolDependentSelectionProjection, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolLeafDependentsProjection:
+    preset_id: str
+    preset_revision: str
+    preset_status: str
+    tool_binding_id: str
+    grant: FunctionToolGrantKeyProjection
+    profiles: tuple[FunctionToolDependentProfileProjection, ...]
+    limit: int
+    examined_profile_count: int
+    next_after_preset_id: str | None
+    coverage: str
+    other_paths_may_depend: bool
+
+
 class FunctionToolPresetEndpoint(Protocol):
+    def leaf_dependents(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        tool_binding_id: str,
+        limit: int,
+        after_preset_id: str | None,
+    ) -> FunctionToolLeafDependentsProjection: ...
+
     def composition_choices(
         self, *, execution_profile: str
     ) -> FunctionToolCompositionChoicesProjection: ...

@@ -18,7 +18,11 @@ import {
 } from "./SystemProfilePresentation";
 import { SystemRunProfileEditor } from "./SystemRunProfileEditor";
 import { UiTooltip } from "./UiPrimitives";
-import type { FunctionToolProfile } from "../contracts/functionTools";
+import type {
+  FunctionToolProfile,
+  FunctionToolProfileOperations,
+} from "../contracts/functionTools";
+import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
 import type {
   FunctionToolProfileServices,
   FunctionToolProfilesController,
@@ -554,7 +558,10 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 restoreOrigin();
               }}
             >
-              <ProfileDetails profile={profile()} />
+              <ProfileDetails
+                profile={profile()}
+                functionTools={props.functionTools?.profiles}
+              />
               <div class="profile-subdialog__actions">
                 <button
                   class="system-action"
@@ -744,7 +751,10 @@ function RunProfileRow(props: {
   );
 }
 
-function ProfileDetails(props: { readonly profile: RunProfile }) {
+function ProfileDetails(props: {
+  readonly profile: RunProfile;
+  readonly functionTools?: FunctionToolProfileOperations;
+}) {
   const preset = () => props.profile.preset;
   return (
     <div class="profile-details">
@@ -833,6 +843,13 @@ function ProfileDetails(props: { readonly profile: RunProfile }) {
                       <span>
                         {toolEffectLabel(tool)} · {tool.riskClass} risk
                       </span>
+                      <Show when={tool.sourceClass === "remote_mcp"}>
+                        <FunctionToolLeafDependents
+                          profile={profile()}
+                          tool={tool}
+                          operations={props.functionTools}
+                        />
+                      </Show>
                     </div>
                   </li>
                 )}

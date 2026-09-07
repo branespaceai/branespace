@@ -2851,6 +2851,69 @@ permission readiness, public Run controls, retained roles, typed preparation,
 bearer custody, OAuth and the complete disposable integrated rehearsal remain
 required. No saved API key, live service, installed home or paid model was used.
 
+### Shared MCP leaf-permission dependencies — 2026-09-08
+
+Saved function-tool Profile Details now explicitly reads which active saved
+profiles require the same exact MCP leaf permission. The query compares the
+whole registered critical-risk key and Agent caller, reconstructing the
+historical MCP scope from frozen selections without opening a catalog,
+preparing a Run or granting anything. The prepared authority owner can inspect
+its captured leaf requirement, including after the profile becomes stale;
+expired and foreign requirements remain refused. The public saved-profile
+query fences its source revision and scans candidates in one read snapshot.
+Pages bound profiles examined, advance even over no matches, and identify their
+coverage as active saved function-tool profiles. Running work and direct callers
+may also depend on that permission; this is not a grant-status or readiness claim.
+
+The fixed authenticated HTTP route is
+`GET /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}/tool-leaf-dependents`
+with required `expected_revision` and `tool_binding_id`, bounded `limit`, and
+optional `after_preset_id`. It rejects bodies, unknown/duplicate queries,
+noncanonical page sizes, stale revisions, unknown bindings and typed selections.
+The trusted Shell facade validates the closed response and exact request echo;
+the Details component cancels stale reads and renders names as plain text. No
+kernel contract, durable event, schema migration or dependency was introduced.
+
+Focused R&D evidence:
+
+- The exact shared-revocation and stale-catalog preparation regressions passed
+  (2 tests, 43.265 s). Two initial fixture failures were preserved: direct
+  one-off discovery needed its actual `local.cli` origin, and a negative
+  candidate needed the production ordinal rematerializer to keep its definition
+  digest valid. Neither fix relaxed a production boundary.
+- `tests.integration.extensions.catalogs.test_http_catalog_setup.HttpCatalogSetupTests.test_custom_source_http_setup_saves_exact_remote_and_typed_profile_bindings`,
+  plus `FunctionToolHttpGuardTests.test_authority_precedes_body_query_identity_and_endpoint_work`
+  and `test_queries_bodies_and_idempotency_are_explicit` from
+  `tests.integration.agents.function_tools.test_http_presets`: 3 passed in
+  17.293 s. These include durable metadata-only restart, no event writes and
+  exact matching across two profiles.
+- The shared-revocation regression plus the repository architecture policy and
+  the same four app-service boundary checks as the preceding slice: 6 passed
+  in 50.512 s.
+- `node node_modules/typescript/bin/tsc --noEmit`: passed after correcting an
+  initial UI alert prop name. Vitest over `src/bridge/functionToolClient.test.ts`,
+  `src/host/FunctionToolProfilesPanel.interaction.test.tsx` and
+  `src/bridge/trustedShellSession.test.ts`: 21 passed in 1.32 s. The final added
+  expiry assertion was verified by rerunning the latter file: 9 passed in 501 ms.
+- Ruff/format, `git diff --check`, and a disposable Vite build passed (862 ms;
+  existing large-chunk advisory). Python test inventory remains unchanged.
+
+A real headed browser exercised the actual Settings Details component, trusted
+facade and Core endpoint with two saved fixture profiles sharing one Echo MCP
+leaf. Both names appeared at desktop and 390-pixel width. Independent fixture
+readback retained two profiles, one initial MCP discovery request and no
+computer invocation. Only the missing fixture favicon produced a console error.
+The browser and loopback servers were stopped. Fixture artifacts and logs remain
+under `/private/tmp/branespace-function-tool-dependencies-*`; no user home,
+saved key, installed daemon or live external service was used. A sandboxed CLI
+inspection disrupted the first browser socket; the isolated browser was reopened
+with the required local process permission and its orphaned daemon was stopped.
+
+This remains focused R&D conformance. Complete grant readiness and Run controls,
+retained roles, typed authority preparation, bearer custody, OAuth and the full
+disposable integrated rehearsal are still required; release qualification has
+not been run.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -5210,6 +5273,7 @@ GET  /api/v1/agent-run-sequential-function-tool-composition-options
 GET    /api/v1/agent-run-sequential-function-tool-composition-presets
 POST   /api/v1/agent-run-sequential-function-tool-composition-presets
 GET    /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}
+GET    /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}/tool-leaf-dependents
 PUT    /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}
 DELETE /api/v1/agent-run-sequential-function-tool-composition-presets/{preset_id}
 

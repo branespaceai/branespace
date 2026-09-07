@@ -17,6 +17,7 @@ import {
   functionToolString,
   invalidFunctionToolResponse,
   parseFunctionToolCompositionOptions,
+  parseFunctionToolLeafDependents,
   parseFunctionToolMutation,
   parseFunctionToolOptions,
   parseFunctionToolPage,
@@ -128,6 +129,43 @@ export function createFunctionToolProfileOperations(
     );
   }
   return Object.freeze({
+    listFunctionToolLeafDependents(
+      options: Options<"listFunctionToolLeafDependents">,
+    ) {
+      const presetId = functionToolProfileId(options.presetId);
+      const revision = functionToolRevision(options.expectedRevision);
+      const bindingId = functionToolOpaqueId(options.toolBindingId);
+      const limit = functionToolInteger(options.limit ?? 50, 1, 100);
+      const after =
+        options.afterPresetId === undefined
+          ? undefined
+          : functionToolProfileId(options.afterPresetId);
+      const query = new URLSearchParams({
+        expected_revision: revision,
+        tool_binding_id: bindingId,
+        limit: String(limit),
+      });
+      if (after) query.set("after_preset_id", after);
+      return get(
+        `${ROOT}/${presetId}/tool-leaf-dependents?${query}`,
+        options,
+        (value) => {
+          const result = parseFunctionToolLeafDependents(value);
+          if (
+            result.presetId !== presetId ||
+            result.presetRevision !== revision ||
+            result.toolBindingId !== bindingId ||
+            result.limit !== limit ||
+            (after !== undefined &&
+              (result.profiles.some((item) => item.presetId <= after) ||
+                (result.nextAfterPresetId !== null &&
+                  result.nextAfterPresetId <= after)))
+          )
+            return invalidFunctionToolResponse();
+          return result;
+        },
+      );
+    },
     listFunctionToolProfiles(
       options: Options<"listFunctionToolProfiles"> = {},
     ) {

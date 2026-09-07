@@ -17,6 +17,7 @@ from branespace.app.services.agent_tools.function_tool_options import (
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
+from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.plugin_runtime.computer_mount_state import (
@@ -35,8 +36,13 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.composition_presets import new_preset_id
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agents.composition_presets import (
+    new_preset_id,
+    validate_preset_revision,
+)
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunFunctionToolPresetDocument,
@@ -46,6 +52,8 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -59,6 +67,10 @@ from .dtos import (
     SequentialAgentRunFunctionToolPresetResult,
 )
 from .function_tool_choices import query_function_tool_composition_choices
+from .function_tool_dependencies import (
+    FunctionToolSavedLeafDependents,
+    read_function_tool_leaf_dependents,
+)
 from .queries import preset_result
 
 _COMMAND_PREFIX = "kernel.agent_run.function_tool_composition_presets."
@@ -180,6 +192,62 @@ class FunctionToolPresetService:
                 limit=limit,
                 returned_count=len(page),
                 next_after_preset_id=page[-1].preset_id if len(records) > limit and page else None,
+            )
+
+    def leaf_dependents(
+        self,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        tool_binding_id: str,
+        limit: int = 50,
+        after_preset_id: str | None = None,
+    ) -> FunctionToolSavedLeafDependents:
+        """Inspect a saved MCP permission key without runtime or catalog custody."""
+        with (
+            _errors(),
+            closing(connect_readonly_database(database_path(self._home))) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            require_correlation_id(tool_binding_id)
+            revision = validate_preset_revision(expected_revision)
+            store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+            record = _required(store, preset_id)
+            if record.revision != revision:
+                raise FunctionToolPresetConflict
+            binding = next(
+                (
+                    item
+                    for item in record.document.function_tool_bindings.bindings
+                    if item.payload["binding_id"] == tool_binding_id
+                ),
+                None,
+            )
+            if binding is None:
+                raise FunctionToolPresetNotFound
+            if binding.payload["source_class"] != "remote_mcp":
+                raise FunctionToolPresetUnavailable
+            authority = remote_tool_invocation_scope(binding)
+            # MCP's registered contract fixes critical risk. This reconstructs
+            # historical permission metadata; it neither prepares nor grants it.
+            grant = ScopedPermissionGrant(
+                record.document.agent_provider_plugin_id,
+                "mcp.tool.invoke",
+                RiskClass.CRITICAL,
+                authority.schema_id,
+                authority.digest,
+            )
+            return FunctionToolSavedLeafDependents(
+                record.preset_id,
+                record.revision,
+                record.status.value,
+                tool_binding_id,
+                read_function_tool_leaf_dependents(
+                    store=store,
+                    grant=grant,
+                    limit=limit,
+                    after_preset_id=after_preset_id,
+                ),
             )
 
     def create(

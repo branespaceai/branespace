@@ -105,6 +105,27 @@
   min-width: 0;
 }
 
+.function-tool-dependents {
+  min-width: 0;
+  margin-top: 8px;
+}
+.function-tool-dependents section {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+}
+.function-tool-dependents p {
+  margin: 8px 0;
+  font-size: 0.72rem;
+}
+.function-tool-dependents li {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 640px) {
   .function-tool-editor .profile-editor-fields {
     grid-template-columns: minmax(0, 1fr);

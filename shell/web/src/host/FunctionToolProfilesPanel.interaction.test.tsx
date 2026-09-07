@@ -1,12 +1,14 @@
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   CHOICES,
   DRAFT,
+  DEPENDENCIES,
   OPTIONS,
   PRESET_ID,
   REVISION,
+  TOOL_OPTIONS,
   fixtureProfile,
 } from "../../test-support/functionTools";
 import {
@@ -14,10 +16,12 @@ import {
   type FunctionToolProfile,
   type FunctionToolProfileOperations,
   type FunctionToolProfilePage,
+  type FunctionToolLeafDependents as DependencyPage,
 } from "../contracts/functionTools";
 import type { OnboardingOperations } from "../contracts/onboarding";
 import { SystemProfilesPanel } from "./SystemProfilesPanel";
 import { createFunctionToolProfilesController } from "./functionToolProfilesController";
+import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
 
 vi.mock("../bridge/agenticClient", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../bridge/agenticClient")>()),
@@ -61,6 +65,7 @@ function fixture(initial: readonly FunctionToolProfile[] = []) {
     deleteSequentialCompositionPreset: vi.fn(),
   };
   const profiles = {
+    listFunctionToolLeafDependents: vi.fn(),
     listFunctionToolProfiles: vi.fn().mockResolvedValue({
       presets: initial,
       limit: 50,
@@ -130,6 +135,100 @@ function change(host: HTMLElement, label: string, value: string) {
 }
 
 describe("function-tool profiles in Settings", () => {
+  test("reads shared MCP dependencies only on request and follows a page with no matches", async () => {
+    const { host, profiles } = fixture([fixtureProfile()]);
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+      ).not.toBeNull(),
+    );
+    button(host, `View details for ${DRAFT.displayName}`).click();
+    expect(profiles.listFunctionToolLeafDependents).not.toHaveBeenCalled();
+    const after = `preset_${"4".repeat(32)}`;
+    profiles.listFunctionToolLeafDependents.mockResolvedValueOnce({
+      ...DEPENDENCIES,
+      profiles: [],
+      examinedProfileCount: 50,
+      nextAfterPresetId: after,
+    });
+    button(host, "Show profiles sharing permission for Remote lookup").click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("No matching profiles on this page"),
+    );
+    expect(profiles.listFunctionToolLeafDependents).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        presetId: PRESET_ID,
+        expectedRevision: REVISION,
+        toolBindingId: TOOL_OPTIONS[1]!.bindingId,
+        limit: 50,
+      }),
+    );
+    profiles.listFunctionToolLeafDependents.mockResolvedValueOnce({
+      ...DEPENDENCIES,
+      profiles: [
+        {
+          ...DEPENDENCIES.profiles[0]!,
+          presetId: `preset_${"5".repeat(32)}`,
+          displayName: "<script>Shared profile</script>",
+        },
+      ],
+    });
+    button(host, "Next dependency page").click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("<script>Shared profile</script>"),
+    );
+    expect(host.querySelector("script")).toBeNull();
+    expect(profiles.listFunctionToolLeafDependents).toHaveBeenLastCalledWith(
+      expect.objectContaining({ afterPresetId: after }),
+    );
+    expect(host.textContent).toContain(
+      "Running work and direct tool use may also depend on this permission",
+    );
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(profiles.deleteFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("authority loss discards a late dependency response", async () => {
+    let resolve!: (value: DependencyPage) => void;
+    const read = vi.fn().mockImplementation(
+      () =>
+        new Promise<DependencyPage>((done) => {
+          resolve = done;
+        }),
+    );
+    const [operations, setOperations] = createSignal<
+      FunctionToolProfileOperations | undefined
+    >({
+      listFunctionToolLeafDependents: read,
+    } as unknown as FunctionToolProfileOperations);
+    const host = document.createElement("div");
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <FunctionToolLeafDependents
+            profile={fixtureProfile()}
+            tool={TOOL_OPTIONS[1]!}
+            operations={operations()}
+          />
+        ),
+        host,
+      ),
+    );
+    button(host, "Show profiles sharing permission for Remote lookup").click();
+    expect(read).toHaveBeenCalledTimes(1);
+    setOperations(undefined);
+    resolve(DEPENDENCIES);
+    await Promise.resolve();
+    expect(read.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(host.querySelector("section")).toBeNull();
+    expect(
+      button(host, "Show profiles sharing permission for Remote lookup")
+        .disabled,
+    ).toBe(true);
+  });
+
   test("a late inventory read cannot hide a successful save or resurrect a deleted profile", async () => {
     let finishRead!: (page: FunctionToolProfilePage) => void;
     const list = vi.fn().mockImplementation(
@@ -138,12 +237,10 @@ describe("function-tool profiles in Settings", () => {
           finishRead = resolve;
         }),
     );
-    const remove = vi
-      .fn()
-      .mockResolvedValue({
-        preset: fixtureProfile({ status: "deleted" }),
-        changed: true,
-      });
+    const remove = vi.fn().mockResolvedValue({
+      preset: fixtureProfile({ status: "deleted" }),
+      changed: true,
+    });
     const controller = createRoot((dispose) => {
       disposers.push(dispose);
       return createFunctionToolProfilesController({

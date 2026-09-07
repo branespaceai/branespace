@@ -30,6 +30,10 @@ from branespace.surfaces.http.features.sequential_agent_run_composition_presets.
     FunctionToolAgentChoiceProjection,
     FunctionToolCompositionChoicesProjection,
     FunctionToolComputerChoiceProjection,
+    FunctionToolDependentProfileProjection,
+    FunctionToolDependentSelectionProjection,
+    FunctionToolGrantKeyProjection,
+    FunctionToolLeafDependentsProjection,
     FunctionToolModelChoiceProjection,
     FunctionToolOptionProjection,
     FunctionToolOptionsProjection,
@@ -98,6 +102,42 @@ class AppFunctionToolPresetEndpoint:
                     FunctionToolComputerChoiceProjection(**asdict(item))
                     for item in result.computer_options
                 ),
+            )
+
+    def leaf_dependents(self, **query) -> FunctionToolLeafDependentsProjection:
+        with _endpoint_errors():
+            result = self._service.leaf_dependents(**query)
+            page = result.page
+            return FunctionToolLeafDependentsProjection(
+                preset_id=result.preset_id,
+                preset_revision=result.preset_revision,
+                preset_status=result.preset_status,
+                tool_binding_id=result.tool_binding_id,
+                grant=FunctionToolGrantKeyProjection(
+                    **(
+                        asdict(page.grant)
+                        | {
+                            "risk_class": page.grant.risk_class.value,
+                        }
+                    )
+                ),
+                profiles=tuple(
+                    FunctionToolDependentProfileProjection(
+                        preset_id=item.preset_id,
+                        preset_revision=item.preset_revision,
+                        display_name=item.display_name,
+                        selections=tuple(
+                            FunctionToolDependentSelectionProjection(**asdict(tool))
+                            for tool in item.selections
+                        ),
+                    )
+                    for item in page.profiles
+                ),
+                limit=page.limit,
+                examined_profile_count=page.examined_profile_count,
+                next_after_preset_id=page.next_after_preset_id,
+                coverage=page.coverage,
+                other_paths_may_depend=page.other_paths_may_depend,
             )
 
     def tool_options(self, **query) -> FunctionToolOptionsProjection:

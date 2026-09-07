@@ -78,6 +78,7 @@ const commands: TrustedCommandOperations = {
   deleteFunctionToolProfile: vi.fn(),
   listFunctionToolCompositionOptions: vi.fn(),
   listFunctionToolOptions: vi.fn(),
+  listFunctionToolLeafDependents: vi.fn(),
   listDomainRecordAuthorities: vi.fn(),
   inspectDomainRecordAuthority: vi.fn(),
   selectExternalDomainRecordAuthority: vi.fn(),

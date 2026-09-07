@@ -88,7 +88,9 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         )
         self.command = dict(
             authority_requirement_id=inspected.authority_requirement_id,
-            command_origin=ORIGIN["command_origin"],
+            # This fixture calls the one-off app/CLI discovery entry point.
+            # HTTP discovery requires its separate idempotent command owner.
+            command_origin="local.cli",
         )
         catalog_grant_command(
             self.authority,

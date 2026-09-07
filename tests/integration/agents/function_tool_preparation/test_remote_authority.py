@@ -6,10 +6,11 @@ import copy
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.agent_tools.function_tool_options import _with_ordinal
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
 )
@@ -231,6 +232,80 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         )
         current = self.grants.inspect()
         leaf = current.requirements[3]
+        # Same-looking metadata does not make another caller or another tool
+        # dependent on this exact permission key. The first page is a miss.
+        for preset_id, document in (
+            (
+                "preset_" + "0" * 32,
+                replace(
+                    self.profile.record.document,
+                    agent_provider_plugin_id="ai.branespace.fixture.another_engine",
+                ),
+            ),
+            (
+                "preset_" + "1" * 32,
+                replace(
+                    self.profile.record.document,
+                    function_tool_bindings=SavedToolBindingSet(
+                        (
+                            _with_ordinal(
+                                self.profile.record.document.function_tool_bindings.bindings[1], 1
+                            ),
+                        )
+                    ),
+                ),
+            ),
+        ):
+            self.harness.preset_service.create(
+                preset_id=preset_id,
+                document=document,
+                timestamp="2026-09-06T12:03:00.000Z",
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+        before = self.harness.events.list_events()
+        dependents, cursor = [], None
+        with patch(
+            "socket.getaddrinfo", side_effect=AssertionError("Dependency read performed DNS")
+        ):
+            for index in range(8):
+                page = self.grants.leaf_dependents(
+                    requirement_id=leaf.requirement_id,
+                    limit=1,
+                    after_preset_id=cursor,
+                )
+                self.assertEqual(page.grant, leaf.grant)
+                self.assertEqual(page.coverage, "active_saved_function_tool_profiles")
+                self.assertTrue(page.other_paths_may_depend)
+                self.assertEqual(page.examined_profile_count, 1)
+                if index == 0:
+                    self.assertEqual(page.profiles, ())
+                    self.assertEqual(page.next_after_preset_id, "preset_" + "0" * 32)
+                dependents.extend(page.profiles)
+                if page.next_after_preset_id is None:
+                    break
+                self.assertNotEqual(page.next_after_preset_id, cursor)
+                cursor = page.next_after_preset_id
+            else:
+                self.fail("Dependency pages did not terminate.")
+        self.assertEqual(
+            {item.preset_id for item in dependents},
+            {inspected.preset_id, clone.preset_id},
+        )
+        for dependent in dependents:
+            self.assertEqual(
+                [item.binding_id for item in dependent.selections], [leaf.tool_binding_id]
+            )
+        self.assertEqual(self.harness.events.list_events(), before)
+        for options in (
+            {"requirement_id": current.requirements[0].requirement_id},
+            {"requirement_id": str(uuid4())},
+            {"requirement_id": leaf.requirement_id, "limit": True},
+            {"requirement_id": leaf.requirement_id, "limit": 101},
+            {"requirement_id": leaf.requirement_id, "after_preset_id": "not-a-preset"},
+        ):
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                self.grants.leaf_dependents(**options)
         self.revoke(current, leaf)
         self.assertEqual(self.states(other_inspection)[3][0].status.value, "revoked")
         self.assertTrue(self.authorize(inspected, idempotency_key=key).duplicate)
@@ -261,9 +336,20 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             self.authorize(current)
         self.assertEqual(self.harness.events.list_events(), before)
         self.catalog.close()
+        dependents = self.grants.leaf_dependents(
+            requirement_id=current.requirements[3].requirement_id
+        )
+        self.assertEqual(
+            [item.preset_id for item in dependents.profiles], [self.profile.record.preset_id]
+        )
+        self.assertNotEqual(dependents.profiles[0].preset_revision, current.preset_revision)
+        self.assertEqual(self.harness.events.list_events(), before)
         self.revoke(current, current.requirements[3])
         self.assertEqual(self.states(current)[3][0].status.value, "revoked")
         self.assertEqual(len(self.harness.events.list_events()), len(before) + 1)
+        self.clock += 60
+        with self.assertRaises(FunctionToolAuthorityUnavailable):
+            self.grants.leaf_dependents(requirement_id=current.requirements[3].requirement_id)
 
     def test_expiry_after_grant_writes_rolls_back_the_complete_set(self):
         inspected = self.grants.inspect()

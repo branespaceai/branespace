@@ -38,6 +38,7 @@ afterEach(() => {
 
 function fixture(preset?: FunctionToolProfile) {
   const profiles = {
+    listFunctionToolLeafDependents: vi.fn(),
     listFunctionToolProfiles: vi.fn(),
     inspectFunctionToolProfile: vi.fn(),
     deleteFunctionToolProfile: vi.fn(),

@@ -73,6 +73,34 @@ export interface FunctionToolProfilePage {
   readonly nextAfterPresetId: string | null;
 }
 
+export interface FunctionToolLeafDependents {
+  readonly presetId: string;
+  readonly presetRevision: string;
+  readonly presetStatus: "active" | "deleted";
+  readonly toolBindingId: string;
+  readonly grant: {
+    readonly callerPluginId: string;
+    readonly capabilityName: "mcp.tool.invoke";
+    readonly riskClass: "critical";
+    readonly authorityScopeSchemaId: "mcp.tool.invoke.authority_scope.v1";
+    readonly authorityScopeDigest: string;
+  };
+  readonly profiles: readonly {
+    readonly presetId: string;
+    readonly presetRevision: string;
+    readonly displayName: string;
+    readonly selections: readonly {
+      readonly bindingId: string;
+      readonly publicName: string;
+    }[];
+  }[];
+  readonly limit: number;
+  readonly examinedProfileCount: number;
+  readonly nextAfterPresetId: string | null;
+  readonly coverage: "active_saved_function_tool_profiles";
+  readonly otherPathsMayDepend: true;
+}
+
 export interface FunctionToolAgentChoice {
   readonly providerId: string;
   readonly providerPluginId: string;
@@ -122,6 +150,16 @@ export class FunctionToolProfileMutationError extends Error {
 }
 type Request = { readonly signal?: AbortSignal };
 export interface FunctionToolProfileOperations {
+  listFunctionToolLeafDependents(
+    options: Request & {
+      readonly presetId: string;
+      readonly expectedRevision: string;
+      readonly toolBindingId: string;
+      readonly limit?: number;
+      readonly afterPresetId?: string;
+    },
+  ): Promise<FunctionToolLeafDependents>;
+
   listFunctionToolProfiles(
     options?: Request & {
       readonly limit?: number;

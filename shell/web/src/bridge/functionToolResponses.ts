@@ -3,6 +3,7 @@ import {
   FUNCTION_TOOL_FAMILY,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolCompositionOptions,
+  type FunctionToolLeafDependents,
   type FunctionToolOption,
   type FunctionToolOptions,
   type FunctionToolProfile,
@@ -183,6 +184,103 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
       (item) =>
         item.sourceClass === "remote_mcp" && item.catalogOperationId === null,
     )
+  )
+    return invalidFunctionToolResponse();
+  return result;
+}
+
+export function parseFunctionToolLeafDependents(
+  value: unknown,
+): FunctionToolLeafDependents {
+  const record = requireExactRecord(value, [
+    "preset_id",
+    "preset_revision",
+    "preset_status",
+    "tool_binding_id",
+    "grant",
+    "profiles",
+    "limit",
+    "examined_profile_count",
+    "next_after_preset_id",
+    "coverage",
+    "other_paths_may_depend",
+  ]);
+  const grant = requireExactRecord(record.grant, [
+    "caller_plugin_id",
+    "capability_name",
+    "risk_class",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+  ]);
+  if (record.other_paths_may_depend !== true)
+    return invalidFunctionToolResponse();
+  const result: FunctionToolLeafDependents = {
+    presetId: functionToolProfileId(record.preset_id),
+    presetRevision: functionToolRevision(record.preset_revision),
+    presetStatus: functionToolOneOf(record.preset_status, [
+      "active",
+      "deleted",
+    ]),
+    toolBindingId: functionToolOpaqueId(record.tool_binding_id),
+    grant: {
+      callerPluginId: functionToolString(grant.caller_plugin_id),
+      capabilityName: functionToolOneOf(grant.capability_name, [
+        "mcp.tool.invoke",
+      ]),
+      riskClass: functionToolOneOf(grant.risk_class, ["critical"]),
+      authorityScopeSchemaId: functionToolOneOf(
+        grant.authority_scope_schema_id,
+        ["mcp.tool.invoke.authority_scope.v1"],
+      ),
+      authorityScopeDigest: digest(grant.authority_scope_digest),
+    },
+    profiles: functionToolArray(record.profiles, 100).map((value) => {
+      const item = requireExactRecord(value, [
+        "preset_id",
+        "preset_revision",
+        "display_name",
+        "selections",
+      ]);
+      const selections = functionToolArray(item.selections, 32).map((value) => {
+        const tool = requireExactRecord(value, ["binding_id", "public_name"]);
+        return {
+          bindingId: functionToolOpaqueId(tool.binding_id),
+          publicName: functionToolString(tool.public_name, 128),
+        };
+      });
+      if (!selections.length) return invalidFunctionToolResponse();
+      uniqueFunctionToolIds(selections.map((tool) => tool.bindingId));
+      return {
+        presetId: functionToolProfileId(item.preset_id),
+        presetRevision: functionToolRevision(item.preset_revision),
+        displayName: functionToolString(item.display_name),
+        selections,
+      };
+    }),
+    limit: functionToolInteger(record.limit, 1, 100),
+    examinedProfileCount: functionToolInteger(
+      record.examined_profile_count,
+      0,
+      100,
+    ),
+    nextAfterPresetId: nullable(
+      record.next_after_preset_id,
+      functionToolProfileId,
+    ),
+    coverage: functionToolOneOf(record.coverage, [
+      "active_saved_function_tool_profiles",
+    ]),
+    otherPathsMayDepend: true,
+  };
+  sorted(result.profiles.map((item) => item.presetId));
+  if (
+    result.profiles.length > result.examinedProfileCount ||
+    result.examinedProfileCount > result.limit ||
+    (result.nextAfterPresetId !== null &&
+      (result.examinedProfileCount !== result.limit ||
+        result.profiles.some(
+          (item) => item.presetId > result.nextAfterPresetId!,
+        )))
   )
     return invalidFunctionToolResponse();
   return result;

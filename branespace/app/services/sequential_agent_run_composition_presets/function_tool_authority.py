@@ -54,6 +54,11 @@ from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
 
+from .function_tool_dependencies import (
+    FunctionToolLeafDependents,
+    query_function_tool_leaf_dependents,
+)
+
 _PREFIX = "kernel.agent_tools.profile_grants."
 _POLICY = CommandPolicy(
     descriptors=tuple(
@@ -196,6 +201,35 @@ class FunctionToolProfileAuthority:
             tuple(item.view for item in snapshot.requirements),
             max(0, math.floor(snapshot.deadline - self._now())),
         )
+
+    def leaf_dependents(
+        self,
+        *,
+        requirement_id: str,
+        limit: int = 50,
+        after_preset_id: str | None = None,
+    ) -> FunctionToolLeafDependents:
+        """Inspect captured shared leaf impact even if live preparation became stale."""
+        with self._entry():
+            require_correlation_id(requirement_id)
+            snapshot, requirements = self._select(
+                "revoke",
+                {
+                    "expected_preset_revision": self._profile.record.revision,
+                    "requirement_id": requirement_id,
+                },
+            )
+            requirement = requirements[0].view
+            if requirement.role != "leaf_effect":
+                raise FunctionToolAuthorityUnavailable("tool_profile_dependency_not_remote_leaf")
+            result = query_function_tool_leaf_dependents(
+                home=self._profile.home,
+                grant=requirement.grant,
+                limit=limit,
+                after_preset_id=after_preset_id,
+            )
+            self._require_deadline(snapshot)
+            return result
 
     def authorize_all(
         self,

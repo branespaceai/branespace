@@ -192,6 +192,10 @@ describe("trusted Web Shell session expiry", () => {
     expect(session.commands).not.toHaveProperty("get");
     await vi.advanceTimersByTimeAsync(5_000);
     await expect(session.commands.listFunctionToolProfiles()).rejects.toThrow("Command authority unavailable.");
+    await expect(session.commands.listFunctionToolLeafDependents({
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      toolBindingId: "11111111-1111-4111-8111-111111111111",
+    })).rejects.toThrow("Command authority unavailable.");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

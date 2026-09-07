@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict
 from typing import Annotated
 
@@ -33,6 +34,8 @@ from .contracts import (
 from .function_tool_schemas import (
     FunctionToolCompositionChoicesQuery,
     FunctionToolCompositionChoicesResponse,
+    FunctionToolLeafDependentsQuery,
+    FunctionToolLeafDependentsResponse,
     FunctionToolOptionsQuery,
     FunctionToolOptionsResponse,
     FunctionToolPresetCreateRequest,
@@ -128,6 +131,37 @@ async def get_tool_preset(
     await _no_body(request)
     projection = await _call(_endpoint(services).get_preset, preset_id=require_preset_id(preset_id))
     return no_store_model(FunctionToolPresetResponse.from_projection(projection))
+
+
+@router.get(
+    "/agent-run-sequential-function-tool-composition-presets/{preset_id}/tool-leaf-dependents",
+    response_model=FunctionToolLeafDependentsResponse,
+)
+async def get_tool_leaf_dependents(
+    request: Request,
+    preset_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    await _no_body(request)
+    pairs = list(request.query_params.multi_items())
+    if len(pairs) != len(dict(pairs)):
+        raise_http_error(422, "Duplicate dependency query parameter.")
+    values = dict(pairs)
+    limit = values.get("limit", "50")
+    if re.fullmatch(r"[1-9][0-9]{0,2}", limit) is None:
+        raise_http_error(422, "Dependency page size is invalid.")
+    try:
+        query = FunctionToolLeafDependentsQuery.model_validate(values | {"limit": int(limit)})
+    except ValidationError:
+        raise_http_error(422, "Dependency query is invalid.")
+    projection = await _call(
+        _endpoint(services).leaf_dependents,
+        preset_id=require_preset_id(preset_id),
+        **query.model_dump(),
+    )
+    return no_store_model(FunctionToolLeafDependentsResponse.from_projection(projection))
 
 
 @router.post(
