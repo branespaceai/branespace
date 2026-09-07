@@ -1235,6 +1235,46 @@ user's development API-key permission remains available; these scenarios used
 synthetic model responses and disposable loopback servers, with no key access or
 paid model requests. The existing remaining-work list continues to apply.
 
+### R&D progress — bounded Web presenter delivery
+
+The Job/page approval owner now has a request-thread delivery bridge. Only the
+Run thread touches proposal custody, admission, and its database; authenticated
+Web requests receive immutable review snapshots or queue one exact proof. Both
+waits and decision acknowledgements are bounded. A timed-out or disconnected
+waiter does not deny consent, cancel the Run, or retry an effect. Exact command
+replays return finite process-local acknowledgement metadata; custody loss does
+not claim durable command replay or recreate the review.
+
+The bridge checks the kernel command-origin policy before selectors, binds every
+request to its Job, Run, worker and live page key, and releases the presenter lock
+before waiting or performing MCP I/O. Terminal delivery removes the private
+argument rendering. Lost approval readback reports `outcome_unknown` without
+dispatch. Explicit host shutdown immediately retires the page key and wakes the
+Run, while leaving an unacknowledged prepared record inspectable. A deterministic
+cross-thread shutdown scenario exposed and corrected foreign-thread mutation of
+the owner's in-flight private state.
+
+Focused evidence includes five passing scenarios: approve then execute through
+the actual MCP provider, wait timeout then deny, rejected proof and exact replay,
+shutdown during currentness checking, and lost approval acknowledgement. Logs are
+`/private/tmp/branespace-mcp-presenter-bridge-*.log`. The earlier shutdown failure
+and rejected package layouts remain recorded. Delivery now belongs to the
+existing Web presenter package; no package budget or exception was increased.
+The repository policy and two service import-boundary checks pass (3 tests,
+12.993 seconds), recorded in
+`/private/tmp/branespace-mcp-presenter-delivery-architecture.log`. Test discovery
+reports 8,465 cases in 888 modules. Ruff and whitespace checks pass.
+After the final file placement, the actual approval-to-MCP path and deterministic
+shutdown scenario pass again (2 tests, 47.165 seconds), recorded in
+`/private/tmp/branespace-mcp-presenter-delivery-real-path.log`.
+
+This bridge is application composition, not yet an HTTP route, Shell component,
+production worker coordinator, or a controlling-terminal presenter. Its
+verification used synthetic browser/model data and disposable loopback MCP
+servers without credentials or paid model requests. Full integration and the
+remaining implementation phases below are still required; this is R&D evidence,
+not release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

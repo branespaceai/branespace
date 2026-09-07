@@ -191,6 +191,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_model_execution.py",
                 "function_tool_model_moves.py",
                 "function_tool_model_preparation.py",
+                "function_tool_operation_approval.py",
                 "function_tool_operations.py",
                 "function_tool_options.py",
                 "function_tool_preparation.py",

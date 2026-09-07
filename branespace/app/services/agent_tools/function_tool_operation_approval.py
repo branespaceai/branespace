@@ -1,8 +1,8 @@
-"""One serial MCP review in private Run custody, with durable consent metadata.
+"""Run-bound MCP review in private custody, with durable consent metadata.
 
 The trusted host authors the entire rendering. A Web decision requires the
 separate Job/page presenter key and an acknowledged canonical approval CAS.
-This owner neither dispatches a tool nor turns uncertain persistence into a
+This Run-thread owner neither dispatches a tool nor turns uncertain persistence into a
 failure observation. CLI presentation and credential-bearing lanes are separate.
 """
 
@@ -134,6 +134,8 @@ class FunctionToolOperationApprovals:
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._pending: _Pending | None = None
         self._approved = None
+        self._last_acknowledged = None
+        self._presenter_attached = False
         self._presenter = self._resolve_presenter()
         journal._operation_approvals = self
 
@@ -383,6 +385,8 @@ class FunctionToolOperationApprovals:
         return replacement
 
     def _terminate(self, state, diagnostic):
+        if self._closed.is_set():
+            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
         pending = self._pending
         expected = pending.review.approval
         replacement = expected.transition(
@@ -545,10 +549,12 @@ class FunctionToolOperationApprovals:
 
     def _readback(self, expected):
         try:
-            if self._store.get_by_id(expected.payload["approval_id"]) != expected:
+            current = self._store.get_by_id(expected.payload["approval_id"])
+            if current != expected:
                 raise ValueError
         except Exception:
             self._uncertain()
+        self._last_acknowledged = current
 
     def _approved_consumed(self):
         expected = self._approved.review.approval
@@ -568,20 +574,27 @@ class FunctionToolOperationApprovals:
 
     def _guard_admission(self, approval, operation):
         """Guard bounded journal work. The gateway runs outside this lock."""
+        approved = self._approved
         if (
             self._closed.is_set()
             or current_thread() is not self._thread
             or self._busy
-            or self._approved is None
-            or approval != self._approved.review.approval
-            or self._journal._monotonic_time() >= self._approved.deadline_monotonic
+            or approved is None
+            or approval != approved.review.approval
+            or self._journal._monotonic_time() >= approved.deadline_monotonic
         ):
             raise FunctionToolAdmissionError("tool_operation_presenter_unavailable")
+
+        def admitted():
+            if self._closed.is_set() or self._approved is not approved:
+                raise FunctionToolAdmissionError("tool_operation_presenter_unavailable")
+            return operation()
+
         try:
             return self._presenters.run_while_tool_operation_session_active(
                 job_id=self._admission._job_id,
                 binding=self._presenter,
-                operation=operation,
+                operation=admitted,
             )
         except WebShellPresenterUnavailableError:
             raise FunctionToolAdmissionError("tool_operation_presenter_unavailable") from None
@@ -598,7 +611,10 @@ class FunctionToolOperationApprovals:
 
     def close(self):
         self._closed.set()
-        self._pending = self._approved = None
+        # A request thread may revoke authority immediately, but the Run thread
+        # alone clears state that its in-flight admission still references.
+        if current_thread() is self._thread:
+            self._pending = self._approved = None
         if self._presenter_id is not None:
             self._presenters.retire_tool_operation_session(
                 job_id=self._admission._job_id,
