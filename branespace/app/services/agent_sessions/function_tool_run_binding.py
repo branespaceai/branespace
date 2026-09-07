@@ -9,17 +9,27 @@ from __future__ import annotations
 from contextlib import closing
 
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.conversations.contracts import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_MESSAGE_BRANE_TYPE,
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agent_tools.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
     validate_function_tool_turn_run_bound,
 )
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
@@ -27,6 +37,19 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnState,
 )
+from branespace.kernel.domain.substrate.branes import (
+    BRANE_CREATED_EVENT_TYPE,
+    BRANE_EVENT_SOURCE,
+    RELATION_CREATED_EVENT_TYPE,
+    RELATION_EVENT_SOURCE,
+    RelationParticipant,
+    RelationTargetType,
+    relation_participants_payload,
+)
+from branespace.kernel.domain.substrate.message_content import (
+    message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 class FunctionToolTurnBindingUnavailable(RuntimeError):
@@ -129,7 +152,94 @@ def _turn_for_consent(connection, consent):
         }
     ):
         raise ValueError
+    _require_submitted_input(connection, consent=consent, turn=turn)
     return rows
+
+
+def _require_submitted_input(connection, *, consent, turn):
+    events, branes, relations = (
+        SQLiteEventStore(connection),
+        SQLiteBraneStore(connection),
+        SQLiteRelationStore(connection),
+    )
+    for identity, kind in (
+        (turn.conversation_id, CORE_CONVERSATION_BRANE_TYPE),
+        (turn.submitted_message_id, CORE_MESSAGE_BRANE_TYPE),
+    ):
+        brane = branes.get_brane(identity)
+        event = None if brane is None else events.get_event(brane.source_event_id)
+        if (
+            brane is None
+            or brane.brane_type != kind
+            or event is None
+            or event.event_type != BRANE_CREATED_EVENT_TYPE
+            or event.source != BRANE_EVENT_SOURCE
+            or event.payload != {"brane_id": identity, "brane_type": kind}
+            or event.sequence >= turn.accepted_event_sequence
+            or kind == CORE_MESSAGE_BRANE_TYPE
+            and event.actor_id != "local.node.operator"
+        ):
+            raise ValueError
+    contents = relations.list_relations_for_target_by_types(
+        target_type=RelationTargetType.BRANE.value,
+        target_id=turn.submitted_message_id,
+        relation_types=(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
+        limit=2,
+    )
+    if len(contents) != 1:
+        raise ValueError
+    for kind, members in (
+        (
+            CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+            (
+                ("conversation", RelationTargetType.BRANE, turn.conversation_id),
+                ("message", RelationTargetType.BRANE, turn.submitted_message_id),
+            ),
+        ),
+        (
+            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            (
+                ("message", RelationTargetType.BRANE, turn.submitted_message_id),
+                ("content", RelationTargetType.OBJECT, turn.submitted_content_object_id),
+            ),
+        ),
+    ):
+        participants = tuple(
+            RelationParticipant(role=role, target_type=target, target_id=identity, position=index)
+            for index, (role, target, identity) in enumerate(members, 1)
+        )
+        relation = relations.find_relation_by_type_and_participants(
+            relation_type=kind, participants=participants
+        )
+        event = None if relation is None else events.get_event(relation.source_event_id)
+        if (
+            relation is None
+            or relation.weight != 1
+            or relation.schema_version != 1
+            or event is None
+            or event.event_type != RELATION_CREATED_EVENT_TYPE
+            or event.source != RELATION_EVENT_SOURCE
+            or event.actor_id != "local.node.operator"
+            or event.sequence >= turn.accepted_event_sequence
+            or event.payload
+            != {
+                "relation_id": relation.id,
+                "relation_type": kind,
+                "weight": relation.weight,
+                "schema_version": relation.schema_version,
+                "participants": relation_participants_payload(participants),
+            }
+        ):
+            raise ValueError
+    request = AgentRunRequest.from_sequential_payload(
+        consent.prepare_result.plan.payload["request"]
+    )
+    expected = message_content_bytes_from_text_blocks(request.text_goals)
+    content = LocalObjectStore(root=consent.profile.home / "objects").get_bounded(
+        ObjectId(turn.submitted_content_object_id), max_bytes=len(expected)
+    )
+    if content != expected:
+        raise ValueError
 
 
 def _payload(turn, consent, challenge, *, previous_revision):

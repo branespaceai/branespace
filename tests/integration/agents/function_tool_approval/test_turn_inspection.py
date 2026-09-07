@@ -28,6 +28,10 @@ from branespace.app.services.agent_sessions.commands import (
     _record_turn_execution_relation,
 )
 from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.conversations.message_graph import (
+    record_message_graph_in_current_transaction,
+    store_text_blocks_content,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
@@ -361,10 +365,12 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
             )
 
 
-def queued_and_running_turn(home, binding, *, selection=None):
+def queued_and_running_turn(home, binding, *, selection=None, text_blocks=None):
     # This uses the existing canonical turn event, brane, relation and projection
     # writers before the fixture's outer Run admission. It is not public Profile
     # submission or a production conversation coordinator.
+    content = None if text_blocks is None else store_text_blocks_content(home, text_blocks)
+    content_id = "0" * 64 if content is None else content.object_id.value
     with closing(connect_existing_database(database_path(home))) as connection:
         transactions, events = SQLiteUnitOfWork(connection), SQLiteEventStore(connection)
         registry = _brane_registry(connection, transactions=transactions, events=events)
@@ -376,11 +382,20 @@ def queued_and_running_turn(home, binding, *, selection=None):
                     scope=scope, brane_type=kind, actor_id=ACTOR
                 )
 
-            conversation, submitted, turn_brane = (
-                brane("core.conversation"),
-                brane("core.message"),
-                brane(CORE_CONVERSATION_TURN_BRANE_TYPE),
+            conversation = brane("core.conversation")
+            submitted_id = (
+                brane("core.message").id
+                if content is None
+                else record_message_graph_in_current_transaction(
+                    registry=registry,
+                    scope=scope,
+                    conversation_id=conversation.id,
+                    content_object_id=content_id,
+                    content_size_bytes=content.size_bytes,
+                    actor_id=ACTOR,
+                ).message_id
             )
+            turn_brane = brane(CORE_CONVERSATION_TURN_BRANE_TYPE)
             for kind, participants in (
                 (
                     CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
@@ -388,7 +403,7 @@ def queued_and_running_turn(home, binding, *, selection=None):
                 ),
                 (
                     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
-                    (("turn", turn_brane.id), ("message", submitted.id)),
+                    (("turn", turn_brane.id), ("message", submitted_id)),
                 ),
             ):
                 registry.create_relation_in_current_transaction(
@@ -428,8 +443,8 @@ def queued_and_running_turn(home, binding, *, selection=None):
                     {
                         "turn_id": turn_brane.id,
                         "conversation_id": conversation.id,
-                        "submitted_message_id": submitted.id,
-                        "submitted_content_object_id": "0" * 64,
+                        "submitted_message_id": submitted_id,
+                        "submitted_content_object_id": content_id,
                         "execution_profile": binding["execution_profile"],
                         "preset_id": selection.preset_id,
                         "preset_revision": selection.preset_revision,
@@ -456,8 +471,8 @@ def queued_and_running_turn(home, binding, *, selection=None):
                 AgentSessionTurnRecord(
                     turn_id=turn_brane.id,
                     conversation_id=conversation.id,
-                    submitted_message_id=submitted.id,
-                    submitted_content_object_id="0" * 64,
+                    submitted_message_id=submitted_id,
+                    submitted_content_object_id=content_id,
                     selection=selection,
                     state=AgentSessionTurnState.QUEUED,
                     revision=1,

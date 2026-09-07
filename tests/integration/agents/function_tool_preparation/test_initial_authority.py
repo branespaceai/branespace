@@ -64,10 +64,13 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 )
             },
         )
-        self.turn = turn_fixture.queued_and_running_turn(
-            profile.home, binding.payload, selection=selection
-        )
         _, request, _ = consent_fixture.payloads(profile.record.document.execution_profile)
+        self.turn = turn_fixture.queued_and_running_turn(
+            profile.home,
+            binding.payload,
+            selection=selection,
+            text_blocks=tuple(block["text"] for block in request["request"]["goal"]),
+        )
         request["request"]["metadata"]["branespace.conversation_turn.v1"].update(
             turn_id=self.turn.turn_id,
             conversation_id=self.turn.conversation_id,

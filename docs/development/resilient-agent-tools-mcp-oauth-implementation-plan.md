@@ -2218,6 +2218,53 @@ roles, credentials, OAuth, and the complete disposable rehearsal remain
 required. No saved key, live account, main checkout, provider pin, release
 artifact, or exhaustive qualification was used or changed.
 
+### Canonical Submitted Input At Initial Consent — 2026-09-07
+
+R&D mode. Initial authority capture, consumption, and the managed launch claim
+now prove the submitted message and conversation branes, their canonical
+creation and content/membership relation events, and the exact bounded object
+bytes. The submitted text blocks must equal the approved request goal in their
+original order. A foreign goal cannot borrow a real turn's identifiers.
+Missing or corrupt content and contradictory relation projections refuse
+authority. Input lost after capture invalidates consumption without a Run;
+input lost after consumption refuses launch and retains the actual bound
+zero-Move Run. The managed consent fixture now uses an object-backed message.
+
+The prior inspection compatibility cases also exposed an import cycle in the
+publication proof when inspection starts in a fresh process. Resolving that
+inspection function at proof use fixes the cycle without weakening the proof.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_input.FunctionToolTurnInputTests.test_foreign_goal_cannot_borrow_an_exact_canonical_turn_claim
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_input.FunctionToolTurnInputTests.test_foreign_goal_cannot_borrow_an_exact_canonical_turn_claim tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_completed_run_publishes_its_object_backed_answer_and_turn_graph
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_turn_input
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_authority.FunctionToolInitialAuthorityTests.test_production_consumption_requires_the_live_fence_and_creates_one_zero_move_run tests.integration.agents.function_tool_approval.test_turn_inspection
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_turn_inspection.FunctionToolTurnInspectionTests.test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor tests.integration.agents.function_tool_approval.test_turn_inspection.FunctionToolTurnInspectionTests.test_terminal_uncertain_turn_classifies_only_its_unclosed_dispatch
+.venv/bin/python -B -m unittest tests.unit.app.services.agent_sessions.test_sequential_completion
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+The changed-goal reproduction first failed as expected in 29.402 seconds.
+The corrected goal check and complete managed publication passed together in
+94.679 seconds. All five input regression cases passed in 154.811 seconds.
+The four compatibility cases exposed two fresh-process import failures in
+143.804 seconds; both exact failed cases passed after the import correction in
+88.650 seconds. All three publication-proof unit cases passed in 0.000 seconds.
+The five focused architecture checks passed in 23.000 seconds; the final
+policy/inventory check passed in 11.556 seconds. Ruff, formatting, and diff
+checks cover this slice. Discovery records 8,607 tests in 910 modules.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-turn-input-*.log`.
+This proves current submitted text, not the still-unjoined canonical history,
+workspace, or accepted artifact inputs. Public preparation/submission, retained
+roles, prompt cancellation controls, credentials, OAuth, and the complete
+disposable rehearsal remain required. No saved key, live account, main
+checkout, provider pin, release artifact, or exhaustive qualification was used
+or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -8,7 +8,6 @@ from branespace.app.services.agent_runs.core.profile_inspection import (
     AgentRunInspectionProfileKind,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.kernel.domain.agents.sequential_contracts import AgentRunSequentialResponse
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
@@ -95,6 +94,12 @@ def require_sequential_completion_execution_profile(execution_profile: str) -> N
 
 
 def _require_function_tool_completion(home, payload, invocation_id, profile, turn_id):
+    # The sequential package also composes session workspaces while importing.
+    # Resolve the inspection function only once module initialization is over.
+    from branespace.app.services.agent_runs.function_tools.inspection import (
+        inspect_function_tool_run,
+    )
+
     inspected = inspect_function_tool_run(home=home, job_id=payload["job_id"], page_limit=256)
     if (
         inspected is None
