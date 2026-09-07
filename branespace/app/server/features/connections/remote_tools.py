@@ -22,6 +22,14 @@ from branespace.app.services.connections.remote_client_options import (
     RemoteToolClientOptionsUnavailable,
     RemoteToolClientSelectionOutcomeUnknown,
 )
+from branespace.app.services.connections.remote_sources import (
+    CustomRemoteSourceCommandError,
+    CustomRemoteSourceCommands,
+    CustomRemoteSourceConflict,
+    CustomRemoteSourceOutcomeUnknown,
+    RemoteSourceInventory,
+    custom_remote_source_metadata,
+)
 from branespace.surfaces.http.features.connections.remote_tool_contracts import (
     RemoteCatalogGrantMutationProjection,
     RemoteCatalogGrantProjection,
@@ -30,6 +38,9 @@ from branespace.surfaces.http.features.connections.remote_tool_contracts import 
     RemoteClientChoiceProjection,
     RemoteClientOptionProjection,
     RemoteClientOptionsProjection,
+    RemoteSourceListProjection,
+    RemoteSourceMutationProjection,
+    RemoteSourceProjection,
     RemoteToolEndpointConflict,
     RemoteToolEndpointOutcomeUnknown,
     RemoteToolEndpointUnavailable,
@@ -44,6 +55,59 @@ class AppRemoteToolEndpoint:
             mounted_runtime=mounted_runtime,
         )
         self.catalog = RemoteCatalogDiscovery(authority=self._authority)
+        self._sources = RemoteSourceInventory(
+            home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
+        )
+        self._source_commands = CustomRemoteSourceCommands(
+            home=app_home, plugin_source_roots=plugin_source_roots
+        )
+
+    def list_sources(self, **query):
+        with _endpoint_errors():
+            result = self._sources.list(**query)
+            return RemoteSourceListProjection(
+                sources=tuple(
+                    RemoteSourceProjection(**asdict(source)) for source in result.sources
+                ),
+                limit=result.limit,
+                returned_count=result.returned_count,
+                next_after_source_id=result.next_after_source_id,
+            )
+
+    def get_source(self, *, source_id):
+        with _endpoint_errors():
+            result = self._sources.get(source_id=source_id)
+            return None if result is None else RemoteSourceProjection(**asdict(result))
+
+    def create_source(self, **values):
+        with _endpoint_errors():
+            return _source_mutation(
+                self._source_commands.create(**values, command_origin="local.http")
+            )
+
+    def update_source(self, *, source_id, **values):
+        with _endpoint_errors():
+            return _source_mutation(
+                self._source_commands.update(
+                    source_brane_id=source_id, **values, command_origin="local.http"
+                )
+            )
+
+    def disable_source(self, *, source_id, **values):
+        with _endpoint_errors():
+            return _source_mutation(
+                self._source_commands.disable(
+                    source_brane_id=source_id, **values, command_origin="local.http"
+                )
+            )
+
+    def delete_source(self, *, source_id, **values):
+        with _endpoint_errors():
+            return _source_mutation(
+                self._source_commands.delete(
+                    source_brane_id=source_id, **values, command_origin="local.http"
+                )
+            )
 
     def client_options(self, *, source_id, connection_id):
         with _endpoint_errors():
@@ -167,6 +231,13 @@ def _choice(record, *, source_id, connection_id):
     )
 
 
+def _source_mutation(result):
+    return RemoteSourceMutationProjection(
+        source=RemoteSourceProjection(**asdict(custom_remote_source_metadata(result.source))),
+        duplicate=result.duplicate,
+    )
+
+
 def _mutation(result):
     value = result.selection.payload
     return RemoteClientChoiceMutationProjection(
@@ -187,17 +258,20 @@ def _endpoint_errors():
         RemoteToolClientSelectionOutcomeUnknown,
         RemoteCatalogAuthorityOutcomeUnknown,
         RemoteCatalogDiscoveryOutcomeUnknown,
+        CustomRemoteSourceOutcomeUnknown,
     ):
         raise RemoteToolEndpointOutcomeUnknown("remote_tool_command_outcome_unknown") from None
     except (
         RemoteToolClientOptionsConflict,
         RemoteCatalogAuthorityConflict,
         RemoteCatalogDiscoveryConflict,
+        CustomRemoteSourceConflict,
     ):
         raise RemoteToolEndpointConflict("remote_tool_command_conflict") from None
     except (
         RemoteToolClientOptionsUnavailable,
         RemoteCatalogAuthorityUnavailable,
         RemoteCatalogDiscoveryUnavailable,
+        CustomRemoteSourceCommandError,
     ):
         raise RemoteToolEndpointUnavailable("remote_tool_setup_unavailable") from None

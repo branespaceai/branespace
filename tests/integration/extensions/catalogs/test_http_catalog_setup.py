@@ -95,6 +95,26 @@ class HttpCatalogSetupTests(unittest.TestCase):
         return self.command(self.review())
 
     def test_public_choose_authorize_discover_select_and_save_survives_metadata_only_restart(self):
+        self.exercise_public_setup()
+
+    def test_custom_source_http_setup_saves_exact_remote_and_typed_profile_bindings(self):
+        response = self.client.post(
+            "/api/v1/agent-tool-remote-sources",
+            json={
+                "connection_id": self.query["connection_id"],
+                "public_name": "Custom HTTP MCP",
+                "endpoint_setting_field": "endpoint",
+                "authentication_class": "none",
+                "idempotency_key": str(uuid4()),
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        source = response.json()["source"]
+        self.assertEqual(source["origin_class"], "custom_brane")
+        self.base = "/api/v1/agent-tool-remote-sources/" + source["source_id"]
+        self.exercise_public_setup()
+
+    def exercise_public_setup(self):
         with patch("socket.getaddrinfo", side_effect=AssertionError("setup did DNS")):
             command = self.choose_and_authorize()
         before = last_event_sequence(self.f.home)

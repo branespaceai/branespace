@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 OpaqueId = Annotated[
     str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -132,3 +133,62 @@ class RemoteCatalogOperationResponse(BaseModel):
     expires_at_epoch_ms: int | None = Field(ge=1, lt=2**63)
     duplicate: bool
     catalog_available: bool
+
+
+class RemoteSourceReadQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class RemoteSourceListQuery(RemoteSourceReadQuery):
+    limit: int = Field(default=50, ge=1, le=100)
+    after_source_id: SourceId | None = None
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def decimal_limit(cls, value):
+        if type(value) is str:
+            if re.fullmatch(r"[1-9][0-9]{0,2}", value) is None:
+                raise ValueError("Invalid source limit.")
+            return int(value)
+        return value
+
+
+class RemoteSourceCreateRequest(RemoteClientQuery):
+    public_name: str = Field(min_length=1, max_length=128)
+    endpoint_setting_field: str = Field(min_length=1, max_length=128)
+    authentication_class: Literal["none", "static_bearer"]
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class RemoteSourceUpdateRequest(RemoteSourceCreateRequest):
+    expected_revision: int = Field(ge=1, lt=2**63)
+
+
+class RemoteSourceTransitionRequest(RemoteSourceReadQuery):
+    expected_revision: int = Field(ge=1, lt=2**63)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class RemoteSourceResponse(RemoteSourceReadQuery):
+    source_id: SourceId
+    origin_class: Literal["plugin_facet", "custom_brane"]
+    public_name: str = Field(min_length=1, max_length=128)
+    state: Literal["declared", "active", "disabled", "deleted"]
+    revision: int | None = Field(ge=1, lt=2**63)
+    connection_type_id: str = Field(min_length=1, max_length=255)
+    endpoint_setting_field: str = Field(min_length=1, max_length=128)
+    authentication_class: Literal["none", "static_bearer", "oauth_bearer"]
+    connection_id: ConnectionId | None
+    owner_plugin_id: str | None = Field(min_length=1, max_length=255)
+
+
+class RemoteSourceListResponse(RemoteSourceReadQuery):
+    sources: list[RemoteSourceResponse] = Field(max_length=100)
+    limit: int = Field(ge=1, le=100)
+    returned_count: int = Field(ge=0, le=100)
+    next_after_source_id: SourceId | None
+
+
+class RemoteSourceMutationResponse(RemoteSourceReadQuery):
+    source: RemoteSourceResponse
+    duplicate: bool

@@ -28,7 +28,10 @@ from branespace.kernel.domain.substrate.connections import (
     parse_connection_created_payload,
     validate_connection_id,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.transactions import (
+    TransactionRollbackOutcomeUnknownError,
+    TransactionScope,
+)
 
 
 class RemoteSourcePersistenceError(RuntimeError):
@@ -68,6 +71,33 @@ class SQLiteRemoteSourceStore:
             if row is None or dict(row) != self._projection(current, latest):
                 raise RemoteSourcePersistenceError("remote_source_projection_mismatch")
             return current
+
+    def list_page(self, *, limit: int, after_source_id: str | None = None):
+        """Page canonical source identities and verify every selected projection."""
+        with self._read_boundary():
+            if type(limit) is not int or not 1 <= limit <= 257:
+                raise ValueError
+            if after_source_id is not None and (
+                type(after_source_id) is not str or not 1 <= len(after_source_id) <= 255
+            ):
+                raise ValueError
+            rows = self._connection.execute(
+                """SELECT DISTINCT json_extract(payload_json, '$.source_brane_id') AS identity
+                   FROM events WHERE source = ? AND event_type = ?
+                   AND (? IS NULL OR json_extract(payload_json, '$.source_brane_id') > ?)
+                   ORDER BY identity LIMIT ?""",
+                (
+                    REMOTE_SOURCE_EVENT_SOURCE,
+                    REMOTE_SOURCE_EVENTS[0],
+                    after_source_id,
+                    after_source_id,
+                    limit,
+                ),
+            ).fetchall()
+            sources = tuple(self.get(row["identity"]) for row in rows)
+            if any(source is None for source in sources):
+                raise ValueError
+            return sources
 
     def create(self, *, scope: TransactionScope, source: CustomRemoteSource) -> CustomRemoteSource:
         with self._mutation(scope):
@@ -287,7 +317,14 @@ class SQLiteRemoteSourceStore:
     @contextmanager
     def _read_boundary(self):
         try:
-            yield
+            owns_snapshot = not self._connection.in_transaction
+            if owns_snapshot:
+                self._connection.execute("BEGIN")
+            try:
+                yield
+            finally:
+                if owns_snapshot:
+                    self._connection.rollback()
         except sqlite3.Error, ValueError, TypeError, KeyError, AttributeError:
             raise RemoteSourcePersistenceError("remote_source_persistence_unavailable") from None
 
@@ -304,5 +341,7 @@ class SQLiteRemoteSourceStore:
                     self._connection.execute("ROLLBACK TO SAVEPOINT remote_source_mutation")
                     self._connection.execute("RELEASE SAVEPOINT remote_source_mutation")
                 except sqlite3.Error:
-                    raise RemoteSourcePersistenceError("remote_source_rollback_uncertain") from None
+                    raise TransactionRollbackOutcomeUnknownError(
+                        "remote_source_rollback_uncertain"
+                    ) from None
                 raise

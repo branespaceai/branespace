@@ -2581,6 +2581,63 @@ preparation, bearer custody, OAuth and the complete disposable rehearsal remain
 required. No installed home, saved key, live account, paid model, dependent pin
 or release qualification was used.
 
+### Public Source Inventory And Custom-Source Commands — 2026-09-07
+
+R&D mode. Authenticated HTTP now lists and inspects plugin-declared sources and
+canonical custom-source intent, and creates, replaces, disables and deletes
+custom sources. The bounded inventory merges declared metadata with paged
+canonical source identities. Every selected custom projection is verified in a
+SQLite read snapshot; a missing projection produces an unavailable response
+rather than silently removing its canonical source from the inventory.
+Lifecycle state is presented without claiming execution readiness.
+
+The new closed public commands accept a connection ID, public name, declared
+endpoint field, none/static-bearer authentication class, expected source revision
+where applicable, and command key. Core derives package coordinates and the
+current connection-declaration digest. Requests cannot supply source identity,
+raw source content, digests, endpoint values or credentials. OAuth creation
+still requires the separate reviewed selector path and is not admitted here.
+Source management selects no gateway, grants no authority and performs no DNS.
+
+The existing source event/brane/relation mutation and bounded command completion
+share one transaction. Repeated creation returns the same source's current
+metadata, including after deletion or provider loss. Stale updates, key reuse
+with another intent, and updates to disabled/deleted sources reject. Transaction
+and savepoint uncertainty remains explicitly unknown; a repeated unresolved key
+cannot create another source. The earlier complete-content and terminal-state
+source contract is unchanged; no migration or kernel abstraction was added.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_remote_source_commands.RemoteSourceCommandTests.test_create_update_disable_delete_and_duplicate_create_keep_one_canonical_source
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_remote_source_commands
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_remote_source_commands.RemoteSourceCommandTests.test_event_failure_rolls_back_source_and_key_before_explicit_retry
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_http_remote_sources.RemoteSourceHttpTests.test_http_lifecycle_derives_metadata_and_repeated_create_keeps_deleted_intent
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_http_remote_sources tests.integration.extensions.catalogs.test_remote_source_commands tests.integration.extensions.mcp_gateway.test_custom_sources
+.venv/bin/python -B -m unittest tests.integration.extensions.catalogs.test_http_catalog_setup.HttpCatalogSetupTests.test_custom_source_http_setup_saves_exact_remote_and_typed_profile_bindings
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_http_client_selection tests.integration.extensions.mcp_gateway.test_http_catalog_grants tests.integration.agents.function_tools.test_http_presets.FunctionToolHttpShutdownTests
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first lifecycle case passed in 9.665 seconds. The initial five-command
+regression exposed one unclassified injected persistence error in 10.042
+seconds; the public boundary now fixes unexpected diagnostics and preserves
+the dedicated conflict/unknown types. Its corrected rollback case passed in
+10.253 seconds. The first HTTP lifecycle passed in 9.841 seconds; the complete
+source regression passed 20 tests in 31.016 seconds, including the interrupted
+transaction and canonical inventory corruption/rebuild cases. The real custom
+HTTP setup passed in 16.652 seconds through gateway selection, catalog grant,
+discovery, remote-plus-typed Profile save and restart inspection. Ten existing
+HTTP/lifecycle checks passed in 22.802 seconds; five architecture checks passed
+in 24.126 seconds. Changed-file Ruff, formatting and diff checks pass.
+
+Discovery records 8,662 tests in 921 modules. Logs are disposable
+`/private/tmp/branespace-mcp-source-*.log`. Detailed readiness/dependency views,
+Shell/CLI setup, public Run controls, retained roles, typed preparation, bearer
+custody, OAuth and the complete disposable rehearsal remain required. No saved
+key, live model, installed home, dependent repin or release qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

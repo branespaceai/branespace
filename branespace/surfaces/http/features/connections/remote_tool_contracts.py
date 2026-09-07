@@ -101,7 +101,79 @@ class RemoteCatalogOperationProjection:
     catalog_available: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RemoteSourceProjection:
+    source_id: str
+    origin_class: str
+    public_name: str
+    state: str
+    revision: int | None
+    connection_type_id: str
+    endpoint_setting_field: str
+    authentication_class: str
+    connection_id: str | None
+    owner_plugin_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteSourceListProjection:
+    sources: tuple[RemoteSourceProjection, ...]
+    limit: int
+    returned_count: int
+    next_after_source_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteSourceMutationProjection:
+    source: RemoteSourceProjection
+    duplicate: bool
+
+
 class RemoteToolEndpoint(Protocol):
+    def list_sources(
+        self, *, limit: int, after_source_id: str | None
+    ) -> RemoteSourceListProjection: ...
+
+    def get_source(self, *, source_id: str) -> RemoteSourceProjection | None: ...
+
+    def create_source(
+        self,
+        *,
+        connection_id: str,
+        public_name: str,
+        endpoint_setting_field: str,
+        authentication_class: str,
+        idempotency_key: str,
+    ) -> RemoteSourceMutationProjection: ...
+
+    def update_source(
+        self,
+        *,
+        source_id: str,
+        expected_revision: int,
+        connection_id: str,
+        public_name: str,
+        endpoint_setting_field: str,
+        authentication_class: str,
+        idempotency_key: str,
+    ) -> RemoteSourceMutationProjection: ...
+
+    def disable_source(
+        self,
+        *,
+        source_id: str,
+        expected_revision: int,
+        idempotency_key: str,
+    ) -> RemoteSourceMutationProjection: ...
+
+    def delete_source(
+        self,
+        *,
+        source_id: str,
+        expected_revision: int,
+        idempotency_key: str,
+    ) -> RemoteSourceMutationProjection: ...
+
     def client_options(
         self, *, source_id: str, connection_id: str
     ) -> RemoteClientOptionsProjection: ...

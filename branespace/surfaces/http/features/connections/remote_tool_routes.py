@@ -39,10 +39,109 @@ from .remote_tool_schemas import (
     RemoteClientOptionsResponse,
     RemoteClientQuery,
     RemoteClientSaveRequest,
+    RemoteSourceCreateRequest,
+    RemoteSourceListQuery,
+    RemoteSourceListResponse,
+    RemoteSourceMutationResponse,
+    RemoteSourceReadQuery,
+    RemoteSourceResponse,
+    RemoteSourceTransitionRequest,
+    RemoteSourceUpdateRequest,
     SourceId,
 )
 
 router = APIRouter(prefix="/api/v1/agent-tool-remote-sources", tags=["agent-tool-remote-sources"])
+
+
+@router.get("", response_model=RemoteSourceListResponse)
+async def list_sources(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    query = await _query(request, RemoteSourceListQuery)
+    projection = await _call(_endpoint(services).list_sources, **query)
+    values = asdict(projection)
+    values["sources"] = list(values["sources"])
+    return no_store_model(RemoteSourceListResponse.model_validate(values))
+
+
+@router.get("/{source_id}", response_model=RemoteSourceResponse)
+async def get_source(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _source_id(source_id)
+    await _query(request, RemoteSourceReadQuery)
+    projection = await _call(_endpoint(services).get_source, source_id=source_id)
+    if projection is None:
+        raise_http_error(404, "Remote source was not found.")
+    return no_store_model(RemoteSourceResponse.model_validate(asdict(projection)))
+
+
+@router.post("", response_model=RemoteSourceMutationResponse)
+async def create_source(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    body = await _body(request, RemoteSourceCreateRequest)
+    projection = await _call(_endpoint(services).create_source, **body)
+    return no_store_model(RemoteSourceMutationResponse.model_validate(asdict(projection)))
+
+
+@router.put("/{source_id}", response_model=RemoteSourceMutationResponse)
+async def update_source(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _custom_source_id(source_id)
+    body = await _body(request, RemoteSourceUpdateRequest)
+    projection = await _call(_endpoint(services).update_source, source_id=source_id, **body)
+    return no_store_model(RemoteSourceMutationResponse.model_validate(asdict(projection)))
+
+
+@router.post("/{source_id}/disable", response_model=RemoteSourceMutationResponse)
+async def disable_source(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _custom_source_id(source_id)
+    body = await _body(request, RemoteSourceTransitionRequest)
+    projection = await _call(_endpoint(services).disable_source, source_id=source_id, **body)
+    return no_store_model(RemoteSourceMutationResponse.model_validate(asdict(projection)))
+
+
+@router.delete("/{source_id}", response_model=RemoteSourceMutationResponse)
+async def delete_source(
+    request: Request,
+    source_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    source_id = _custom_source_id(source_id)
+    body = await _body(request, RemoteSourceTransitionRequest)
+    projection = await _call(_endpoint(services).delete_source, source_id=source_id, **body)
+    return no_store_model(RemoteSourceMutationResponse.model_validate(asdict(projection)))
+
+
+def _custom_source_id(value):
+    try:
+        return TypeAdapter(OpaqueId).validate_python(value)
+    except ValidationError:
+        raise_http_error(422, "Custom source identity is invalid.")
 
 
 @router.get("/{source_id}/remote-client-options", response_model=RemoteClientOptionsResponse)
@@ -223,15 +322,15 @@ def _source_id(value):
         raise_http_error(422, "Remote source identity is invalid.")
 
 
-async def _query(request):
+async def _query(request, schema=RemoteClientQuery):
     async for chunk in request.stream():
         if chunk:
             raise_http_error(422, "Request body is not accepted for this operation.")
     require_no_idempotency_key(request)
     pairs = list(request.query_params.multi_items())
     if len(pairs) != len(dict(pairs)):
-        raise_http_error(422, "Duplicate remote client query parameter.")
-    return _validate(RemoteClientQuery, dict(pairs))
+        raise_http_error(422, "Duplicate remote tool query parameter.")
+    return _validate(schema, dict(pairs))
 
 
 async def _body(request, schema):
@@ -248,7 +347,7 @@ def _validate(schema, value):
     try:
         return schema.model_validate(value).model_dump()
     except ValidationError:
-        raise_http_error(422, "Remote client request is invalid.")
+        raise_http_error(422, "Remote tool request is invalid.")
 
 
 def _endpoint(services):
@@ -265,7 +364,8 @@ async def _call(operation, **values):
     except RemoteToolEndpointOutcomeUnknown:
         raise_http_error(
             503,
-            "Remote tool command outcome is unknown; inspect its operation, saved choice or grant before continuing.",
+            "Remote tool command outcome is unknown; inspect its source, operation, "
+            "saved choice or grant before continuing.",
         )
     except RemoteToolEndpointUnavailable:
         raise_http_error(503, "Remote tool setup is unavailable.")
