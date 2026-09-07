@@ -77,6 +77,7 @@ def compose_agent_run_metadata_endpoints(app_home, plugin_source_roots, mounted_
         ),
         "sequential_agent_run_composition_preset_endpoint": presets,
         "function_tool_preset_endpoint": tool_presets,
+        "remote_tool_endpoint": tool_presets.remote_tools,
         "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(app_home=app_home),
     }
 

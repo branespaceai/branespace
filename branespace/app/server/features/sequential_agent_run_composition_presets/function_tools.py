@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.server.features.connections.remote_tools import AppRemoteToolEndpoint
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.sequential_agent_run_composition_presets.dtos import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
@@ -59,10 +60,20 @@ class AppFunctionToolPresetEndpoint:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime | None = None,
     ) -> None:
+        self.remote_tools = (
+            AppRemoteToolEndpoint(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+            if type(mounted_runtime) is MountedPluginRuntime
+            else None
+        )
         self._service = FunctionToolPresetService(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            remote_catalog=None if self.remote_tools is None else self.remote_tools.catalog,
         )
 
     def tool_options(self, **query) -> FunctionToolOptionsProjection:
@@ -103,7 +114,11 @@ class AppFunctionToolPresetEndpoint:
             return _mutation(self._service.delete(**values, command_origin="local.http"))
 
     def close(self) -> None:
-        self._service.close()
+        try:
+            self._service.close()
+        finally:
+            if self.remote_tools is not None:
+                self.remote_tools.close()
 
 
 def _projection(result) -> FunctionToolPresetProjection:

@@ -33,6 +33,7 @@ from branespace.surfaces.http.features.connections.contracts import (
     ConnectionCommand,
     ConnectionReader,
 )
+from branespace.surfaces.http.features.connections.remote_tool_contracts import RemoteToolEndpoint
 from branespace.surfaces.http.features.domain_record_authorities.contracts import (
     DomainRecordAuthorityEndpoint,
 )
@@ -180,6 +181,7 @@ class HttpServices:
         SequentialAgentRunCompositionPresetEndpoint | None
     ) = None
     function_tool_preset_endpoint: FunctionToolPresetEndpoint | None = None
+    remote_tool_endpoint: RemoteToolEndpoint | None = None
     sequential_agent_runs_http_endpoint: SequentialAgentRunsHttpEndpoint | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     spatial_semantic_neighborhood_endpoint: SpatialSemanticNeighborhoodEndpoint | None = None

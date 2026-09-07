@@ -1,0 +1,68 @@
+"""Closed remote-client selectors and public choice metadata."""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+OpaqueId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
+ConnectionId = Annotated[str, Field(pattern=r"^conn_[0-9a-f]{32}$")]
+SourceId = Annotated[
+    str, Field(min_length=1, max_length=255, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+]
+
+
+class RemoteClientQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    connection_id: ConnectionId
+
+
+class RemoteClientClearRequest(RemoteClientQuery):
+    expected_revision: int = Field(ge=0, lt=2**63 - 1)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class RemoteClientSaveRequest(RemoteClientClearRequest):
+    remote_client_options_snapshot_id: OpaqueId
+    option_id: OpaqueId
+
+
+class RemoteClientOptionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    option_id: OpaqueId
+    client_id: str = Field(min_length=1, max_length=255)
+    public_name: str = Field(min_length=1, max_length=128)
+    provider_plugin_id: str = Field(min_length=1, max_length=255)
+
+
+class RemoteClientOptionsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_id: Literal["agent.tool.remote_client_options.v1"]
+    remote_client_options_snapshot_id: OpaqueId
+    source_id: SourceId
+    connection_id: ConnectionId
+    source_public_name: str = Field(min_length=1, max_length=128)
+    authentication_class: Literal["none", "static_bearer", "oauth_bearer"]
+    options: list[RemoteClientOptionResponse] = Field(max_length=256)
+    selection_revision: int = Field(ge=0, lt=2**63)
+    expires_in_seconds: int = Field(ge=0, le=60)
+
+
+class RemoteClientChoiceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_id: SourceId
+    connection_id: ConnectionId
+    selection_id: OpaqueId | None
+    revision: int = Field(ge=0, lt=2**63)
+    state: Literal["unselected", "selected", "cleared"]
+    client_id: str | None = Field(max_length=255)
+    provider_plugin_id: str | None = Field(max_length=255)
+
+
+class RemoteClientChoiceMutationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    selection: RemoteClientChoiceResponse
+    duplicate: bool

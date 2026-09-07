@@ -2431,6 +2431,51 @@ tools, credentials, OAuth, and the complete disposable rehearsal remain
 required. No saved key, live account, main checkout, provider pin, release
 artifact, or exhaustive qualification was used or changed.
 
+### HTTP Client Choice And Shared Catalog Ownership — 2026-09-07
+
+R&D mode. The authenticated local HTTP surface now exposes source-specific
+remote-client options and saved-choice GET, PUT, and DELETE commands. Requests
+contain only bounded selectors, exact choice revisions, and command keys.
+Responses contain bounded labels and saved selected/cleared intent; they expose
+no endpoint, credentials, raw source/client records, or execution readiness.
+HTTP authority precedes body/query work, schemas reject unknown authority
+fields and duplicate inputs, and success/conflict/uncertainty use no-store
+responses with fixed diagnostics.
+
+The existing function-tool Profile endpoint now owns one remote setup endpoint
+and its catalog owner on the same mounted runtime. Profile options use that
+same catalog object. The existing lifespan close hook closes Profile options,
+remote catalog custody, and the catalog-authority owner before runtime teardown.
+This adds no service to the kernel, runtime-global registry, daemon, database,
+or new server-process lifecycle.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_http_client_selection.RemoteClientHttpTests.test_http_options_save_inspect_clear_and_duplicate_share_one_durable_choice
+.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_http_client_selection
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_http_presets
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The first complete HTTP choice workflow passed in 9.726 seconds. All four
+real HTTP regressions passed in 10.980 seconds, including a replacement host
+reading saved intent while rejecting old options, strict rejection before
+command work, and fixed unknown-outcome presentation. All 12 existing Profile
+HTTP and lifecycle checks passed in 53.224 seconds; the actual server test now
+checks shared remote catalog identity and shutdown. Existing browser-binding
+OpenAPI duplicate-operation-ID warnings remain outside this slice. Discovery
+records 8,636 tests in 915 modules.
+The five focused architecture checks passed in 23.359 seconds. Ruff,
+formatting, and diff checks pass for all changed sources and documentation.
+
+Logs are disposable `/private/tmp/branespace-mcp-client-selection-http-*.log`.
+Catalog grant/discovery routes, source inventory/CRUD, public Run controls,
+and Shell/CLI setup remain to be joined. Retained roles, typed tools,
+credentials, OAuth, and the complete disposable rehearsal remain required.
+No saved key, live account, main checkout, provider pin, release artifact,
+or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -4773,6 +4818,7 @@ POST   /api/v1/agent-tool-remote-sources/{source_id}/disable
 DELETE /api/v1/agent-tool-remote-sources/{source_id}
 
 GET    /api/v1/agent-tool-remote-sources/{source_id}/remote-client-options
+GET    /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 PUT    /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 DELETE /api/v1/agent-tool-remote-sources/{source_id}/remote-client-binding
 
@@ -4810,12 +4856,13 @@ visibly stale. These routes never fabricate a plugin facet.
 
 The remote-client options response returns only Core-issued opaque binding ids,
 safe client labels and provenance, compatibility/readiness, and one immutable
-`remote_client_options_snapshot_id`. Its pages use the same snapshot-and-cursor
-rule as tool options. `PUT` accepts exactly one client binding id, that snapshot
-id, and the expected remote-source revision; `DELETE` accepts the expected
-revision and clears the binding. Both are trusted-host commands with
-idempotency keys. Core validates and persists
-the exact selected client against `agent.tool.remote_source.binding.v1`; it
+`remote_client_options_snapshot_id`. The bounded response includes the current
+saved-choice revision (zero before its first save). `PUT` accepts exactly one
+opaque option id, that snapshot id, the connection id, expected choice revision,
+and idempotency key; `DELETE` accepts the connection id, expected choice revision,
+and idempotency key. GET inspection retains selected/cleared intent without
+claiming runtime readiness. Core validates and persists the exact selected
+client and the current `agent.tool.remote_source.binding.v1` snapshot; it
 never chooses an option automatically,
 even when only one is compatible. Catalog discovery remains unavailable
 until this explicit binding exists and is current.

@@ -440,6 +440,10 @@ class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):
             try:
                 self.assertIs(type(endpoint), AppFunctionToolPresetEndpoint)
                 self.assertIs(endpoint._service._mounted, app.state.plugin_runtime)
+                remote = app.state.services.remote_tool_endpoint
+                self.assertIs(remote, endpoint.remote_tools)
+                self.assertIs(remote.catalog, endpoint._service._catalog._remote_catalog)
+                self.assertIs(remote.catalog._mounted, app.state.plugin_runtime)
                 self.assertIs(lifespan._function_tool_presets_close.__self__, endpoint)
                 readers = app.state.services
                 self.assertIs(
@@ -460,6 +464,8 @@ class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await lifespan.stop()
             self.assertTrue(endpoint._service._catalog._closed)
+            self.assertTrue(remote.catalog._closed.is_set())
+            self.assertTrue(remote._authority._closed)
 
     async def test_catalog_close_is_retryable_and_precedes_runtime_teardown(self):
         events = []
