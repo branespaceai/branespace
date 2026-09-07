@@ -1,0 +1,213 @@
+"""Actual saved MCP scopes supply read-only pre-consumption authority facts."""
+
+from __future__ import annotations
+
+import unittest
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.function_tools.initial_authority import (
+    capture_function_tool_initial_authority,
+)
+from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    FunctionToolInitialConsentUnavailable,
+    prepare_function_tool_initial_consent,
+)
+from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+    apply_cli_sequential_run_challenge_decision_with_receipt,
+    prepare_durable_sequential_run_challenge,
+)
+from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+    _consume_approved_challenge_and_initialize_sequential_agent_session,
+)
+from branespace.app.services.agent_runs.sequential.session_contracts import (
+    _delegation_scope_seed_for_consumed_challenge,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunSupervisedChallengeState,
+    new_prepared_sequential_run_challenge,
+    sequential_run_cli_approval_phrase,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    sequential_agent_run_authority_scope,
+)
+from tests.integration.agents.function_tool_preparation import (
+    test_profile_preparation as profile_fixture,
+)
+from tests.integration.agents.function_tool_preparation import test_remote_authority as fixture
+from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+
+
+class FunctionToolInitialAuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = fixture.RemoteFunctionToolAuthorityTests()
+        self.addCleanup(self.owner.doCleanups)
+        self.owner.setUp()
+        profile, computer = self.owner.profile, self.owner.computer
+        _, request, _ = consent_fixture.payloads(profile.record.document.execution_profile)
+        request["request"]["metadata"]["branespace.conversation_turn.v1"].update(
+            preset_id=profile.record.preset_id,
+            preset_revision=profile.record.revision,
+            conversation_authority_agent_provider_id=profile.record.document.agent_provider_id,
+            conversation_authority_agent_provider_plugin_id=profile.record.document.agent_provider_plugin_id,
+        )
+        self.prepared = prepare_function_tool_initial_consent(
+            profile=profile,
+            computer=computer,
+            request=request["request"],
+            computer_cwd=request["computer_cwd"],
+            computer_predicates=request["computer_predicates"],
+        )
+
+    def approve(self):
+        result = self.prepared.prepare_result
+        challenge = new_prepared_sequential_run_challenge(
+            result,
+            physical_resource_lock_id=self.owner.computer.physical_resource_lock_id,
+        )
+        prepare_durable_sequential_run_challenge(
+            app_home=self.owner.harness.home,
+            challenge=challenge,
+            now=result.plan.payload["issued_at"],
+        )
+        return apply_cli_sequential_run_challenge_decision_with_receipt(
+            app_home=self.owner.harness.home,
+            expected=challenge,
+            prepare_result=result,
+            approval_phrase=sequential_run_cli_approval_phrase(result.plan_commitment),
+            transitioned_at=result.plan.payload["issued_at"],
+        ).challenge
+
+    def consume(self, challenge, authority):
+        prepared = self.prepared
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        seed = _delegation_scope_seed_for_consumed_challenge(
+            challenge=challenge,
+            binding=prepared.binding,
+            consumed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            lifetime_seconds=prepared.computer.policy.payload["delegation_lifetime_seconds"],
+        )
+        with prepared.profile.mounted_runtime.open_operation_scope() as operation:
+            return operation._run_while_active(
+                lambda: _consume_approved_challenge_and_initialize_sequential_agent_session(
+                    app_home=prepared.profile.home,
+                    initiator=initiator,
+                    binding=prepared.binding,
+                    authority_scope=sequential_agent_run_authority_scope(
+                        initiator=initiator,
+                        binding=prepared.binding,
+                        plan_commitment=prepared.prepare_result.plan_commitment,
+                    ),
+                    delegation_scope_seed=seed,
+                    computer_policy=prepared.computer.policy,
+                    computer_limits=prepared.computer.limits,
+                    approved_challenge=challenge,
+                    prepare_result=prepared.prepare_result,
+                    sealed_worker_settings=prepared.profile.worker_settings,
+                    sealed_authority=authority,
+                )
+            )
+
+    def test_exact_current_grants_and_participants_are_required_without_granting_or_running(self):
+        before = self.owner.harness.events.list_events()
+        with self.assertRaisesRegex(
+            FunctionToolInitialConsentUnavailable, "^function_tool_initial_authority_unavailable$"
+        ):
+            capture_function_tool_initial_authority(self.prepared)
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.owner.authorize(self.owner.grants.inspect())
+        before = self.owner.harness.events.list_events()
+        captured = capture_function_tool_initial_authority(self.prepared)
+        self.assertEqual(len(captured.grants), 6)
+        self.assertEqual(
+            {item.record.authority_scope_schema_id for item in captured.grants},
+            {
+                "model.infer.tools.authority_scope.v1",
+                "agent.run.conversation_context_egress_authority_scope.v3",
+                "agent.run.tool_use.authority_scope.v1",
+                "mcp.tool.invoke.authority_scope.v1",
+            },
+        )
+        self.assertEqual(captured.binding_digest, self.prepared.binding.digest)
+        self.assertEqual(
+            captured.physical_resource_lock_id, self.owner.computer.physical_resource_lock_id
+        )
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(self.owner.harness.requests(), [])
+        self.assertFalse(self.owner.harness.computer_calls.exists())
+
+    def test_revoked_exact_use_grant_cannot_be_sealed_or_renewed_by_capture(self):
+        self.owner.authorize(self.owner.grants.inspect())
+        captured = capture_function_tool_initial_authority(self.prepared)
+        inspection = self.owner.grants.inspect()
+        selected = next(item for item in inspection.requirements if item.role == "agent_use")
+        self.owner.grants.revoke(
+            requirement_id=selected.requirement_id,
+            expected_preset_revision=inspection.preset_revision,
+            expected_grant_revision=selected.grant_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
+        )
+        before = self.owner.harness.events.list_events()
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            capture_function_tool_initial_authority(self.prepared)
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(len(captured.grants), 6)
+        latest = self.owner.grants.inspect()
+        self.assertEqual(sum(item.grant_status == "revoked" for item in latest.requirements), 1)
+        self.assertEqual(self.owner.harness.requests(), [])
+
+    def test_production_consumption_requires_the_live_fence_and_creates_one_zero_move_run(self):
+        self.owner.authorize(self.owner.grants.inspect())
+        approved = self.approve()
+        authority = capture_function_tool_initial_authority(self.prepared)
+        # Even genuine grant facts are insufficient without the current Profile fence.
+        object.__setattr__(authority, "function_tool_consent", None)
+        before = self.owner.harness.events.list_events()
+        refused = self.consume(approved, authority)
+        self.assertEqual(refused.state, "unavailable")
+        self.assertIsNone(refused.custody)
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        authority = capture_function_tool_initial_authority(self.prepared)
+        initialized = self.consume(approved, authority)
+        self.assertEqual(initialized.state, "initialized", initialized.reason)
+        self.assertIsNotNone(initialized.custody)
+        self.assertIs(
+            initialized.consumed_challenge.state, SequentialRunSupervisedChallengeState.CONSUMED
+        )
+        inspection = inspect_function_tool_run(
+            home=self.prepared.profile.home,
+            job_id=initialized.consumed_challenge.payload["job_id"],
+        )
+        self.assertEqual(inspection["classification"], "running")
+        self.assertEqual(inspection["record"]["move_count"], 0)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+        before_retry = self.owner.harness.events.list_events()
+        retry = self.consume(approved, authority)
+        self.assertEqual(retry.state, "unavailable")
+        self.assertIsNone(retry.custody)
+        self.assertEqual(self.owner.harness.events.list_events(), before_retry)
+        self.assertEqual(self.owner.harness.requests(), [])
+        self.assertFalse(self.owner.harness.computer_calls.exists())
+
+    def test_profile_change_after_capture_invalidates_approval_before_run_creation(self):
+        self.owner.authorize(self.owner.grants.inspect())
+        approved = self.approve()
+        authority = capture_function_tool_initial_authority(self.prepared)
+        profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
+            self.owner,
+            self.owner.harness,
+            display_name="Changed after consent",
+        )
+        before = self.owner.harness.events.list_events()
+        result = self.consume(approved, authority)
+        self.assertEqual(result.state, "invalidated")
+        self.assertIsNone(result.custody)
+        self.assertIsNotNone(result.invalidated_challenge)
+        self.assertIs(
+            result.invalidated_challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED
+        )
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(self.owner.harness.requests(), [])

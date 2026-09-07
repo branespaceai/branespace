@@ -622,6 +622,8 @@ def _arranged_live_bound(
                 worker_recipe=facet.worker_launch_recipe,
                 computer=base.computer_resource,
                 model=model,
+                image_generation=None,
+                web_search=None,
                 memory_owner=memory_owner,
             )
             with patch.object(

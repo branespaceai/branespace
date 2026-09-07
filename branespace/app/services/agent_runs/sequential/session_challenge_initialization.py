@@ -48,6 +48,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
     invalidate_sequential_run_challenge,
+    validate_sequential_run_challenge_prepare_result,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
@@ -116,6 +117,7 @@ class _SequentialRunConsumptionAuthoritySnapshot:
     binding_digest: str
     physical_resource_lock_id: str
     owner_thread_id: int
+    function_tool_consent: object | None
 
     def __init__(
         self,
@@ -126,6 +128,7 @@ class _SequentialRunConsumptionAuthoritySnapshot:
         binding_digest: str,
         physical_resource_lock_id: str,
         owner_thread_id: int,
+        function_tool_consent: object | None = None,
     ) -> None:
         if (
             _guard is not _CONSUMPTION_AUTHORITY_SNAPSHOT_GUARD
@@ -146,11 +149,18 @@ class _SequentialRunConsumptionAuthoritySnapshot:
             or owner_thread_id != get_ident()
         ):
             raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
+        if function_tool_consent is not None:
+            _require_function_tool_consent(
+                function_tool_consent,
+                binding_digest=binding_digest,
+                physical_resource_lock_id=physical_resource_lock_id,
+            )
         object.__setattr__(self, "participants", participants)
         object.__setattr__(self, "grants", grants)
         object.__setattr__(self, "binding_digest", binding_digest)
         object.__setattr__(self, "physical_resource_lock_id", physical_resource_lock_id)
         object.__setattr__(self, "owner_thread_id", owner_thread_id)
+        object.__setattr__(self, "function_tool_consent", function_tool_consent)
 
 
 class _SequentialConsumptionAuthorityDrift(RuntimeError):
@@ -207,12 +217,21 @@ def _capture_sequential_run_consumption_authority_snapshot(
     grants: tuple[_SequentialConsumptionGrantExpectation, ...],
     binding_digest: str,
     physical_resource_lock_id: str,
+    function_tool_consent: object | None = None,
 ) -> _SequentialRunConsumptionAuthoritySnapshot:
     """Seal exact Core authority rows before entering the lifecycle transaction."""
 
     try:
         normalized_activations = _normalize_activation_expectations(activations)
         normalized_grants = _normalize_grant_expectations(grants)
+        if function_tool_consent is not None:
+            exact = _require_function_tool_consent(
+                function_tool_consent,
+                binding_digest=binding_digest,
+                physical_resource_lock_id=physical_resource_lock_id,
+            )
+            if exact.profile.home != app_home:
+                raise ValueError
         if (
             type(binding_digest) is not str
             or not binding_digest
@@ -260,6 +279,7 @@ def _capture_sequential_run_consumption_authority_snapshot(
             binding_digest=binding_digest,
             physical_resource_lock_id=physical_resource_lock_id,
             owner_thread_id=get_ident(),
+            function_tool_consent=function_tool_consent,
         )
     except _SequentialConsumptionAuthorityDrift:
         raise
@@ -435,6 +455,8 @@ def _sealed_authorities_match_binding(
         and authority.binding_digest == binding.digest
         and authority.physical_resource_lock_id
         == binding.computer_binding["physical_resource_lock_id"]
+        and (binding.payload["schema_id"] == "agent.run.sequential.binding.v2")
+        == (authority.function_tool_consent is not None)
     )
 
 
@@ -543,6 +565,26 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         connection=connection,
         sealed=sealed,
     )
+    if drift_code is None and sealed.function_tool_consent is not None:
+        consent = _require_function_tool_consent(
+            sealed.function_tool_consent,
+            binding_digest=sealed.binding_digest,
+            physical_resource_lock_id=sealed.physical_resource_lock_id,
+        )
+        validate_sequential_run_challenge_prepare_result(
+            challenge,
+            prepare_result=consent.prepare_result,
+        )
+        # This connection already owns the write slot. Profile, connection and
+        # source reads therefore cannot race a competing local authority write.
+        from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+            FunctionToolInitialConsentUnavailable,
+        )
+
+        try:
+            consent.require_current(now=datetime.fromisoformat(transitioned_at))
+        except FunctionToolInitialConsentUnavailable:
+            drift_code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     if drift_code is None:
         return None
     invalidated = invalidate_sequential_run_challenge(
@@ -599,6 +641,24 @@ def _consumption_authority_drift_in_current_transaction(
     ):
         return SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
     return None
+
+
+def _require_function_tool_consent(value, *, binding_digest, physical_resource_lock_id):
+    from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+        PreparedFunctionToolInitialConsent,
+    )
+    from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_PLAN_SCHEMA_ID
+
+    if (
+        type(value) is not PreparedFunctionToolInitialConsent
+        or value.owner_thread != get_ident()
+        or value.binding.digest != binding_digest
+        or value.binding.payload["schema_id"] != "agent.run.sequential.binding.v2"
+        or value.computer.physical_resource_lock_id != physical_resource_lock_id
+        or value.prepare_result.plan.payload["schema_id"] != FUNCTION_TOOL_PLAN_SCHEMA_ID
+    ):
+        raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
+    return value
 
 
 def _strict_sequential_run_challenge_readback(

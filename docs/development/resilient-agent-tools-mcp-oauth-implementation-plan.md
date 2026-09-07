@@ -1869,6 +1869,60 @@ grants, ordinary conversation execution/publication and all remaining tools/MCP
 and OAuth work continue. No installed home, saved credential, paid model,
 dependent pin or release artifact was changed.
 
+### Initial Function-Tool Authority And Atomic Consumption — 2026-09-07
+
+The first unauthenticated MCP path now captures the complete exact model-tools,
+conversation-context v3, Agent-use and MCP leaf grants from the actual prepared
+Profile. Capture is read-only: absent or revoked grants are rejected, not
+created or renewed. The existing guarded consumption snapshot holds the current
+runtime participants and grant records plus the exact live function-tool consent
+preparation. Static contract stewards retain their existing declarative-package
+checks; they are not incorrectly required to be runtime participants.
+
+The existing consumption transaction now requires that live preparation for a
+v2 function-tool binding. After obtaining its SQLite write slot, it checks the
+captured grants/activations/resource state and revalidates the exact approved
+packet, saved Profile, sources, connections, model and computer. A changed
+Profile invalidates the approval before Job, Run or delegation creation. The
+same transaction still consumes the approved challenge and creates the canonical
+zero-Move Run prefix; there is no fixture-consent bypass on this path. The
+production caller must retain its mounted-runtime operation scope through this
+transaction, as the focused integration does.
+
+Four real disposable integration cases prove missing-grant rejection without
+writes, exact grant capture, revocation without renewal, rejection of a missing
+live fence, one successful production consumption with a running/zero-Move
+inspection result, refusal of a duplicate consumption, and Profile replacement
+after capture with no new lifecycle. These use synthetic conversation metadata,
+loopback MCP catalog discovery and the real durable CLI-decision path; they do
+not launch an Agent worker or claim an ordinary conversation submission.
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_initial_authority
+.venv/bin/python -B -m unittest tests.integration.agents.runs.test_sequential_agent_consumption_authority_fence.SequentialAgentConsumptionAuthorityFenceTests.test_approved_production_consumption_rejects_both_omitted_seals tests.integration.agents.runs.test_sequential_agent_consumption_authority_fence.SequentialAgentConsumptionAuthorityFenceTests.test_model_grant_revoked_before_begin_invalidates_zero_lifecycle tests.integration.agents.runs.test_sequential_agent_consumption_authority_fence.SequentialAgentConsumptionAuthorityFenceTests.test_grant_writer_after_begin_waits_until_consumption_commit
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+The four new integration cases pass in 119.827 seconds. Three legacy production
+approval/grant-race cases pass in 112.162 seconds after an existing fixture was
+updated to explicitly pass its absent image/Web selections to the already
+required currentness API. Before that fixture repair, a six-case compatibility
+command passed the two architecture checks and guarded-snapshot check, but those
+three integration cases failed during fixture setup (116.508 seconds). Its
+failure log is retained. The initial grant-capture diagnostic also caught the
+incorrect runtime-steward assumption; the corrected two capture cases passed
+in 60.301 seconds before the consumption tests were added.
+
+Evidence is `/private/tmp/branespace-mcp-function-tool-initial-authority*.log`
+and `/private/tmp/branespace-mcp-function-tool-initial-consumption*.log`.
+Discovery records 8,558 tests in 903 modules, not a full-suite run. Changed-file
+Ruff, formatting and whitespace checks pass. This remains focused R&D evidence.
+The managed initial-consent owner, public preparation/start, worker composition,
+active conversation provenance/publication, typed scopes, retained roles,
+remaining management surfaces, bearer custody and OAuth are still required.
+No installed home, saved credential, paid service, dependent pin or release
+qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
