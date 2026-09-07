@@ -14,6 +14,9 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.main import create_server_app
+from branespace.app.server.features.agent_runs.function_tool_inspection import (
+    AppFunctionToolInspectionEndpoint,
+)
 from branespace.app.server.features.sequential_agent_run_composition_presets.composition import (
     AppSequentialAgentRunCompositionPresetEndpoint,
 )
@@ -438,6 +441,22 @@ class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(endpoint), AppFunctionToolPresetEndpoint)
                 self.assertIs(endpoint._service._mounted, app.state.plugin_runtime)
                 self.assertIs(lifespan._function_tool_presets_close.__self__, endpoint)
+                readers = app.state.services
+                self.assertIs(
+                    type(readers.function_tool_inspection_endpoint),
+                    AppFunctionToolInspectionEndpoint,
+                )
+                self.assertEqual(
+                    readers.function_tool_inspection_endpoint._home, endpoint._service._home
+                )
+                self.assertIs(
+                    readers.agent_run_model_authority_endpoint._runtime_snapshot,
+                    app.state.plugin_runtime,
+                )
+                self.assertIs(
+                    readers.agent_run_composition_preset_endpoint._runtime_snapshot,
+                    app.state.plugin_runtime,
+                )
             finally:
                 await lifespan.stop()
             self.assertTrue(endpoint._service._catalog._closed)

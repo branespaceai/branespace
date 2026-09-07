@@ -15,13 +15,10 @@ from uuid import RFC_4122, UUID
 import branespace.app.services.agent_sessions as agent_sessions
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.application.lifespan import AppServerLifespan
-from branespace.app.server.features.agent_run_composition_presets.composition import (
-    AppAgentRunCompositionPresetEndpoint,
-)
 from branespace.app.server.features.agent_runs.composition import (
     AppAgentRunCommand,
-    AppAgentRunModelAuthorityEndpoint,
     AppMemoryAwareAgentRunCommand,
+    compose_agent_run_metadata_endpoints,
 )
 from branespace.app.server.features.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
@@ -106,9 +103,6 @@ from branespace.app.server.features.relevance_federation import (
     RelevanceFederationQueryService,
 )
 from branespace.app.server.features.secrets.composition import AppSecretCommand
-from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
-    compose_preset_endpoints,
-)
 from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
     AppSpatialSemanticNeighborhoodEndpoint,
 )
@@ -578,7 +572,9 @@ def create_server_app(
                 plugin_source_roots=source_roots,
             )
 
-    presets, tool_presets = compose_preset_endpoints(app_home, source_roots, mounted_runtime)
+    agent_run_endpoints = compose_agent_run_metadata_endpoints(
+        app_home, source_roots, mounted_runtime
+    )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
@@ -594,7 +590,7 @@ def create_server_app(
         sequential_http_challenge_custody=sequential_http_challenge_custody,
         sequential_http_execution_lanes=sequential_http_execution_lanes,
         runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
-        function_tool_presets_close=tool_presets.close,
+        function_tool_presets_close=agent_run_endpoints["function_tool_preset_endpoint"].close,
     )
     services = HttpServices(
         status_service=local_status_service(
@@ -616,18 +612,7 @@ def create_server_app(
         ),
         agent_run_command=agent_run_command,
         agent_session_endpoint=agent_session_endpoint,
-        function_tool_preset_endpoint=tool_presets,
-        agent_run_model_authority_endpoint=AppAgentRunModelAuthorityEndpoint(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            runtime_snapshot=mounted_runtime,
-        ),
-        agent_run_composition_preset_endpoint=AppAgentRunCompositionPresetEndpoint(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            runtime_snapshot=mounted_runtime,
-        ),
-        sequential_agent_run_composition_preset_endpoint=presets,
+        **agent_run_endpoints,
         artifact_import_endpoint=AppArtifactImportEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,

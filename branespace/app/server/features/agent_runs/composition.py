@@ -4,6 +4,15 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.app.server.features.agent_run_composition_presets.composition import (
+    AppAgentRunCompositionPresetEndpoint,
+)
+from branespace.app.server.features.agent_runs.function_tool_inspection import (
+    AppFunctionToolInspectionEndpoint,
+)
+from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+    compose_preset_endpoints,
+)
 from branespace.app.services.agent_runs.core import (
     AgentRunModelAuthorityOutcomeUnknown,
     AgentRunModelAuthorityRejected,
@@ -50,6 +59,26 @@ from branespace.surfaces.http.features.agent_runs.contracts import (
 )
 
 LOCAL_OPERATOR_ACTOR_ID = "local.node.operator"
+
+
+def compose_agent_run_metadata_endpoints(app_home, plugin_source_roots, mounted_runtime):
+    """Assemble Profile, model-authority and durable inspection endpoints together."""
+    presets, tool_presets = compose_preset_endpoints(app_home, plugin_source_roots, mounted_runtime)
+    return {
+        "agent_run_model_authority_endpoint": AppAgentRunModelAuthorityEndpoint(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=mounted_runtime,
+        ),
+        "agent_run_composition_preset_endpoint": AppAgentRunCompositionPresetEndpoint(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=mounted_runtime,
+        ),
+        "sequential_agent_run_composition_preset_endpoint": presets,
+        "function_tool_preset_endpoint": tool_presets,
+        "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(app_home=app_home),
+    }
 
 
 class AppAgentRunCommand:

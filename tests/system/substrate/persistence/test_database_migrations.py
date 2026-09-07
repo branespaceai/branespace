@@ -28,7 +28,7 @@ class DatabaseMigrationTests(unittest.TestCase):
             migrations = load_migrations()
             self.assertEqual(
                 tuple(migration.version for migration in migrations),
-                tuple(f"{version:04d}" for version in range(1, 48)),
+                tuple(f"{version:04d}" for version in range(1, 51)),
             )
 
             with closing(connect_database(db_path)) as connection:
@@ -47,10 +47,10 @@ class DatabaseMigrationTests(unittest.TestCase):
                 )
 
             with closing(connect_database(db_path)) as connection:
-                self.assertEqual(run_migrations(connection, migrations), 39)
+                self.assertEqual(run_migrations(connection, migrations), 42)
                 self.assertEqual(
                     tuple(migration.version for migration in applied_migrations(connection)),
-                    tuple(f"{version:04d}" for version in range(1, 48)),
+                    tuple(f"{version:04d}" for version in range(1, 51)),
                 )
                 self.assertEqual(
                     tuple(

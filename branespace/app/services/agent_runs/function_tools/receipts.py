@@ -80,71 +80,71 @@ def read_function_tool_receipts(*, home, job_id, after_sequence=0, page_limit=25
         ).read(job_id)
         if rows is None:
             return None
-        bindings = _require_context(rows)
-        events = {event.id: event for event in rows.invocation_events}
-        receipts = []
-        for record in rows.invocations:
-            if record.settlement is None:
-                continue
-            binding = bindings[
-                record.reservation.approval.payload["saved_profile_tool_binding_digest"]
-            ]
-            event = events[record.settlement_event_id]
-            receipts.append(
-                _receipt(
-                    binding=binding,
-                    attempt_id=record.reservation.payload["invocation_id"],
-                    move_id=record.move.id,
-                    source_model_move_id=record.reservation.approval.payload[
-                        "source_model_move_id"
-                    ],
-                    sequence=event.sequence,
-                    settlement=record.settlement,
-                    observed_at=events[record.reservation_event_id].created_at,
-                    settled_at=record.settlement["settled_at"],
-                    rejected_at=None,
-                )
-            )
-        for event in rows.rejections:
-            value = event.payload
-            binding = bindings.get(value["binding_digest"])
-            recovery = _rejection_recovery(value["diagnostic_code"], binding)
-            receipts.append(
-                _receipt(
-                    binding=binding,
-                    attempt_id=event.id,
-                    move_id=None,
-                    source_model_move_id=value["source_model_move_id"],
-                    sequence=event.sequence,
-                    settlement={
-                        "settlement": "failed",
-                        "effect_certainty": "no_effect",
-                        "stage": "proposal",
-                        "diagnostic_code": value["diagnostic_code"],
-                        "recovery": recovery,
-                    },
-                    observed_at=event.created_at,
-                    settled_at=None,
-                    rejected_at=event.created_at,
-                )
-            )
-        receipts.sort(key=lambda item: item["sequence"])
-        if len(receipts) > MAX_PROPOSALS or len({item["sequence"] for item in receipts}) != len(
-            receipts
-        ):
-            raise ValueError
-        selected = tuple(item for item in receipts if item["sequence"] > after_sequence)
-        page = selected[:page_limit]
-        return FunctionToolReceiptPage(
-            job_id=rows.job.id,
-            run_id=rows.run.id,
-            known_attempt_count=len(receipts),
-            known_unsuccessful_count=sum(item["settlement"] == "failed" for item in receipts),
-            items=page,
-            next_after_sequence=page[-1]["sequence"] if len(selected) > page_limit else None,
-        )
+        return _receipt_page_from_rows(rows, after_sequence=after_sequence, page_limit=page_limit)
     except Exception:
         raise FunctionToolReceiptsUnavailable("function_tool_receipts_unavailable") from None
+
+
+def _receipt_page_from_rows(rows, *, after_sequence=0, page_limit=256):
+    bindings = _require_context(rows)
+    events = {event.id: event for event in rows.invocation_events}
+    receipts = []
+    for record in rows.invocations:
+        if record.settlement is None:
+            continue
+        binding = bindings[record.reservation.approval.payload["saved_profile_tool_binding_digest"]]
+        event = events[record.settlement_event_id]
+        receipts.append(
+            _receipt(
+                binding=binding,
+                attempt_id=record.reservation.payload["invocation_id"],
+                move_id=record.move.id,
+                source_model_move_id=record.reservation.approval.payload["source_model_move_id"],
+                sequence=event.sequence,
+                settlement=record.settlement,
+                observed_at=events[record.reservation_event_id].created_at,
+                settled_at=record.settlement["settled_at"],
+                rejected_at=None,
+            )
+        )
+    for event in rows.rejections:
+        value = event.payload
+        binding = bindings.get(value["binding_digest"])
+        recovery = _rejection_recovery(value["diagnostic_code"], binding)
+        receipts.append(
+            _receipt(
+                binding=binding,
+                attempt_id=event.id,
+                move_id=None,
+                source_model_move_id=value["source_model_move_id"],
+                sequence=event.sequence,
+                settlement={
+                    "settlement": "failed",
+                    "effect_certainty": "no_effect",
+                    "stage": "proposal",
+                    "diagnostic_code": value["diagnostic_code"],
+                    "recovery": recovery,
+                },
+                observed_at=event.created_at,
+                settled_at=None,
+                rejected_at=event.created_at,
+            )
+        )
+    receipts.sort(key=lambda item: item["sequence"])
+    if len(receipts) > MAX_PROPOSALS or len({item["sequence"] for item in receipts}) != len(
+        receipts
+    ):
+        raise ValueError
+    selected = tuple(item for item in receipts if item["sequence"] > after_sequence)
+    page = selected[:page_limit]
+    return FunctionToolReceiptPage(
+        job_id=rows.job.id,
+        run_id=rows.run.id,
+        known_attempt_count=len(receipts),
+        known_unsuccessful_count=sum(item["settlement"] == "failed" for item in receipts),
+        items=page,
+        next_after_sequence=page[-1]["sequence"] if len(selected) > page_limit else None,
+    )
 
 
 def _require_context(rows):

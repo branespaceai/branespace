@@ -11,6 +11,10 @@ from branespace.app.cli.commands.administration import (
     plugin_source_roots_from_args,
 )
 from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
+from branespace.app.cli.sequential.function_tool_inspection import (
+    add_page_arguments,
+    run_tool_receipts,
+)
 from branespace.app.services.agent_sessions import (
     AgentSessionConflict,
     AgentSessionError,
@@ -67,6 +71,15 @@ def register_agent_session_parsers(
     add_home_argument(turn_parser)
     add_plugin_source_roots_argument(turn_parser)
     turn_parser.set_defaults(func=run_turn)
+
+    receipts_parser = commands.add_parser(
+        "tool-receipts", help="Inspect bounded, durable tool receipt metadata for a turn."
+    )
+    receipts_parser.add_argument("session_id")
+    receipts_parser.add_argument("turn_id")
+    add_home_argument(receipts_parser)
+    add_page_arguments(receipts_parser)
+    receipts_parser.set_defaults(func=run_tool_receipts)
 
     submit_parser = commands.add_parser(
         "submit",

@@ -3,6 +3,10 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agents.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
 )
@@ -10,6 +14,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+    agent_run_execution_profile_authors_artifacts,
+    agent_run_execution_profile_is_contextual,
+    agent_run_execution_profile_is_live_sequential,
+    agent_run_execution_profile_is_sequential,
+    agent_run_execution_profile_uses_conversation_history,
 )
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
@@ -26,6 +35,23 @@ WEB_PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000148"
 
 
 class AgentSessionTurnRecordTests(unittest.TestCase):
+    def test_function_tool_turns_have_durable_profile_identity_without_legacy_live_admission(self):
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            with self.subTest(profile=profile):
+                record = replace(
+                    _queued_turn(web_presenter_session_id=WEB_PRESENTER_SESSION_ID),
+                    execution_profile=profile,
+                )
+                self.assertEqual(record.execution_profile, profile)
+                self.assertTrue(agent_run_execution_profile_is_sequential(profile))
+                self.assertTrue(agent_run_execution_profile_uses_conversation_history(profile))
+                self.assertTrue(agent_run_execution_profile_authors_artifacts(profile))
+                self.assertEqual(
+                    agent_run_execution_profile_is_contextual(profile),
+                    profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                )
+                self.assertFalse(agent_run_execution_profile_is_live_sequential(profile))
+
     def test_live_conversation_aliases_use_generic_history_profiles(self) -> None:
         self.assertEqual(
             AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,

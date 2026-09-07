@@ -522,6 +522,7 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
         "presets",
         "sequential-presets",
         "function-tool-presets",
+        "function-tool-inspect",
         "-h",
         "--help",
     }:
@@ -567,6 +568,7 @@ def has_malformed_agent_session_leaf(argv: Sequence[str]) -> bool:
         "create",
         "show",
         "turn",
+        "tool-receipts",
         "submit",
         "rename",
         "archive",

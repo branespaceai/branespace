@@ -12,6 +12,9 @@ from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunModelAuthorityEndpoint,
     MemoryAwareAgentRunCommand,
 )
+from branespace.surfaces.http.features.agent_runs.function_tool_contracts import (
+    FunctionToolInspectionEndpoint,
+)
 from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialAgentRunsHttpEndpoint,
 )
@@ -128,6 +131,7 @@ class HttpServices:
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
+    function_tool_inspection_endpoint: FunctionToolInspectionEndpoint | None = None
     artifact_import_endpoint: ArtifactImportEndpoint | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None

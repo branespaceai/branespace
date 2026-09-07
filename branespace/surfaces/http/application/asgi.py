@@ -16,6 +16,9 @@ from branespace.surfaces.http.application.services import (
 from branespace.surfaces.http.features.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
+from branespace.surfaces.http.features.agent_runs.function_tool_routes import (
+    router as function_tool_inspection_router,
+)
 from branespace.surfaces.http.features.agent_runs.memory_aware_routes import (
     router as memory_aware_agent_runs_router,
 )
@@ -173,6 +176,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_run_composition_presets_router)
     app.include_router(agent_runs_router)
     app.include_router(agent_sessions_router)
+    app.include_router(function_tool_inspection_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
     app.include_router(browser_binding_router)

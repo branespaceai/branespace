@@ -1703,6 +1703,71 @@ uncertainty. The additive public Run inspector and turn receipt page, outer
 preparation, conversation publication, cancellation, retained roles, typed
 tools, public surfaces, bearer custody and OAuth remain required.
 
+### Function-Tool Run And Turn Inspection — 2026-09-07
+
+The additive Run inspector now verifies the whole canonical Move prefix in a
+read-only snapshot while returning a bounded page. It joins Job/Run lifecycle,
+delegation, retained role facts, tool receipts and exact conversation-turn
+events and relations. Duplicate or contradictory history outside the requested
+page invalidates the entire projection. Historical inspection needs no mounted
+provider, current grant or private worker custody.
+
+A canonical terminal uncertain turn plus its dispatch-fenced, unclosed tool
+Move produces `outcome_unknown`, with the unresolved intent and exact Run lane.
+The Job, Run and Move remain running. A dispatch without that turn proof remains
+`running`; neither case creates a settlement, receipt or unsuccessful count.
+Known tool failures remain completed Moves, and a completed turn retains its
+canonical state with an orthogonal `completed_with_tool_limitations` flag.
+
+The shared application readers are available through the two planned HTTP
+routes and the `agent-runs function-tool-inspect` and `agent-sessions
+tool-receipts` CLI commands. HTTP checks authority before identities and queries,
+returns closed metadata with `Cache-Control: no-store`, and distinguishes empty
+pages, missing/mismatched records, malformed queries and unavailable truth.
+The original Run route, inspection schema and CLI commands retain their behavior.
+
+The real turn scenario exposed a missing SQLite profile constraint. Migration
+0050 adds exactly the two accepted function-tool turn identities, preserving
+old records, attachments, indexes, presenter constraints and immutability.
+The existing kernel turn record recognizes those durable identities without
+adding either to legacy live admission. A plugin cannot supply this change:
+the existing kernel record and SQLite projection own the turn identity check.
+
+Focused verification:
+
+```sh
+.venv/bin/python -B -m unittest tests.unit.agents.sessions.test_session_turns tests.contract.tools.test_worker_session_v2
+.venv/bin/python -B -m unittest tests.system.substrate.persistence.test_function_tool_turn_migration tests.system.substrate.persistence.test_database_migrations.DatabaseMigrationTests.test_migration_0008_home_upgrades_to_current_with_representative_data
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_run_inspection tests.integration.agents.function_tool_approval.test_turn_inspection
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_inspection_surfaces tests.integration.agents.runs.test_sequential_http_routes.SequentialHttpRouteTests.test_inspection_preserves_legacy_ids_and_enforces_exact_query_grammar tests.system.agents.runs.test_cli_agent_runs.AgentRunCliTests.test_sequential_inspection_forwards_page_and_prints_exact_contract_json tests.system.agents.runs.test_cli_agent_runs.AgentRunCliTests.test_inspection_rejects_page_bounds_before_storage
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_http_presets.FunctionToolHttpShutdownTests.test_server_composes_one_catalog_with_the_mounted_host_and_shutdown_owner tests.integration.agents.function_tools.test_http_presets.FunctionToolHttpShutdownTests.test_catalog_close_is_retryable_and_precedes_runtime_teardown
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+```
+
+These passed 14, 2, 7, 10, 2 and 34 tests respectively, in 0.396, 17.808,
+277.084, 9.723, 0.071 and 23.951 seconds. The worker checks cover actual disposable
+MCP success, known no-effect failure, external uncertainty and fatal Model
+failure, plus fresh-process/HTTP/CLI projection and corrupted database copies.
+Migration coverage includes populated upgrade, rollback, foreign keys, exact
+profile/presenter cross-products and repeat application. An early migration run
+also discovered the imported fixture class (18 tests, one stale migration-count
+assertion failed); discovery was corrected and the current upgrade assertion
+updated from 47 to 50 migrations. Reproduction and intermediate failure evidence
+remain under `/private/tmp/branespace-mcp-function-*.log`.
+
+The architecture check initially rejected four extra composition-root lines.
+Related Agent Run endpoint assembly now lives in its existing feature composition
+module; the entry point is 998 lines and its former size exception was removed.
+Discovery records 8,541 tests in 900 modules, not a full-suite run. Changed-file
+Ruff, formatting and whitespace checks pass.
+
+This is R&D evidence with synthetic model responses and a fixture outer-consent
+seam. Ordinary Profile submission, active turn/Run provenance before effects,
+conversation publication, cancellation, retained roles, typed tools, remaining
+public management/approval surfaces, bearer custody and OAuth remain required.
+No installed home, saved credential, paid model, dependent pin or release
+qualification was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

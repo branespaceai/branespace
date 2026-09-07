@@ -6,6 +6,10 @@ from collections.abc import (
 )
 from typing import Any
 
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionValidationError,
     scoped_authority_scope_digest,
@@ -95,7 +99,10 @@ AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES = frozenset(
 )
 # Generic durable-record classification retains every published sequential
 # identity; live admission uses AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES.
-AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES = AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
+AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES = (
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES
+    | {FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE}
+)
 AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES = frozenset(
     (
         AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
@@ -117,6 +124,7 @@ AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES = (
 
 def agent_run_execution_profile_is_contextual(execution_profile: str) -> bool:
     return execution_profile in {
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
@@ -133,6 +141,8 @@ def agent_run_execution_profile_uses_conversation_history(
     execution_profile: str,
 ) -> bool:
     return execution_profile in {
+        FUNCTION_TOOLS_PROFILE,
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
@@ -151,6 +161,8 @@ def agent_run_execution_profile_uses_conversation_history(
 
 def agent_run_execution_profile_authors_artifacts(execution_profile: str) -> bool:
     return execution_profile in {
+        FUNCTION_TOOLS_PROFILE,
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
         AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE_V2,

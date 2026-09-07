@@ -14,6 +14,10 @@ from branespace.app.cli.presenters.rendering_agents import (
     sanitized_agent_run_inspection_state,
     sanitized_agent_run_output_value,
 )
+from branespace.app.cli.sequential.function_tool_inspection import (
+    add_page_arguments,
+    run_function_tool_inspect,
+)
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     invoke_local_cli_sequential_agent_run,
 )
@@ -275,6 +279,15 @@ def register_sequential_agent_run_parsers(
         help="Return from 1 through 256 sequential Move items. Defaults to 256.",
     )
     agent_runs_inspect_parser.set_defaults(func=run_agent_runs_inspect)
+
+    function_tool_inspect = agent_runs_subcommands.add_parser(
+        "function-tool-inspect",
+        help="Inspect durable function-tool Run status and safe receipt metadata.",
+    )
+    function_tool_inspect.add_argument("job_id")
+    add_home_argument(function_tool_inspect)
+    add_page_arguments(function_tool_inspect)
+    function_tool_inspect.set_defaults(func=run_function_tool_inspect)
 
 
 def run_agent_runs_sequential_invoke(args: argparse.Namespace) -> int:
