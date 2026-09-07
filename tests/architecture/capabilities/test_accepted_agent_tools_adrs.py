@@ -146,6 +146,41 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("Amended in place on 2026-09-07", adr)
         self.assertIn("rather than\nits digest alone", adr)
 
+    def test_remote_endpoint_commitment_is_exact_and_separate_from_field_provenance(self) -> None:
+        from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+        from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+        from tests.support.extensions.mcp_gateway import projection
+
+        endpoint = projection()
+        self.assertEqual(
+            endpoint.endpoint_digest,
+            tool_value_digest(
+                "connection.endpoint.v1",
+                {"schema_version": 1, "endpoint": endpoint.payload["endpoint"]},
+            ),
+        )
+        other = AgentToolRemoteEndpointProjection(
+            dict(endpoint.payload)
+            | {
+                "connection_type_declaration_digest": "sha256:" + "3" * 64,
+            }
+        )
+        self.assertEqual(other.endpoint_digest, endpoint.endpoint_digest)
+        self.assertNotEqual(other.digest, endpoint.digest)
+        explicit_port = AgentToolRemoteEndpointProjection(
+            dict(endpoint.payload)
+            | {
+                "endpoint": "https://mcp.example:443/endpoint",
+            }
+        )
+        self.assertNotEqual(explicit_port.endpoint_digest, endpoint.endpoint_digest)
+        self.assertIn(
+            'H("connection.endpoint.v1", {"schema_version": 1, "endpoint": E})', companion(159)
+        )
+        self.assertIn("it cannot rewrite a granted endpoint", companion(159))
+        text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("canonicalization cannot silently retarget a granted source", text)
+
     def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
         from branespace.plugin_api.runtime.remote_connection_context_v1 import (
             RemoteConnectionContextV1,

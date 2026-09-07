@@ -1274,6 +1274,18 @@ network_policy_class
 data_egress_class
 ```
 
+For both scopes, `endpoint_digest` is exactly
+`H("connection.endpoint.v1", {"schema_version": 1, "endpoint": E})`, where `E`
+is the exact immutable endpoint value in the independently validated remote
+endpoint projection. This closed record has no additional fields. Computing
+this commitment performs no URL normalization, DNS lookup, or network
+admission. The separate `remote_endpoint_projection_digest` retains connection
+declaration and field provenance. Before dispatch, the strict destination
+policy must admit this exact value; it cannot rewrite a granted endpoint.
+An OAuth source additionally requires the canonical value and independent
+resource/destination join fixed by ADR-160. No OAuth record is created for an
+unauthenticated or static-bearer source.
+
 In both MCP scopes the bearer-response fields are jointly non-null exactly for
 `static_bearer` or `oauth_bearer` sources and jointly null for unauthenticated
 sources. Both branches use ADR-160's protocol-neutral, host-stewarded

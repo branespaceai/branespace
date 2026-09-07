@@ -518,6 +518,15 @@ class RemoteToolClientOptionsCatalog:
                 raise FunctionToolOptionsConflict("remote_client_options_stale")
             return selected[0]
 
+    def _deadline_for_selection(self, selection: RemoteToolClientSelection) -> float:
+        """Host metadata only; never extend an explicitly selected snapshot's lifetime."""
+        with self._lock:
+            self._expire()
+            snapshot = self._snapshots.get(selection.remote_client_options_snapshot_id)
+            if snapshot is None or not any(item is selection for item in snapshot.selections):
+                raise FunctionToolOptionsConflict("remote_client_selection_conflict")
+            return snapshot.deadline
+
     def _capture(self, identity, source_id, connection_id):
         try:
             validate_connection_id(connection_id)

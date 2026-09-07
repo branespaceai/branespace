@@ -17,6 +17,9 @@ from branespace.kernel.domain.governance.permissions import (
     validate_risk_class,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
+    SCOPED_PERMISSION_EVENT_SOURCE,
+    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+    SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
@@ -40,6 +43,85 @@ SCOPED_PERMISSION_GRANT_INVALID_REASON = "scoped permission grant registry conta
 class SQLiteScopedPermissionGrantStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def get_current_with_event_revision(
+        self,
+        *,
+        caller_plugin_id,
+        capability_name,
+        risk_class,
+        authority_scope_schema_id,
+        authority_scope_digest,
+    ) -> tuple[ScopedPermissionGrantRecord | None, int | None]:
+        """Require projection and latest canonical fact to agree in one snapshot.
+
+        The event sequence also distinguishes revoke/regrant cycles with equal
+        timestamps. This read establishes no authority beyond that exact key.
+        """
+        grant = ScopedPermissionGrant(
+            caller_plugin_id,
+            capability_name,
+            risk_class,
+            authority_scope_schema_id,
+            authority_scope_digest,
+        )
+        owns_snapshot = not self._connection.in_transaction
+        try:
+            if owns_snapshot:
+                self._connection.execute("BEGIN")
+            record = self.get(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            row = self._connection.execute(
+                """
+                SELECT sequence, event_type, source, payload_json FROM events
+                WHERE event_type IN (?, ?)
+                    AND json_extract(payload_json, '$.caller_plugin_id') = ?
+                    AND json_extract(payload_json, '$.capability_name') = ?
+                    AND json_extract(payload_json, '$.risk_class') = ?
+                    AND json_extract(payload_json, '$.authority_scope_schema_id') = ?
+                    AND json_extract(payload_json, '$.authority_scope_digest') = ?
+                ORDER BY sequence DESC LIMIT 1
+                """,
+                (
+                    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+                    SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+                    grant.caller_plugin_id,
+                    grant.capability_name,
+                    grant.risk_class.value,
+                    grant.authority_scope_schema_id,
+                    grant.authority_scope_digest,
+                ),
+            ).fetchone()
+            if row is None and record is None:
+                return None, None
+            if row is None or record is None or row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
+                raise ValueError
+            expected = {
+                "caller_plugin_id": grant.caller_plugin_id,
+                "capability_name": grant.capability_name,
+                "risk_class": grant.risk_class.value,
+                "authority_scope_schema_id": grant.authority_scope_schema_id,
+                "authority_scope_digest": grant.authority_scope_digest,
+                "authority_scope": record.authority_scope,
+            }
+            expected_status = (
+                ScopedPermissionGrantStatus.ACTIVE
+                if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+                else ScopedPermissionGrantStatus.REVOKED
+            )
+            if decode_json(row["payload_json"]) != expected or record.status is not expected_status:
+                raise ValueError
+            return record, row["sequence"]
+        except ValueError, TypeError, KeyError, sqlite3.Error:
+            raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
+        finally:
+            if owns_snapshot and self._connection.in_transaction:
+                self._connection.execute("ROLLBACK")
 
     def grant(
         self,

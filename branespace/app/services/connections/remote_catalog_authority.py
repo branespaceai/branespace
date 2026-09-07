@@ -1,0 +1,429 @@
+"""Trusted source-specific catalog grants. Selection and granting perform no network work."""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+import uuid
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.services.agent_tools.function_tool_options import (
+    MAX_SNAPSHOTS,
+    SNAPSHOT_LIFETIME_SECONDS,
+    RemoteToolClientOptionsCatalog,
+    RemoteToolClientSelection,
+)
+from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
+from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
+from branespace.kernel.domain.agent_tools.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.agent_tools.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.agent_tools.policy import combine_agent_tool_policy
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.governance.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+
+CATALOG_CALLER = "ai.branespace.core.remote_tool_catalog_caller"
+CATALOG_CAPABILITY = "mcp.catalog.read"
+CATALOG_SCOPE_ID = "mcp.catalog.read.authority_scope.v1"
+_POLICY = CommandPolicy(
+    descriptors=tuple(
+        CommandDescriptor(
+            name="kernel.agent_tools.catalog." + action,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
+        )
+        for action in ("authorize", "revoke")
+    )
+)
+
+
+class RemoteCatalogAuthorityUnavailable(RuntimeError):
+    """Fixed diagnostic; provider errors and connection material are never echoed."""
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogGrantInspection:
+    authority_requirement_id: str
+    source_id: str
+    client_id: str
+    endpoint: str = field(repr=False)
+    grant: ScopedPermissionGrant
+    grant_status: str
+    expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Requirement:
+    identity: str
+    selection: RemoteToolClientSelection
+    authority: McpAuthorityScope
+    grant: ScopedPermissionGrant
+    generation: PluginRuntimeLoadingResult = field(compare=False)
+    deadline: float
+
+
+class RemoteCatalogAuthority:
+    """Own explicit options and finite opaque grant requirements for one mounted host.
+
+    An inspection token is only a selector. Authorize re-derives its complete
+    current scope in the grant transaction. Revoke may withdraw its exact old
+    grant after source changes; withdrawing authority needs no live provider.
+    This service creates neither a dispatch context nor invocation authority.
+    """
+
+    def __init__(
+        self,
+        *,
+        home: Path | None,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        monotonic=time.monotonic,
+    ):
+        self._home = resolve_home(home)
+        self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
+        self._mounted = mounted_runtime
+        self._clock = monotonic
+        self._options = RemoteToolClientOptionsCatalog(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=mounted_runtime,
+            monotonic=monotonic,
+        )
+        self._lock = threading.RLock()
+        self._requirements: dict[str, _Requirement] = {}
+        self._closed = False
+
+    def client_options(self, *, source_id: str, connection_id: str):
+        with self._lock, _boundary():
+            self._expire()
+            return self._options.issue(source_id=source_id, connection_id=connection_id)
+
+    def inspect(
+        self,
+        *,
+        source_id: str,
+        connection_id: str,
+        remote_client_options_snapshot_id: str,
+        option_id: str,
+    ) -> RemoteCatalogGrantInspection:
+        with self._lock, _boundary():
+            self._expire()
+            if len(self._requirements) >= MAX_SNAPSHOTS:
+                raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_capacity")
+            with self._mounted.open_operation_scope() as operation:
+                requirement = operation._run_while_active(
+                    lambda: self._derive(
+                        source_id=source_id,
+                        connection_id=connection_id,
+                        remote_client_options_snapshot_id=remote_client_options_snapshot_id,
+                        option_id=option_id,
+                    )
+                )
+            with closing(connect_readonly_database(database_path(self._home))) as database:
+                record, _ = SQLiteScopedPermissionGrantStore(
+                    database
+                ).get_current_with_event_revision(**asdict(requirement.grant))
+                self._require_record(requirement, record)
+            self._requirements[requirement.identity] = requirement
+            return _view(requirement, record, self._clock())
+
+    def authorize(self, *, authority_requirement_id: str, command_origin: str | None):
+        _admit("authorize", command_origin)
+        with self._lock, _boundary():
+            requirement = self._require(authority_requirement_id)
+            with self._mounted.open_operation_scope() as operation:
+                return operation._run_while_active(lambda: self._authorize(requirement))
+
+    def _authorize(self, requirement):
+        with closing(connect_existing_database(database_path(self._home))) as database:
+            transactions = SQLiteUnitOfWork(database)
+            grants = SQLiteScopedPermissionGrantStore(database)
+            service = ScopedPermissionGrantService(
+                grants=grants, events=SQLiteEventStore(database), transactions=transactions
+            )
+            with transactions.transaction() as transaction:
+                self._require_current(requirement)
+                self._require_record(
+                    requirement,
+                    grants.get_current_with_event_revision(**asdict(requirement.grant))[0],
+                )
+                record = service.grant_in_current_transaction(
+                    scope=transaction,
+                    **asdict(requirement.grant),
+                    authority_scope=requirement.authority.payload,
+                    actor_id=None,
+                )
+                self._require_record(requirement, record)
+                if grants.get_current_with_event_revision(**asdict(requirement.grant))[0] != record:
+                    raise ValueError
+                if self._clock() >= requirement.deadline:
+                    raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_expired")
+            return _view(requirement, record, self._clock())
+
+    def revoke(self, *, authority_requirement_id: str, command_origin: str | None):
+        _admit("revoke", command_origin)
+        with self._lock, _boundary():
+            requirement = self._require(authority_requirement_id)
+            with closing(connect_existing_database(database_path(self._home))) as database:
+                transactions = SQLiteUnitOfWork(database)
+                grants = SQLiteScopedPermissionGrantStore(database)
+                service = ScopedPermissionGrantService(
+                    grants=grants, events=SQLiteEventStore(database), transactions=transactions
+                )
+                with transactions.transaction() as transaction:
+                    self._require_record(
+                        requirement,
+                        grants.get_current_with_event_revision(**asdict(requirement.grant))[0],
+                    )
+                    result = service.revoke_in_current_transaction(
+                        scope=transaction, **asdict(requirement.grant), actor_id=None
+                    )
+                    self._require_record(requirement, result.record)
+                    if (
+                        grants.get_current_with_event_revision(**asdict(requirement.grant))[0]
+                        != result.record
+                    ):
+                        raise ValueError
+                return _view(requirement, result.record, self._clock())
+
+    def _derive(self, **query):
+        generation = self._mounted.loading_result_for_host(
+            app_home=self._home, source_roots=self._roots
+        )
+        selection = self._options.resolve(**query)
+        if selection.endpoint_projection.payload["authentication_class"] != "none":
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_recipient_acceptance_required")
+        fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
+        discovery = discover_source_plugins(self._roots)
+        if discovery.errors or discovery.conflicts:
+            raise ValueError
+        callers = [
+            record.manifest for record in discovery.records if record.manifest.id == CATALOG_CALLER
+        ]
+        if len(callers) != 1:
+            raise ValueError
+        for runtime in (generation, fresh):
+            _require_catalog_caller(runtime, callers[0])
+        client = resolve_remote_tool_client(
+            generation,
+            client_id=selection.client_binding.payload["client_id"],
+            connection_type_id=selection.client_binding.payload["connection_type_id"],
+        )
+        if client.binding != selection.client_binding:
+            raise ValueError
+        value = client.binding.payload
+        provider = next(
+            item
+            for item in generation.active_capabilities.descriptors_for(CATALOG_CAPABILITY)
+            if item.provider_id == value["catalog_provider_id"]
+        )
+        policy = next(
+            item
+            for item in client.owner.policies
+            if item.digest == value["catalog_agent_tool_policy_digest"]
+        )
+        effective = combine_agent_tool_policy(
+            policy, active_provider_risk=provider.risk_class, contract=None
+        )
+        authority = McpAuthorityScope(
+            CATALOG_SCOPE_ID,
+            {
+                "schema_version": 1,
+                "provider": {
+                    "provider_id": provider.provider_id,
+                    "provider_plugin_id": provider.provider_plugin_id,
+                    "activated_manifest_digest": client.owner.activated_manifest_digest,
+                    "runtime_artifact_revision": client.owner.runtime_artifact_revision,
+                    "contract_steward_plugin_id": "ai.branespace.core.tools",
+                    "contract_id": value["catalog_contract_id"],
+                    "contract_digest": value["catalog_contract_digest"],
+                },
+                **dict.fromkeys(
+                    CONNECTION_COMMITMENT_FIELDS
+                    - {
+                        "oauth_protected_resource_compatibility_digest",
+                        "oauth_protected_resource_network_policy_digest",
+                    }
+                ),
+                "connection_binding_digest": selection.connection_binding_digest,
+                "remote_source_id": query["source_id"],
+                "remote_source_binding_digest": selection.source_binding.digest,
+                "remote_client_binding_digest": client.binding.digest,
+                "endpoint_digest": selection.endpoint_projection.endpoint_digest,
+                "agent_tool_policy_digest": policy.digest,
+                "network_policy_class": effective["network_policy_class"],
+                "data_egress_class": effective["data_egress_floor"],
+            },
+        )
+        grant = ScopedPermissionGrant(
+            CATALOG_CALLER,
+            CATALOG_CAPABILITY,
+            RiskClass(effective["risk_floor"]),
+            authority.schema_id,
+            authority.digest,
+        )
+        if (
+            self._mounted.loading_result_for_host(app_home=self._home, source_roots=self._roots)
+            is not generation
+        ):
+            raise ValueError
+        return _Requirement(
+            str(uuid.uuid4()),
+            selection,
+            authority,
+            grant,
+            generation,
+            min(
+                self._clock() + SNAPSHOT_LIFETIME_SECONDS,
+                self._options._deadline_for_selection(selection),
+            ),
+        )
+
+    def _require_current(self, requirement):
+        selected = requirement.selection
+        current = self._derive(
+            source_id=requirement.authority.payload["remote_source_id"],
+            connection_id=selected.connection_id,
+            remote_client_options_snapshot_id=selected.remote_client_options_snapshot_id,
+            option_id=selected.option_id,
+        )
+        if (
+            current.selection != selected
+            or current.authority != requirement.authority
+            or current.grant != requirement.grant
+            or current.generation is not requirement.generation
+            or self._clock() >= requirement.deadline
+        ):
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+
+    def _require(self, identity):
+        self._expire()
+        require_correlation_id(identity)
+        if identity not in self._requirements:
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_unavailable")
+        return self._requirements[identity]
+
+    @staticmethod
+    def _require_record(requirement, record):
+        if record is not None and (
+            record.authority_scope != requirement.authority.payload
+            or any(
+                getattr(record, key) != value for key, value in asdict(requirement.grant).items()
+            )
+        ):
+            raise ValueError
+
+    def _expire(self):
+        if self._closed:
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
+        for identity in tuple(self._requirements):
+            if self._clock() >= self._requirements[identity].deadline:
+                del self._requirements[identity]
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._requirements.clear()
+            self._options.close()
+
+
+def _require_catalog_caller(runtime, manifest):
+    if (
+        type(runtime) is not PluginRuntimeLoadingResult
+        or not runtime.active_capabilities.sealed
+        or runtime_admission_unavailable_reason(runtime, caller_plugin_id=CATALOG_CALLER)
+        is not None
+        or runtime.active_capabilities.required_by_plugin(CATALOG_CALLER) != (CATALOG_CAPABILITY,)
+        or runtime.active_capabilities.provided_by_plugin(CATALOG_CALLER)
+        or manifest.entrypoints
+        or manifest.runtime_artifacts
+        or manifest.provider_runtime_artifacts
+        or manifest.capabilities.provides
+        or manifest.capabilities.contracts
+        or tuple(manifest.capabilities.requires) != (CATALOG_CAPABILITY,)
+    ):
+        raise ValueError
+    requirements = manifest.capabilities.contract_requirements
+    if len(requirements) != 1 or requirements[0].name != CATALOG_CAPABILITY:
+        raise ValueError
+    coordinates = tuple(
+        (item.steward_plugin_id, item.contract_id, item.contract_digest)
+        for item in requirements[0].accepts
+    )
+    if coordinates != (
+        (
+            "ai.branespace.core.tools",
+            REMOTE_PACKAGE_COORDINATES["catalog_contract_id"],
+            REMOTE_PACKAGE_COORDINATES["catalog_contract_digest"],
+        ),
+    ):
+        raise ValueError
+    activations = [
+        item for item in runtime.activated_manifest_digests if item.plugin_id == CATALOG_CALLER
+    ]
+    if (
+        len(activations) != 1
+        or activations[0].manifest_digest != manifest_contract_digest(manifest)
+        or activations[0].runtime_artifact_revision is not None
+    ):
+        raise ValueError
+
+
+def _view(requirement, record, now):
+    return RemoteCatalogGrantInspection(
+        requirement.identity,
+        requirement.authority.payload["remote_source_id"],
+        requirement.selection.client_binding.payload["client_id"],
+        requirement.selection.endpoint_projection.payload["endpoint"],
+        requirement.grant,
+        "missing" if record is None else record.status.value,
+        expires_in_seconds=max(0, math.ceil(requirement.deadline - now)),
+    )
+
+
+def _admit(action, origin):
+    try:
+        _POLICY.require_allowed(
+            CommandRequest(
+                command_name="kernel.agent_tools.catalog." + action, origin=origin, actor_id=None
+            )
+        )
+    except CommandPolicyDenied, ValueError:
+        raise RemoteCatalogAuthorityUnavailable("remote_catalog_command_not_allowed") from None
+
+
+@contextmanager
+def _boundary():
+    try:
+        yield
+    except RemoteCatalogAuthorityUnavailable:
+        raise
+    except Exception:
+        raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_unavailable") from None

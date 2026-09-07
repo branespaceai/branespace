@@ -295,6 +295,14 @@ class AgentToolRemoteEndpointProjection:
     def digest(self) -> str:
         return tool_value_digest("agent.tool.remote_endpoint_projection.v1", self.payload)
 
+    @property
+    def endpoint_digest(self) -> str:
+        """Commit the exact destination value; this grants no network authority."""
+        return tool_value_digest(
+            "connection.endpoint.v1",
+            {"schema_version": 1, "endpoint": self.payload["endpoint"]},
+        )
+
 
 REMOTE_SOURCE_FACET_ID = "agent.tool.remote_source.v1"
 REMOTE_CLIENT_FACET_ID = "agent.tool.remote_client.v1"

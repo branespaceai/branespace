@@ -119,6 +119,13 @@ credential-bearing source object is introduced. Disabled sources cannot be
 updated or re-enabled; deletion remains terminal. The companion fixes replay
 and projection mechanics under the existing ownership and CAS rules.
 
+Clarification on 2026-09-07: the endpoint commitment hashes the closed
+`connection.endpoint.v1` record containing schema version and the exact sealed
+HTTPS endpoint. It performs no URL normalization or network admission. The
+separate projection commitment retains the declaration and field provenance.
+The existing strict destination policy must admit this exact value before
+dispatch; canonicalization cannot silently retarget a granted source.
+
 Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only
 catalog-caller exception: no runtime, provider, stewardship, or invoke authority.
 `ai.branespace.core.tools` stewards the fixed MCP packages. MCP wire/session

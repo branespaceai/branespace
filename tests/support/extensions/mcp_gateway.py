@@ -96,12 +96,17 @@ class Context:
         return object()
 
 
-def load_gateway(root, *, include_sources=False):
+def load_gateway(root, *, include_sources=False, include_catalog_caller=False):
     root = root.resolve()
     home = ensure_home(root / "home")
     initialize_database(home)
     plugins = root / "plugins"
-    for name in ("provider.mcp", "core.tools", *(("integration.mcp",) if include_sources else ())):
+    for name in (
+        "provider.mcp",
+        "core.tools",
+        *(("integration.mcp",) if include_sources else ()),
+        *(("core.remote_tool_catalog_caller",) if include_catalog_caller else ()),
+    ):
         source = plugins / name
         shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
         if name == "core.tools":

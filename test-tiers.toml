@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8340
-test_id_sha256 = "629a4ea5c0622bed1b85d05fbe638e856acf70ef7dcfd30e99f9957bc59791ff"
+test_count = 8353
+test_id_sha256 = "b953acd200692e818cd557a7cf5251882aaeb4f0ae781a98905d61c9b219a615"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -12,24 +12,24 @@ test_count = 739
 test_id_sha256 = "7e090fc30835b7b42294c37067ad86dc8dd2b17cb116e31fb755905bdae7ffd9"
 
 [lanes.architecture]
-test_count = 432
-test_id_sha256 = "4101d339a413dce8526d20ea3539d4eaec1376310d1aa229387080128e4edbed"
+test_count = 433
+test_id_sha256 = "9f2743747dc4ee123815c5da3616d4d443afda9f875f861dd7cb5c91f12f4bc9"
 
 [lanes.fast]
-test_count = 3191
-test_id_sha256 = "11db687a48d8a42862d643325652f9d1c7fdca1c644e0c1ff5bc51785bfb83a7"
+test_count = 3192
+test_id_sha256 = "e4cb2991dfafa1da9f242f312374f46d5ea8779f7981af3f05ef871cb7d829ae"
 
 [lanes.integration]
-test_count = 4397
-test_id_sha256 = "44b023ba8ea12d991feb4f199e91cd95f60ce9160554edb72f5ebb76dd034f88"
+test_count = 4409
+test_id_sha256 = "069971449e46df5f9db0de2f4b54e8fee25d74999f457e19d1d0744431e29108"
 
 [lanes.system]
 test_count = 751
 test_id_sha256 = "f355668399bba9ab080d425f747f081a5d34697184cfd172c61f64f9d481444a"
 
 [lanes.extended]
-test_count = 5148
-test_id_sha256 = "de3b506041410e23370719e27b22accfc09b01daf7f97e965f57f15a52491fad"
+test_count = 5160
+test_id_sha256 = "89ac3108e6aaad06bc2dce826965dfd8a821e933b88c40bff6858df748a53191"
 
 [lanes.live]
 test_count = 1
@@ -384,6 +384,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.lifecycle.test_plugin_lifecycle_service" = "integration"
 "tests.integration.extensions.lifecycle.test_plugin_lifecycle_sqlite" = "integration"
 "tests.integration.extensions.lifecycle.test_plugin_owned_migrations_sqlite" = "integration"
+"tests.integration.extensions.mcp_gateway.test_catalog_authority" = "integration"
 "tests.integration.extensions.mcp_gateway.test_client_options" = "integration"
 "tests.integration.extensions.mcp_gateway.test_custom_sources" = "integration"
 "tests.integration.extensions.mcp_gateway.test_gateway" = "integration"

@@ -703,6 +703,61 @@ checkout and installed homes available for session/embedding retests.
   operation admission, raw-handle/final-digest custody and atomic recipient
   invalidation remain pending, as do the OAuth and conversation/surface work.
 
+The source-specific catalog authority slice now uses the real activated
+source-only caller, explicit mounted client options, current source/connection
+commitments, and registered gateway policy/package joins. Inspection returns a
+bounded host-owned requirement token; authorization accepts no caller-supplied
+scope, provider, or risk. Trusted CLI/HTTP command origin is checked first.
+Authorization re-derives the complete selection inside the scoped-grant write
+transaction. Revoke can withdraw that inspected exact grant after source drift
+or runtime stop, without needing a live provider. At most 16 requirement tokens
+remain live, with a lifetime no longer than the original 60-second options
+snapshot. Tokens neither survive owner close nor confer dispatch authority.
+
+The new opt-in scoped-grant read compares the current projection to its latest
+canonical permission fact in one SQLite snapshot and returns that event's
+sequence. It rejects a projection-only grant, stale active projection, missing
+projection, wrong canonical source or closed payload. Existing generic grant
+reads remain unchanged. Catalog authorization and revocation use the existing
+kernel scoped permission service and acknowledged canonical readback; no new
+permission store, port, migration, runtime exception or ordinary invoker path
+was added. Bearer-source grants remain unavailable until their actual recipient
+acceptance joins are implemented. No credential is resolved by this service.
+
+ADR-159's bounded clarification fixes the previously unspecified endpoint
+commitment as H of the exact closed `connection.endpoint.v1` record, separately
+from the declaration/field projection digest and strict network admission.
+Grant derivation never normalizes or retargets that value. The register, exact
+companion, endpoint projection property and structural vector changed together.
+No decision identity was created or retired.
+
+Focused catalog-authority evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_catalog_authority
+  tests.integration.governance.permissions.test_scoped_permission_grants_sqlite
+  tests.integration.governance.permissions.test_scoped_permission_grant_service
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs -v` passed
+  44 checks (55.627 seconds), including 12 new catalog-authority scenarios.
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_client_options
+  tests.integration.extensions.mcp_gateway.test_custom_sources
+  tests.contract.tools.test_remote_facets -v` passed 28 checks (21.086 seconds).
+- `.venv/bin/python -B -m unittest
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed (11.136 seconds). An initial inventory-edit script missed tuple
+  trailing commas; its resulting stale count failed this check, was corrected,
+  and the same check passed. No product failure was hidden by this correction.
+- Logs are `/private/tmp/branespace-mcp-catalog-authority-*.log`; Ruff,
+  formatting and whitespace checks pass. Discovery finds 8,353 cases in 878
+  modules; inventory discovery did not execute the full suite.
+
+This is a host-service checkpoint. Discovery's production operation context,
+canonical dispatch/observation lifecycle, persisted client-selection experience,
+stale-grant inventory after token expiry, bearer custody, OAuth, and the
+conversation/CLI/HTTP/Shell workflow remain pending. Granting invokes no
+provider and performs no DNS or secret access.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

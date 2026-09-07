@@ -255,6 +255,9 @@ Its same-date custom-source amendment retains complete closed source metadata
 in creation/replacement facts for replay and binds the connection's unique
 earlier creation event through the existing relation participant type. Source
 revisions, terminal deletion, and connection ownership remain unchanged.
+Its endpoint commitment clarification fixes the exact closed digest preimage,
+separate from field provenance and strict network admission, with no silent
+normalization or retargeting of a granted source.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,
