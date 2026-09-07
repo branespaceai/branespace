@@ -1,0 +1,25 @@
+"""The finite remote connection membrane; this protocol cannot mint authority."""
+
+from typing import Protocol
+
+from branespace.plugin_api.contracts.agent_tools_v1 import (
+    AgentToolArgumentsSchema,
+    AgentToolRemoteEndpointProjection,
+)
+
+__all__ = ("RemoteConnectionContextV1",)
+
+
+class RemoteConnectionContextV1(Protocol):
+    @property
+    def endpoint_projection(self) -> AgentToolRemoteEndpointProjection: ...
+
+    def require_arguments_schema(self) -> AgentToolArgumentsSchema: ...
+
+    def mark_dispatch_started(self, request_commitment_digest: str) -> None: ...
+
+    def require_secret(self, requirement_name: str) -> str: ...
+
+    def require_oauth_access_token(self) -> str: ...
+
+    def admit_bearer_response(self, bounded_response_bytes: bytes) -> object: ...

@@ -7,6 +7,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
     AgentToolContractValidationError,
+    AgentToolRemoteEndpointProjection,
 )
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import (
     McpCatalogReadRequest,
@@ -79,6 +80,74 @@ def response():
 
 
 class McpContractTests(unittest.TestCase):
+    def test_gateway_catalog_constructor_uses_the_same_canonical_definition_preimages(self):
+        tools = [definition("b"), definition("a")]
+        fields = [
+            {key: value for key, value in tool.items() if key != "definition_digest"}
+            for tool in tools
+        ]
+        built = McpCatalogReadResponse.from_definitions(fields)
+        self.assertEqual(built.payload, catalog(list(reversed(tools))))
+        for invalid in (fields + fields, fields * 65, [definition()], [{"inputSchema": {}}]):
+            with self.assertRaises(AgentToolContractValidationError):
+                McpCatalogReadResponse.from_definitions(invalid)
+        self.assertEqual(
+            McpCatalogReadRequest({"schema_version": 1}).digest,
+            tool_value_digest("mcp.catalog.read.request.v1", {"schema_version": 1}),
+        )
+
+    def test_gateway_result_constructor_preserves_json_null_and_canonical_string_bytes(self):
+        values = [None, [False, "\n\t/é", 7], {"z": 1, "a": "\u0000"}]
+        for value in values:
+            built = McpToolInvokeResponse.from_result(
+                request(), result_text="", result_json_value=value
+            )
+            self.assertEqual(
+                built.payload["result_canonical_json"], canonical_json_bytes(value).decode()
+            )
+            validate_mcp_tool_invoke_response_for_request(built.payload, request())
+        for invalid in (1.5, [0] * 257, "x" * 65_536, {1: "bad"}):
+            with self.assertRaises(AgentToolContractValidationError):
+                McpToolInvokeResponse.from_result(
+                    request(), result_text="", result_json_value=invalid
+                )
+        with self.assertRaises(AgentToolContractValidationError):
+            McpToolInvokeResponse.from_result(
+                request(), result_text="x" * 40_000, result_json_value="y" * 40_000
+            )
+
+    def test_remote_endpoint_projection_is_closed_immutable_and_not_network_authority(self):
+        value = {
+            "schema_version": 1,
+            "connection_type_id": "ai.branespace.fixture.connection",
+            "connection_type_declaration_digest": "sha256:" + "1" * 64,
+            "endpoint_field_projection_digest": "sha256:" + "2" * 64,
+            "transport_class": "streamable_http",
+            "authentication_class": "none",
+            "endpoint": "https://example.com/mcp",
+        }
+        parsed = AgentToolRemoteEndpointProjection(value)
+        self.assertNotIn("example.com", repr(parsed))
+        value["endpoint"] = "https://example.com/new"
+        self.assertNotEqual(parsed.digest, AgentToolRemoteEndpointProjection(value).digest)
+        with self.assertRaises(TypeError):
+            parsed.payload["endpoint"] = "changed"
+        for changed in (
+            {"settings": {}},
+            {"schema_version": True},
+            {"authentication_class": "guess"},
+            {"endpoint": "http://example.com/mcp"},
+            {"endpoint": "https://example.com"},
+            {"endpoint": "https://user@example.com/mcp"},
+            {"endpoint": "https://example.com/mcp?"},
+            {"endpoint": "https://example.com/mcp#"},
+            {"endpoint": "https://example.com:0/mcp"},
+            {"endpoint": "https://example.com/a\nb"},
+            {"endpoint": "https://example.com\\@evil/mcp"},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(AgentToolContractValidationError):
+                AgentToolRemoteEndpointProjection(value | changed)
+
     def test_catalog_request_is_source_context_only_without_endpoint_or_credentials(self):
         McpCatalogReadRequest({"schema_version": 1})
         for value in (

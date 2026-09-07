@@ -184,11 +184,19 @@ class AgentToolArgumentsTests(unittest.TestCase):
                 parse_bounded_json(case)
 
     def test_decoder_is_never_entered_for_excessive_node_or_depth_input(self):
-        for text in ("[" * 17 + "]" * 17, "[" + ",".join("0" for _ in range(4096)) + "]"):
+        for text in (
+            "[" * 17 + "]" * 17,
+            "[" + ",".join("0" for _ in range(4096)) + "]",
+            "[" + ",".join("0" for _ in range(257)) + "]",
+            '{"items":[' + ",".join("{}" for _ in range(257)) + "]}",
+        ):
             with patch("branespace.kernel.domain.agent_tools.json_values.json.loads") as loads:
                 with self.assertRaises(AgentToolContractValidationError):
                     parse_bounded_json(text)
                 loads.assert_not_called()
+        self.assertEqual(
+            len(parse_bounded_json("[" + ",".join("0" for _ in range(256)) + "]")), 256
+        )
 
     def test_size_limits_are_utf8_and_cycles_are_rejected(self):
         with self.assertRaises(AgentToolContractValidationError):

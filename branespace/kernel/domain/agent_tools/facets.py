@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from branespace.kernel.domain.agent_tools.json_values import (
     bounded_json_value,
@@ -222,3 +223,64 @@ class ModelToolContractCompatibility:
     @property
     def digest(self) -> str:
         return tool_value_digest(MODEL_TOOL_COMPATIBILITY_FACET_ID, self.payload)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentToolRemoteEndpointProjection:
+    """One declared endpoint value. Neither settings access nor network authority.
+
+    Host policy and the gateway separately check DNS, approved addresses, TLS,
+    and operation currentness. This value only closes the cross-plugin data shape.
+    """
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        value = bounded_json_value(self.payload, maximum_bytes=4096)
+        if not isinstance(value, Mapping) or set(value) != {
+            "schema_version",
+            "connection_type_id",
+            "connection_type_declaration_digest",
+            "endpoint_field_projection_digest",
+            "transport_class",
+            "authentication_class",
+            "endpoint",
+        }:
+            raise AgentToolContractValidationError("remote_endpoint_projection_invalid")
+        if (
+            type(value["schema_version"]) is not int
+            or value["schema_version"] != 1
+            or value["transport_class"] != "streamable_http"
+            or type(value["authentication_class"]) is not str
+            or value["authentication_class"] not in {"none", "static_bearer", "oauth_bearer"}
+        ):
+            raise AgentToolContractValidationError("remote_endpoint_projection_invalid")
+        require_identifier(value["connection_type_id"])
+        require_digest(value["connection_type_declaration_digest"])
+        require_digest(value["endpoint_field_projection_digest"])
+        endpoint = bounded_text(value["endpoint"], 2048, minimum=1)
+        try:
+            parts = urlsplit(endpoint)
+            valid = (
+                endpoint.startswith("https://")
+                and parts.scheme == "https"
+                and parts.hostname
+                and parts.path.startswith("/")
+                and parts.username is None
+                and parts.password is None
+                and "?" not in endpoint
+                and "#" not in endpoint
+                and "\\" not in endpoint
+                and all(33 <= ord(char) <= 126 for char in endpoint)
+                and (parts.port is None or 1 <= parts.port <= 65535)
+                and not parts.netloc.endswith(":")
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise AgentToolContractValidationError("remote_endpoint_projection_invalid")
+        object.__setattr__(self, "payload", value)
+
+    @property
+    def digest(self) -> str:
+        return tool_value_digest("agent.tool.remote_endpoint_projection.v1", self.payload)

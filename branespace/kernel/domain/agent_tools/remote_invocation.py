@@ -17,6 +17,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
     AgentToolContractValidationError,
     require_digest,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 MCP_TOOL_INVOKE_CAPABILITY_NAME = "mcp.tool.invoke"
 MCP_TOOL_INVOKE_CONTRACT_ID = "mcp.tool.invoke.v1"
@@ -60,6 +61,7 @@ _FAILURES = frozenset(
         "credential_reflection_blocked",
     }
 )
+_ABSENT = object()
 
 
 def validate_mcp_tool_invoke_request_payload(value: Any) -> Mapping[str, Any]:
@@ -169,3 +171,24 @@ class McpToolInvokeResponse:
     @classmethod
     def from_payload(cls, value: Any) -> McpToolInvokeResponse:
         return cls(value)
+
+    @classmethod
+    def from_result(
+        cls, request: Any, *, result_text: str, result_json_value: Any = _ABSENT
+    ) -> McpToolInvokeResponse:
+        """Encode a bounded result; correlation is data, never dispatch evidence."""
+        sent = validate_mcp_tool_invoke_request_payload(request)
+        fields = {
+            "schema_version": 1,
+            "status": "succeeded",
+            "dispatch_evidence": "remote_response_received",
+            "result_text": bounded_text(result_text, MAX_RESULT_BYTES),
+            **{
+                name: sent[name]
+                for name in ("remote_tool_id", "definition_digest", "request_commitment_digest")
+            },
+        }
+        if result_json_value is not _ABSENT:
+            value = bounded_json_value(result_json_value, maximum_bytes=MAX_RESULT_BYTES)
+            fields["result_canonical_json"] = canonical_json_bytes(value).decode("utf-8")
+        return cls(fields)

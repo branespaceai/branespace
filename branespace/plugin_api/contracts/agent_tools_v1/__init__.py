@@ -10,6 +10,7 @@ from branespace.kernel.domain.agent_tools.definitions import (
     tool_definition_set_digest,
     validate_tool_definitions,
 )
+from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
 from branespace.kernel.domain.agent_tools.policy import (
     AgentToolContractPolicy,
     AgentToolProviderPolicy,
@@ -41,6 +42,7 @@ __all__ = (
     "AgentToolContractPolicy",
     "AgentToolDefinition",
     "AgentToolProviderPolicy",
+    "AgentToolRemoteEndpointProjection",
     "AgentToolRequestProjection",
     "AgentToolResponseProjection",
     "ToolDelegationAllowance",

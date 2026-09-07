@@ -467,14 +467,61 @@ checkout and installed homes available for session/embedding retests.
   proves proposal, host custody, observation, and subsequent model disclosure.
   Joining both through a production v2 host session with all retained roles and
   conversation context materialization remains pending.
-  Full conversation dispatch and readiness, MCP networking, OAuth lifecycle,
+  Full conversation dispatch and readiness, production MCP source/client and
+  catalog/Run joins, OAuth lifecycle,
   Shell profile controls, and the remaining HTTP/CLI authority/inspection flows
   remain unimplemented. Existing installed profiles and homes are unchanged.
-- Wire reconciliation: July 2026 MCP changed Streamable HTTP sessions and
-  initialization. Gateway implementation must choose and test exact supported
-  protocol revisions explicitly; it must not inherit an implicit old-session
-  assumption or fallback/replay after an effect. This remains edge protocol
-  behavior within the accepted capability packages.
+- The dedicated repo-local `provider.mcp` gateway now owns the concrete
+  Streamable HTTP codec and transport for two capability-specific providers.
+  They explicitly target MCP 2026-07-28, with per-request version/client
+  metadata, JSON and bounded request-scoped SSE, and no initialization, session,
+  callback, alternate-version or replay request. The current official wire
+  specification was checked before implementation. Protocol behavior remains
+  wholly in this plugin; Core owns the existing closed capability packages,
+  exact canonical definition/result builders, and endpoint-projection value.
+- One staged gateway runtime completed two catalog pages followed by one exact
+  tool call through the retained runtime handler boundary. Catalogs are complete
+  and bounded, schemas stay within the existing strict dialect, annotations and
+  icons are inert, and only text/canonical structured results can cross the
+  response. Marker-before-bearer ordering and one raw-response admission across
+  all catalog pages are exercised with synthetic contexts. Correlated remote
+  errors carry evidence only; post-marker transport/parser/admission failures
+  remain uncertain and trigger no retry, callback, redirect, or resource fetch.
+- Production transport checks fixed public HTTPS, every observed A/AAAA answer,
+  unchanged address sets, one numeric-address connection, normal certificate
+  and hostname verification, bounded HTTP framing and shared traffic/deadline
+  budgets. A bounded DNS slot stays occupied after a timeout until the resolver
+  actually returns; no cancellation guarantee is claimed. The fault server is
+  accessible only through explicit test seams, never a production loopback or
+  proxy setting. This is trusted gateway code, not process containment.
+- Gateway R&D passed `python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_gateway
+  tests.integration.extensions.mcp_gateway.test_transport` (17 cases, 17.827
+  seconds). These include a real disposable TLS handshake and wrong-hostname
+  rejection, byte-fragmented SSE, DNS changes/private ranges, marker failure,
+  credential-admission refusal, pagination/schema faults, timeout/disconnect,
+  and no replay after dispatch. A separate focused contract run covering
+  `test_mcp_contracts`, `test_arguments`, `test_model_exchange`,
+  `test_binding_authority`, `test_policy_and_projections`,
+  `test_invocation_records`, and accepted-tool ADR checks passed 80 cases (0.627
+  seconds). The shared tool-value guard now enforces the already-frozen
+  256-item array maximum before JSON decoding and direct-value snapshot traversal.
+  Initial staging/registration test failures and corrected final runs are kept
+  in disposable `/private/tmp/branespace-mcp-gateway-*.log` files. The sandbox
+  blocked the local listener; approved reruns used only localhost and synthetic
+  credentials. No external server or live account was contacted.
+- This gateway checkpoint is an independently tested R&D transport slice.
+  Production remote-client/source selection, sealed connection context,
+  grant/dispatch persistence, tighter host deadline joins, credential reflection
+  guard and final normalized-response admission, catalog publication/currentness,
+  and Run integration remain required. The OAuth accessor was tested solely as
+  a fixture membrane; it does not implement OAuth authorization or vault custody.
+  Conversation readiness remains unavailable until those joins are complete.
+  Final repository policy plus the scoped-address and SSE-line-budget regression
+  cases passed three checks (19.254 seconds). Changed-file Ruff, formatting and
+  whitespace pass. Discovery finds 8,278 cases in 871 modules; the complete suite
+  was not executed. No release qualification, repin, or installed-home change
+  was performed.
 
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.

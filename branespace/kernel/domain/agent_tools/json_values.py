@@ -7,6 +7,7 @@ from typing import Any
 
 from branespace.kernel.domain.agent_tools.primitives import (
     MAX_ARGUMENT_BYTES,
+    MAX_ARRAY_ITEMS,
     MAX_VALUE_DEPTH,
     MAX_VALUE_NODES,
     SIGNED_64_MAX,
@@ -69,6 +70,8 @@ def bounded_json_value(
                 result[key] = visit(child, depth + 1)
             return result
         if isinstance(item, list | FrozenJsonArray):
+            if len(item) > MAX_ARRAY_ITEMS:
+                raise AgentToolContractValidationError("json_limit_exceeded")
             return [visit(child, depth + 1) for child in item]
         raise AgentToolContractValidationError("invalid_json_value")
 
@@ -133,12 +136,17 @@ def _preflight_json(source: str, maximum_depth: int) -> None:
     depth = 0
     nodes = 0
     size = len(source)
+    containers: list[int | None] = []
 
     def value_token(value_depth: int) -> None:
         nonlocal nodes
         nodes += 1
         if nodes > MAX_VALUE_NODES or value_depth > maximum_depth:
             raise AgentToolContractValidationError("json_limit_exceeded")
+        if containers and containers[-1] is not None:
+            containers[-1] += 1
+            if containers[-1] > MAX_ARRAY_ITEMS:
+                raise AgentToolContractValidationError("json_limit_exceeded")
 
     while index < size:
         char = source[index]
@@ -147,11 +155,13 @@ def _preflight_json(source: str, maximum_depth: int) -> None:
         elif char in "{[":
             depth += 1
             value_token(depth)
+            containers.append(0 if char == "[" else None)
             index += 1
         elif char in "}]":
             depth -= 1
             if depth < 0:
                 raise AgentToolContractValidationError("invalid_json")
+            containers.pop()
             index += 1
         elif char == '"':
             index += 1

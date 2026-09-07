@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +16,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
     AgentToolContractValidationError,
     require_digest,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
 
 MCP_CATALOG_READ_CAPABILITY_NAME = "mcp.catalog.read"
@@ -125,6 +126,10 @@ class McpCatalogReadRequest:
     def from_payload(cls, value: Any) -> McpCatalogReadRequest:
         return cls(value)
 
+    @property
+    def digest(self) -> str:
+        return tool_value_digest(MCP_CATALOG_READ_REQUEST_SCHEMA_ID, self.payload)
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class McpCatalogReadResponse:
@@ -138,3 +143,46 @@ class McpCatalogReadResponse:
     @classmethod
     def from_payload(cls, value: Any) -> McpCatalogReadResponse:
         return cls(value)
+
+    @classmethod
+    def from_definitions(cls, definitions: Sequence[Mapping[str, Any]]) -> McpCatalogReadResponse:
+        """Encode complete normalized definitions using the steward's exact preimages.
+
+        The caller supplies the five definition fields preceding definition_digest.
+        This pure constructor grants neither catalog publication nor invocation.
+        """
+        if (
+            not isinstance(definitions, Sequence)
+            or isinstance(definitions, str | bytes)
+            or len(definitions) > MAX_CATALOG_TOOLS
+        ):
+            raise AgentToolContractValidationError("catalog_limit_exceeded")
+        result = []
+        for item in definitions:
+            item = bounded_json_value(item)
+            if not isinstance(item, Mapping) or set(item) != _DEFINITION_FIELDS - {
+                "definition_digest"
+            }:
+                raise AgentToolContractValidationError("invalid_remote_definition")
+            result.append(
+                validate_remote_tool_definition(
+                    dict(item)
+                    | {
+                        "definition_digest": tool_value_digest(
+                            "agent.tool.remote_definition.v1", item
+                        )
+                    }
+                )
+            )
+        result.sort(key=lambda item: item["remote_tool_id"])
+        return cls(
+            {
+                "schema_version": 1,
+                "status": "succeeded",
+                "catalog_canonical_json": canonical_json_bytes(result).decode("utf-8"),
+                "observed_catalog_digest": tool_value_digest(
+                    "agent.tool.remote_catalog.v1", result
+                ),
+                "tool_count": len(result),
+            }
+        )

@@ -1,0 +1,33 @@
+{
+  "id": "ai.branespace.provider.mcp",
+  "name": "MCP Gateway",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {"python": "branespace_mcp_gateway:register"},
+  "runtime_artifacts": [
+    "branespace_mcp_gateway.py", "branespace_mcp_http.py", "branespace_mcp_wire.py"
+  ],
+  "capabilities": {
+    "provides": [
+      {
+        "name": "mcp.catalog.read", "risk_class": "high",
+        "contract_references": [{
+          "steward_plugin_id": "ai.branespace.core.tools",
+          "contract_id": "mcp.catalog.read.v1",
+          "contract_digest": "sha256:0efca1873d7576b60d48c596e94d5aa4dddae99cde9d8e9ef401c7341f45bff7"
+        }]
+      },
+      {
+        "name": "mcp.tool.invoke", "risk_class": "critical",
+        "contract_references": [{
+          "steward_plugin_id": "ai.branespace.core.tools",
+          "contract_id": "mcp.tool.invoke.v1",
+          "contract_digest": "sha256:dfa337a5ec78c80d7ac316f61a58b36cf2d1f2d6127221ed5a95d4dc6aebc654"
+        }]
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [], "relation_types": [], "event_types": [],
+  "projections": [], "streams": [], "migrations": [], "settings_schema": {}
+}

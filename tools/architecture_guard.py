@@ -36,6 +36,7 @@ PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
         "branespace.plugin_api.contracts.agent_tools_v1",
         "branespace.plugin_api.runtime.agent_tool_contributions_v1",
         "branespace.plugin_api.runtime.agent_run_provider_context_v2",
+        "branespace.plugin_api.runtime.remote_connection_context_v1",
         "branespace.plugin_api.contracts.model_infer_tools_v1",
         "branespace.plugin_api.contracts.mcp_catalog_read_v1",
         "branespace.plugin_api.contracts.mcp_tool_invoke_v1",

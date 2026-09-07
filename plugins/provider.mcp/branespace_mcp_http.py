@@ -1,0 +1,368 @@
+"""Private fixed-endpoint HTTPS for MCP; no proxy, redirect, retry, or fallback."""
+
+from __future__ import annotations
+
+import ipaddress
+import math
+import re
+import socket
+import ssl
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from queue import Empty, Queue
+from threading import BoundedSemaphore, Thread
+from urllib.parse import urlsplit
+
+MAX_BYTES = 1_048_576
+MAX_HEADERS = 16_384
+_DNS_SLOTS = BoundedSemaphore(4)
+_BLOCKED = tuple(
+    ipaddress.ip_network(value)
+    for value in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "168.63.129.16/32",
+        "2001::/23",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20",
+    )
+)
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+
+
+class TransportRejected(RuntimeError):
+    def __init__(self):
+        super().__init__("mcp_transport_unavailable")
+
+
+@dataclass(slots=True, repr=False)
+class Budget:
+    seconds: float = 60.0
+    limit: int = MAX_BYTES
+    deadline: float = field(init=False)
+    used: int = field(default=0, init=False)
+
+    def __post_init__(self):
+        if (
+            type(self.seconds) not in (int, float)
+            or not math.isfinite(self.seconds)
+            or not 0 < self.seconds <= 60
+            or type(self.limit) is not int
+            or not 1 <= self.limit <= MAX_BYTES
+        ):
+            raise TransportRejected
+        self.deadline = time.monotonic() + self.seconds
+
+    def remaining(self):
+        value = self.deadline - time.monotonic()
+        if value <= 0:
+            raise TransportRejected
+        return value
+
+    def consume(self, count):
+        self.remaining()
+        if count < 0 or self.used + count > self.limit:
+            raise TransportRejected
+        self.used += count
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Endpoint:
+    host: str
+    port: int
+    path: str
+    authority: str
+    addresses: tuple[str, ...]
+
+
+def public_address(value):
+    if type(value) is not str or "%" in value:
+        raise TransportRejected
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        raise TransportRejected from None
+    if (
+        not address.is_global
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+        or address.is_loopback
+        or address.is_link_local
+        or any(address.version == net.version and address in net for net in _BLOCKED)
+        or (address.version == 6 and address not in ipaddress.ip_network("2000::/3"))
+    ):
+        raise TransportRejected
+    return str(address)
+
+
+def _resolve(host, port, budget):
+    """A timed-out resolver owns its slot until it finishes; no unbounded threads."""
+    if not _DNS_SLOTS.acquire(blocking=False):
+        raise TransportRejected
+    result = Queue(maxsize=1)
+
+    def resolve():
+        try:
+            answers = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+            # Truncate nothing: an unverifiable or excessive answer set rejects.
+            result.put(answers if len(answers) <= 64 else None)
+        except Exception:
+            result.put(None)
+        finally:
+            _DNS_SLOTS.release()
+
+    try:
+        Thread(target=resolve, daemon=True).start()
+    except Exception:
+        _DNS_SLOTS.release()
+        raise TransportRejected from None
+    try:
+        answers = result.get(timeout=budget.remaining())
+    except Empty:
+        raise TransportRejected from None
+    if not answers:
+        raise TransportRejected
+    addresses = []
+    for family, kind, protocol, _, sockaddr in answers:
+        if (
+            family not in (socket.AF_INET, socket.AF_INET6)
+            or kind != socket.SOCK_STREAM
+            or protocol not in (0, socket.IPPROTO_TCP)
+            or len(sockaddr) not in (2, 4)
+            or sockaddr[1] != port
+            or (family == socket.AF_INET6 and (sockaddr[2] != 0 or sockaddr[3] != 0))
+        ):
+            raise TransportRejected
+        address = public_address(sockaddr[0])
+        if (":" in address) != (family == socket.AF_INET6):
+            raise TransportRejected
+        addresses.append(address)
+    budget.remaining()
+    return tuple(sorted(set(addresses)))
+
+
+def prepare_endpoint(value, budget):
+    if (
+        type(value) is not str
+        or not 1 <= len(value) <= 2048
+        or any(ord(char) < 33 or ord(char) > 126 for char in value)
+        or "\\" in value
+        or "?" in value
+        or "#" in value
+        or not value.startswith("https://")
+    ):
+        raise TransportRejected
+    try:
+        parsed = urlsplit(value)
+        port = 443 if parsed.port is None else parsed.port
+        host = parsed.hostname
+        if (
+            not host
+            or not parsed.path.startswith("/")
+            or parsed.username is not None
+            or parsed.password is not None
+            or not 1 <= port <= 65535
+            or "%" in host
+            or parsed.netloc.endswith(":")
+        ):
+            raise TransportRejected
+        try:
+            literal = ipaddress.ip_address(host)
+        except ValueError:
+            literal = None
+            if len(host) > 253 or any(
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in host.split(".")
+            ):
+                raise TransportRejected from None
+        if literal is not None:
+            public_address(str(literal))
+        return Endpoint(host, port, parsed.path, parsed.netloc, _resolve(host, port, budget))
+    except TypeError, ValueError:
+        raise TransportRejected from None
+
+
+def _open_connection(endpoint, budget):
+    # Numeric connect is deliberate: no second resolver and no address fallback.
+    address = endpoint.addresses[0]
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    connection = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+    try:
+        connection.settimeout(budget.remaining())
+        connection.connect((address, endpoint.port))
+        if ipaddress.ip_address(connection.getpeername()[0]) != ipaddress.ip_address(address):
+            raise TransportRejected
+        tls = ssl.create_default_context()
+        connection.settimeout(budget.remaining())
+        return tls.wrap_socket(connection, server_hostname=endpoint.host)
+    except Exception:
+        connection.close()
+        raise TransportRejected from None
+
+
+class Response:
+    """Reads bounded HTTP/1.x framing while retaining the exact observed bytes."""
+
+    def __init__(self, connection, budget):
+        self.connection, self.budget = connection, budget
+        self.pending, self.raw = bytearray(), bytearray()
+        block = self._until(b"\r\n\r\n", MAX_HEADERS)
+        lines = block[:-4].split(b"\r\n")
+        if not re.fullmatch(rb"HTTP/1\.[01] [1-5][0-9]{2}(?: [\x20-\x7e]*)?", lines[0]):
+            raise TransportRejected
+        self.status = int(lines[0].split(b" ")[1])
+        if self.status < 200:
+            raise TransportRejected
+        self.headers = {}
+        for line in lines[1:]:
+            name, separator, value = line.partition(b":")
+            if not separator or not _TOKEN.fullmatch(name.decode("ascii", "strict")):
+                raise TransportRejected
+            key = name.decode("ascii").lower()
+            if key in self.headers or any(byte < 32 and byte != 9 or byte > 126 for byte in value):
+                raise TransportRejected
+            self.headers[key] = value.strip(b" \t").decode("ascii")
+        encoding = self.headers.get("content-encoding", "identity").lower()
+        if encoding != "identity":
+            raise TransportRejected
+        content_type = self.headers.get("content-type", "").lower().split(";")
+        self.content_type = content_type[0].strip()
+        if any(
+            part.strip() not in {"charset=utf-8", 'charset="utf-8"'} for part in content_type[1:]
+        ):
+            raise TransportRejected
+
+    def _receive(self):
+        self.connection.settimeout(self.budget.remaining())
+        chunk = self.connection.recv(min(16_384, self.budget.limit - self.budget.used + 1))
+        self.budget.consume(len(chunk))
+        self.raw.extend(chunk)
+        self.pending.extend(chunk)
+        return bool(chunk)
+
+    def _until(self, delimiter, maximum):
+        while True:
+            index = self.pending.find(delimiter)
+            if index >= 0:
+                end = index + len(delimiter)
+                if end > maximum:
+                    raise TransportRejected
+                result = bytes(self.pending[:end])
+                del self.pending[:end]
+                return result
+            if len(self.pending) >= maximum or not self._receive():
+                raise TransportRejected
+
+    def _exact(self, count):
+        while count:
+            if not self.pending and not self._receive():
+                raise TransportRejected
+            size = min(count, len(self.pending))
+            chunk = bytes(self.pending[:size])
+            del self.pending[:size]
+            count -= size
+            yield chunk
+
+    def body(self):
+        transfer = self.headers.get("transfer-encoding")
+        length = self.headers.get("content-length")
+        if transfer is not None:
+            if transfer.lower() != "chunked" or length is not None:
+                raise TransportRejected
+            while True:
+                line = self._until(b"\r\n", 128)[:-2]
+                if not re.fullmatch(rb"[0-9a-fA-F]{1,8}", line):
+                    raise TransportRejected
+                count = int(line, 16)
+                if count > MAX_BYTES:
+                    raise TransportRejected
+                if not count:
+                    # Trailers cannot supply new routing, framing, or protocol state.
+                    if self._until(b"\r\n", 2) != b"\r\n":
+                        raise TransportRejected
+                    break
+                yield from self._exact(count)
+                if b"".join(self._exact(2)) != b"\r\n":
+                    raise TransportRejected
+        elif length is not None:
+            if not re.fullmatch(r"[0-9]{1,7}", length) or int(length) > MAX_BYTES:
+                raise TransportRejected
+            yield from self._exact(int(length))
+        else:
+            while self.pending or self._receive():
+                chunk = bytes(self.pending)
+                self.pending.clear()
+                yield chunk
+        if self.pending:
+            raise TransportRejected
+
+
+@contextmanager
+def post(endpoint, body, headers, budget, before_connect):
+    """One POST. The callback fences dispatch and supplies at most one Bearer."""
+    connection = None
+    try:
+        if (
+            type(endpoint) is not Endpoint
+            or _resolve(endpoint.host, endpoint.port, budget) != endpoint.addresses
+        ):
+            raise TransportRejected
+        bearer = before_connect()
+        fields = {
+            "Host": endpoint.authority,
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+            "Content-Length": str(len(body)),
+        }
+        if set(headers) not in (
+            {"MCP-Protocol-Version", "Mcp-Method"},
+            {"MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"},
+        ):
+            raise TransportRejected
+        fields.update(headers)
+        if bearer is not None:
+            if (
+                type(bearer) is not str
+                or len(bearer) > 8192
+                or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", bearer)
+            ):
+                raise TransportRejected
+            fields["Authorization"] = "Bearer " + bearer
+        if any(
+            type(value) is not str or any(ord(char) < 32 or ord(char) > 126 for char in value)
+            for value in fields.values()
+        ):
+            raise TransportRejected
+        wire = (
+            f"POST {endpoint.path} HTTP/1.1\r\n"
+            + "".join(f"{key}: {value}\r\n" for key, value in fields.items())
+            + "\r\n"
+        ).encode("ascii") + body
+        budget.consume(len(wire))
+        connection = _open_connection(endpoint, budget)
+        connection.settimeout(budget.remaining())
+        connection.sendall(wire)
+        yield Response(connection, budget)
+    except Exception:
+        raise TransportRejected from None
+    finally:
+        if connection is not None:
+            connection.close()
