@@ -46,11 +46,12 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
-CATALOG_CALLER = "ai.branespace.core.remote_tool_catalog_caller"
+CATALOG_CALLER = CATALOG_CALLER_PLUGIN_ID
 CATALOG_CAPABILITY = "mcp.catalog.read"
 CATALOG_SCOPE_ID = "mcp.catalog.read.authority_scope.v1"
 _POLICY = CommandPolicy(

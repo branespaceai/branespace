@@ -758,6 +758,67 @@ stale-grant inventory after token expiry, bearer custody, OAuth, and the
 conversation/CLI/HTTP/Shell workflow remain pending. Granting invokes no
 provider and performs no DNS or secret access.
 
+The catalog operation journal now reserves an event-backed brane, commits one
+dispatch transition, and records either complete observation metadata or a
+content-free rejection. Its closed record includes the exact catalog authority,
+canonical grant and connection revisions, request commitment, deadline, nonce,
+and conditional credential-fence metadata. The pure record and replay types
+create no usable fence or context. Its four-part causal relation targets the
+operation, earlier connection/grant facts, and reservation event. SQLite reads
+replay at most three indexed facts and validate the brane, exact participants
+and all twelve adjacency entries; migration 0049 adds only that lineage index.
+Mutation and readback use the owner's transaction plus a rollback savepoint.
+Rebuild restores only projections and never retries or settles an interrupted
+prefix. Connection edits, revoke/regrant cycles and custom-source currentness
+are checked before reservation/dispatch/observation; source-facet/runtime and
+credential custody checks still belong to the forthcoming host context issuer.
+
+ADR-159's bounded in-place amendment supplies the reservation/dispatch facts
+previously missing from its frozen table despite the accepted durable-marker
+rule. The register, exact companion and structural checks were updated together.
+Catalog descriptions remain transient admitted custody; only observation
+metadata is canonical. Restart or custody loss requires explicit discovery.
+A rejected catalog preserves whether dispatch started and never asserts that
+no request was sent. No new ADR identity or public package shape was added.
+
+Real-interface inspection also exposed a gateway mismatch: its focused fixtures
+passed plain payloads, while ordinary host dispatch supplies an invocation
+envelope. The new localhost reproduction failed before the correction. Both
+registered MCP handlers now validate the envelope's payload through their
+unchanged frozen request types; direct payload validation remains usable by the
+existing contract fixtures. No connection authority comes from that envelope.
+
+Focused journal/envelope evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_gateway -v` passed all 14
+  localhost gateway cases (9.367 seconds), including catalog and invoke through
+  actual host envelopes. Their connection contexts remain synthetic. The failed
+  reproduction is `/private/tmp/branespace-mcp-gateway-envelope-reproduction.log`;
+  the passing regression is the adjacent `-regression.log`.
+- `.venv/bin/python -B -m unittest
+  tests.contract.tools.test_catalog_operations
+  tests.integration.extensions.mcp_gateway.test_catalog_operations
+  tests.integration.extensions.mcp_gateway.test_catalog_authority
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs -v` passed 45
+  checks (24.178 seconds). The initial pure tests found two malformed-input
+  diagnostic inconsistencies; both were corrected and the exact cases rerun.
+- `.venv/bin/python -B -m unittest
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  tests.contract.tools.test_mcp_contracts
+  tests.integration.extensions.mcp_gateway.test_catalog_operations -v` passed
+  24 checks (21.994 seconds), including the final immutable-state change,
+  competing SQLite connections, projection rebuild and indexed query plan.
+- The final pure immutable-state checks passed six cases (0.203 seconds).
+  Journal logs are `/private/tmp/branespace-mcp-catalog-operations-*.log`.
+  Ruff/format/whitespace pass. Inventory discovery finds 8,371 cases in 880
+  modules and executes no product tests.
+
+This checkpoint still does not issue the production remote connection context
+or run Discover from CLI/HTTP/Shell. The journal is not a credential lease,
+private operation seal, raw-response handle, catalog cache, or result-release
+grant. Those host joins and the broader pending workflow above remain required.
+
 No external provider invocation, complete product suite, canonical qualification,
 plugin repin, or release build was performed. These checks are R&D evidence only.
 

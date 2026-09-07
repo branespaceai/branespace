@@ -3927,6 +3927,8 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.remote_source.updated | source_brane_id, expected_revision, content, content_digest, connection_id, connection_created_event_id, source_binding_digest | exact live predecessor; revision=expected+1; replace relation atomically if changed |
 | kernel.agent_tool.remote_source.disabled | source_brane_id, expected_revision | exact live predecessor; revision=expected+1 |
 | kernel.agent_tool.remote_source.deleted | source_brane_id, expected_revision | exact nondeleted predecessor; revision=expected+1; terminal logical deletion |
+| kernel.agent_tool.catalog.reserved | operation_id, source_binding_digest, client_binding_digest, record, record_digest | revision=1; absent operation; exact current catalog grant and connection; atomic operation brane and causal relation |
+| kernel.agent_tool.catalog.dispatch_started | operation_id, source_binding_digest, client_binding_digest, expected_revision, record_digest, dispatched_at_epoch_ms, dispatch_fence_digest | revision=2; exact reserved predecessor; current source/client/connection/grant and conditional credential fence; one-use durable marker before request or credential release |
 | kernel.agent_tool.catalog.observed | operation_id, source_binding_digest, client_binding_digest, catalog_digest, accepted_count, rejected_count, observed_at_epoch_ms, expires_at_epoch_ms, response_admission_digest | complete admitted catalog; bearer admission required exactly for bearer source |
 | kernel.agent_tool.catalog.rejected | operation_id, source_binding_digest, client_binding_digest, diagnostic_code | one terminal catalog outcome; no rejected content or content digest |
 | kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, record, run_id, source_model_move_id, transitioned_at | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
@@ -3935,6 +3937,67 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest, result_bytes, settled_at | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
 | kernel.agent_tool.recipient_acceptance.invalidated | source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
+
+A catalog reservation `record` is the closed `agent.tool.catalog_operation.v1`
+object with exactly `schema_id`, integer `schema_version=1`, `operation_id`,
+`authority_scope`, `risk_class`, `connection_id`, `connection_revision`,
+`grant_event_revision`, `request_commitment_digest`, `issued_at_epoch_ms`,
+`deadline_epoch_ms`, `nonce`, and `credential_fences`. It is at most 16,384
+canonical UTF-8 bytes; its event is at most 32,768 bytes. Operation and nonce
+are host-issued UUIDs. The authority scope is the complete exact catalog scope
+above, never an invoke scope. The grant's caller is the fixed source-only
+catalog caller, capability is `mcp.catalog.read`, and effective registered risk
+is `high` or a stricter `critical`. Connection and grant revisions are their
+positive canonical event sequences. The request commitment equals H of the
+fixed `mcp.catalog.read.request.v1` record `{schema_version: 1}`. Epoch times are
+positive signed-64-bit integers with a deadline 1..60,000 milliseconds after
+issuance. Its separate monotonic cutoff can only be tighter.
+
+`credential_fences` has exactly `credential_revision`,
+`access_token_release_seal_digest`, and `credential_use_fence_digest`. All are
+null for unauthenticated/static sources. An OAuth authority scope requires a
+positive signed-64-bit revision and both admitted exact digests. This metadata
+never reconstructs a credential, lease, fence, context, or operation seal.
+The record digest is H under its schema id. Every catalog event repeats the
+exact operation, source-binding and client-binding identities from that record.
+
+Reservation creates a brane of this record's type at `operation_id` and the
+`agent.tool.catalog_operation.causal.v1` relation with the same id and source
+reservation event. Ordered participants are position 1 role `operation` type
+`brane`, then position 2 role `connection` type `event`, position 3 role `grant`
+type `event`, and position 4 role `reservation` type `event`. The connection
+and grant targets are their exact earlier canonical event ids. The grant fact
+is active, has the exact five-field key and canonical scope, and the connection
+fact is the exact active binding. Relations and branes are replayable projections.
+
+Dispatch advances revision 1 to 2 exactly once. Its host timestamp is within
+the reserved interval (issuance inclusive, deadline exclusive). `dispatch_fence_digest` is
+H(`agent.tool.catalog_operation.dispatch_fence.v1`, `{record_digest, fact}`),
+where `fact` is that complete dispatch payload before adding the fence digest.
+Current source/client/connection/grant checks and any conditional credential
+fence acquisition precede this CAS in the same host admission boundary. The
+context's private one-use identity, not this digest or replay, authorizes the
+attempt; a lost commit acknowledgement never authorizes another attempt.
+
+A successful observation follows dispatch at revision 3. Its host observation
+time is within the operation interval and no earlier than dispatch; expiry is
+exactly 300,000 milliseconds later. Accepted count is 0..128. The current closed
+catalog response admits every definition or fails as a whole, so rejected count
+is zero. Its catalog digest derives only from the complete admitted normalized
+response. Response admission is non-null exactly for a bearer scope. Rejection
+is terminal at revision 2 before dispatch or revision 3 after dispatch. Its
+fixed diagnostic is one of the catalog response's six failure codes; it retains
+no rejected content or digest. Missing, repeated, skipped or terminal-successor
+facts reject. A rejected catalog is not proof of no network request.
+
+Only admitted catalog metadata is canonical durable observation truth; the
+complete validated definitions remain bounded transient custody for at most
+300 seconds and their original operation's mounted generation. Process restart,
+owner close or custody loss never reconstructs those definitions from a digest
+or automatically rediscovers them. Explicit Discover is required again. Saved
+Profiles later own their independently admitted complete selected definitions.
+Rebuilding these operation brane/relation projections never changes a prefix,
+settles it, dispatches, or creates usable context authority.
 
 For custom sources, `content` is a closed object of at most 8,192 canonical
 UTF-8 bytes. Its fields are exactly the frozen remote-source facet fields,

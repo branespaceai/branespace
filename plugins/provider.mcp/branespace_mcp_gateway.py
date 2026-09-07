@@ -99,7 +99,9 @@ class _Operation:
 def read_catalog(request, context: RemoteConnectionContextV1):
     operation = None
     try:
-        sent = McpCatalogReadRequest(request)
+        # Ordinary host dispatch supplies an invocation envelope. The frozen
+        # package validates only its payload, which defines the request commitment.
+        sent = McpCatalogReadRequest(getattr(request, "payload", request))
         operation = _Operation(context, sent.digest)
         definitions, cursors, cursor = [], set(), None
         for _ in range(16):
@@ -129,7 +131,7 @@ def read_catalog(request, context: RemoteConnectionContextV1):
 def invoke(request, context: RemoteConnectionContextV1):
     operation = None
     try:
-        sent = McpToolInvokeRequest(request).payload
+        sent = McpToolInvokeRequest(getattr(request, "payload", request)).payload
     except Exception:
         raise McpRequestUnavailable from None
     try:

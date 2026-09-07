@@ -92,6 +92,60 @@ class McpGatewayTests(unittest.TestCase):
                     body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"], {}
                 )
 
+    def test_registered_gateway_accepts_the_ordinary_host_invocation_envelope(self):
+        from branespace.kernel.domain.capabilities.capability_invocations import (
+            CapabilityInvocationRequestEnvelope,
+        )
+        from branespace.kernel.domain.remote_tools.catalog import McpCatalogReadResponse
+        from tests.support.extensions.mcp_gateway import PLUGIN
+
+        def envelope(capability, payload):
+            role = "catalog" if capability == "mcp.catalog.read" else "invoke"
+            provider = PLUGIN + "." + role + ".v20260728"
+            return CapabilityInvocationRequestEnvelope(
+                invocation_id="7db2d3e4-aaaa-4abc-9def-123456789012",
+                command_name="kernel.agent_tools.catalog.discover"
+                if role == "catalog"
+                else "agent.run.tool_use",
+                command_origin="local.cli",
+                caller_plugin_id="ai.branespace.core.remote_tool_catalog_caller"
+                if role == "catalog"
+                else "ai.branespace.fixture.engine",
+                capability_name=capability,
+                requested_provider_id=provider,
+                selected_provider_id=provider,
+                selected_provider_plugin_id=PLUGIN,
+                selected_capability_name=capability,
+                selected_risk_class="high" if role == "catalog" else "critical",
+                payload=payload,
+            )
+
+        def behavior(body, _):
+            return reply(
+                body,
+                {"tools": [tool()]}
+                if body["method"] == "tools/list"
+                else {"content": [{"type": "text", "text": "ok"}]},
+            )
+
+        with fault_server(self.http, behavior) as seen:
+            context = Context(commitment=McpCatalogReadRequest({"schema_version": 1}).digest)
+            catalog = McpCatalogReadResponse(
+                self.handlers["mcp.catalog.read"](
+                    envelope("mcp.catalog.read", {"schema_version": 1}),
+                    context,
+                )
+            )
+            self.assertEqual(catalog.payload["status"], "succeeded")
+            self.assertEqual(context.calls, ["mark"])
+            sent = request()
+            context = Context()
+            response = self.handlers["mcp.tool.invoke"](envelope("mcp.tool.invoke", sent), context)
+            validate_mcp_tool_invoke_response_for_request(response, sent)
+            self.assertEqual(response["status"], "succeeded")
+            self.assertEqual(context.calls, ["schema", "mark"])
+            self.assertEqual([row[2]["method"] for row in seen], ["tools/list", "tools/call"])
+
     def test_static_and_oauth_fixture_bearers_follow_marker_and_exact_raw_admission(self):
         for authentication, accessor in (("static_bearer", "secret"), ("oauth_bearer", "oauth")):
             with (

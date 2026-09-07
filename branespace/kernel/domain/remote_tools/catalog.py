@@ -40,7 +40,7 @@ _DEFINITION_FIELDS = frozenset(
         "definition_digest",
     }
 )
-_FAILURES = frozenset(
+MCP_CATALOG_FAILURE_CODES = frozenset(
     {
         "provider_unavailable",
         "catalog_invalid",
@@ -89,7 +89,7 @@ def validate_mcp_catalog_read_response_payload(value: Any) -> Mapping[str, Any]:
     if value.get("status") == "failed":
         if set(value) != common | {"failure_code"} or not isinstance(value["failure_code"], str):
             raise AgentToolContractValidationError("invalid_catalog_response")
-        if value["failure_code"] not in _FAILURES:
+        if value["failure_code"] not in MCP_CATALOG_FAILURE_CODES:
             raise AgentToolContractValidationError("invalid_catalog_response")
         return value
     if value.get("status") != "succeeded" or set(value) != common | {

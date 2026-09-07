@@ -258,6 +258,9 @@ revisions, terminal deletion, and connection ownership remain unchanged.
 Its endpoint commitment clarification fixes the exact closed digest preimage,
 separate from field provenance and strict network admission, with no silent
 normalization or retargeting of a granted source.
+Its catalog-operation amendment supplies the omitted durable reservation and
+one-use dispatch prefix before observed/rejected outcomes. Replay never creates
+new context or retry authority; catalog definitions remain expiring custody.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

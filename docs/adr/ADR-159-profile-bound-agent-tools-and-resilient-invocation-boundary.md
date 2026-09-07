@@ -146,6 +146,16 @@ coordinate. An invalid, expired, missing, or lost acknowledgement cannot prove
 the marker unconsumed and permits no request or bearer release. ADR-160's
 credential fence, token-release and response-admission rules are unchanged.
 
+Amended in place on 2026-09-07: catalog operations now record reservation and
+dispatch-start facts before their existing observed/rejected terminal facts.
+Previously the frozen event table omitted the durable prefix required by the
+accepted one-use marker. Each operation is an event-backed brane with exact
+connection/grant causal events. Replay preserves an interrupted prefix and
+creates no context or retry authority. Only complete admitted catalog metadata
+is durable; transient definitions expire and require explicit discovery after
+custody loss. Rejection proves no catalog was admitted, not that no request was
+sent. The companion closes this existing operation's record and CAS mechanics.
+
 ### Additive model and worker contracts
 
 `model.infer.tools.v1` and `model.infer.contextual_tools.v1` carry closed bounded

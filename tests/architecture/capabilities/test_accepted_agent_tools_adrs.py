@@ -181,6 +181,55 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         text = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
         self.assertIn("canonicalization cannot silently retarget a granted source", text)
 
+    def test_catalog_operation_facts_close_the_one_use_dispatch_prefix_without_replay_authority(
+        self,
+    ):
+        from branespace.kernel.domain.remote_tools.catalog import McpCatalogReadResponse
+        from branespace.kernel.domain.remote_tools.operations import (
+            CATALOG_EVENTS,
+            catalog_dispatch_fact,
+            catalog_observed_fact,
+            catalog_rejected_fact,
+            catalog_reservation_fact,
+        )
+        from tests.contract.tools.test_catalog_operations import dispatch, reservation
+
+        reserved = reservation()
+        dispatched = dispatch(reserved)
+        facts = (
+            catalog_reservation_fact(reserved.record),
+            catalog_dispatch_fact(reserved, dispatched_at_epoch_ms=1_000_001),
+            catalog_observed_fact(
+                dispatched,
+                response=McpCatalogReadResponse.from_definitions([]),
+                observed_at_epoch_ms=1_000_002,
+                response_admission_digest=None,
+            ),
+            catalog_rejected_fact(dispatched, diagnostic_code="catalog_invalid"),
+        )
+        text = companion(159)
+        for kind, fact in zip(CATALOG_EVENTS, facts, strict=True):
+            row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
+            for name in set(fact) - {"schema_version", "revision"}:
+                self.assertIn(name, row)
+        for name in reserved.record.payload:
+            self.assertIn("`" + name, text)
+        for phrase in (
+            "position 1 role `operation`",
+            "position 4 role `reservation`",
+            "does not",
+            "Rebuilding these operation brane/relation projections",
+            "a lost commit acknowledgement never authorizes another attempt",
+            "catalog definitions remain expiring custody",
+        ):
+            haystack = (
+                (ADR_DIRECTORY / "README.md").read_text() if phrase.endswith("custody") else text
+            )
+            self.assertIn(phrase, haystack)
+        adr = next(ADR_DIRECTORY.glob("ADR-159-*.md")).read_text()
+        self.assertIn("frozen event table omitted the durable prefix", adr)
+        self.assertIn("Rejection proves no catalog was admitted", adr)
+
     def test_remote_marker_acknowledgement_preserves_the_sealed_host_deadline(self) -> None:
         from branespace.plugin_api.runtime.remote_connection_context_v1 import (
             RemoteConnectionContextV1,
