@@ -1,4 +1,4 @@
-"""0050 preserves turn history and attachments while adding two exact profiles."""
+"""0050/0051 preserve turn and consent history while admitting two exact profiles."""
 
 from __future__ import annotations
 
@@ -24,6 +24,9 @@ from branespace.kernel.domain.agent_tools.authority import (
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from tests.system.substrate.persistence import test_database_migrations as fixtures
 from tests.system.substrate.persistence.test_function_tool_session_migration import schema
+from tests.system.substrate.persistence.test_function_tool_session_migration import (
+    snapshot as session_snapshot,
+)
 
 TABLES = (
     "conversation_agent_turns",
@@ -47,6 +50,122 @@ def snapshot(connection):
 
 
 class FunctionToolTurnMigrationTests(unittest.TestCase):
+    def test_challenge_profile_upgrade_preserves_existing_rows_reservations_and_rollback(self):
+        migrations = tuple(item for item in load_migrations() if item.version <= "0051")
+        self.assertEqual(migrations[-1].version, "0051")
+        helpers = fixtures.DatabaseMigrationTests
+        with (
+            TemporaryDirectory() as directory,
+            closing(connect_database(Path(directory) / "upgrade-consent.sqlite3")) as connection,
+        ):
+            run_migrations(connection, migrations[:-1])
+            for identity, profile, request in (
+                (1000, "agent.run.sequential.trusted_host.v1", "agent.run.request.v1"),
+                (
+                    1100,
+                    "agent.run.sequential.conversation_tools_trusted_host.v4",
+                    "agent.run.request.sequential_conversation.v2",
+                ),
+                (
+                    1200,
+                    "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+                    "agent.run.request.sequential_conversation_contextual.v3",
+                ),
+            ):
+                helpers._insert_sequential_challenge_fixture(
+                    connection,
+                    identity_base=identity,
+                    execution_profile=profile,
+                    request_schema_id=request,
+                )
+            for identity, digit in ((2100, "3"), (2110, "7")):
+                helpers._insert_sequential_delegation_fixture(
+                    connection,
+                    identity_base=identity,
+                    execution_profile="agent.run.sequential.trusted_host.v1",
+                    physical_resource_digit=digit,
+                )
+            helpers._insert_sequential_approval_fixture(connection, identity_base=2100)
+            helpers._insert_sequential_operation_fixture(
+                connection, identity_base=2110, physical_resource_digit="7"
+            )
+            connection.commit()
+            before, old_schema, ledger = (
+                session_snapshot(connection),
+                schema(connection),
+                applied_migrations(connection),
+            )
+            self.assertEqual(len(before["computer_execution_physical_resource_reservations"]), 1)
+            broken = replace(
+                migrations[-1],
+                sql=migrations[-1].sql + "\nSELECT * FROM missing_challenge_migration_fixture;\n",
+            )
+            with self.assertRaises(MigrationError):
+                run_migrations(connection, (*migrations[:-1], broken))
+            self.assertEqual(session_snapshot(connection), before)
+            self.assertEqual(schema(connection), old_schema)
+            self.assertEqual(applied_migrations(connection), ledger)
+            self.assertFalse(connection.in_transaction)
+            self.assertEqual(run_migrations(connection, migrations), 1)
+            self.assertEqual(session_snapshot(connection), before)
+            self.assertEqual(
+                {row[1] for row in schema(connection) if row not in old_schema},
+                {"agent_run_sequential_supervised_challenges"},
+            )
+            self.assertEqual(
+                [
+                    row
+                    for row in schema(connection)
+                    if row[1] != "agent_run_sequential_supervised_challenges"
+                ],
+                [
+                    row
+                    for row in old_schema
+                    if row[1] != "agent_run_sequential_supervised_challenges"
+                ],
+            )
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertEqual(connection.execute("PRAGMA quick_check").fetchone()[0], "ok")
+            self.assertEqual(run_migrations(connection, migrations), 0)
+
+    def test_current_schema_accepts_only_the_exact_function_tool_challenge_request_pairs(self):
+        helpers = fixtures.DatabaseMigrationTests
+        profiles = (
+            (FUNCTION_TOOLS_PROFILE, "agent.run.request.sequential_conversation.v2"),
+            (
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                "agent.run.request.sequential_conversation_contextual.v3",
+            ),
+        )
+        with (
+            TemporaryDirectory() as directory,
+            closing(connect_database(Path(directory) / "challenge.sqlite3")) as connection,
+        ):
+            run_migrations(connection, load_migrations())
+            for ordinal, (profile, request) in enumerate(profiles):
+                with self.subTest(profile=profile):
+                    helpers._insert_sequential_challenge_fixture(
+                        connection,
+                        identity_base=6000 + ordinal * 100,
+                        execution_profile=profile,
+                        request_schema_id=request,
+                    )
+            connection.commit()
+            for ordinal, (profile, _) in enumerate(profiles):
+                connection.execute("SAVEPOINT invalid_challenge")
+                try:
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        helpers._insert_sequential_challenge_fixture(
+                            connection,
+                            identity_base=7000 + ordinal * 100,
+                            execution_profile=profile,
+                            request_schema_id=profiles[1 - ordinal][1],
+                        )
+                finally:
+                    connection.execute("ROLLBACK TO invalid_challenge")
+                    connection.execute("RELEASE invalid_challenge")
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_populated_upgrade_preserves_rows_rollback_foreign_keys_and_profile_constraints(self):
         _Fixtures = fixtures.DatabaseMigrationTests
         migrations = tuple(item for item in load_migrations() if item.version <= "0050")

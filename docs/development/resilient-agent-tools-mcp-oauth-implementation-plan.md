@@ -1768,6 +1768,37 @@ public management/approval surfaces, bearer custody and OAuth remain required.
 No installed home, saved credential, paid model, dependent pin or release
 qualification was used.
 
+### Initial Function-Tool Challenge Storage — 2026-09-07
+
+The initial-consent table also rejected the accepted function-tool profiles.
+Migration 0051 adds only their exact request pairs: text conversation v2 and
+contextual conversation v3. It copies the current table definition, all six
+triggers and both indexes from the schema through 0050; it does not reconstruct
+an older version of consumption, lifecycle or cross-resource exclusion rules.
+No challenge, approval, Run or grant is created by this migration.
+
+The focused reproduction failed for both profiles at the old SQLite constraint
+(one test, two subtest errors, 8.648 seconds). After the change, the exact pairs
+passed in 9.694 seconds; swapped pairs remain rejected. Final verification:
+
+```sh
+.venv/bin/python -B -m unittest tests.system.substrate.persistence.test_function_tool_turn_migration tests.system.substrate.persistence.test_database_migrations.DatabaseMigrationTests.test_migration_0008_home_upgrades_to_current_with_representative_data
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+These passed four tests in 39.309 seconds and one repository-policy check in
+11.381 seconds. Coverage preserves existing challenges, turn attachments,
+delegations, operation approvals and an active computer-resource reservation;
+it also verifies complete migration rollback, unchanged unrelated schema,
+foreign keys, repeat application and the 0008-to-current upgrade. Discovery is
+8,543 tests in 900 modules, not a suite run. Ruff, formatting and whitespace
+checks pass. Evidence is `/private/tmp/branespace-mcp-function-tool-challenge-profiles-*.log`.
+
+This closes a persistence prerequisite for the outer approval ceremony. The
+transient function-tool challenge variant, trusted presentation, currentness,
+atomic consent consumption and ordinary conversation dispatch are still being
+implemented. Installed homes and release evidence remain untouched.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
