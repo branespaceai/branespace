@@ -9,6 +9,7 @@ unused remote tools. No check here grants consent or terminalizes a Run.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from threading import Event, current_thread
 
 from branespace.app.runtime.agent_run_worker import (
@@ -154,6 +155,17 @@ class FunctionToolRunCurrentness:
 
     def read_current_boundary(self, scope, selected_binding_digests):
         """The admission closure; receives no arguments or provider result material."""
+        return self._boundary(scope, selected_binding_digests, allow_cancellation=False)
+
+    def read_settlement_boundary(self, scope, selected_binding_digests):
+        """Known in-flight settlement may outlive a turn cancellation request.
+
+        This metadata check cannot reserve or dispatch a Move or release its
+        result to the worker. Those paths still require the Running turn.
+        """
+        return self._boundary(scope, selected_binding_digests, allow_cancellation=True)
+
+    def _boundary(self, scope, selected_binding_digests, *, allow_cancellation):
         self._check()
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         if (
@@ -163,14 +175,18 @@ class FunctionToolRunCurrentness:
             <= {tool.binding.digest for tool in self._profile.remote_tools}
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_selection_invalid")
-        return self._scope._run_while_active(lambda: self._read_boundary(selected_binding_digests))
+        return self._scope._run_while_active(
+            lambda: self._read_boundary(
+                selected_binding_digests, allow_cancellation=allow_cancellation
+            )
+        )
 
-    def _read_boundary(self, selected):
+    def _read_boundary(self, selected, *, allow_cancellation=False):
         self._require_live_worker()
-        delegation = self._rows()
+        delegation = self._rows(allow_cancellation=allow_cancellation)
         evidence = self._read_composition(delegation, selected)
         self._require_live_worker()
-        self._rows()
+        self._rows(allow_cancellation=allow_cancellation)
         return evidence
 
     def _read_composition(self, delegation, selected):
@@ -260,8 +276,8 @@ class FunctionToolRunCurrentness:
         """Read exact terminal authority after worker reap; cannot reopen callbacks.
 
         The fresh runtime scope is for metadata inspection of the same captured
-        composition. The revoked callback scope remains revoked. Durable
-        cancellation has its own concurrent ownership path and is not joined here.
+        composition. The revoked callback scope remains revoked. Cancellation
+        is admitted only after reap and the exact turn's durable request.
         """
         if (
             current_thread() is not self._thread
@@ -269,6 +285,7 @@ class FunctionToolRunCurrentness:
             or type(phase) is not SequentialExecutionLifecycleCurrentnessPhase
             or phase
             not in {
+                SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
                 SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
                 SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,
             }
@@ -277,7 +294,7 @@ class FunctionToolRunCurrentness:
         scope = None
         try:
             if self._connection.in_transaction is not (
-                phase is SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION
+                phase is not SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK
             ):
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
             evidence = _require_agent_run_sequential_worker_termination_evidence(
@@ -303,7 +320,11 @@ class FunctionToolRunCurrentness:
             )
             if durable is not SEQUENTIAL_EXECUTION_CURRENT:
                 return durable
-            self._require_turn_current()
+            turn = self._require_turn_current(allow_cancellation=True)
+            if phase is SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION and (
+                turn is None or turn.state is not AgentSessionTurnState.CANCELLATION_REQUESTED
+            ):
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
             scope = self._profile.mounted_runtime.open_operation_scope()
             scope._run_while_active(lambda: self._read_composition(delegation, ()))
             return SEQUENTIAL_EXECUTION_CURRENT
@@ -408,7 +429,7 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_model_move_changed")
 
-    def _rows(self):
+    def _rows(self, *, allow_cancellation=False):
         self._check()
         job, run = self._runtime.get_job(self._job.id), self._runtime.get_run(self._run.id)
         delegation = self._delegations.get(self._delegation.delegation_id)
@@ -438,14 +459,47 @@ class FunctionToolRunCurrentness:
             )
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_lineage_changed")
-        self._require_turn_current()
+        self._require_turn_current(allow_cancellation=allow_cancellation)
         return delegation
 
-    def _require_turn_current(self):
-        if self._read_turn_claim() != self._turn:
+    def _turn_cancellation_requested(self):
+        if current_thread() is not self._thread:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
+        with self._transactions.transaction():
+            turn = self._require_turn_current(allow_cancellation=True)
+        return turn is not None and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
 
-    def _read_turn_claim(self):
+    def _require_turn_current(self, *, allow_cancellation=False):
+        turn = self._read_turn_claim(allow_cancellation=allow_cancellation)
+        current = turn
+        if (
+            allow_cancellation
+            and turn is not None
+            and self._turn is not None
+            and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
+            and turn.revision == self._turn.revision + 1
+            and turn.latest_event_sequence > self._turn.latest_event_sequence
+        ):
+            current = replace(
+                turn,
+                **{
+                    key: getattr(self._turn, key)
+                    for key in (
+                        "state",
+                        "revision",
+                        "latest_event_id",
+                        "latest_event_sequence",
+                        "reason_code",
+                        "reason",
+                        "updated_at",
+                    )
+                },
+            )
+        if current != self._turn:
+            raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
+        return turn
+
+    def _read_turn_claim(self, *, allow_cancellation=False):
         # Legacy fixture Runs have no canonical association. Once present, the
         # immutable event prevents a projection edit from erasing this fence.
         try:
@@ -463,6 +517,10 @@ class FunctionToolRunCurrentness:
             metadata = self._job.payload
             if (
                 turn.state is not AgentSessionTurnState.RUNNING
+                and not (
+                    allow_cancellation
+                    and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
+                )
                 or turn.selection.preset_id != self._profile.record.preset_id
                 or turn.selection.preset_revision != self._profile.record.revision
                 or turn.execution_profile != self._binding.payload["execution_profile"]

@@ -2151,6 +2151,73 @@ credentials, OAuth, and the complete disposable rehearsal remain required.
 No saved API key, live account, main checkout, provider pin, release artifact,
 or exhaustive qualification was used or changed.
 
+### Durable Cancellation After Bounded Function-Tool Work — 2026-09-07
+
+R&D mode. The managed CLI composition now observes the exact canonical turn's
+cancellation request. New model/tool admission and worker delivery remain
+fenced. After the bounded callback returns and the actual worker is reaped,
+the same owner uses the existing cancellation reservation, delegation-revocation
+CAS, revocation readback, one-use continuation, and aggregate terminalizer.
+The function-tool cancellation composition requires its exact connection and
+unit of work; the existing sequential cancellation path keeps its ownership.
+
+A completed model Move can close as cancelled without a tool proposal or
+dispatch. A known MCP response already in flight may settle after cancellation,
+but cannot reach the worker or another model request. The journal's distinct
+settlement readback requires an acknowledged canonical dispatch marker and the
+same selected authority, grant, Profile, network, presenter, and deadline
+checks. Only the exact turn cancellation is allowed to outlive admission;
+ordinary reservation, dispatch, and model release still require Running.
+
+Content-free refusal receipts likewise survive cancellation during an exact
+operation review. Their writer still proves the actual no-Move source and
+terminal approval; it cannot report a pending approval as a refusal. Unknown
+remote effects and lost revocation readback remain unknown with the actual
+Running prefix and revoked delegation. They create neither a cancelled claim,
+invented settlement, nor retry. Existing late-cancellation publication retains
+its separately known Run outcome.
+
+Focused commands:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_cancellation.FunctionToolCancellationTests.test_cancel_before_tool_admission_closes_known_run_without_remote_effect
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_cancellation.FunctionToolCancellationTests.test_cancel_after_dispatch_preserves_known_effect_without_delivering_result
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_cancellation
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_cancellation.FunctionToolCancellationTests.test_cancel_during_operation_review_records_refusal_without_dispatch
+.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_invocation_journal.ToolInvocationJournalTests.test_settlement_revalidation_cannot_replace_dispatch_or_skip_canonical_marker tests.integration.agents.function_tools.test_invocation_journal.ToolInvocationJournalTests.test_read_only_operation_revalidation_requires_authority_and_exact_canonical_prefix tests.integration.agents.function_tools.test_invocation_journal.ToolInvocationJournalTests.test_late_pre_dispatch_denial_settles_failed_without_crossing_fence
+.venv/bin/python -B -m unittest tests.integration.agents.runs.test_sequential_agent_cancellation_currentness.SequentialAgentCancellationCurrentnessTests.test_exact_fence_is_reason_gated_transaction_bound_and_computer_aware tests.system.agents.runs.test_sequential_agent_live_cancellation.SequentialAgentLiveCancellationSystemTests.test_cancellation_during_model_effect_finishes_effect_then_cancels
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_consumed_turn_runs_three_real_moves_and_releases_output_after_closure tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolCoordinatorTests.test_denial_returns_to_model_and_closes_without_a_tool_move tests.integration.agents.function_tool_preparation.test_turn_binding.FunctionToolTurnBindingTests.test_bound_turn_cancellation_revokes_live_model_and_tool_admission tests.integration.agents.function_tool_approval.test_live_currentness.FunctionToolLiveCurrentnessTests.test_actual_live_boundary_allows_one_consented_worker_tool_round_trip
+.venv/bin/python -B -m unittest tests.integration.agents.function_tool_approval.test_rejection_receipts.FunctionToolRejectionReceiptTests.test_denial_and_disabled_reuse_are_durable_and_cannot_be_invoked tests.integration.agents.function_tool_approval.test_rejection_receipts.FunctionToolRejectionReceiptTests.test_lost_rejection_acknowledgement_stops_without_a_tool_move_or_refusal_frame tests.integration.agents.function_tool_approval.test_rejection_receipts.FunctionToolRejectionReceiptTests.test_pending_approval_cannot_be_reported_as_a_rejection
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_production_sources_do_not_import_repository_test_support tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_sequential_execution_preparation_uses_exact_provenance_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+The first cancellation-before-admission reproduction failed as expected in
+46.600 seconds. The initial composition still returned unknown in 47.598
+seconds; a single explicitly constructed diagnostic test (48.385 seconds)
+isolated the transaction-affinity gap. Reusing the exact owner unit of work
+made that scenario pass in 47.776 seconds. Cancellation after dispatch first
+reproduced the settlement/admission gap in 59.630 seconds, then passed in 61.167
+seconds. The five-case regression passed in 265.250 seconds. The added pending
+review case reproduced its missing refusal receipt in 51.503 seconds and
+passed after the metadata fence correction in 51.191 seconds.
+
+All three journal checks passed in 30.165 seconds, both previous cancellation
+checks in 23.957 seconds, all four runtime compatibility checks in 218.083
+seconds, and all three previous refusal-receipt checks in 128.851 seconds.
+The five focused architecture checks passed in 23.480 seconds and the final
+inventory/policy check in 11.460 seconds. Ruff, formatting, and diff checks
+cover the changed Python files. Inventory discovery records 8,602 tests in
+909 modules; the new assignment was sorted before the final discovery.
+
+Logs are disposable `/private/tmp/branespace-mcp-function-tool-managed-cancellation-*.log`.
+This synchronous composition completes cancellation after the current bounded
+callback and terminal wait return; prompt wake-up and public execution/control
+surfaces remain separate joins. Canonical input/Profile preparation, retained
+roles, credentials, OAuth, and the complete disposable rehearsal remain
+required. No saved key, live account, main checkout, provider pin, release
+artifact, or exhaustive qualification was used or changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

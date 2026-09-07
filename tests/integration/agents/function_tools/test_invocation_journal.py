@@ -108,7 +108,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
         self.journal = self.new_journal()
         self.addCleanup(self.journal.close)
 
-    def new_journal(self):
+    def new_journal(self, *, require_settlement_current=None):
         return FunctionToolInvocationJournal(
             connection=self.connection,
             transactions=self.transactions,
@@ -126,6 +126,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
             ),
             model_scope=model_scope(self.bindings),
             require_current=self.currentness,
+            require_settlement_current=require_settlement_current,
             utc_now=lambda: datetime.fromisoformat(NOW),
             monotonic_now=lambda: self.monotonic_now,
         )
@@ -603,6 +604,30 @@ class ToolInvocationJournalTests(unittest.TestCase):
             self.journal.revalidate(seal)
         self.assertEqual(self.events.list_events(), before)
         self.assertIsNone(self.journal.inspect(seal).dispatch)
+
+    def test_settlement_revalidation_cannot_replace_dispatch_or_skip_canonical_marker(self):
+        settlement = Mock(return_value=None)
+        self.journal.close()
+        self.journal = self.new_journal(require_settlement_current=settlement)
+        self.addCleanup(self.journal.close)
+        seal = self.reserve()
+        with self.assertRaisesRegex(
+            ToolInvocationJournalError, "tool_settlement_dispatch_required"
+        ):
+            self.journal.revalidate_settlement(seal)
+        settlement.assert_not_called()
+        self.journal.mark_dispatch_started(seal)
+        self.currentness.reset_mock()
+        self.journal.revalidate_settlement(seal)
+        settlement.assert_called_once()
+        self.currentness.assert_not_called()
+        self.journal.revalidate(seal)
+        self.currentness.assert_called_once()
+        with (
+            patch.object(self.journal._store, "get", return_value=None),
+            self.assertRaisesRegex(ToolInvocationJournalError, "prefix_changed"),
+        ):
+            self.journal.revalidate_settlement(seal)
 
     def test_invalid_or_lost_settlement_rolls_back_completion_and_preserves_dispatch(self):
         seal = self.reserve()

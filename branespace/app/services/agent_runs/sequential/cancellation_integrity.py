@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from branespace.app.services.agent_runs.sequential.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
@@ -44,6 +44,12 @@ _LIVE_DELEGATION_STATES = frozenset(
 )
 
 
+if TYPE_CHECKING:
+    from branespace.app.services.agent_runs.function_tools.currentness import (
+        FunctionToolRunCurrentness,
+    )
+
+
 class SequentialCancellationIntegrityError(RuntimeError):
     """Cancellation cannot safely mutate the exact sequential aggregate."""
 
@@ -77,12 +83,20 @@ class SequentialAgentRunCancellationIntegrityFence:
         self,
         *,
         transactions: SequentialCancellationTransactionVerifier,
-        currentness: SequentialAgentExecutionCurrentnessCustody,
+        currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
         approvals: SequentialComputerOperationApprovalStore,
     ) -> None:
+        from branespace.app.services.agent_runs.function_tools.currentness import (
+            FunctionToolRunCurrentness,
+        )
+
         if (
             not callable(getattr(transactions, "require_active", None))
-            or type(currentness) is not SequentialAgentExecutionCurrentnessCustody
+            or type(currentness)
+            not in {
+                SequentialAgentExecutionCurrentnessCustody,
+                FunctionToolRunCurrentness,
+            }
             or not callable(getattr(approvals, "get_nonterminal_for_run", None))
             or not callable(
                 getattr(

@@ -49,24 +49,32 @@ def execute_function_tool_cli_turn(custody, *, activity_sink=None):
         else:
             return _require_terminal_readback(profile.home, claimed, terminal)
     inspection = _inspect_bound_run(profile.home, claimed)
-    known_failure = (
+    known = (
         not publication_unknown
-        and result.state == "failed"
+        and result.state in {"failed", "cancelled"}
         and inspection is not None
-        and inspection["classification"] == "failed"
+        and inspection["classification"] == result.state
+        and (
+            result.state != "cancelled"
+            or inspection["record"]["turn_state"] in {"cancellation_requested", "cancelled"}
+        )
     )
     items = () if inspection is None else inspection["record"]["moves"]["items"]
     terminal = service.fail_turn(
         claimed=claimed,
         generation_id=claimed.claimed_generation_id,
-        outcome_unknown=not known_failure,
-        reason_code="function_tool_run_failed"
-        if known_failure
+        outcome_unknown=not known,
+        reason_code=f"function_tool_run_{result.state}"
+        if known
         else "function_tool_turn_publication_unknown"
         if publication_unknown
         else "function_tool_run_outcome_unknown",
-        reason="The function-tool Run failed."
-        if known_failure
+        reason=(
+            "The function-tool Run was cancelled."
+            if result.state == "cancelled"
+            else "The function-tool Run failed."
+        )
+        if known
         else "The function-tool turn outcome could not be proven.",
         agent_run_invocation_id=claimed.agent_run_invocation_id,
         job_id=claimed.job_id,

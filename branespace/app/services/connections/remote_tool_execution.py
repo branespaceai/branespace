@@ -179,6 +179,11 @@ class RemoteFunctionToolExecutor:
             or not admission._remote_tools
             or admission._requirements is None
             or journal._require_current != admission.require_current
+            or journal._require_settlement_current
+            not in {
+                admission.require_current,
+                admission.require_settlement_current,
+            }
             or journal._transactions is not admission._transactions
             or journal._store._connection is not admission._connection
             or journal._bindings != admission._bindings
@@ -296,7 +301,7 @@ class RemoteFunctionToolExecutor:
                         or self._journal.inspect(seal).dispatch is None
                     ):
                         raise ValueError
-                    scope._run_while_active(lambda: self._require_current(context))
+                    scope._run_while_active(lambda: self._require_current(context, settlement=True))
                     frame = self._result_frame(
                         result, model_call, binding.definition.payload["tool_alias"]
                     )
@@ -347,14 +352,17 @@ class RemoteFunctionToolExecutor:
             raise RemoteToolExecutionUnavailable("remote_tool_deadline_expired")
         return result
 
-    def _require_current(self, context):
+    def _require_current(self, context, *, settlement=False):
         if self._closed.is_set() or context._prepared._catalog._closed.is_set():
             raise RemoteToolExecutionUnavailable("remote_tool_execution_closed")
         self._network.require_current(
             context._pin, deadline_ns=self._deadline(context._seal, context._cutoff)
         )
         context._prepared.require_current()
-        self._journal.revalidate(context._seal)
+        if settlement:
+            self._journal.revalidate_settlement(context._seal)
+        else:
+            self._journal.revalidate(context._seal)
 
     def _mark(self, context):
         try:

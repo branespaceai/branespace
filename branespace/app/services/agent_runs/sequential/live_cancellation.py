@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Condition, Event, Lock, get_ident
 from time import monotonic
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from branespace.app.services.agent_runs.sequential.cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
@@ -56,6 +56,12 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
 )
 from branespace.kernel.services.runtime.service import RuntimeService
+
+if TYPE_CHECKING:
+    from branespace.app.services.agent_runs.function_tools.currentness import (
+        FunctionToolRunCurrentness,
+    )
+
 
 _CONTROL_GUARD = object()
 _SLOT_GUARD = object()
@@ -452,16 +458,26 @@ def _create_sequential_agent_live_cancellation_control_slot() -> (
 def _compose_sequential_agent_run_cancellation(
     *,
     connection: Any,
-    currentness: SequentialAgentExecutionCurrentnessCustody,
+    currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
 ) -> SequentialAgentRunCancellationCoordinator:
     """Compose all cancellation writers on one caller-thread SQLite connection."""
 
-    if type(currentness) is not SequentialAgentExecutionCurrentnessCustody:
+    from branespace.app.services.agent_runs.function_tools.currentness import (
+        FunctionToolRunCurrentness,
+    )
+
+    if type(currentness) not in {
+        SequentialAgentExecutionCurrentnessCustody,
+        FunctionToolRunCurrentness,
+    }:
         raise TypeError("sequential cancellation composition is invalid.")
+    function_tools = type(currentness) is FunctionToolRunCurrentness
+    if function_tools and connection is not currentness._connection:
+        raise TypeError("function-tool cancellation requires its exact owner connection.")
     runtime_store = SQLiteRuntimeStore(connection)
     events = SQLiteEventStore(connection)
     relations = SQLiteRelationStore(connection)
-    transactions = SQLiteUnitOfWork(connection)
+    transactions = currentness._transactions if function_tools else SQLiteUnitOfWork(connection)
     delegations = SQLiteSequentialRunDelegationStore(
         connection,
         transactions=transactions,

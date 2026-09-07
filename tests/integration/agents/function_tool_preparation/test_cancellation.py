@@ -1,0 +1,193 @@
+"""Durable cancellation while the actual function-tool worker owns a turn."""
+
+from __future__ import annotations
+
+import unittest
+from contextlib import ExitStack
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.function_tools import cli_presenter, coordinator
+from branespace.app.services.agent_runs.function_tools.host_session import (
+    FunctionToolWorkerHostSession,
+)
+from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_sessions.commands import AgentSessionService
+from branespace.app.services.agent_sessions.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
+from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from tests.integration.agents.function_tool_preparation import test_coordinator as fixture
+from tests.support.extensions.mcp_gateway import reply
+from tools.repository_paths import REPOSITORY_ROOT
+
+
+class FunctionToolCancellationTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.FunctionToolCoordinatorTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.turn = self.f.initialized.custody._turn
+        self.home = self.f.f.prepared.profile.home
+
+    def cancel(self):
+        return AgentSessionService(
+            app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
+        ).cancel_turn(
+            session_id=self.turn.conversation_id,
+            turn_id=self.turn.turn_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+
+    def test_cancel_before_tool_admission_closes_known_run_without_remote_effect(self):
+        invoke = FunctionToolWorkerHostSession.invoke_bound_tool
+
+        def cancelled(host, **values):
+            self.cancel()
+            return invoke(host, **values)
+
+        with patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool", cancelled):
+            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
+        self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(seen, [])
+        self.assertEqual(self.f.displays, [])
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "cancelled")
+        self.assertEqual(inspection["record"]["move_count"], 1)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+        self.assertEqual(inspection["record"]["delegation_state"], "closed")
+
+    def test_cancel_after_dispatch_preserves_known_effect_without_delivering_result(self):
+        def cancel_then_reply(body, _):
+            self.cancel()
+            return reply(body, {"content": [{"type": "text", "text": "disposable settled effect"}]})
+
+        terminal, seen = self.f.execute(
+            behavior=cancel_then_reply, runner=execute_function_tool_cli_turn
+        )
+        self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "cancelled")
+        self.assertEqual(inspection["record"]["move_count"], 2)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
+        self.assertEqual(inspection["record"]["known_unsuccessful_count"], 0)
+
+    def test_cancel_at_model_delivery_preserves_known_move_without_delivering_proposal(self):
+        materialize = FunctionToolWorkerHostSession._materialize_model_frame
+
+        def cancelled(host, custody, ordinal):
+            self.cancel()
+            return materialize(host, custody, ordinal)
+
+        with patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame", cancelled):
+            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
+        self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(seen, [])
+        self.assertEqual(self.f.displays, [])
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "cancelled")
+        self.assertEqual(inspection["record"]["move_count"], 1)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+
+    def test_cancel_during_operation_review_records_refusal_without_dispatch(self):
+        confirm = cli_presenter._confirm_exact_cli_review
+
+        def cancelled(review, **values):
+            self.cancel()
+            return confirm(review, **values)
+
+        with patch.object(cli_presenter, "_confirm_exact_cli_review", cancelled):
+            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
+        self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(len(self.f.displays), 1)
+        self.assertEqual(seen, [])
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "cancelled")
+        self.assertEqual(inspection["record"]["move_count"], 1)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
+        self.assertEqual(inspection["record"]["known_unsuccessful_count"], 1)
+
+    def test_unknown_dispatched_effect_remains_unknown_after_cancellation(self):
+        def cancel_then_reply(body, _):
+            self.cancel()
+            return reply(body, {"isError": True, "content": []})
+
+        terminal, seen = self.f.execute(
+            behavior=cancel_then_reply, runner=execute_function_tool_cli_turn
+        )
+        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "outcome_unknown")
+        self.assertEqual(inspection["record"]["run_state"], "running")
+        self.assertEqual(inspection["record"]["delegation_state"], "revoked")
+        self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+        self.assertIsNotNone(inspection["record"]["quarantined_resource"])
+        self.assertIsNone(self.f.initialized.custody._prepared)
+        self.assertEqual(self.f.hosts[0]._execution_state().execution_phase, "finished")
+
+    def test_revocation_readback_loss_does_not_claim_cancelled_or_retry(self):
+        compose = coordinator._compose_sequential_agent_run_cancellation
+        invoke = FunctionToolWorkerHostSession.invoke_bound_tool
+        lost = []
+
+        def cancelled(host, **values):
+            self.cancel()
+            return invoke(host, **values)
+
+        with ExitStack() as patches:
+
+            def compose_with_lost_readback(**values):
+                cancellation = compose(**values)
+                store = cancellation._delegations
+                compare, get = store.compare_and_set, store.get
+                committed = False
+
+                def compare_once(**values):
+                    nonlocal committed
+                    result = compare(**values)
+                    committed = True
+                    return result
+
+                def missing_once(delegation_id):
+                    nonlocal committed
+                    if committed:
+                        committed = False
+                        lost.append(delegation_id)
+                        return None
+                    return get(delegation_id)
+
+                patches.enter_context(patch.object(store, "compare_and_set", compare_once))
+                patches.enter_context(patch.object(store, "get", missing_once))
+                return cancellation
+
+            patches.enter_context(
+                patch.object(
+                    coordinator,
+                    "_compose_sequential_agent_run_cancellation",
+                    compose_with_lost_readback,
+                )
+            )
+            patches.enter_context(
+                patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool", cancelled)
+            )
+            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
+        self.assertEqual(len(lost), 1)
+        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(seen, [])
+        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        self.assertEqual(inspection["classification"], "outcome_unknown")
+        self.assertEqual(inspection["record"]["delegation_state"], "revoked")
+        self.assertEqual(inspection["record"]["run_state"], "running")
+        self.assertEqual(inspection["record"]["move_count"], 1)
+        self.assertIsNone(inspection["record"]["quarantined_resource"])

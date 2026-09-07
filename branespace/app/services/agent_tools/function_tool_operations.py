@@ -84,6 +84,8 @@ class FunctionToolInvocationJournal:
         leaf_scopes: tuple[tuple[str, str], ...],
         model_scope: ModelToolsAuthorityScope,
         require_current: Callable[[TransactionScope, ToolOperationApproval], None],
+        require_settlement_current: Callable[[TransactionScope, ToolOperationApproval], None]
+        | None = None,
         utc_now: Callable[[], datetime] = lambda: datetime.now(UTC).replace(microsecond=0),
         monotonic_now: Callable[[], float] = time.monotonic,
     ):
@@ -91,6 +93,8 @@ class FunctionToolInvocationJournal:
             type(bindings) is not SavedToolBindingSet
             or type(limits) is not RunToolLimits
             or not callable(require_current)
+            or require_settlement_current is not None
+            and not callable(require_settlement_current)
         ):
             raise ToolInvocationJournalError("tool_journal_binding_invalid")
         limits.require_bindings(bindings)
@@ -129,6 +133,9 @@ class FunctionToolInvocationJournal:
             transactions=transactions,
         )
         self._require_current, self._utc_now = require_current, utc_now
+        self._require_settlement_current = (
+            require_current if require_settlement_current is None else require_settlement_current
+        )
         self._monotonic_now = monotonic_now
         self._last_monotonic = float("-inf")
         self._run_deadline_monotonic = (
@@ -353,12 +360,22 @@ class FunctionToolInvocationJournal:
             self.inspect(seal).reservation.approval, lambda: self._revalidate(seal)
         )
 
-    def _revalidate(self, seal):
+    def revalidate_settlement(self, seal: _InvocationSeal) -> None:
+        """A distinct readback gate for an already acknowledged dispatch marker."""
+        expected = self.inspect(seal)
+        if expected.dispatch is None:
+            raise ToolInvocationJournalError("tool_settlement_dispatch_required")
+        return self._with_presenter(
+            expected.reservation.approval, lambda: self._revalidate(seal, settlement=True)
+        )
+
+    def _revalidate(self, seal, *, settlement=False):
         expected = self.inspect(seal)
         self._busy = True
         try:
             with self._transactions.transaction() as scope:
-                if self._require_current(scope, expected.reservation.approval) is not None:
+                require = self._require_settlement_current if settlement else self._require_current
+                if require(scope, expected.reservation.approval) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 if self._store.get(expected.reservation.payload["invocation_id"]) != expected:
                     raise ToolInvocationJournalError("tool_journal_prefix_changed")

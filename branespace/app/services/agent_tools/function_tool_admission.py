@@ -120,12 +120,18 @@ class FunctionToolRunAdmission:
             [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
         ],
         remote_tools: tuple[PreparedRemoteFunctionTool, ...] = (),
+        read_settlement_boundary: Callable[
+            [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
+        ]
+        | None = None,
     ) -> None:
         if (
             type(binding) is not SequentialAgentRunBinding
             or binding.payload["schema_version"] != 2
             or type(transactions) is not SQLiteUnitOfWork
             or not callable(read_current_boundary)
+            or read_settlement_boundary is not None
+            and not callable(read_settlement_boundary)
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
         self._binding = binding
@@ -182,6 +188,9 @@ class FunctionToolRunAdmission:
         )
         self._connection, self._transactions = connection, transactions
         self._read_current_boundary = read_current_boundary
+        self._read_settlement_boundary = (
+            read_current_boundary if read_settlement_boundary is None else read_settlement_boundary
+        )
         self._owner_thread = get_ident()
         self._checking = False
         self._closed = False
@@ -233,6 +242,15 @@ class FunctionToolRunAdmission:
 
     def require_current(self, scope: TransactionScope, approval: ToolOperationApproval) -> None:
         """Journal hook, before reservation and again before the dispatch marker."""
+        return self._require_approval_current(scope, approval, settlement=False)
+
+    def require_settlement_current(
+        self, scope: TransactionScope, approval: ToolOperationApproval
+    ) -> None:
+        """Post-marker settlement only; this never authorizes another effect."""
+        return self._require_approval_current(scope, approval, settlement=True)
+
+    def _require_approval_current(self, scope, approval, *, settlement):
         if type(approval) is not ToolOperationApproval or self._requirements is None:
             raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
         value = approval.payload
@@ -251,7 +269,7 @@ class FunctionToolRunAdmission:
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_stale")
         selected = value["saved_profile_tool_binding_digest"]
-        requirements = self._check(scope=scope, selected=selected)
+        requirements = self._check(scope=scope, selected=selected, settlement=settlement)
         matches = [
             item
             for item in requirements
@@ -291,8 +309,24 @@ class FunctionToolRunAdmission:
         for binding_digest in source_binding_digests:
             self._check(scope=scope, selected=binding_digest)
 
+    def require_rejection_record_current(self, *, scope: TransactionScope) -> None:
+        """Admit content-free refusal metadata after a known no-Move decision.
+
+        A turn cancellation does not erase that decision. The receipt writer
+        separately proves the exact source Move and absence of a tool Move;
+        worker delivery still requires ordinary model-release currentness.
+        """
+        if self._requirements is None:
+            raise FunctionToolAdmissionError("tool_leaf_requirements_unbound")
+        self._check(scope=scope, selected=None, model_only=True, settlement=True)
+
     def _check(
-        self, *, scope: TransactionScope, selected: str | None, model_only: bool = False
+        self,
+        *,
+        scope: TransactionScope,
+        selected: str | None,
+        model_only: bool = False,
+        settlement: bool = False,
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
@@ -308,7 +342,8 @@ class FunctionToolRunAdmission:
                     else (selected,)
                 )
             )
-            evidence = self._read_current_boundary(scope, selected_bindings)
+            boundary = self._read_settlement_boundary if settlement else self._read_current_boundary
+            evidence = boundary(scope, selected_bindings)
             if type(evidence) is not FunctionToolRuntimeEvidence:
                 raise FunctionToolAdmissionError("tool_runtime_evidence_invalid")
             runtime = evidence.runtime
@@ -594,6 +629,7 @@ class FunctionToolRunAdmission:
         self._closed = True
         self._requirements = None
         self._read_current_boundary = None
+        self._read_settlement_boundary = None
 
     def __copy__(self):
         raise TypeError("tool_run_admission_is_nonserializable")

@@ -41,7 +41,7 @@ class FunctionToolProposalRejections:
         try:
             with self._transactions.transaction() as scope:
                 self._model._clock()
-                self._admission.require_model_release(scope=scope, source_binding_digests=())
+                self._admission.require_rejection_record_current(scope=scope)
                 prefix = self._model._completed_prefix()
                 if not prefix or prefix[-1].id != source_model_move_id:
                     raise RuntimeError("tool_rejection_prefix_changed")

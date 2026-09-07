@@ -35,11 +35,18 @@ from branespace.app.services.agent_runs.function_tools.host_session import (
 from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
+from branespace.app.services.agent_runs.sequential.cancellation import (
+    SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
+    SequentialCancellationResult,
+)
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
 )
 from branespace.app.services.agent_runs.sequential.currentness_computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
+)
+from branespace.app.services.agent_runs.sequential.live_cancellation import (
+    _compose_sequential_agent_run_cancellation,
 )
 from branespace.app.services.agent_runs.sequential.memory_observation import (
     SequentialMemoryObservationResult,
@@ -161,7 +168,7 @@ def execute_function_tool_cli_launch(custody, *, activity_sink=None):
             resources.callback(_retire_host, host, worker)
             semantic = _semantic(prepared, claim, computer_plan, request, values, session_id)
             terminalizer = _terminalizer(connection, transactions, live)
-            result = _execute(worker, host, semantic, callbacks, terminalizer, claim)
+            result = _execute(worker, host, semantic, callbacks, terminalizer, claim, live)
         return result
     except Exception:
         return SequentialAgentRunExecutionResult(
@@ -192,6 +199,7 @@ def _callbacks(resources, connection, transactions, prepared, claim, live, worke
         worker_generation=worker.worker_generation_id,
         leaf_scopes=leaves,
         read_current_boundary=live.read_current_boundary,
+        read_settlement_boundary=live.read_settlement_boundary,
         remote_tools=profile.remote_tools,
     )
     resources.callback(admission.close)
@@ -221,6 +229,7 @@ def _callbacks(resources, connection, transactions, prepared, claim, live, worke
         leaf_scopes=tuple((leaf.schema_id, leaf.digest) for leaf in leaves),
         model_scope=model_scope,
         require_current=admission.require_current,
+        require_settlement_current=admission.require_settlement_current,
     )
     resources.callback(journal.close)
     executor = RemoteFunctionToolExecutor(admission=admission, journal=journal, custody=values)
@@ -339,8 +348,9 @@ def _terminalizer(connection, transactions, live):
     )
 
 
-def _execute(worker, host, semantic, callbacks, terminalizer, claim):
+def _execute(worker, host, semantic, callbacks, terminalizer, claim, live):
     provider_result, failure = None, None
+    cancellation, cancel_requested = None, False
     host.mark_worker_execution_started()
     try:
         provider_result = worker.execute(semantic_input=semantic, host_callbacks=host)
@@ -362,12 +372,20 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim):
             else "worker_failed"
         )
     finally:
-        host.mark_worker_execution_returned()
-    try:
-        worker.close()
-    except AgentRunSequentialWorkerUnavailableError:
-        worker.terminate()
-        failure = failure or "worker_failed"
+        try:
+            try:
+                worker.close()
+            except AgentRunSequentialWorkerUnavailableError:
+                worker.terminate()
+                failure = failure or "worker_failed"
+            host.freeze_callbacks()
+            cancel_requested = live._turn_cancellation_requested()
+            if cancel_requested:
+                cancellation = _begin_requested_cancellation(host, claim, live)
+        finally:
+            host.mark_worker_execution_returned()
+    if cancel_requested:
+        return _finish_requested_cancellation(host, claim, cancellation)
     mint = (
         _mint_clean_sequential_worker_termination_proof
         if failure is None
@@ -394,6 +412,58 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim):
         if failure is None
         else terminalizer.terminalize_failure(**values, reason_code=failure)
     )
+    return _terminal_result(terminal, claim)
+
+
+def _begin_requested_cancellation(host, claim, live):
+    # The bounded callback has settled and the worker has been reaped. Reserve
+    # before the existing worker-return linearizer closes cancellation admission.
+    reservation = host.reserve_cancellation_attempt()
+    if reservation is None:
+        raise RuntimeError(_UNAVAILABLE)
+    cancellation = None
+    try:
+        cancellation = _compose_sequential_agent_run_cancellation(
+            connection=live._connection, currentness=live
+        )
+        delegation = live._delegations.get(claim.delegation.delegation_id)
+        timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        result = cancellation.begin_cancellation(
+            job_id=claim.job.id,
+            run_id=claim.run.id,
+            delegation_id=claim.delegation.delegation_id,
+            expected_delegation_revision=delegation.revision,
+            owner=host,
+            reason_code="operator_cancelled",
+            revoked_at=timestamp,
+            closed_at=timestamp,
+        )
+    except Exception:
+        result = SequentialCancellationResult(
+            state="outcome_unknown", reason_code=SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON
+        )
+    host.publish_cancellation_result(reservation, result)
+    return cancellation
+
+
+def _finish_requested_cancellation(host, claim, cancellation):
+    continuation = host.claim_cancellation_continuation(timeout_seconds=0)
+    result = None if continuation is None else continuation.result
+    if continuation is not None and continuation.custody is not None:
+        result = cancellation.finish_cancellation(continuation.custody)
+    terminal = None if result is None else result.terminalization
+    if result is not None and result.state == "cancelled" and terminal is not None:
+        return _terminal_result(terminal, claim)
+    return SequentialAgentRunExecutionResult(
+        state="outcome_unknown",
+        reason_code="function_tool_cancellation_unknown",
+        job_id=claim.job.id,
+        run_id=claim.run.id,
+        terminalization=terminal,
+    )
+
+
+def _terminal_result(terminal, claim):
     known = terminal.state in {"succeeded", "failed", "cancelled"}
     return SequentialAgentRunExecutionResult(
         state=terminal.state,
