@@ -27,6 +27,19 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 
 
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogToolOrigin:
+    binding_id: str
+    catalog_operation_id: str
+    connection_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteCatalogBindingChoices:
+    bindings: tuple[SavedToolBinding, ...]
+    origins: tuple[RemoteCatalogToolOrigin, ...]
+
+
 def remote_catalog_bindings(
     catalog: RemoteCatalogDiscovery,
     *,
@@ -36,9 +49,28 @@ def remote_catalog_bindings(
     model_options_observation_digest: str,
     maximum_options: int,
 ) -> tuple[SavedToolBinding, ...]:
+    return remote_catalog_binding_choices(
+        catalog,
+        operation_ids=operation_ids,
+        snapshot_id=snapshot_id,
+        model_compatibility_digest=model_compatibility_digest,
+        model_options_observation_digest=model_options_observation_digest,
+        maximum_options=maximum_options,
+    ).bindings
+
+
+def remote_catalog_binding_choices(
+    catalog: RemoteCatalogDiscovery,
+    *,
+    operation_ids: tuple[str, ...],
+    snapshot_id: str,
+    model_compatibility_digest: str,
+    model_options_observation_digest: str,
+    maximum_options: int,
+) -> RemoteCatalogBindingChoices:
     if type(catalog) is not RemoteCatalogDiscovery or type(operation_ids) is not tuple:
         raise ValueError
-    sources, bindings = set(), []
+    sources, bindings, origins = set(), [], []
     for operation_id in operation_ids:
         observation, revision = catalog._binding_observation(operation_id)
         selection, generation = (
@@ -155,7 +187,14 @@ def remote_catalog_bindings(
                     }
                 )
             )
-    return tuple(bindings)
+            origins.append(
+                RemoteCatalogToolOrigin(
+                    bindings[-1].payload["binding_id"],
+                    operation_id,
+                    selection.connection_id,
+                )
+            )
+    return RemoteCatalogBindingChoices(tuple(bindings), tuple(origins))
 
 
 @dataclass(frozen=True, slots=True, repr=False)

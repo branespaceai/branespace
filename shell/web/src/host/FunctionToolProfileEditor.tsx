@@ -1,0 +1,646 @@
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  untrack,
+} from "solid-js";
+import type {
+  AgenticProvider,
+  AgenticProviderCatalog,
+} from "../contracts/agentic";
+import {
+  CONTEXTUAL_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS,
+  FunctionToolProfileMutationError,
+  type FunctionToolCompositionOptions,
+  type FunctionToolExecutionProfile,
+  type FunctionToolOptions,
+  type FunctionToolProfile,
+  type FunctionToolProfileWrite,
+} from "../contracts/functionTools";
+import {
+  FunctionToolCatalogPicker,
+  type SelectedFunctionCatalog,
+} from "./FunctionToolCatalogPicker";
+import {
+  FunctionToolSelectionFields,
+  type SelectedFunctionTool,
+} from "./FunctionToolSelectionFields";
+import type { FunctionToolProfileServices } from "./functionToolProfilesController";
+import { providerDisplayName } from "./SystemProfilePresentation";
+import { UiAlert, UiLoadingIndicator } from "./UiPrimitives";
+
+export function FunctionToolProfileEditor(props: {
+  readonly preset?: FunctionToolProfile;
+  readonly services: FunctionToolProfileServices | undefined;
+  readonly providers: AgenticProviderCatalog | undefined;
+  readonly onSaved: (profile: FunctionToolProfile) => void;
+  readonly onInspectSaved: () => void;
+  readonly onCancel: () => void;
+  readonly onBusyChange?: (busy: boolean) => void;
+  readonly onChangeFamily?: () => void;
+}) {
+  const [name, setName] = createSignal(props.preset?.displayName ?? "");
+  const [profile, setProfile] = createSignal<FunctionToolExecutionProfile | "">(
+    props.preset?.executionProfile ?? "",
+  );
+  const [agentId, setAgentId] = createSignal(
+    props.preset?.agentProviderId ?? "",
+  );
+  const [modelKey, setModelKey] = createSignal(
+    props.preset
+      ? modelIdentity(props.preset.modelProviderId, props.preset.modelId)
+      : "",
+  );
+  const [computerId, setComputerId] = createSignal(
+    props.preset?.computerSelectionId ?? "",
+  );
+  const [memoryMode, setMemoryMode] = createSignal<"disabled" | "bound">(
+    props.preset?.memoryMode ?? "disabled",
+  );
+  const [recallId, setRecallId] = createSignal(
+    props.preset?.memoryRecallProviderId ?? "",
+  );
+  const [observeId, setObserveId] = createSignal(
+    props.preset?.memoryObserveProviderId ?? "",
+  );
+  const [scope, setScope] = createSignal(props.preset?.memoryScopeId ?? "");
+  const [choices, setChoices] = createSignal<FunctionToolCompositionOptions>();
+  const [options, setOptions] = createSignal<FunctionToolOptions>();
+  const [selected, setSelected] = createSignal<readonly SelectedFunctionTool[]>(
+    (props.preset?.functionToolBindings ?? []).map((option) => ({
+      option,
+      current: false,
+    })),
+  );
+  const [catalogs, setCatalogs] = createSignal<
+    readonly SelectedFunctionCatalog[]
+  >([]);
+  const [choicesLoading, setChoicesLoading] = createSignal(false);
+  const [toolsLoading, setToolsLoading] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [uncertain, setUncertain] = createSignal(false);
+  const [error, setError] = createSignal<string>();
+  const [expires, setExpires] = createSignal(0);
+  const [now, setNow] = createSignal(Date.now());
+  const clock = window.setInterval(() => setNow(Date.now()), 1_000);
+  let generation = 0;
+  let choicesRead: AbortController | undefined,
+    toolsRead: AbortController | undefined,
+    mutation: AbortController | undefined;
+
+  const agent = createMemo(() =>
+    choices()?.agentOptions.find((item) => item.providerId === agentId()),
+  );
+  const model = createMemo(() =>
+    choices()?.modelOptions.find(
+      (item) =>
+        modelIdentity(item.providerId, item.modelId) === modelKey() &&
+        item.providerPluginId !== agent()?.providerPluginId,
+    ),
+  );
+  const computer = createMemo(() =>
+    choices()?.computerOptions.find(
+      (item) => item.computerSelectionId === computerId(),
+    ),
+  );
+  const recall = createMemo(() =>
+    props.providers?.memoryRecallProviders.find(
+      (item) => item.providerId === recallId(),
+    ),
+  );
+  const observe = createMemo(() =>
+    props.providers?.memoryObserveProviders.find(
+      (item) => item.providerId === observeId(),
+    ),
+  );
+  const memoryReady = createMemo(
+    () =>
+      memoryMode() === "disabled" ||
+      (recall() !== undefined &&
+        observe() !== undefined &&
+        recall()!.providerPluginId === observe()!.providerPluginId &&
+        scope().trim().length > 0),
+  );
+  const fresh = createMemo(() => options() !== undefined && now() < expires());
+  const disabled = createMemo(
+    () => !props.services?.profiles || busy() || uncertain(),
+  );
+  const canSave = createMemo(
+    () =>
+      !disabled() &&
+      !choicesLoading() &&
+      !toolsLoading() &&
+      name().trim().length > 0 &&
+      name().trim().length <= 128 &&
+      profile() !== "" &&
+      agent() !== undefined &&
+      model() !== undefined &&
+      computer() !== undefined &&
+      memoryReady() &&
+      fresh() &&
+      selected().every((item) => item.current),
+  );
+  createEffect(() => props.onBusyChange?.(busy()));
+
+  createEffect(() => {
+    const operations = props.services?.profiles;
+    const kind = profile();
+    generation += 1;
+    choicesRead?.abort();
+    choicesRead = undefined;
+    setChoices(undefined);
+    setChoicesLoading(false);
+    if (mutation) {
+      mutation.abort();
+      mutation = undefined;
+      setBusy(false);
+      setUncertain(true);
+      setError(new FunctionToolProfileMutationError("outcome_unknown").message);
+    }
+    if (operations && kind) untrack(() => void loadChoices());
+  });
+  createEffect(() => {
+    props.services?.profiles;
+    profile();
+    modelKey();
+    catalogs();
+    toolsRead?.abort();
+    toolsRead = undefined;
+    setOptions(undefined);
+    setExpires(0);
+    setToolsLoading(false);
+    untrack(() =>
+      setSelected((previous) =>
+        previous.map((item) => ({ ...item, current: false })),
+      ),
+    );
+  });
+  onCleanup(() => {
+    generation += 1;
+    choicesRead?.abort();
+    toolsRead?.abort();
+    mutation?.abort();
+    window.clearInterval(clock);
+    props.onBusyChange?.(false);
+  });
+
+  async function loadChoices() {
+    const operations = props.services?.profiles,
+      kind = profile();
+    if (!operations || !kind || busy()) return;
+    const expected = generation;
+    choicesRead?.abort();
+    const active = (choicesRead = new AbortController());
+    const timer = window.setTimeout(() => active.abort(), 8_000);
+    setChoicesLoading(true);
+    setChoices(undefined);
+    setError(undefined);
+    try {
+      const result = await operations.listFunctionToolCompositionOptions({
+        executionProfile: kind,
+        signal: active.signal,
+      });
+      if (
+        expected === generation &&
+        choicesRead === active &&
+        !active.signal.aborted
+      )
+        setChoices(result);
+    } catch {
+      if (expected === generation && choicesRead === active)
+        setError(
+          "Compatible providers and computers could not be read. Refresh choices to try again.",
+        );
+    } finally {
+      window.clearTimeout(timer);
+      if (choicesRead === active) {
+        choicesRead = undefined;
+        setChoicesLoading(false);
+      }
+    }
+  }
+
+  async function loadTools() {
+    const operations = props.services?.profiles,
+      currentModel = model(),
+      kind = profile();
+    if (!operations || !currentModel || !kind || disabled() || toolsLoading())
+      return;
+    const expected = generation;
+    toolsRead?.abort();
+    const active = (toolsRead = new AbortController());
+    const timer = window.setTimeout(() => active.abort(), 8_000);
+    setToolsLoading(true);
+    setError(undefined);
+    setOptions(undefined);
+    setExpires(0);
+    setSelected((previous) =>
+      previous.map((item) => ({ ...item, current: false })),
+    );
+    try {
+      const result = await operations.listFunctionToolOptions({
+        executionProfile: kind,
+        modelProviderId: currentModel.providerId,
+        modelId: currentModel.modelId,
+        presetId: props.preset?.presetId,
+        presetRevision: props.preset?.revision,
+        remoteCatalogOperationIds: catalogs().map((item) => item.operationId),
+        signal: active.signal,
+      });
+      if (
+        expected !== generation ||
+        toolsRead !== active ||
+        active.signal.aborted
+      )
+        return;
+      if (
+        result.options.some(
+          (item) =>
+            item.sourceClass === "remote_mcp" &&
+            !catalogs().some(
+              (catalog) =>
+                item.sourceId === catalog.sourceId &&
+                item.connectionId === catalog.connectionId &&
+                item.catalogOperationId === catalog.operationId,
+            ),
+        )
+      )
+        throw new Error("Catalog selection changed.");
+      setOptions(result);
+      setExpires(Date.now() + result.expiresInSeconds * 1_000);
+    } catch {
+      if (expected === generation && toolsRead === active)
+        setError(
+          "Tool options are unavailable. Check the selected model and catalogs, then load current options.",
+        );
+    } finally {
+      window.clearTimeout(timer);
+      if (toolsRead === active) {
+        toolsRead = undefined;
+        setToolsLoading(false);
+      }
+    }
+  }
+
+  async function save() {
+    const operations = props.services?.profiles;
+    if (!canSave() || !operations) return;
+    const expected = generation;
+    const active = (mutation = new AbortController());
+    const timer = window.setTimeout(() => active.abort(), 60_000);
+    const input: FunctionToolProfileWrite = {
+      displayName: name().trim(),
+      executionProfile: profile() as FunctionToolExecutionProfile,
+      agentProviderId: agent()!.providerId,
+      agentProviderPluginId: agent()!.providerPluginId,
+      modelProviderId: model()!.providerId,
+      modelProviderPluginId: model()!.providerPluginId,
+      modelId: model()!.modelId,
+      computerResourceReference: computer()!.resourceReference,
+      memoryMode: memoryMode(),
+      memoryPluginId:
+        memoryMode() === "bound" ? recall()!.providerPluginId : null,
+      memoryRecallProviderId: memoryMode() === "bound" ? recallId() : null,
+      memoryObserveProviderId: memoryMode() === "bound" ? observeId() : null,
+      memoryScopeId: memoryMode() === "bound" ? scope().trim() : null,
+      imageGenerationProviderId:
+        props.preset?.imageGenerationProviderId ?? null,
+      imageGenerationProviderPluginId:
+        props.preset?.imageGenerationProviderPluginId ?? null,
+      imageGenerationModelId: props.preset?.imageGenerationModelId ?? null,
+      webSearchProviderId: props.preset?.webSearchProviderId ?? null,
+      webSearchProviderPluginId:
+        props.preset?.webSearchProviderPluginId ?? null,
+      webSearchModelId: props.preset?.webSearchModelId ?? null,
+      snapshotId: options()!.snapshotId,
+      bindingIds: selected().map((item) => item.option.bindingId),
+      signal: active.signal,
+    };
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = props.preset
+        ? await operations.replaceFunctionToolProfile({
+            ...input,
+            presetId: props.preset.presetId,
+            expectedRevision: props.preset.revision,
+          })
+        : await operations.createFunctionToolProfile(input);
+      if (expected !== generation || mutation !== active) return;
+      if (active.signal.aborted)
+        throw new FunctionToolProfileMutationError("outcome_unknown");
+      props.onSaved(result.preset);
+    } catch (error) {
+      if (expected !== generation || mutation !== active) return;
+      const failure =
+        error instanceof FunctionToolProfileMutationError
+          ? error
+          : new FunctionToolProfileMutationError("outcome_unknown");
+      setError(failure.message);
+      setUncertain(failure.outcome === "outcome_unknown");
+      if (failure.outcome !== "outcome_unknown") setExpires(0);
+    } finally {
+      window.clearTimeout(timer);
+      if (mutation === active) {
+        mutation = undefined;
+        setBusy(false);
+      }
+    }
+  }
+
+  return (
+    <form
+      class="profile-editor-form function-tool-editor"
+      aria-busy={busy() || choicesLoading() || toolsLoading()}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <Show when={error()}>
+        {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
+      </Show>
+      <Show when={busy()}>
+        <UiLoadingIndicator
+          label="Saving function-tool profile…"
+          variant="linear"
+        />
+      </Show>
+      <Show when={!props.services?.profiles}>
+        <UiAlert severity="warning">
+          Profile management is unavailable. Reconnect to Core before saving.
+        </UiAlert>
+      </Show>
+      <fieldset class="profile-editor-fields" disabled={disabled()}>
+        <label class="profile-editor-fields__wide">
+          <span>Profile name</span>
+          <input
+            aria-label="Profile name"
+            maxLength={128}
+            value={name()}
+            onInput={(event) => setName(event.currentTarget.value)}
+          />
+        </label>
+        <label>
+          <span>Input support</span>
+          <select
+            aria-label="Function-tool input support"
+            value={profile()}
+            onChange={(event) =>
+              setProfile(
+                event.currentTarget.value as FunctionToolExecutionProfile | "",
+              )
+            }
+          >
+            <option value="">Choose input support</option>
+            <option value={TEXT_FUNCTION_TOOLS}>Text conversation</option>
+            <option value={CONTEXTUAL_FUNCTION_TOOLS}>
+              Conversation with selected artifacts
+            </option>
+          </select>
+        </label>
+        <label>
+          <span>Agent engine</span>
+          <select
+            aria-label="Agent provider"
+            value={agentId()}
+            disabled={choicesLoading()}
+            onChange={(event) => setAgentId(event.currentTarget.value)}
+          >
+            <option value="">Choose an Agent engine</option>
+            <Show when={agentId() && !agent()}>
+              <option value={agentId()}>Unavailable · {agentId()}</option>
+            </Show>
+            <For each={choices()?.agentOptions}>
+              {(item) => (
+                <option value={item.providerId}>
+                  {providerDisplayName(item.providerId, item.providerPluginId)}
+                </option>
+              )}
+            </For>
+          </select>
+        </label>
+        <label>
+          <span>Inference model</span>
+          <select
+            aria-label="Function-tool model"
+            value={modelKey()}
+            disabled={choicesLoading() || !agent()}
+            onChange={(event) => setModelKey(event.currentTarget.value)}
+          >
+            <option value="">Choose a compatible model</option>
+            <Show when={modelKey() && !model()}>
+              <option value={modelKey()}>Unavailable saved model</option>
+            </Show>
+            <For
+              each={choices()?.modelOptions.filter(
+                (item) => item.providerPluginId !== agent()?.providerPluginId,
+              )}
+            >
+              {(item) => (
+                <option value={modelIdentity(item.providerId, item.modelId)}>
+                  {providerDisplayName(item.providerId, item.providerPluginId)}{" "}
+                  · {item.modelId}
+                </option>
+              )}
+            </For>
+          </select>
+        </label>
+        <label>
+          <span>Computer</span>
+          <select
+            aria-label="Function-tool computer"
+            value={computerId()}
+            disabled={choicesLoading()}
+            onChange={(event) => setComputerId(event.currentTarget.value)}
+          >
+            <option value="">Choose a computer</option>
+            <Show when={computerId() && !computer()}>
+              <option value={computerId()}>Saved computer unavailable</option>
+            </Show>
+            <For each={choices()?.computerOptions}>
+              {(item) => (
+                <option value={item.computerSelectionId}>
+                  {item.displayLabel}
+                </option>
+              )}
+            </For>
+          </select>
+        </label>
+      </fieldset>
+      <Show when={model()}>
+        {(item) => (
+          <p class="system-muted">
+            Model processing: {item().providerClass.replaceAll("_", " ")} · Data
+            transfer: {item().dataEgressClass.replaceAll("_", " ")}
+          </p>
+        )}
+      </Show>
+      <Show when={computer()}>
+        {(item) => (
+          <p class="system-muted">
+            Computer: {item().targetKind.replaceAll("_", " ")} ·{" "}
+            {item().trustClass.replaceAll("_", " ")} · Containment:{" "}
+            {item().containment.replaceAll("_", " ")}
+          </p>
+        )}
+      </Show>
+      <button
+        type="button"
+        class="system-action system-action--quiet"
+        disabled={disabled() || !profile() || choicesLoading()}
+        onClick={() => void loadChoices()}
+      >
+        {choicesLoading()
+          ? "Loading compatible choices…"
+          : "Refresh compatible choices"}
+      </button>
+      <fieldset class="profile-editor-fields" disabled={disabled()}>
+        <legend>Memory (optional)</legend>
+        <label>
+          <span>Memory</span>
+          <select
+            aria-label="Function-tool Memory mode"
+            value={memoryMode()}
+            onChange={(event) =>
+              setMemoryMode(event.currentTarget.value as "disabled" | "bound")
+            }
+          >
+            <option value="disabled">Off</option>
+            <option value="bound">Bind a Memory scope</option>
+          </select>
+        </label>
+        <Show when={memoryMode() === "bound"}>
+          <MemoryProviderSelect
+            label="Memory Recall provider"
+            value={recallId()}
+            options={props.providers?.memoryRecallProviders ?? []}
+            onChange={setRecallId}
+          />
+          <MemoryProviderSelect
+            label="Memory Observe provider"
+            value={observeId()}
+            options={props.providers?.memoryObserveProviders ?? []}
+            onChange={setObserveId}
+          />
+          <label>
+            <span>Memory scope</span>
+            <input
+              aria-label="Function-tool Memory scope"
+              value={scope()}
+              maxLength={255}
+              onInput={(event) => setScope(event.currentTarget.value)}
+            />
+          </label>
+          <Show when={!memoryReady()}>
+            <p class="system-callout">
+              Choose Recall and Observe from the same Memory plugin and enter
+              the scope to bind.
+            </p>
+          </Show>
+        </Show>
+      </fieldset>
+      <Show
+        when={
+          props.preset?.imageGenerationProviderId ||
+          props.preset?.webSearchProviderId
+        }
+      >
+        <p class="system-callout">
+          Saved native image and Web bindings are retained by this edit.
+        </p>
+      </Show>
+      <FunctionToolCatalogPicker
+        services={props.services}
+        selected={catalogs()}
+        disabled={disabled()}
+        onChange={setCatalogs}
+      />
+      <FunctionToolSelectionFields
+        options={options()}
+        catalogs={catalogs()}
+        selected={selected()}
+        fresh={fresh()}
+        disabled={disabled()}
+        canLoad={model() !== undefined}
+        loading={toolsLoading()}
+        onLoad={() => void loadTools()}
+        onChange={setSelected}
+      />
+      <Show when={uncertain()}>
+        <button
+          type="button"
+          class="system-action"
+          onClick={props.onInspectSaved}
+        >
+          Inspect saved profiles
+        </button>
+      </Show>
+      <div class="profile-subdialog__actions">
+        <Show when={props.onChangeFamily}>
+          <button
+            type="button"
+            class="system-action system-action--quiet"
+            disabled={busy() || uncertain()}
+            onClick={props.onChangeFamily}
+          >
+            Change profile family
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="system-action system-action--quiet"
+          disabled={busy()}
+          onClick={props.onCancel}
+        >
+          Cancel
+        </button>
+        <button type="submit" class="system-action" disabled={!canSave()}>
+          {props.preset ? "Save profile changes" : "Create profile"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function modelIdentity(provider: string, model: string) {
+  return JSON.stringify([provider, model]);
+}
+function MemoryProviderSelect(props: {
+  label: string;
+  value: string;
+  options: readonly AgenticProvider[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label>
+      <span>{props.label}</span>
+      <select
+        aria-label={props.label}
+        value={props.value}
+        onChange={(event) => props.onChange(event.currentTarget.value)}
+      >
+        <option value="">Choose a provider</option>
+        <Show
+          when={
+            props.value &&
+            !props.options.some((item) => item.providerId === props.value)
+          }
+        >
+          <option value={props.value}>Unavailable · {props.value}</option>
+        </Show>
+        <For each={props.options}>
+          {(item) => (
+            <option value={item.providerId}>
+              {providerDisplayName(item.providerId, item.providerPluginId)}
+            </option>
+          )}
+        </For>
+      </select>
+    </label>
+  );
+}

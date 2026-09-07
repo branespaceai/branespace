@@ -137,6 +137,11 @@ class FunctionToolOptionResponse(BaseModel):
     source_id: str
     public_name: str
     public_description: str
+    provider_id: str = Field(min_length=1, max_length=255)
+    projection_id: str | None = Field(min_length=1, max_length=255)
+    remote_tool_id: str | None = Field(min_length=1, max_length=255)
+    catalog_operation_id: OpaqueId | None
+    connection_id: Annotated[str, Field(pattern=r"^conn_[0-9a-f]{32}$")] | None
     risk_class: Literal["low", "medium", "high", "critical"]
     effect_class: Literal[
         "read_only", "idempotent_write", "non_idempotent_write", "unclassified_external"
@@ -149,6 +154,17 @@ class FunctionToolOptionResponse(BaseModel):
         "local_network",
         "user_owned_remote",
     ]
+
+    @model_validator(mode="after")
+    def exact_source_coordinates(self):
+        typed = self.source_class == "typed_capability"
+        if (self.projection_id is not None) != typed or (self.remote_tool_id is None) != typed:
+            raise ValueError("Tool source identity is inconsistent.")
+        if (self.catalog_operation_id is None) != (self.connection_id is None):
+            raise ValueError("Catalog origin must be paired.")
+        if typed and self.catalog_operation_id is not None:
+            raise ValueError("Typed tools have no remote catalog origin.")
+        return self
 
 
 class FunctionToolOptionsResponse(BaseModel):
@@ -163,9 +179,24 @@ class FunctionToolOptionsResponse(BaseModel):
     options: list[FunctionToolOptionResponse] = Field(max_length=256)
     expires_in_seconds: int = Field(ge=0, le=60)
 
+    @model_validator(mode="after")
+    def current_remote_origins(self):
+        if any(
+            item.source_class == "remote_mcp" and item.catalog_operation_id is None
+            for item in self.options
+        ):
+            raise ValueError("Remote options require exact catalog origins.")
+        return self
+
 
 class FunctionToolSelectionResponse(FunctionToolOptionResponse):
     ordinal: int = Field(ge=1, le=32)
+
+    @model_validator(mode="after")
+    def saved_intent_has_no_live_origin(self):
+        if self.catalog_operation_id is not None:
+            raise ValueError("Saved intent does not project live catalog custody.")
+        return self
 
 
 class FunctionToolPresetResponse(SequentialAgentRunCompositionPresetResponseV5):

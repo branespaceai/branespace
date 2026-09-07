@@ -233,12 +233,12 @@ describe("SystemSurface Core projection boundary", () => {
       ? document.getElementById(createDescriptionId)
       : null;
     createProfile.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await waitFor(() => createTooltip?.textContent?.includes("separate families"));
+    await waitFor(() => createTooltip?.textContent?.includes("Agent with tools"));
     expect(
       host.querySelector('button[aria-label="About run profiles"]'),
     ).toBeNull();
     expect(createTooltip?.textContent).toContain(
-      "separate families with independent optional defaults",
+      "Tool profiles are selected explicitly per Run",
     );
 
     selectProfileCategory(host, "embedding");

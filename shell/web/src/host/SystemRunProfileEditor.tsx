@@ -18,6 +18,7 @@ export function SystemRunProfileEditor(props: {
   readonly agenticHostAvailable: boolean;
   readonly controller: SystemProfilesController;
   readonly onFamilyChange: (family: RunFamily) => void;
+  readonly onFunctionTools?: () => void;
   readonly onMakeDefaultChange: (makeDefault: boolean) => void;
   readonly onCancel: () => void;
   readonly onSubmit: () => void;
@@ -110,6 +111,21 @@ export function SystemRunProfileEditor(props: {
               <small>Agent + model + Memory + computer</small>
             </span>
           </label>
+          <Show when={props.onFunctionTools}>
+            <label>
+              <input
+                type="radio"
+                name="run-profile-family"
+                value="function-tools"
+                checked={false}
+                onChange={props.onFunctionTools}
+              />
+              <span>
+                <strong>Agent with tools</strong>
+                <small>Explicit typed integrations and MCP tools</small>
+              </span>
+            </label>
+          </Show>
         </fieldset>
       </Show>
 
@@ -240,7 +256,9 @@ export function SystemRunProfileEditor(props: {
             }
           />
           <span>
-            <strong>Make this the {familyDefaultLabel(props.family).toLowerCase()}</strong>
+            <strong>
+              Make this the {familyDefaultLabel(props.family).toLowerCase()}
+            </strong>
             <small>This changes only this profile family's default.</small>
           </span>
         </label>
@@ -299,20 +317,27 @@ function SequentialFields(props: {
             )}
             disabled={props.disabled}
             onChange={(event) => {
-              const selected = controller.sequentialOptions()?.modelOptions.find(
-                (option) =>
-                  sequentialModelKey(option.modelProviderId, option.modelId) ===
-                  event.currentTarget.value,
-              );
+              const selected = controller
+                .sequentialOptions()
+                ?.modelOptions.find(
+                  (option) =>
+                    sequentialModelKey(
+                      option.modelProviderId,
+                      option.modelId,
+                    ) === event.currentTarget.value,
+                );
               controller.setModelProviderId(selected?.modelProviderId ?? "");
               controller.setModelId(selected?.modelId ?? "");
             }}
           >
             <For each={controller.sequentialOptions()?.modelOptions ?? []}>
               {(option) => {
-                const provider = controller.agenticProviders()?.modelProviders.find(
-                  (candidate) => candidate.providerId === option.modelProviderId,
-                );
+                const provider = controller
+                  .agenticProviders()
+                  ?.modelProviders.find(
+                    (candidate) =>
+                      candidate.providerId === option.modelProviderId,
+                  );
                 return (
                   <option
                     value={sequentialModelKey(
@@ -368,14 +393,19 @@ function SequentialFields(props: {
             value={controller.memoryRecallProviderId()}
             disabled={props.disabled}
             onChange={(event) => {
-              const recall = controller.agenticProviders()?.memoryRecallProviders.find(
-                (provider) => provider.providerId === event.currentTarget.value,
-              );
+              const recall = controller
+                .agenticProviders()
+                ?.memoryRecallProviders.find(
+                  (provider) =>
+                    provider.providerId === event.currentTarget.value,
+                );
               controller.setMemoryRecallProviderId(recall?.providerId ?? "");
-              const observe = controller.agenticProviders()?.memoryObserveProviders.find(
-                (provider) =>
-                  provider.providerPluginId === recall?.providerPluginId,
-              );
+              const observe = controller
+                .agenticProviders()
+                ?.memoryObserveProviders.find(
+                  (provider) =>
+                    provider.providerPluginId === recall?.providerPluginId,
+                );
               controller.setMemoryObserveProviderId(observe?.providerId ?? "");
               controller.setSequentialOptions(undefined);
             }}
@@ -411,8 +441,9 @@ function SequentialFields(props: {
       <label>
         <span>Computer resource</span>
         <Show
-          when={(controller.sequentialOptions()?.computerOptions.length ?? 0) >
-          0}
+          when={
+            (controller.sequentialOptions()?.computerOptions.length ?? 0) > 0
+          }
           fallback={
             <input
               aria-label="Computer resource"

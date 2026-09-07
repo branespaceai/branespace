@@ -1,11 +1,8 @@
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 
 import { UiTooltip } from "./UiPrimitives";
 
-export function ProfileHelpTip(props: {
-  ariaLabel: string;
-  label: string;
-}) {
+export function ProfileHelpTip(props: { ariaLabel: string; label: string }) {
   return (
     <UiTooltip label={props.label} enterDelayMs={180}>
       {(descriptionId) => (
@@ -168,4 +165,61 @@ export function profileErrorMessage(error: unknown): string {
 export function shortIdentity(value: string): string {
   if (value.length <= 14) return value;
   return `${value.slice(0, 8)}…${value.slice(-4)}`;
+}
+
+export function ProfileDialog(props: {
+  readonly title: string;
+  readonly description: string;
+  readonly alertMessage?: string;
+  readonly closeLabel: string;
+  readonly danger?: boolean;
+  readonly locked?: boolean;
+  readonly onClose: () => void;
+  readonly children: JSX.Element;
+}) {
+  return (
+    <div
+      class="profile-subdialog-layer"
+      onMouseDown={(event) => {
+        if (!props.locked && event.target === event.currentTarget)
+          props.onClose();
+      }}
+    >
+      <section
+        class="profile-subdialog"
+        classList={{ "profile-subdialog--danger": props.danger === true }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="run-profile-dialog-title"
+        aria-describedby="run-profile-dialog-description"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || props.locked) return;
+          event.preventDefault();
+          props.onClose();
+        }}
+      >
+        <header class="profile-subdialog__header">
+          <div>
+            <h4 id="run-profile-dialog-title">{props.title}</h4>
+            <p id="run-profile-dialog-description">{props.description}</p>
+          </div>
+          <button
+            type="button"
+            class="profile-subdialog__close"
+            aria-label={props.closeLabel}
+            disabled={props.locked}
+            onClick={props.onClose}
+          >
+            ×
+          </button>
+        </header>
+        <div class="profile-subdialog__details">
+          <Show when={props.alertMessage}>
+            {(message) => <ProfileError message={message()} />}
+          </Show>
+          {props.children}
+        </div>
+      </section>
+    </div>
+  );
 }

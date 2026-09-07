@@ -1,0 +1,116 @@
+.function-tool-editor fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.function-tool-editor legend,
+.function-tool-editor h5 {
+  margin: 0 0 10px;
+  color: var(--system-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.function-tool-editor .function-tool-catalogs,
+.function-tool-editor .function-tool-selection {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--system-border);
+}
+
+.function-tool-editor > .system-action,
+.function-tool-selection > .system-action {
+  justify-self: start;
+}
+.function-tool-editor p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.function-tool-source-group {
+  min-width: 0;
+}
+.function-tool-source-group h5 {
+  overflow-wrap: anywhere;
+  color: var(--system-muted);
+}
+.function-tool-choice {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  margin: 8px 0;
+  padding: 12px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  background: var(--system-panel);
+  cursor: pointer;
+}
+.function-tool-choice input {
+  width: 16px;
+  min-height: 0;
+  height: 16px;
+  margin: 2px 0 0;
+}
+.function-tool-choice > span,
+.function-tool-selected li > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.function-tool-choice span,
+.function-tool-selected span {
+  overflow-wrap: anywhere;
+}
+.function-tool-description {
+  white-space: pre-wrap;
+  color: var(--system-muted);
+  font-size: 0.72rem;
+}
+.function-tool-policy {
+  color: var(--system-text);
+  font-size: 0.68rem;
+}
+.function-tool-identity {
+  color: var(--system-muted);
+  font-family: monospace;
+  font-size: 0.68rem;
+}
+.function-tool-selected {
+  display: grid;
+  gap: 10px;
+  padding-left: 22px;
+}
+.function-tool-selected li {
+  padding-left: 4px;
+}
+.function-tool-selected li .profile-inventory__row-actions {
+  margin-top: 8px;
+  justify-content: start;
+}
+.function-tool-needs-review {
+  color: var(--system-muted);
+  font-size: 0.72rem;
+}
+.function-tool-selected-catalog {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.function-tool-selected-catalog span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .function-tool-editor .profile-editor-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .function-tool-editor .profile-subdialog__actions {
+    justify-content: start;
+    flex-wrap: wrap;
+  }
+}

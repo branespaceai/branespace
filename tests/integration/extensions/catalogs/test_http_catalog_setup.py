@@ -168,6 +168,17 @@ class HttpCatalogSetupTests(unittest.TestCase):
             rows = options.json()["options"]
             remote = next(item for item in rows if item["source_class"] == "remote_mcp")
             typed = next(item for item in rows if item["source_class"] == "typed_capability")
+            self.assertEqual(remote["catalog_operation_id"], identity)
+            self.assertEqual(remote["connection_id"], self.query["connection_id"])
+            self.assertEqual(remote["source_id"], self.base.rsplit("/", 1)[1])
+            self.assertTrue(remote["remote_tool_id"])
+            self.assertIsNone(remote["projection_id"])
+            typed_rows = [item for item in rows if item["source_class"] == "typed_capability"]
+            self.assertEqual(len({item["projection_id"] for item in typed_rows}), len(typed_rows))
+            for item in typed_rows:
+                self.assertTrue(item["provider_id"])
+                for name in ("remote_tool_id", "catalog_operation_id", "connection_id"):
+                    self.assertIsNone(item[name])
             created = self.client.post(
                 profile_http.PATH,
                 json=profile_fixture.FunctionToolPresetCommandTests.body(self.f)
@@ -178,6 +189,13 @@ class HttpCatalogSetupTests(unittest.TestCase):
             )
             self.assertEqual(created.status_code, 200, created.text)
             saved = created.json()["preset"]
+            for item, selected in zip(
+                saved["function_tool_bindings"], (remote, typed), strict=True
+            ):
+                for name in ("provider_id", "projection_id", "remote_tool_id"):
+                    self.assertEqual(item[name], selected[name])
+                self.assertIsNone(item["catalog_operation_id"])
+                self.assertIsNone(item["connection_id"])
             self.assertEqual(
                 [item["source_class"] for item in saved["function_tool_bindings"]],
                 ["remote_mcp", "typed_capability"],

@@ -8,9 +8,23 @@ import { SystemProfileSecondaryPanels } from "./SystemProfileSecondaryPanels";
 import { ProfileHelpTip } from "./SystemProfilePresentation";
 import { SystemRunProfilesPanel } from "./SystemRunProfilesPanel";
 import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
+import {
+  createFunctionToolProfilesController,
+  type FunctionToolProfileServices,
+} from "./functionToolProfilesController";
 
-export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
+export function SystemProfilesPanel(
+  props: SystemProfilesControllerProps & {
+    readonly functionTools?: FunctionToolProfileServices;
+  },
+) {
   const controller = createSystemProfilesController(props);
+  const functionProfiles = createFunctionToolProfilesController({
+    get operations() {
+      return props.functionTools?.profiles;
+    },
+    onChanged: () => props.onRunProfilesChanged?.(),
+  });
   const [toolbarActionMount, setToolbarActionMount] =
     createSignal<HTMLDivElement>();
   const {
@@ -32,7 +46,9 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
     sequentialPresets() === undefined
       ? "…"
       : (compositionPresets()?.presets.length ?? 0) +
-        (sequentialPresets()?.presets.length ?? 0);
+        (sequentialPresets()?.presets.length ?? 0) +
+        functionProfiles.presets().length +
+        (functionProfiles.nextAfter() ? "+" : "");
   const embeddingProfileCount = () =>
     presetsLoading() && embeddingPresets() === undefined
       ? "…"
@@ -82,7 +98,7 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
         <div class="profile-agenda-toolbar__actions">
           <ProfileHelpTip
             ariaLabel="About profiles"
-            label="Profiles are reusable Core-owned capability compositions. Each profile family maintains its own explicit default."
+            label="Profiles save exact provider and tool choices. Core checks their availability and permissions before each Run."
           />
           <UiTooltip label="Reload profile providers and presets from Core">
             {(descriptionId) => (
@@ -97,6 +113,7 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
                 onClick={() => {
                   void refreshProviders();
                   void refreshPresets();
+                  void functionProfiles.refresh();
                 }}
               >
                 <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -122,6 +139,7 @@ export function SystemProfilesPanel(props: SystemProfilesControllerProps) {
         <SystemRunProfilesPanel
           {...props}
           controller={controller}
+          functionProfiles={functionProfiles}
           toolbarActionMount={toolbarActionMount}
         />
       </Show>

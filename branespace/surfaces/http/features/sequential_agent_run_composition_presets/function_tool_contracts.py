@@ -51,6 +51,11 @@ class FunctionToolOptionProjection:
     risk_class: str
     effect_class: str
     data_egress_class: str
+    provider_id: str
+    projection_id: str | None
+    remote_tool_id: str | None
+    catalog_operation_id: str | None
+    connection_id: str | None
 
 
 @dataclass(frozen=True, slots=True)

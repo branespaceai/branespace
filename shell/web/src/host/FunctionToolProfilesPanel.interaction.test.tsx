@@ -1,0 +1,258 @@
+import { createRoot } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  CHOICES,
+  DRAFT,
+  OPTIONS,
+  PRESET_ID,
+  REVISION,
+  fixtureProfile,
+} from "../../test-support/functionTools";
+import {
+  TEXT_FUNCTION_TOOLS,
+  type FunctionToolProfile,
+  type FunctionToolProfileOperations,
+  type FunctionToolProfilePage,
+} from "../contracts/functionTools";
+import type { OnboardingOperations } from "../contracts/onboarding";
+import { SystemProfilesPanel } from "./SystemProfilesPanel";
+import { createFunctionToolProfilesController } from "./functionToolProfilesController";
+
+vi.mock("../bridge/agenticClient", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../bridge/agenticClient")>()),
+  agenticRuntimeOperations: {
+    listProviders: vi.fn().mockResolvedValue({
+      runtimeStarted: true,
+      lifecycleError: null,
+      activationError: null,
+      agentProviders: [],
+      modelProviders: [],
+      embeddingProviders: [],
+      memoryRecallProviders: [],
+      memoryObserveProviders: [],
+    }),
+  },
+}));
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  disposers.splice(0).forEach((dispose) => dispose());
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+function fixture(initial: readonly FunctionToolProfile[] = []) {
+  const old = {
+    listCompositionPresets: vi
+      .fn()
+      .mockResolvedValue({ presets: [], defaultPresetId: null }),
+    listSequentialCompositionPresets: vi
+      .fn()
+      .mockResolvedValue({ presets: [], defaultPresetId: null }),
+    listEmbeddingTargetPresets: vi
+      .fn()
+      .mockResolvedValue({ presets: [], defaultPresetId: null }),
+    createCompositionPreset: vi.fn(),
+    createSequentialCompositionPreset: vi.fn(),
+    replaceSequentialCompositionPreset: vi.fn(),
+    setDefaultCompositionPreset: vi.fn(),
+    setDefaultSequentialCompositionPreset: vi.fn(),
+    clearDefaultSequentialCompositionPreset: vi.fn(),
+    deleteSequentialCompositionPreset: vi.fn(),
+  };
+  const profiles = {
+    listFunctionToolProfiles: vi.fn().mockResolvedValue({
+      presets: initial,
+      limit: 50,
+      returnedCount: initial.length,
+      nextAfterPresetId: null,
+    }),
+    inspectFunctionToolProfile: vi.fn().mockResolvedValue(fixtureProfile()),
+    createFunctionToolProfile: vi.fn().mockResolvedValue({
+      preset: fixtureProfile({ functionToolBindings: [] }),
+      changed: true,
+    }),
+    replaceFunctionToolProfile: vi.fn(),
+    deleteFunctionToolProfile: vi.fn().mockResolvedValue({
+      preset: fixtureProfile({
+        status: "deleted",
+        deletedAt: "2026-09-07T00:00:01Z",
+        availabilityReason: "preset_deleted",
+      }),
+      changed: true,
+    }),
+    listFunctionToolCompositionOptions: vi.fn().mockResolvedValue(CHOICES),
+    listFunctionToolOptions: vi
+      .fn()
+      .mockResolvedValue({ ...OPTIONS, options: [] }),
+  } satisfies FunctionToolProfileOperations;
+  const changed = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  disposers.push(
+    render(
+      () => (
+        <SystemProfilesPanel
+          profiles={undefined}
+          loading={false}
+          error={undefined}
+          operations={old as unknown as OnboardingOperations}
+          agenticHost={undefined}
+          onRunProfilesChanged={changed}
+          functionTools={{
+            profiles,
+            remoteTools: undefined,
+            connections: undefined,
+          }}
+        />
+      ),
+      host,
+    ),
+  );
+  return { host, old, profiles, changed };
+}
+function button(host: HTMLElement, name: string) {
+  const item = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (item) =>
+      (item.getAttribute("aria-label") ?? item.textContent?.trim()) === name,
+  );
+  if (!item) throw new Error(`Button missing: ${name}`);
+  return item;
+}
+function change(host: HTMLElement, label: string, value: string) {
+  const item = host.querySelector<HTMLInputElement | HTMLSelectElement>(
+    `[aria-label="${label}"]`,
+  )!;
+  item.value = value;
+  item.dispatchEvent(
+    new Event(item.tagName === "INPUT" ? "input" : "change", { bubbles: true }),
+  );
+}
+
+describe("function-tool profiles in Settings", () => {
+  test("a late inventory read cannot hide a successful save or resurrect a deleted profile", async () => {
+    let finishRead!: (page: FunctionToolProfilePage) => void;
+    const list = vi.fn().mockImplementation(
+      () =>
+        new Promise<FunctionToolProfilePage>((resolve) => {
+          finishRead = resolve;
+        }),
+    );
+    const remove = vi
+      .fn()
+      .mockResolvedValue({
+        preset: fixtureProfile({ status: "deleted" }),
+        changed: true,
+      });
+    const controller = createRoot((dispose) => {
+      disposers.push(dispose);
+      return createFunctionToolProfilesController({
+        operations: {
+          listFunctionToolProfiles: list,
+          deleteFunctionToolProfile: remove,
+        } as unknown as FunctionToolProfileOperations,
+      });
+    });
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    const preset = fixtureProfile();
+    controller.saved(preset);
+    finishRead({
+      presets: [],
+      limit: 50,
+      returnedCount: 0,
+      nextAfterPresetId: null,
+    });
+    await Promise.resolve();
+    expect(controller.presets()).toEqual([preset]);
+    expect(list.mock.calls[0]![0].signal.aborted).toBe(true);
+
+    const refresh = controller.refresh();
+    await controller.remove(preset);
+    finishRead({
+      presets: [preset],
+      limit: 50,
+      returnedCount: 1,
+      nextAfterPresetId: null,
+    });
+    await refresh;
+    expect(controller.presets()).toEqual([]);
+    expect(list.mock.calls[1]![0].signal.aborted).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  test("creates from the existing family dialog, updates the inventory and leaves legacy defaults untouched", async () => {
+    const { host, old, profiles, changed } = fixture();
+    await vi.waitFor(() =>
+      expect(button(host, "Create profile").disabled).toBe(false),
+    );
+    button(host, "Create profile").click();
+    host
+      .querySelector<HTMLInputElement>('input[value="function-tools"]')!
+      .click();
+    expect(
+      host.querySelector('[aria-label="Function-tool input support"]'),
+    ).not.toBeNull();
+    change(host, "Profile name", DRAFT.displayName);
+    change(host, "Function-tool input support", TEXT_FUNCTION_TOOLS);
+    await vi.waitFor(() =>
+      expect(button(host, "Refresh compatible choices").disabled).toBe(false),
+    );
+    change(host, "Agent provider", DRAFT.agentProviderId);
+    change(
+      host,
+      "Function-tool model",
+      JSON.stringify([DRAFT.modelProviderId, DRAFT.modelId]),
+    );
+    change(
+      host,
+      "Function-tool computer",
+      CHOICES.computerOptions[0]!.computerSelectionId,
+    );
+    button(host, "Load current tool options").click();
+    const form = host.querySelector<HTMLElement>(".function-tool-editor")!;
+    await vi.waitFor(() =>
+      expect(button(form, "Create profile").disabled).toBe(false),
+    );
+    button(form, "Create profile").click();
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+      ).not.toBeNull(),
+    );
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(profiles.createFunctionToolProfile).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Selected per Run");
+    for (const [name, call] of Object.entries(old))
+      if (!name.startsWith("list")) expect(call).not.toHaveBeenCalled();
+  });
+
+  test("inspects ordered saved tools and deletes only the new family with explicit revision-fenced confirmation", async () => {
+    const { host, profiles, old, changed } = fixture([fixtureProfile()]);
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+      ).not.toBeNull(),
+    );
+    button(host, `View details for ${DRAFT.displayName}`).click();
+    expect(host.textContent).toContain("Selected tools · 2");
+    expect(host.textContent).toContain(
+      "Run execution is not available for this profile yet.",
+    );
+    button(host, "Done").click();
+    button(host, `Delete ${DRAFT.displayName}`).click();
+    expect(profiles.deleteFunctionToolProfile).not.toHaveBeenCalled();
+    button(host, "Delete profile").click();
+    await vi.waitFor(() =>
+      expect(host.querySelector(`[data-profile-id="${PRESET_ID}"]`)).toBeNull(),
+    );
+    expect(profiles.deleteFunctionToolProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presetId: PRESET_ID,
+        expectedRevision: REVISION,
+      }),
+    );
+    expect(old.deleteSequentialCompositionPreset).not.toHaveBeenCalled();
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+});

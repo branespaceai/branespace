@@ -15,7 +15,10 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
-from branespace.app.services.connections.remote_catalog_bindings import remote_catalog_bindings
+from branespace.app.services.connections.remote_catalog_bindings import (
+    RemoteCatalogToolOrigin,
+    remote_catalog_binding_choices,
+)
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 from branespace.app.services.plugin_runtime import (
@@ -62,6 +65,11 @@ class FunctionToolOption:
     risk_class: str
     effect_class: str
     data_egress_class: str
+    provider_id: str
+    projection_id: str | None
+    remote_tool_id: str | None
+    catalog_operation_id: str | None
+    connection_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +150,8 @@ class FunctionToolOptionsCatalog:
                 preset_revision,
                 (),
             )
-            generation, bindings, digest = self._capture(query, selected_catalogs)
+            generation, bindings, digest, origins = self._capture(query, selected_catalogs)
+            origins_by_id = {item.binding_id: item for item in origins}
             result = FunctionToolOptionsResult(
                 identity,
                 model_provider_id,
@@ -150,7 +159,10 @@ class FunctionToolOptionsCatalog:
                 model_contract_id,
                 preset_id,
                 preset_revision,
-                tuple(_option(binding) for binding in bindings),
+                tuple(
+                    _option(binding, origins_by_id.get(binding.payload["binding_id"]))
+                    for binding in bindings
+                ),
             )
             self._snapshots[identity] = _Snapshot(
                 result,
@@ -204,7 +216,9 @@ class FunctionToolOptionsCatalog:
             if any(identity not in by_id for identity in selected):
                 raise FunctionToolOptionsConflict("tool_options_selection_conflict")
             try:
-                generation, _, digest = self._capture(query, snapshot.remote_catalog_operation_ids)
+                generation, _, digest, _ = self._capture(
+                    query, snapshot.remote_catalog_operation_ids
+                )
             except FunctionToolOptionsUnavailable:
                 self._snapshots.pop(tool_options_snapshot_id, None)
                 raise
@@ -226,7 +240,12 @@ class FunctionToolOptionsCatalog:
         self,
         query: FunctionToolOptionsResult,
         selected_catalogs: tuple[str, ...] = (),
-    ) -> tuple[PluginRuntimeLoadingResult, tuple[SavedToolBinding, ...], str]:
+    ) -> tuple[
+        PluginRuntimeLoadingResult,
+        tuple[SavedToolBinding, ...],
+        str,
+        tuple[RemoteCatalogToolOrigin, ...],
+    ]:
         try:
             if type(self._mounted) is not MountedPluginRuntime:
                 raise ValueError
@@ -241,7 +260,12 @@ class FunctionToolOptionsCatalog:
         self,
         query: FunctionToolOptionsResult,
         selected_catalogs: tuple[str, ...] = (),
-    ) -> tuple[PluginRuntimeLoadingResult, tuple[SavedToolBinding, ...], str]:
+    ) -> tuple[
+        PluginRuntimeLoadingResult,
+        tuple[SavedToolBinding, ...],
+        str,
+        tuple[RemoteCatalogToolOrigin, ...],
+    ]:
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -302,8 +326,9 @@ class FunctionToolOptionsCatalog:
             is not generation
         ):
             raise ValueError
+        origins = ()
         if selected_catalogs:
-            bindings += remote_catalog_bindings(
+            remote = remote_catalog_binding_choices(
                 self._remote_catalog,
                 operation_ids=selected_catalogs,
                 snapshot_id=query.tool_options_snapshot_id,
@@ -311,6 +336,8 @@ class FunctionToolOptionsCatalog:
                 model_options_observation_digest=model_digest,
                 maximum_options=MAX_OPTIONS - len(bindings),
             )
+            bindings += remote.bindings
+            origins = remote.origins
         observation = bounded_json_value(
             {
                 "model_option_digest": model_digest,
@@ -321,10 +348,11 @@ class FunctionToolOptionsCatalog:
                 # Commit its digest without multiplying the snapshot node budget
                 # by a full schema-bearing record for every unselected option.
                 "bindings": [binding.digest for binding in bindings],
+                "remote_option_origins": [asdict(origin) for origin in origins],
             },
             maximum_bytes=2_097_152,
         )
-        return generation, bindings, tool_value_digest(SNAPSHOT_SCHEMA_ID, observation)
+        return generation, bindings, tool_value_digest(SNAPSHOT_SCHEMA_ID, observation), origins
 
     def _expire(self) -> None:
         now = self._clock()
@@ -403,9 +431,13 @@ def _typed_bindings(
     return tuple(bindings)
 
 
-def _option(binding: SavedToolBinding) -> FunctionToolOption:
+def _option(
+    binding: SavedToolBinding, origin: RemoteCatalogToolOrigin | None
+) -> FunctionToolOption:
     value = binding.payload
     policy = value["effective_policy"]
+    if (value["source_class"] == "remote_mcp") != (origin is not None):
+        raise ValueError("tool_option_origin_unavailable")
     return FunctionToolOption(
         value["binding_id"],
         value["source_class"],
@@ -415,6 +447,11 @@ def _option(binding: SavedToolBinding) -> FunctionToolOption:
         policy["risk_floor"],
         policy["effect_floor"],
         policy["data_egress_floor"],
+        value["provider_id"],
+        value["projection_id"],
+        value["remote_tool_id"],
+        origin.catalog_operation_id if origin is not None else None,
+        origin.connection_id if origin is not None else None,
     )
 
 

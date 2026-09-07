@@ -168,8 +168,15 @@ def _projection(result) -> FunctionToolPresetProjection:
                         "public_name",
                         "public_description",
                         "ordinal",
+                        "provider_id",
+                        "projection_id",
+                        "remote_tool_id",
                     )
                 },
+                # These are observations of live catalog custody, not saved
+                # binding coordinates. Listing intent never recreates them.
+                catalog_operation_id=None,
+                connection_id=None,
                 risk_class=binding["effective_policy"]["risk_floor"],
                 effect_class=binding["effective_policy"]["effect_floor"],
                 data_egress_class=binding["effective_policy"]["data_egress_floor"],

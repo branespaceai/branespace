@@ -44,6 +44,8 @@ import type { AgenticHostOperations } from "../contracts/agentic";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
+import type { FunctionToolProfileOperations } from "../contracts/functionTools";
+import { parseSettingsDraft, formatSettings, systemErrorMessage } from "./systemSettingsDraft";
 import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type {
@@ -110,7 +112,6 @@ const SYSTEM_SECTIONS: readonly {
   { id: "settings", label: "Settings" },
 ];
 const QUERY_DEADLINE_MS = 8_000;
-const MAX_DRAFT_BYTES = 65_536;
 const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
@@ -122,6 +123,7 @@ interface SystemSurfaceProps {
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
+  functionToolProfiles?: FunctionToolProfileOperations;
   browserBindings?: Partial<BrowserBindingOperations>;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
   relevanceAuthorizations?: RelevanceAuthorizationOperations;
@@ -932,6 +934,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           error={profilesError()}
           loading={systemLoading()}
           operations={props.compositionPresets}
+          functionTools={{ profiles: props.functionToolProfiles, remoteTools: props.remoteTools, connections: props.connections }}
           agenticHost={props.agenticHost}
           onRunProfilesChanged={props.onRunProfilesChanged}
         />
@@ -964,36 +967,4 @@ function SystemPanel(props: {
       {props.children}
     </div>
   );
-}
-
-function parseSettingsDraft(
-  source: string,
-): Readonly<Record<string, JsonValue>> {
-  if (new TextEncoder().encode(source).byteLength > MAX_DRAFT_BYTES) {
-    throw new Error("Settings draft exceeds the 64 KiB Shell editor bound.");
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(source);
-  } catch {
-    throw new Error("Settings draft is not valid JSON.");
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error("Settings draft must be one JSON object.");
-  }
-  return parsed as Readonly<Record<string, JsonValue>>;
-}
-
-function formatSettings(settings: Readonly<Record<string, JsonValue>>): string {
-  return JSON.stringify(settings, null, 2);
-}
-
-function systemErrorMessage(error: unknown): string {
-  if (error instanceof ApiClientError) {
-    return error.message;
-  }
-  if (error instanceof Error && error.message.startsWith("Settings draft")) {
-    return error.message;
-  }
-  return "Core returned an unavailable or invalid system projection.";
 }

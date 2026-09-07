@@ -2777,6 +2777,80 @@ Focused R&D evidence:
 The Shell profile dialog and remaining execution/approval/OAuth work continue
 in R&D; this query alone is not a completed user workflow.
 
+### Function-tool Profile editor — 2026-09-08
+
+The Shell Run Profile inventory now includes the opt-in Agent-with-tools
+family, with separate fixed trusted-facade operations and closed response
+validation. Creation requires explicit text/contextual input support, Agent,
+compatible model and computer choices. Catalog inclusion is a separate explicit
+choice over existing source/connection discovery; it neither discovers nor
+grants access. A fresh bounded options snapshot permits an explicitly empty
+set or up to 32 ordered typed/MCP tools. Replacement sends the whole profile
+under its revision fence; saved stale bindings stay visible until the user
+removes and reselects them. Existing Memory and native-role selections survive
+replacement. Legacy routes and family defaults remain separate.
+
+The public display projection now carries the already-frozen provider,
+projection and remote-tool identities. Fresh remote options additionally carry
+the exact admitted catalog operation and connection, so same-named tools and
+multiple connections cannot collapse into one selection. Saved intent projects
+neither live origin field; the frozen durable binding schema is unchanged.
+The Shell verifies catalog origin against the explicitly included source and
+connection. It renders descriptions as untrusted text, shows effect/risk/egress,
+and requires review after expiry or selection changes. Lost save replies remain
+unknown with explicit readback and no automatic retry. Closing is blocked during
+save. Late inventory reads are fenced after save/delete so they cannot hide a
+new row or restore a deleted one. The inventory remains truthful that Run
+execution is not yet publicly available for this family.
+
+Focused R&D evidence:
+
+- `node node_modules/typescript/bin/tsc --noEmit`: passed.
+- `node node_modules/vitest/vitest.mjs run --environment jsdom` over
+  `src/bridge/functionToolClient.test.ts`, `src/bridge/trustedShellSession.test.ts`,
+  `src/bridge/stableShellAuthority.test.ts`,
+  `src/host/FunctionToolProfileEditor.interaction.test.tsx`,
+  `src/host/FunctionToolProfilesPanel.interaction.test.tsx`,
+  `src/host/SystemSurface.interaction.test.tsx`,
+  `src/host/PermissionPromptabilityPanel.interaction.test.tsx`, and
+  `src/styles/system-theme-contract.test.ts`: 111 passed in 2.05 s.
+  An initial stale help-text expectation was updated for explicit per-Run
+  selection. The inventory race was reproduced before its fix; the focused
+  regression now proves both late-save and late-delete readback behavior.
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.catalogs.test_http_catalog_setup`: all three
+  cases passed in the combined initial invocation. That invocation also had a
+  mistaken fourth test class name. The corrected lifecycle test then exposed
+  its old exact response-key expectation, which now includes the five explicit
+  display fields. The final exact lifecycle test
+  `tests.integration.agents.function_tools.test_http_presets.FunctionToolHttpLifecycleTests.test_catalog_create_replace_and_delete_through_real_endpoint`
+  plus the same five focused architecture checks as the preceding slice:
+  6 passed in 34.925 s. The catalog cases verify exact origins, distinct typed
+  projection identities, mixed ordered saves and durable metadata-only restart.
+- Ruff checks/format and `git diff --check`: passed. A disposable Vite build
+  succeeds with the existing large-chunk advisory. No package dependency,
+  lock, architecture exception or Python test inventory changed.
+
+A real browser exercised the actual System Profiles panel, trusted facade and
+Core HTTP endpoints using a disposable home, exact mounted fixture Agent/model,
+and an MCP transport pinned to a local test server. It explicitly chose the
+second of two same-named typed definitions and a remote tool, saved, refreshed,
+and inspected the ordered bindings. Independent authenticated readback confirms
+`read_document_second`; MCP request count remained one (initial discovery), and
+no computer action ran. Desktop and 390-pixel Details captures were inspected.
+The only browser console error was the fixture's missing favicon. One independent
+read omitted the synthetic fixture bearer and was refused; the authenticated
+read succeeded without replaying any command. Both servers and the isolated
+browser were stopped, temporary homes cleaned, and fixture HTML/TSX/images
+preserved outside the worktree at
+`/private/tmp/branespace-function-profiles-browser-artifacts`. Logs and failure
+evidence are `/private/tmp/branespace-function-profiles-*`.
+
+This is focused conformance, not release qualification. Detailed dependency and
+permission readiness, public Run controls, retained roles, typed preparation,
+bearer custody, OAuth and the complete disposable integrated rehearsal remain
+required. No saved API key, live service, installed home or paid model was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

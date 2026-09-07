@@ -1,0 +1,262 @@
+import { describe, expect, test, vi } from "vitest";
+import {
+  CHOICES,
+  DRAFT,
+  OPTIONS,
+  PRESET_ID,
+  REVISION,
+  TOOL_OPTIONS,
+  UUID,
+  fixtureProfile,
+  wire,
+  wireOptions,
+} from "../../test-support/functionTools";
+import {
+  CONTEXTUAL_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS,
+} from "../contracts/functionTools";
+import { ApiClientError } from "./apiClient";
+import { createFunctionToolProfileOperations } from "./functionToolClient";
+import type { TrustedRouteClient } from "./trustedRouteClient";
+
+const ROOT = "/api/v1/agent-run-sequential-function-tool-composition-presets";
+const mutation = () => wire({ preset: fixtureProfile(), changed: true });
+function bridge() {
+  const client = { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() };
+  return {
+    client,
+    operations: createFunctionToolProfileOperations(
+      client as unknown as TrustedRouteClient,
+    ),
+  };
+}
+
+describe("function-tool Profile bridge", () => {
+  test("uses isolated routes, exact selectors, explicit remote catalogs and no default mutation", async () => {
+    const { client, operations } = bridge();
+    client.get
+      .mockResolvedValueOnce(wire(CHOICES))
+      .mockResolvedValueOnce(wireOptions());
+    await expect(
+      operations.listFunctionToolCompositionOptions({
+        executionProfile: TEXT_FUNCTION_TOOLS,
+      }),
+    ).resolves.toEqual(CHOICES);
+    await expect(
+      operations.listFunctionToolOptions({
+        executionProfile: TEXT_FUNCTION_TOOLS,
+        modelProviderId: OPTIONS.modelProviderId,
+        modelId: OPTIONS.modelId,
+        remoteCatalogOperationIds: [UUID("8"), UUID("9")],
+      }),
+    ).resolves.toEqual(OPTIONS);
+    const query = new URL(client.get.mock.calls[1]![0], "http://fixture.local")
+      .searchParams;
+    expect(query.getAll("remote_catalog_operation_ids")).toEqual([
+      UUID("8"),
+      UUID("9"),
+    ]);
+    client.post.mockResolvedValueOnce(mutation());
+    await expect(
+      operations.createFunctionToolProfile(DRAFT),
+    ).resolves.toMatchObject({ preset: fixtureProfile() });
+    expect(client.post).toHaveBeenCalledWith(
+      ROOT,
+      expect.objectContaining({
+        body: wire(DRAFT),
+        maxResponseBytes: 2_097_152,
+      }),
+    );
+    expect(client.put).not.toHaveBeenCalled();
+    expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  test("replaces the whole profile under its revision fence and reads canonical pages", async () => {
+    const { client, operations } = bridge();
+    client.get
+      .mockResolvedValueOnce(
+        wire({
+          presets: [fixtureProfile()],
+          limit: 1,
+          returnedCount: 1,
+          nextAfterPresetId: PRESET_ID,
+        }),
+      )
+      .mockResolvedValueOnce(wire(fixtureProfile()));
+    const result = await operations.listFunctionToolProfiles({ limit: 1 });
+    expect(result.nextAfterPresetId).toBe(PRESET_ID);
+    expect(client.get.mock.calls[0]![0]).toBe(`${ROOT}?limit=1`);
+    await expect(
+      operations.inspectFunctionToolProfile({ presetId: PRESET_ID }),
+    ).resolves.toEqual(fixtureProfile());
+    client.put.mockResolvedValueOnce(mutation());
+    await operations.replaceFunctionToolProfile({
+      ...DRAFT,
+      presetId: PRESET_ID,
+      expectedRevision: REVISION,
+    });
+    expect(client.put).toHaveBeenCalledWith(
+      `${ROOT}/${PRESET_ID}`,
+      expect.objectContaining({
+        body: { ...(wire(DRAFT) as object), expected_revision: REVISION },
+      }),
+    );
+    client.delete.mockResolvedValueOnce(
+      wire({
+        preset: fixtureProfile({
+          status: "deleted",
+          deletedAt: "2026-09-07T00:00:01Z",
+          availabilityReason: "preset_deleted",
+        }),
+        changed: true,
+      }),
+    );
+    await operations.deleteFunctionToolProfile({
+      presetId: PRESET_ID,
+      expectedRevision: REVISION,
+    });
+    expect(client.delete).toHaveBeenCalledWith(
+      `${ROOT}/${PRESET_ID}`,
+      expect.objectContaining({ body: { expected_revision: REVISION } }),
+    );
+  });
+
+  test("refuses malformed commands before dispatch and never inserts or guesses selections", async () => {
+    const { client, operations } = bridge();
+    for (const draft of [
+      { ...DRAFT, bindingIds: [UUID("3"), UUID("3")] },
+      { ...DRAFT, snapshotId: "invalid" },
+      { ...DRAFT, memoryPluginId: "fixture.memory" },
+      { ...DRAFT, imageGenerationProviderId: "fixture.image" },
+    ])
+      await expect(
+        operations.createFunctionToolProfile(draft),
+      ).rejects.toMatchObject({ outcome: "refused" });
+    await expect(
+      operations.listFunctionToolOptions({
+        executionProfile: TEXT_FUNCTION_TOOLS,
+        modelProviderId: OPTIONS.modelProviderId,
+        modelId: OPTIONS.modelId,
+        presetId: PRESET_ID,
+      }),
+    ).rejects.toThrow();
+    expect(client.post).not.toHaveBeenCalled();
+    expect(client.get).not.toHaveBeenCalled();
+  });
+
+  test("preserves unknown commit outcomes without retries, reads, or permissive response parsing", async () => {
+    const { client, operations } = bridge();
+    for (const response of [
+      { ...(mutation() as object), extra: "forged" },
+      wire({
+        preset: fixtureProfile({ displayName: "Another request" }),
+        changed: true,
+      }),
+      wire({
+        preset: fixtureProfile({ functionToolBindings: [] }),
+        changed: true,
+      }),
+      wire({
+        preset: fixtureProfile({ family: "legacy" as never }),
+        changed: true,
+      }),
+    ]) {
+      client.post.mockResolvedValueOnce(response);
+      await expect(
+        operations.createFunctionToolProfile(DRAFT),
+      ).rejects.toMatchObject({ outcome: "outcome_unknown" });
+    }
+    client.post.mockRejectedValueOnce(new Error("connection lost"));
+    await expect(
+      operations.createFunctionToolProfile(DRAFT),
+    ).rejects.toMatchObject({ outcome: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(5);
+    expect(client.get).not.toHaveBeenCalled();
+    client.post.mockRejectedValueOnce(
+      new ApiClientError("changed", "http", 409),
+    );
+    await expect(
+      operations.createFunctionToolProfile(DRAFT),
+    ).rejects.toMatchObject({ outcome: "conflict" });
+  });
+
+  test("rejects cross-model, cross-profile, expired-shape and duplicate option projections", async () => {
+    const { client, operations } = bridge();
+    for (const response of [
+      wireOptions({ modelId: "substituted" }),
+      wireOptions({ modelContractId: "model.infer.contextual_tools.v1" }),
+      wireOptions({ presetId: PRESET_ID, presetRevision: REVISION }),
+      wireOptions({ expiresInSeconds: 61 }),
+      wireOptions({ options: [OPTIONS.options[0]!, OPTIONS.options[0]!] }),
+    ]) {
+      client.get.mockResolvedValueOnce(response);
+      await expect(
+        operations.listFunctionToolOptions({
+          executionProfile: TEXT_FUNCTION_TOOLS,
+          modelProviderId: OPTIONS.modelProviderId,
+          modelId: OPTIONS.modelId,
+        }),
+      ).rejects.toThrow();
+    }
+    client.get.mockResolvedValueOnce(
+      wire({ ...CHOICES, executionProfile: CONTEXTUAL_FUNCTION_TOOLS }),
+    );
+    await expect(
+      operations.listFunctionToolCompositionOptions({
+        executionProfile: TEXT_FUNCTION_TOOLS,
+      }),
+    ).rejects.toThrow();
+    client.get.mockResolvedValueOnce(
+      wire({
+        presets: [fixtureProfile()],
+        limit: 50,
+        returnedCount: 1,
+        nextAfterPresetId: PRESET_ID,
+      }),
+    );
+    await expect(operations.listFunctionToolProfiles()).rejects.toThrow();
+  });
+
+  test("requires exact source coordinates and explicitly included remote catalog origins", async () => {
+    const { client, operations } = bridge();
+    for (const option of [
+      { ...TOOL_OPTIONS[0]!, projectionId: null },
+      { ...TOOL_OPTIONS[0]!, remoteToolId: "forged" },
+      { ...TOOL_OPTIONS[1]!, catalogOperationId: null },
+      { ...TOOL_OPTIONS[1]!, connectionId: null },
+      { ...TOOL_OPTIONS[1]!, projectionId: "forged" },
+      { ...TOOL_OPTIONS[1]!, catalogOperationId: UUID("a") },
+    ]) {
+      client.get.mockResolvedValueOnce(wireOptions({ options: [option] }));
+      await expect(
+        operations.listFunctionToolOptions({
+          executionProfile: TEXT_FUNCTION_TOOLS,
+          modelProviderId: OPTIONS.modelProviderId,
+          modelId: OPTIONS.modelId,
+          remoteCatalogOperationIds: [UUID("9")],
+        }),
+      ).rejects.toThrow();
+    }
+    client.get.mockResolvedValueOnce(wireOptions());
+    await expect(
+      operations.listFunctionToolOptions({
+        executionProfile: TEXT_FUNCTION_TOOLS,
+        modelProviderId: OPTIONS.modelProviderId,
+        modelId: OPTIONS.modelId,
+      }),
+    ).rejects.toThrow();
+    client.get.mockResolvedValueOnce(
+      wire(
+        fixtureProfile({
+          functionToolBindings: TOOL_OPTIONS.map((item, index) => ({
+            ...item,
+            ordinal: index + 1,
+          })),
+        }),
+      ),
+    );
+    await expect(
+      operations.inspectFunctionToolProfile({ presetId: PRESET_ID }),
+    ).rejects.toThrow();
+  });
+});
