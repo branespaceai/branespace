@@ -200,6 +200,42 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mutate("reject", expected=rejected, diagnostic_code="authorization_required")
 
+    def test_saved_revision_resolves_only_its_complete_canonical_observation(self):
+        observed = self.mutate(
+            "observe",
+            expected=self.dispatch(self.reserve()),
+            response=McpCatalogReadResponse.from_definitions([]),
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
+        revision = last_event_sequence(self.home)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            self.assertEqual(store.observation_at(revision), observed)
+            for invalid in (
+                True,
+                0,
+                -1,
+                2**63,
+                str(revision),
+                float(revision),
+                revision - 1,
+                revision - 2,
+                revision + 1,
+            ):
+                with (
+                    self.subTest(invalid=invalid),
+                    self.assertRaises(CatalogPersistenceUnavailable),
+                ):
+                    store.observation_at(invalid)
+            database.execute(
+                "DELETE FROM relations WHERE id = ?", (self.record.payload["operation_id"],)
+            )
+            database.commit()
+            with self.assertRaises(CatalogPersistenceUnavailable):
+                store.observation_at(revision)
+        self.assertEqual(last_event_sequence(self.home), revision)
+
     def test_connection_change_after_reservation_blocks_dispatch_without_consuming_prefix(self):
         reserved = self.reserve()
         update_connection(

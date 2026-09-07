@@ -2,7 +2,7 @@
 
 This read-only composition prepares the Memory-disabled lane and retains exact
 native roles when selected. It creates no Run, grant, challenge, worker, or leaf
-scope. Bound Memory and remote leaf preparation remain separately unavailable.
+scope. Bound Memory preparation remains separately unavailable.
 """
 
 from __future__ import annotations
@@ -44,6 +44,11 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
+from branespace.app.services.connections.remote_catalog_bindings import (
+    PreparedRemoteFunctionTool,
+    prepare_remote_function_tools,
+)
+from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     load_plugin_runtime_providers,
@@ -96,17 +101,24 @@ class PreparedFunctionToolProfile:
     projections: tuple[ResolvedTypedToolProjection, ...]
     mounted_runtime: MountedPluginRuntime = field(compare=False)
     owner_thread: int = field(compare=False)
+    remote_tools: tuple[PreparedRemoteFunctionTool, ...] = ()
 
     def require_current(self) -> None:
         """Re-read the exact revision and every prepared role on its owning host."""
         if self.owner_thread != get_ident():
             raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        try:
+            for tool in self.remote_tools:
+                tool._require_route_current()
+        except Exception:
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale") from None
         current = prepare_function_tool_profile(
             home=self.home,
             plugin_source_roots=self.source_roots,
             mounted_runtime=self.mounted_runtime,
             preset_id=self.record.preset_id,
             expected_revision=self.record.revision,
+            remote_catalog=self.remote_tools[0]._catalog if self.remote_tools else None,
         )
         if (
             current != self
@@ -116,6 +128,10 @@ class PreparedFunctionToolProfile:
             or any(
                 fresh.handler is not old.handler
                 for fresh, old in zip(current.projections, self.projections, strict=True)
+            )
+            or any(
+                fresh.handler is not old.handler
+                for fresh, old in zip(current.remote_tools, self.remote_tools, strict=True)
             )
             or any(
                 fresh is not None and fresh.resolved.handler is not old.resolved.handler
@@ -217,6 +233,7 @@ def prepare_function_tool_profile(
     mounted_runtime: MountedPluginRuntime,
     preset_id: str,
     expected_revision: str,
+    remote_catalog: RemoteCatalogDiscovery | None = None,
 ) -> PreparedFunctionToolProfile:
     try:
         validate_preset_id(preset_id)
@@ -233,7 +250,9 @@ def prepare_function_tool_profile(
         roots = tuple(root.resolve() for root in plugin_source_roots)
         with mounted_runtime.open_operation_scope() as scope:
             return scope._run_while_active(
-                lambda: _prepare(home, roots, mounted_runtime, preset_id, expected_revision)
+                lambda: _prepare(
+                    home, roots, mounted_runtime, preset_id, expected_revision, remote_catalog
+                )
             )
     except Exception:
         raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
@@ -253,7 +272,7 @@ def _record(home, preset_id, revision):
     return record
 
 
-def _prepare(home, roots, mounted, preset_id, revision):
+def _prepare(home, roots, mounted, preset_id, revision, remote_catalog):
     record = _record(home, preset_id, revision)
     document = record.document
     model = prepare_function_tool_model(
@@ -276,6 +295,13 @@ def _prepare(home, roots, mounted, preset_id, revision):
     image = _native(home, roots, mounted, document, "image_generation", "image.generate")
     web = _native(home, roots, mounted, document, "web_search", "web.search")
     projections = _projections(home, roots, agent, document)
+    remote_tools = prepare_remote_function_tools(
+        catalog=remote_catalog,
+        bindings=document.function_tool_bindings,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+    )
     if (
         _record(home, preset_id, revision) != record
         or _settings(home, agent) != settings
@@ -295,6 +321,7 @@ def _prepare(home, roots, mounted, preset_id, revision):
         projections,
         mounted,
         get_ident(),
+        remote_tools,
     )
 
 
@@ -431,8 +458,14 @@ def _require_computer_source(profile, computer):
 
 def _projections(home, roots, agent, document):
     runtime = agent.generation
+    bindings = tuple(
+        item
+        for item in document.function_tool_bindings.bindings
+        if item.payload["source_class"] == "typed_capability"
+    )
+    if not bindings:
+        return ()
     fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
-    bindings = document.function_tool_bindings.bindings
     source = _source_evidence(
         app_home=home,
         source_roots=roots,

@@ -937,6 +937,53 @@ Agent v2 composition, static/OAuth custody, source management surfaces and Shell
 remain pending. No installed home, external provider API, dependent pin,
 canonical release evidence or release build was changed.
 
+Saved unauthenticated MCP selections now join the read-only function-tool
+Profile preparation path. The SQLite catalog store resolves an exact positive
+canonical observation sequence and validates its complete journal and causal
+projections before the host joins it to still-live catalog custody. A restart,
+expired observation, later differing catalog, wrong home/runtime, substituted
+coordinate, or replaced retained invocation callable cannot become a prepared
+tool. The saved Profile remains durable; this join neither reconstructs tool
+definitions from events nor performs implicit discovery.
+
+Remote candidates are revalidated in catalog groups and matched to the entire
+saved binding, allowing only its independently validated selection ordinal and
+alias-bound definition commitment to differ from the original candidate. Mixed
+typed/remote selections retain their exact handlers and build the existing v2
+binding. Preparation creates no grant, Run, Move, approval, provider context,
+model request, or remote invocation. Bound Memory and dispatch composition are
+still separate work.
+
+Focused saved-remote preparation evidence (2026-09-07):
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_preparation -v`
+  first passed the real-interface mixed selection scenario (16.307 seconds),
+  then passed four of five scenarios (75.789 seconds). The substitution fixture
+  initially changed a remote id without recomputing its definition commitment,
+  then used an incorrectly formatted synthetic connection digest; both were
+  rejected while constructing the fixture, before host preparation.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tool_preparation.test_remote_preparation.RemoteFunctionToolPreparationTests.test_metadata_coordinate_substitution_and_cross_home_owner_are_rejected
+  tests.integration.extensions.mcp_gateway.test_catalog_operations
+  tests.integration.agents.function_tool_preparation.test_profile_preparation
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy
+  -v` passed 39 checks and encountered the same one fixture error (136.968
+  seconds). The catalog suite includes the new exact-sequence lookup and
+  invalid/missing/corrupt causal-parent cases.
+- After fixed, content-free preparation diagnostics, the retained-handler and
+  catalog-drift cases passed again in the three-case boundary run (45.339
+  seconds); its substitution case still used the old fixture digest. The
+  corrected exact substitution case then passed alone (14.812 seconds).
+  Thus all five new preparation scenarios and the eleven catalog journal
+  cases have focused passing evidence. Logs are
+  `/private/tmp/branespace-mcp-remote-preparation-*.log`.
+- Ruff, formatting and whitespace checks pass. Inventory discovery finds
+  8,405 cases in 884 modules; the complete suite was not executed. No external
+  endpoint, saved API key, installed home, dependent pin or release evidence
+  was used. These are R&D checks, not release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

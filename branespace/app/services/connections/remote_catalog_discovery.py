@@ -380,6 +380,18 @@ class RemoteCatalogDiscovery:
             ).require_observation_current(item.journal)
         return item, revision
 
+    def _binding_observation_at(self, revision):
+        """Join a saved canonical revision to existing custody, without refresh."""
+        with closing(connect_readonly_database(self._path)) as database:
+            current = SQLiteCatalogOperationStore(
+                database,
+                transactions=SQLiteUnitOfWork(database),
+            ).observation_at(revision)
+        item, observed_revision = self._binding_observation(current.record.payload["operation_id"])
+        if observed_revision != revision or item.journal != current:
+            raise ValueError
+        return item
+
     def inspect_operation(self, *, operation_id: str):
         """Durable metadata only, including prefixes interrupted by process loss."""
         try:

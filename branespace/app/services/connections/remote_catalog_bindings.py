@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field
 
 from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.plugin_runtime.dtos import ProviderHandlerReference
+from branespace.app.services.plugin_runtime.queries import (
+    _ExactProviderRuntimeRouteSeal,
+    _revalidate_exact_provider_runtime_route,
+    _seal_exact_provider_runtime_route,
+)
 from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.agent_tools.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
+    SavedToolBindingSet,
 )
 from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
 from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
 from branespace.kernel.domain.agent_tools.policy import combine_agent_tool_policy
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 
 
@@ -146,3 +155,119 @@ def remote_catalog_bindings(
                 )
             )
     return tuple(bindings)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedRemoteFunctionTool:
+    """Exact current metadata and handler custody, with no invocation authority."""
+
+    binding: SavedToolBinding
+    handler: ProviderHandlerReference
+    _operation_id: str
+    _catalog: RemoteCatalogDiscovery = field(compare=False)
+    _route: _ExactProviderRuntimeRouteSeal = field(compare=False)
+
+    def require_current(self) -> None:
+        try:
+            item = self._catalog._binding_observation_at(
+                self.binding.payload["observed_catalog_revision"]
+            )
+            if item.journal.record.payload["operation_id"] != self._operation_id:
+                raise ValueError
+            self._require_route_current()
+        except Exception:
+            raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
+
+    def _require_route_current(self) -> None:
+        _revalidate_exact_provider_runtime_route(
+            runtime_snapshot=self._route._runtime_snapshot, seal=self._route
+        )
+
+
+class RemoteFunctionToolUnavailable(RuntimeError):
+    """Fixed metadata-preparation failure; never a remote effect outcome."""
+
+
+def prepare_remote_function_tools(
+    *, catalog: RemoteCatalogDiscovery | None, bindings: SavedToolBindingSet, home, roots, mounted
+) -> tuple[PreparedRemoteFunctionTool, ...]:
+    """Validate saved remote selections in bounded catalog groups; perform no effects."""
+    try:
+        return _prepare_remote_tools(catalog, bindings, home, roots, mounted)
+    except Exception:
+        raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
+
+
+def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
+    if type(bindings) is not SavedToolBindingSet:
+        raise ValueError
+    selected = tuple(
+        item for item in bindings.bindings if item.payload["source_class"] == "remote_mcp"
+    )
+    if not selected:
+        return ()
+    if (
+        type(catalog) is not RemoteCatalogDiscovery
+        or catalog._authority._home != home
+        or catalog._authority._roots != roots
+        or catalog._mounted is not mounted
+    ):
+        raise ValueError
+    candidates, prepared = {}, []
+    for binding in selected:
+        value = binding.payload
+        revision = value["observed_catalog_revision"]
+        if revision not in candidates:
+            observation = catalog._binding_observation_at(revision)
+            operation_id = observation.journal.record.payload["operation_id"]
+            choices = remote_catalog_bindings(
+                catalog,
+                operation_ids=(operation_id,),
+                snapshot_id=value["tool_options_snapshot_id"],
+                model_compatibility_digest=value["model_tool_compatibility_digest"],
+                model_options_observation_digest=value["model_options_observation_digest"],
+                maximum_options=128,
+            )
+            candidates[revision] = (
+                observation,
+                {item.payload["binding_id"]: item for item in choices},
+            )
+        observation, choices = candidates[revision]
+        candidate = choices[value["binding_id"]]
+        # Selection order changes the host alias and its definition commitment.
+        # SavedToolBinding independently validates that alias-bound definition;
+        # every remaining coordinate must equal the exact admitted candidate.
+        if {
+            key: item for key, item in value.items() if key not in ("ordinal", "definition_digest")
+        } != {
+            key: item
+            for key, item in candidate.payload.items()
+            if key not in ("ordinal", "definition_digest")
+        }:
+            raise ValueError
+        route = _seal_exact_provider_runtime_route(
+            runtime_snapshot=observation.requirement.generation,
+            **{
+                key: value[key]
+                for key in (
+                    "provider_id",
+                    "provider_plugin_id",
+                    "capability_name",
+                    "contract_steward_plugin_id",
+                    "contract_id",
+                    "contract_digest",
+                )
+            },
+            risk_class=RiskClass(value["effective_policy"]["risk_floor"]),
+            require_context=True,
+        )
+        prepared.append(
+            PreparedRemoteFunctionTool(
+                binding,
+                route._handler,
+                observation.journal.record.payload["operation_id"],
+                catalog,
+                route,
+            )
+        )
+    return tuple(prepared)

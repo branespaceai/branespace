@@ -117,6 +117,29 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return current
 
+    def observation_at(self, revision: int) -> CatalogOperation:
+        """Resolve one exact canonical observation; never reconstruct its contents."""
+        with self._read_snapshot():
+            if type(revision) is not int or not 0 < revision < 2**63:
+                raise ValueError
+            row = self._connection.execute(
+                "SELECT * FROM events WHERE sequence = ?", (revision,)
+            ).fetchone()
+            if row is None:
+                raise ValueError
+            event = event_from_row(row)
+            if (event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2]):
+                raise ValueError
+            current = self.get(event.payload["operation_id"])
+            if (
+                current is None
+                or current.state != "observed"
+                or current.terminal_fact != event.payload
+                or self.require_observation_current(current) != revision
+            ):
+                raise ValueError
+            return current
+
     def require_observation_current(self, expected: CatalogOperation) -> int:
         """A later observed mismatch permanently invalidates this observation.
 
