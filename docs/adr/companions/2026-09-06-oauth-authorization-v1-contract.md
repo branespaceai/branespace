@@ -1068,6 +1068,26 @@ and follows no HTTP redirect. Any 3xx response fails that request. Endpoint
 syntax, public-destination policy, TLS identity, binding currentness, deadline,
 and bounded response size are revalidated before every request.
 
+The public-metadata transport clarification on 2026-09-08 fixes its bounded
+HTTP/1.0 or HTTP/1.1 GET subset. Dispatch acknowledgement precedes even DNS.
+The complete public address set is checked before connect and again before
+document release; one numeric address is used, with no fallback or retry.
+TLS retains native certificate/hostname validation, a TLS 1.2 minimum and
+HTTP/1.1 ALPN, and does not enable ambient TLS key logging. The request contains
+only the sealed path, Host, JSON Accept, identity Accept-Encoding and Connection
+close. It sends no cookie, credential or ambient proxy configuration.
+
+The metadata reader accepts a bounded 200 JSON body or known 404 absence; the
+latter discards any bounded diagnostic body before the private result membrane.
+Other statuses reject without retry. Duplicate/folded headers, compression,
+ambiguous Content-Length/Transfer-Encoding, malformed framing, chunk extensions
+and trailers reject. JSON is UTF-8; a charset parameter, when present, must
+name UTF-8. Content-Length, chunked and close-delimited bodies each retain the
+128 KiB document bound. Chunk framing has its own 16 KiB aggregate bound and
+128-byte size-line bound. These are transport compatibility limits, not claims
+that the rejected wire forms are all forbidden by HTTP. This reader supplies
+neither discovery approval nor permission to select a candidate.
+
 User-agent navigation is separate: the trusted presenter may launch only the
 exact sealed authorization endpoint and public parameter commitment under the
 one-shot launch scope. The external provider's browser UI may navigate, but no
@@ -2397,6 +2417,7 @@ remaining time and cannot extend an expiry after clock rollback.
 | One public metadata document / normalized metadata bytes | 131,072 / 131,072 |
 | Authorization-server candidates | 16 |
 | One HTTP header block / token response body bytes | 16,384 / 65,536 |
+| Additional public-metadata chunk framing / one chunk-size line bytes | 16,384 / 128 |
 | Access token / refresh token / client secret bytes | 8,192 / 8,192 / 8,192 |
 | Authorization code bytes / scope tokens / one scope-token bytes | 8,192 / 64 / 128 |
 | Client id bytes / registration records in one options snapshot | 1,024 / 128 |

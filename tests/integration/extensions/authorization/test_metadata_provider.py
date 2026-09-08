@@ -6,15 +6,19 @@ import copy
 import json
 import pickle
 import shutil
+import socketserver
+import ssl
+import subprocess
 import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from unittest.mock import patch
 
+from branespace.app.runtime import oauth_metadata_http as metadata_http
 from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.authorizations.oauth_metadata_custody import (
     OAuthMetadataCustody,
@@ -47,6 +51,9 @@ from branespace.plugin_api.runtime.connection_authorization_v1 import (
 from tests.contract.authorization.test_oauth_contracts import request
 from tests.contract.authorization.test_oauth_metadata import SOURCE, document, resource_document
 from tests.support.extensions.contract_sidecars import install_and_activate
+from tests.support.extensions.mcp_gateway import public_dns
+from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
+from tests.unit.connections.test_oauth_metadata_http import response as http_response
 from tools.repository_paths import REPOSITORY_ROOT
 
 
@@ -257,6 +264,136 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         )
         self.addCleanup(result.close)
         return result
+
+    def test_activated_handler_uses_sealed_http_after_dispatch_and_retains_exact_private_document(
+        self,
+    ):
+        def authorized(sent, source):
+            self.assertIs(sent, self.sent)
+            self.assertEqual(source, SOURCE)
+            self.assertTrue(custody.dispatch_acknowledged)
+            self.assertEqual(self.calls, ["mark", "read"])
+
+        transport = metadata_http.OAuthMetadataHttpTransport(
+            request=self.sent,
+            source_uri=SOURCE,
+            resolver=metadata_http.OAuthPublicDnsResolver(),
+            require_authorized_dispatch=authorized,
+        )
+        custody = self.custody(read=transport.get_once)
+        connection = FakeTlsSocket(http_response(self.body), chunk_size=11)
+        with (
+            patch.object(metadata_http.socket, "getaddrinfo", side_effect=public_dns),
+            patch.object(transport, "_open_connection", return_value=connection),
+        ):
+            self.assertEqual(custody.run(self.read_metadata), document())
+        self.assertEqual(self.calls, ["mark", "read"])
+        self.assertEqual(len(connection.sent), 1)
+        self.assertNotIn(b"Authorization:", connection.sent[0])
+        self.assertTrue(connection.closed)
+
+    def test_numeric_public_metadata_transport_preserves_real_tls_identity_and_no_key_log(self):
+        executable = shutil.which("openssl")
+        if executable is None:
+            self.skipTest("openssl is required for this disposable TLS certificate")
+        with tempfile.TemporaryDirectory(prefix="branespace-oauth-tls-") as directory:
+            folder = Path(directory)
+            cert, key, key_log = (
+                folder / "certificate.pem",
+                folder / "key.pem",
+                folder / "unexpected-key-log",
+            )
+            subprocess.run(
+                [
+                    executable,
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "rsa:2048",
+                    "-nodes",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                    "-days",
+                    "1",
+                    "-subj",
+                    "/CN=mcp.example",
+                    "-addext",
+                    "subjectAltName=DNS:mcp.example",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+
+            class Handler(socketserver.BaseRequestHandler):
+                def handle(self):
+                    if self.request.recv(1):
+                        self.request.sendall(b"ok")
+
+            server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            thread = Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            native_load = ssl.SSLContext.load_default_certs
+            contexts = []
+
+            def fixture_trust(value, purpose):
+                native_load(value, purpose)
+                value.load_verify_locations(cafile=str(cert))
+                contexts.append(value)
+
+            transport = metadata_http.OAuthMetadataHttpTransport(
+                request=self.sent,
+                source_uri=SOURCE,
+                resolver=metadata_http.OAuthPublicDnsResolver(),
+                require_authorized_dispatch=lambda *_: None,
+            )
+            # Only this private TLS seam uses the disposable listener. Public
+            # destination admission always rejects its loopback address.
+            pin = metadata_http.OAuthMetadataEndpointPin(
+                SOURCE, "mcp.example", server.server_address[1], ("127.0.0.1",)
+            )
+            try:
+                with (
+                    patch.object(
+                        metadata_http.socket,
+                        "getaddrinfo",
+                        side_effect=AssertionError("numeric connect must not resolve"),
+                    ),
+                    patch.dict("os.environ", {"SSLKEYLOGFILE": str(key_log)}),
+                ):
+                    with patch.object(ssl.SSLContext, "load_default_certs", fixture_trust):
+                        connection = transport._open_connection(pin)
+                        try:
+                            connection.sendall(b"x")
+                            self.assertEqual(connection.recv(2), b"ok")
+                        finally:
+                            connection.close()
+                        with self.assertRaises(metadata_http.OAuthMetadataTransportUnavailable):
+                            transport._open_connection(replace(pin, host="wrong.example"))
+                    with self.assertRaises(metadata_http.OAuthMetadataTransportUnavailable):
+                        transport._open_connection(pin)
+                self.assertEqual(len(contexts), 2)
+                self.assertTrue(
+                    all(
+                        value.check_hostname
+                        and value.verify_mode == ssl.CERT_REQUIRED
+                        and value.keylog_filename is None
+                        for value in contexts
+                    )
+                )
+                self.assertFalse(key_log.exists())
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=1)
 
     def test_activated_handler_returns_only_a_commitment_and_releases_checked_private_metadata(
         self,

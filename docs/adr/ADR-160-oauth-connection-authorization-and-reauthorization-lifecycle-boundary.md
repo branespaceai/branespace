@@ -74,6 +74,8 @@ its reservation event. It closes initial authorization graph ownership and
 review revision encoding. The two existing approvals share one protocol-neutral
 state graph; exclusive writer generations cannot be stolen on deadline. These
 mechanical records confer neither consent nor effect authority.
+The same-date public-metadata transport clarification fixes the bounded GET
+wire subset and rechecks, preserving prior dispatch admission and TLS identity.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

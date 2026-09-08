@@ -11,9 +11,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/connections"
-ceiling = 18
+ceiling = 19
 owner = "ADR-074/ADR-159/ADR-160"
-reason = "Keep exact static catalog and tool credential release, and their distinct reflection transaction semantics, separate from one-call provider contexts, discovery, recipient review, and ordinary connection management. Catalog reflection permits rejection; a dispatched tool remains uncertain. These are host-only custody compositions, with no shared vault or plugin-facing resolver."
+reason = "Keep exact static catalog and tool credential release, and their distinct reflection transaction semantics, separate from one-call provider contexts, discovery, recipient review, and ordinary connection management. The two concrete host network policies share only the unchanged pure public-IP classifier; their admission, DNS and transports remain separate. Catalog reflection permits rejection; a dispatched tool remains uncertain. These are host-only custody compositions, with no shared vault or plugin-facing resolver."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -99,9 +99,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/runtime"
-ceiling = 33
+ceiling = 34
 owner = "ADR-126/ADR-129/ADR-160/ADR-162"
-reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration review over existing controlling-terminal custody, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules."
+reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration terminal review and distinct sealed public-metadata HTTPS transport, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules. OAuth DNS/TLS/HTTP remains a concrete host adapter and grants no effect authority."
 review_by = 2026-10-31
 
 [[exceptions]]

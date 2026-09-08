@@ -43,14 +43,14 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 944)
+        self.assertEqual(len(structure.assignments), 945)
         self.assertEqual(
             Counter(structure.assignments.values()),
-            {"architecture": 52, "contract": 83, "integration": 510, "system": 86, "unit": 213},
+            {"architecture": 52, "contract": 83, "integration": 510, "system": 86, "unit": 214},
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "20bdcb874de647a94701cdbeeb76db289c023fe56504d0fe529876228f14a133",
+            "9ebd51c4cd898eee599cc83560cd06127fabe95e4087d8bb3305ca5d8acd2111",
         )
         self.assertEqual(
             structure.fast_support,
@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8884)
+        self.assertEqual(manifest.test_count, 8896)
         self.assertEqual(
             manifest.test_id_sha256,
-            "39e26be231c4f972dfe314f56f2ca1e135519f381b21c6b0801721dbfc9481d5",
+            "390a05dbd80e528dc487ddfcdbd5088694e9074b280def63e037fff013161f81",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -75,7 +75,7 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 for lane, expectation in manifest.lanes
             },
             {
-                "unit": (2053, "28b2d3c5d3950e7c7568a4762bf47d6e535665f94e6eb65ab5ea56e10b80369c"),
+                "unit": (2063, "979919a21913eb6c7eb344886d63a56f20ab57a89fd878509cc6cd866aab4b91"),
                 "contract": (
                     808,
                     "69713204e6c8c10e86efd059c430a093ecce4a4dbc2e92551f67e48d405e5600",
@@ -84,15 +84,15 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     442,
                     "4f70a9ada1678594cbe00dcd621bdd23e17e6417eef59290327914429010aac9",
                 ),
-                "fast": (3303, "ee7bb9ad2bfc06ac3fa6ac2592d31779bbc3149d231d4e3630e6f5b1b6add08d"),
+                "fast": (3313, "51aa5d58ce5bbe1f3a7a6f73cf950bf94ee18eaaeb189532e85d07a9c675cd77"),
                 "integration": (
-                    4826,
-                    "9f8debb6aefc77e062326741110052608d012aa9a910b487cab896b02fcee338",
+                    4828,
+                    "6742095266add28342dcb3e22ba25a632e110344d8555676a6c86caee4620ecb",
                 ),
                 "system": (754, "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"),
                 "extended": (
-                    5580,
-                    "3e7188a5c033055ac03965681edaced181cdeb2858d0c8e1215fea0f45d9a592",
+                    5582,
+                    "c8b2614d018b40ed5e36012d2d6c7da08a0e388c057c5e6c8a432e84b6adf8ba",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

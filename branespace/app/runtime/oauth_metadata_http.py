@@ -1,0 +1,349 @@
+"""One sealed public-metadata HTTPS GET after acknowledged authorization dispatch.
+
+This concrete transport grants no authority and does not choose its destination.
+The dedicated coordinator supplies the exact request, endpoint and live dispatch
+participant. No proxy, cookie jar, credential, redirect, retry or alternate IP.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+import ssl
+import time
+from dataclasses import dataclass
+from queue import Queue
+from threading import BoundedSemaphore, Lock, Thread
+from urllib.parse import urlsplit
+
+from branespace.app.services.connections.public_addresses import require_public_address
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthMetadataReadRequest,
+    canonical_oauth_endpoint,
+)
+
+MAX_DOCUMENT = 131_072
+MAX_HEADERS = 16_384
+MAX_FRAMING = 16_384
+_HEADER_NAME = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
+
+
+class OAuthMetadataTransportUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("oauth_metadata_transport_unavailable")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OAuthMetadataEndpointPin:
+    source_uri: str
+    host: str
+    port: int
+    addresses: tuple[str, ...]
+
+
+class OAuthPublicDnsResolver:
+    """Explicit host-owned pool; timed-out OS resolvers retain their slots."""
+
+    def __init__(self):
+        self._slots = BoundedSemaphore(4)
+
+    def resolve(self, host, port, *, remaining):
+        seconds = min(5.0, remaining())
+        if not self._slots.acquire(blocking=False):
+            raise OAuthMetadataTransportUnavailable
+        result = Queue(maxsize=1)
+
+        def resolve():
+            try:
+                answers = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
+                result.put(answers if type(answers) is list and 1 <= len(answers) <= 32 else None)
+            except Exception:
+                result.put(None)
+            finally:
+                self._slots.release()
+
+        try:
+            Thread(target=resolve, daemon=True).start()
+        except Exception:
+            self._slots.release()
+            raise OAuthMetadataTransportUnavailable from None
+        try:
+            answers = result.get(timeout=seconds)
+            if not answers:
+                raise OAuthMetadataTransportUnavailable
+            addresses = []
+            for answer in answers:
+                if type(answer) is not tuple or len(answer) != 5:
+                    raise OAuthMetadataTransportUnavailable
+                family, kind, protocol, _, sockaddr = answer
+                if (
+                    type(family) not in (int, socket.AddressFamily)
+                    or family not in (socket.AF_INET, socket.AF_INET6)
+                    or type(kind) not in (int, socket.SocketKind)
+                    or kind != socket.SOCK_STREAM
+                    or type(protocol) is not int
+                    or protocol not in (0, socket.IPPROTO_TCP)
+                    or type(sockaddr) is not tuple
+                    or len(sockaddr) != (2 if family == socket.AF_INET else 4)
+                    or type(sockaddr[1]) is not int
+                    or sockaddr[1] != port
+                    or (
+                        family == socket.AF_INET6
+                        and (
+                            sockaddr[2:] != (0, 0)
+                            or any(type(value) is not int for value in sockaddr[2:])
+                        )
+                    )
+                ):
+                    raise OAuthMetadataTransportUnavailable
+                address = require_public_address(sockaddr[0])
+                if (":" in address) != (family == socket.AF_INET6):
+                    raise OAuthMetadataTransportUnavailable
+                addresses.append(address)
+            remaining()
+            return tuple(sorted(set(addresses)))
+        except Exception:
+            raise OAuthMetadataTransportUnavailable from None
+
+
+class OAuthMetadataHttpTransport:
+    def __init__(self, *, request, source_uri, resolver, require_authorized_dispatch):
+        try:
+            if (
+                type(request) is not OAuthMetadataReadRequest
+                or type(resolver) is not OAuthPublicDnsResolver
+                or not callable(require_authorized_dispatch)
+                or canonical_oauth_endpoint(source_uri) != source_uri
+            ):
+                raise OAuthMetadataTransportUnavailable
+            self._request, self._uri, self._resolver = request, source_uri, resolver
+            self._admitted = require_authorized_dispatch
+            self._deadline_ns = (
+                time.monotonic_ns()
+                + max(
+                    0,
+                    request.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000,
+                )
+                * 1_000_000
+            )
+            self._lock, self._attempted = Lock(), False
+            self._pin = None
+            self._remaining()
+        except Exception:
+            raise OAuthMetadataTransportUnavailable from None
+
+    def __repr__(self):
+        return "<sealed public metadata transport>"
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("oauth_metadata_transport_not_serializable")
+
+    def _remaining(self):
+        wall = self._request.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000
+        mono = (self._deadline_ns - time.monotonic_ns()) / 1_000_000_000
+        if not 0 < wall <= 60_000 or mono <= 0:
+            raise OAuthMetadataTransportUnavailable
+        return min(wall / 1000, mono)
+
+    def _require_dispatch(self):
+        self._remaining()
+        if self._admitted(self._request, self._uri) is not None:
+            raise OAuthMetadataTransportUnavailable
+        self._remaining()
+
+    def _resolve(self):
+        self._require_dispatch()
+        parsed = urlsplit(self._uri)
+        return OAuthMetadataEndpointPin(
+            self._uri,
+            parsed.hostname,
+            parsed.port or 443,
+            self._resolver.resolve(parsed.hostname, parsed.port or 443, remaining=self._remaining),
+        )
+
+    def get_once(self):
+        connection = None
+        try:
+            with self._lock:
+                if self._attempted:
+                    raise OAuthMetadataTransportUnavailable
+                self._attempted = True
+            # The participant proves the durable dispatch before even DNS.
+            pin = self._resolve()
+            self._pin = pin
+            if self._resolve() != pin:
+                raise OAuthMetadataTransportUnavailable
+            self._require_dispatch()
+            connection = self._open_connection(pin)
+            self._require_dispatch()
+            parsed = urlsplit(self._uri)
+            wire = (
+                f"GET {parsed.path} HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
+                "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+            ).encode("ascii")
+            connection.settimeout(min(10.0, self._remaining()))
+            connection.sendall(wire)
+            response = _MetadataResponse(connection, self._remaining)
+            if response.status not in (200, 404):
+                raise OAuthMetadataTransportUnavailable
+            body = response.body()
+            if response.status == 200 and response.content_type != "application/json":
+                raise OAuthMetadataTransportUnavailable
+            self._require_dispatch()
+            if self._resolve() != pin:
+                raise OAuthMetadataTransportUnavailable
+            self._require_dispatch()
+            return response.status, body if response.status == 200 else b""
+        except Exception:
+            raise OAuthMetadataTransportUnavailable from None
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    raise OAuthMetadataTransportUnavailable from None
+
+    def _open_connection(self, pin):
+        address = pin.addresses[0]
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        connection = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+        stage_end = time.monotonic_ns() + min(10.0, self._remaining()) * 1_000_000_000
+
+        def remaining():
+            value = min(self._remaining(), (stage_end - time.monotonic_ns()) / 1_000_000_000)
+            if value <= 0:
+                raise OAuthMetadataTransportUnavailable
+            return value
+
+        try:
+            connection.settimeout(remaining())
+            connection.connect((address, pin.port))
+            if ipaddress.ip_address(connection.getpeername()[0]) != ipaddress.ip_address(address):
+                raise OAuthMetadataTransportUnavailable
+            # Direct construction avoids create_default_context's ambient
+            # SSLKEYLOGFILE hook. Native certificate validation remains enabled.
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.set_alpn_protocols(["http/1.1"])
+            if (
+                not context.check_hostname
+                or context.verify_mode != ssl.CERT_REQUIRED
+                or context.keylog_filename is not None
+            ):
+                raise OAuthMetadataTransportUnavailable
+            connection.settimeout(remaining())
+            secured = context.wrap_socket(connection, server_hostname=pin.host)
+            try:
+                remaining()
+                if secured.selected_alpn_protocol() not in (None, "http/1.1"):
+                    raise OAuthMetadataTransportUnavailable
+            except Exception:
+                secured.close()
+                raise
+            return secured
+        except Exception:
+            connection.close()
+            raise OAuthMetadataTransportUnavailable from None
+
+
+class _MetadataResponse:
+    """Bounded HTTP/1.x parsing. No folded fields, duplicate fields or trailers."""
+
+    def __init__(self, connection, remaining):
+        self.connection, self.remaining = connection, remaining
+        self.pending, self.received, self.framing = bytearray(), 0, 0
+        block = self._until(b"\r\n\r\n", MAX_HEADERS)
+        lines = block[:-4].split(b"\r\n")
+        if not re.fullmatch(rb"HTTP/1\.[01] [1-5][0-9]{2}(?: [\x20-\x7e]*)?", lines[0]):
+            raise OAuthMetadataTransportUnavailable
+        self.status, self.headers = int(lines[0].split(b" ")[1]), {}
+        for line in lines[1:]:
+            name, separator, value = line.partition(b":")
+            if (
+                not separator
+                or not _HEADER_NAME.fullmatch(name)
+                or any(byte < 32 and byte != 9 or byte > 126 for byte in value)
+            ):
+                raise OAuthMetadataTransportUnavailable
+            key = name.decode("ascii").lower()
+            if key in self.headers:
+                raise OAuthMetadataTransportUnavailable
+            self.headers[key] = value.strip(b" \t").decode("ascii")
+        if self.headers.get("content-encoding", "identity").lower() != "identity":
+            raise OAuthMetadataTransportUnavailable
+        media = self.headers.get("content-type", "").lower().split(";")
+        self.content_type = media[0].strip()
+        if any(part.strip() not in ("charset=utf-8", 'charset="utf-8"') for part in media[1:]):
+            raise OAuthMetadataTransportUnavailable
+
+    def _receive(self):
+        self.connection.settimeout(min(10.0, self.remaining()))
+        chunk = self.connection.recv(
+            min(8192, MAX_DOCUMENT + MAX_HEADERS + MAX_FRAMING - self.received + 1)
+        )
+        self.received += len(chunk)
+        if self.received > MAX_DOCUMENT + MAX_HEADERS + MAX_FRAMING:
+            raise OAuthMetadataTransportUnavailable
+        self.pending.extend(chunk)
+        self.remaining()
+        return bool(chunk)
+
+    def _until(self, delimiter, maximum):
+        while True:
+            index = self.pending.find(delimiter)
+            if index >= 0:
+                end = index + len(delimiter)
+                if end > maximum:
+                    raise OAuthMetadataTransportUnavailable
+                result = bytes(self.pending[:end])
+                del self.pending[:end]
+                return result
+            if len(self.pending) >= maximum or not self._receive():
+                raise OAuthMetadataTransportUnavailable
+
+    def _exact(self, count):
+        result = bytearray()
+        while len(result) < count:
+            if not self.pending and not self._receive():
+                raise OAuthMetadataTransportUnavailable
+            size = min(count - len(result), len(self.pending))
+            result.extend(self.pending[:size])
+            del self.pending[:size]
+        return bytes(result)
+
+    def body(self):
+        transfer, length = self.headers.get("transfer-encoding"), self.headers.get("content-length")
+        body = bytearray()
+        if transfer is not None:
+            if transfer.lower() != "chunked" or length is not None:
+                raise OAuthMetadataTransportUnavailable
+            while True:
+                line = self._until(b"\r\n", 128)
+                self.framing += len(line) + 2
+                if self.framing > MAX_FRAMING or not re.fullmatch(rb"[0-9a-fA-F]{1,8}\r\n", line):
+                    raise OAuthMetadataTransportUnavailable
+                count = int(line[:-2], 16)
+                if len(body) + count > MAX_DOCUMENT:
+                    raise OAuthMetadataTransportUnavailable
+                if not count:
+                    if self._exact(2) != b"\r\n":
+                        raise OAuthMetadataTransportUnavailable
+                    break
+                body.extend(self._exact(count))
+                if self._exact(2) != b"\r\n":
+                    raise OAuthMetadataTransportUnavailable
+        elif length is not None:
+            if not re.fullmatch(r"[0-9]{1,6}", length) or int(length) > MAX_DOCUMENT:
+                raise OAuthMetadataTransportUnavailable
+            body.extend(self._exact(int(length)))
+        else:
+            while self.pending or self._receive():
+                body.extend(self.pending)
+                self.pending.clear()
+                if len(body) > MAX_DOCUMENT:
+                    raise OAuthMetadataTransportUnavailable
+        if self.pending:
+            raise OAuthMetadataTransportUnavailable
+        return bytes(body)

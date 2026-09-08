@@ -312,6 +312,9 @@ The discovery-ceremony clarification fixes attempt-scoped adapter choice,
 replayable reservation intent, initial graph ownership and review revisions.
 The existing approval and exclusive-writer graphs remain unchanged; canonical
 inspection, replay and expiry never supply consent or repeat an effect.
+The public-metadata transport clarification bounds the existing sealed GET
+wire path and retains prior dispatch admission, public-DNS rechecks and TLS
+identity. Its concrete reader grants no authority or candidate selection.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,
