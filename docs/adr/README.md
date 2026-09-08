@@ -304,6 +304,10 @@ The selection-record clarification fixes the existing remote/typed parent
 variants and host-issued choice provenance without adding effect authority.
 Its exact registration relation and historical parent joins remain rebuildable
 from canonical facts; inspection and repair grant no live eligibility.
+The adapter-descriptor clarification fixes the existing pure schema/membrane
+coordinates and acyclic runtime contribution commitment, with no effect grant.
+Trusted code loading for registration supplies no metadata-operation context or
+I/O; the distinct approval remains mandatory before effect admission.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

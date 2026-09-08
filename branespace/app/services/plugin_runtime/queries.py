@@ -29,6 +29,7 @@ from .agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
     FunctionToolRuntimeContribution,
 )
+from .authorization_metadata import AuthorizationMetadataRuntimeFacet
 from .authorization_profiles import AuthorizationProfileRuntimeFacet
 from .computer_facets import (
     ComputerExecutionHandlerRegistration,
@@ -88,6 +89,7 @@ class PluginRuntimeLoadingResult:
     agent_tool_authorities: tuple[AgentToolProviderAuthorityDescriptor, ...] = ()
     function_tool_contributions: tuple[FunctionToolRuntimeContribution, ...] = ()
     authorization_profiles: tuple[AuthorizationProfileRuntimeFacet, ...] = ()
+    authorization_metadata_adapters: tuple[AuthorizationMetadataRuntimeFacet, ...] = ()
     domain_record_external_authorities: tuple[DomainRecordExternalAuthorityDescriptor, ...] = ()
     agent_tool_provider_option_resolvers: tuple[AgentToolProviderOptionsResolverReference, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
@@ -245,6 +247,7 @@ def runtime_inspection_from_loading_result(
                 _agent_run_sequential_worker_facets=(),
                 _function_tool_contributions=(),
                 _authorization_profiles=(),
+                _authorization_metadata_adapters=(),
                 _domain_record_external_authorities=(),
                 _relevance_provider_runtime_facets=(),
                 _relevance_host_projection_planner_runtime_facets=(),

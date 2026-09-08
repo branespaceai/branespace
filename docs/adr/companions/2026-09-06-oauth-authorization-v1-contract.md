@@ -303,7 +303,7 @@ tab, or CLI transport alone neither invalidates nor decides a record; only
 independently proven presenter-session expiry/invalidation, denial, parent
 drift, or deadline does.
 
-Before any metadata provider is loaded, the explicit Connect or reauthorize
+Before any metadata operation is admitted or dispatched, the explicit Connect or reauthorize
 command creates one prepared
 `connection.authorization.oauth.metadata_discovery_approval.v1`. It binds the
 exact connection and resource, profile, selected registration and its single
@@ -314,6 +314,10 @@ nonce, and deadline. Core atomically consumes its approved revision when it
 starts only the finite discovery coordinator; that coordinator derives one
 fresh metadata scope and operation seal per exact bounded GET. It cannot launch
 a browser, exchange a code, mint a credential, or grant refresh.
+The adapter-descriptor clarification distinguishes this effect admission from
+ordinary trusted runtime registration: loading first-party code to publish its
+inert profile, contracts and handlers supplies no operation context or metadata
+I/O. Registration alone cannot enter either effect phase.
 
 After discovery and deterministic issuer selection complete, Core creates one
 prepared `connection.authorization.oauth.ceremony_approval.v1` over the
@@ -1610,6 +1614,41 @@ an unrelated brane or relation sharing an identity.
 
 ## Frozen public metadata normalization
 
+The adapter-descriptor clarification on 2026-09-08 fixes the already required
+descriptor and schema commitments without adding a protocol, fallback or effect.
+The public request/result schema commitments are H(schema id + `.schema.v1`,
+their closed shape descriptor). Each shape names its complete required envelope
+fields, constant schema/profile fields, digest fields, bounded connection-type
+text, public document fields and both role vocabularies, plus the existing
+128-KiB/depth-16/node-4096 bounds. The fixed membrane id
+`connection.authorization.oauth.public_metadata_membrane.v1`, integer revision
+1, separately binds the standard validation and complete-evidence equality rules
+below. Schema and membrane commitments do not register capability packages.
+
+The adapter facet has exactly `schema_id`, `schema_version`, `adapter_id`,
+`adapter_plugin_id`, `connection_type_owner_plugin_id`, `connection_type_id`,
+`connection_type_declaration_digest`, `authorization_profile_id`,
+`authorization_profile_digest`, `membrane_id`, `membrane_revision`,
+`request_schema_digest`, `result_schema_digest`, `runtime_contribution_id`, and
+`runtime_contribution_digest`. Its schema id is the public adapter-facet identity
+above, version 1, and identifiers/digests use the existing bounded encodings.
+The type coordinate is exact, never a wildcard. Profile, membrane and schema
+coordinates must match this fixed v1 contract. The immutable facet is bounded
+to 8,192 bytes and its digest is H(schema id, complete facet).
+
+To avoid a self-reference, `runtime_contribution_digest` is
+H(`connection.authorization.oauth.public_metadata_runtime.v1`, every facet field
+except `schema_id`, `schema_version`, and `runtime_contribution_digest`). That
+release-local descriptor commitment contains neither the containing manifest
+nor artifact revision. Host publication separately joins the full facet and
+one exact synchronous callable originating in its loaded runtime artifact to
+the activated manifest and artifact coordinates. Missing, duplicate or invalid
+contributions withhold the whole plugin runtime publication. Same-plugin type
+ownership is checked against its activated manifest; cross-plugin type
+compatibility remains an exact later join before offering or using an option.
+Availability creates no selected adapter, permission, network or credential
+access.
+
 The standard profile uses the RFC 9728 `oauth-protected-resource` and RFC 8414
 `oauth-authorization-server` well-known suffixes. Each role has one deterministic
 candidate: remove a terminating slash from the already canonical resource or
@@ -1689,6 +1728,175 @@ for absence. The public package response carries only this commitment and its
 existing operation metadata. Exact public/private pairing and currentness must
 pass before coordinator release. Import, activation, a constructed wrapper,
 parser success, or a digest never admits a dedicated effect.
+
+## Frozen public metadata adapter descriptors
+
+These are the closed shape descriptors and membrane commitment specified above.
+The membrane digest is H(membrane id, complete membrane descriptor). The example
+adapter uses the exact MCP integration OAuth type and its release-local runtime
+identity; activated manifest and artifact coordinates are separate host joins.
+
+```json
+{
+  "request_schema": {
+    "schema_id": "connection.authorization.oauth.public_metadata.request.v1",
+    "schema_version": 1,
+    "required_fields": [
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "document",
+      "schema_id",
+      "schema_version"
+    ],
+    "constant_fields": {
+      "schema_id": "connection.authorization.oauth.public_metadata.request.v1",
+      "schema_version": 1,
+      "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1"
+    },
+    "digest_fields": [
+      "authorization_profile_digest",
+      "connection_type_declaration_digest"
+    ],
+    "bounded_text_fields": {
+      "connection_type_id": 255
+    },
+    "document": {
+      "required_fields": [
+        "metadata_role",
+        "public_document",
+        "source_document_digest",
+        "source_uri"
+      ],
+      "role_fields": {
+        "protected_resource": {
+          "required": [
+            "authorization_servers",
+            "resource"
+          ],
+          "optional": [
+            "bearer_methods_supported",
+            "scopes_supported"
+          ]
+        },
+        "authorization_server": {
+          "required": [
+            "authorization_endpoint",
+            "issuer",
+            "response_types_supported",
+            "token_endpoint"
+          ],
+          "optional": [
+            "authorization_response_iss_parameter_supported",
+            "code_challenge_methods_supported",
+            "grant_types_supported",
+            "scopes_supported",
+            "token_endpoint_auth_methods_supported"
+          ]
+        }
+      }
+    },
+    "maximum_bytes": 131072,
+    "maximum_depth": 16,
+    "maximum_nodes": 4096
+  },
+  "request_schema_digest": "sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
+  "result_schema": {
+    "schema_id": "connection.authorization.oauth.public_metadata.result.v1",
+    "schema_version": 1,
+    "required_fields": [
+      "authorization_profile_digest",
+      "authorization_profile_id",
+      "connection_type_declaration_digest",
+      "connection_type_id",
+      "document",
+      "schema_id",
+      "schema_version"
+    ],
+    "constant_fields": {
+      "schema_id": "connection.authorization.oauth.public_metadata.result.v1",
+      "schema_version": 1,
+      "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1"
+    },
+    "digest_fields": [
+      "authorization_profile_digest",
+      "connection_type_declaration_digest"
+    ],
+    "bounded_text_fields": {
+      "connection_type_id": 255
+    },
+    "document": {
+      "required_fields": [
+        "metadata_role",
+        "public_document",
+        "source_document_digest",
+        "source_uri"
+      ],
+      "role_fields": {
+        "protected_resource": {
+          "required": [
+            "authorization_servers",
+            "resource"
+          ],
+          "optional": [
+            "bearer_methods_supported",
+            "scopes_supported"
+          ]
+        },
+        "authorization_server": {
+          "required": [
+            "authorization_endpoint",
+            "issuer",
+            "response_types_supported",
+            "token_endpoint"
+          ],
+          "optional": [
+            "authorization_response_iss_parameter_supported",
+            "code_challenge_methods_supported",
+            "grant_types_supported",
+            "scopes_supported",
+            "token_endpoint_auth_methods_supported"
+          ]
+        }
+      }
+    },
+    "maximum_bytes": 131072,
+    "maximum_depth": 16,
+    "maximum_nodes": 4096
+  },
+  "result_schema_digest": "sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+  "membrane": {
+    "schema_id": "connection.authorization.oauth.public_metadata_membrane.v1",
+    "revision": 1,
+    "request_schema_digest": "sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
+    "result_schema_digest": "sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+    "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+    "document_validation": "standard_public_metadata_v1",
+    "result_validation": "complete_supplied_evidence_equal_v1"
+  },
+  "membrane_digest": "sha256:cca817501affdb6187577f62d4764d058e8377b87c9c831549de8971365443ce",
+  "descriptor_fields": [
+    "adapter_id",
+    "adapter_plugin_id",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "connection_type_declaration_digest",
+    "connection_type_id",
+    "connection_type_owner_plugin_id",
+    "membrane_id",
+    "membrane_revision",
+    "request_schema_digest",
+    "result_schema_digest",
+    "runtime_contribution_digest",
+    "runtime_contribution_id",
+    "schema_id",
+    "schema_version"
+  ],
+  "example_descriptor_digest": "sha256:1dc1a41da86b551209b2dd1474200a93a6679b34c3a4b6903bbdd648022f0c5d",
+  "example_runtime_contribution_digest": "sha256:e3ecaad88a09c285f413b342d46e49e2ba4b8c39a9eac5b5f0bdcedc2b792c86"
+}
+```
 
 ## Frozen public package inventory
 

@@ -31,6 +31,7 @@ from .agent_tool_facets import (
     typed_agent_tool_contributions_from_context,
     validate_agent_tool_runtime_facets,
 )
+from .authorization_metadata import materialize_authorization_metadata_adapters
 from .authorization_profiles import materialize_authorization_profiles
 from .commands import (
     retained_computer_resource_resolver_with_runtime_import_scope,
@@ -683,9 +684,20 @@ def materialize_runtime_contribution(
 
     try:
         authorization_profiles = materialize_authorization_profiles(activated, context=context)
+        authorization_metadata_adapters = materialize_authorization_metadata_adapters(
+            activated,
+            context=context,
+            provenance=runtime_import_provenance,
+            retain=lambda normalizer: retained_handler_with_runtime_import_scope(
+                normalizer,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
     except ValueError:
         return _failed_runtime_contribution(
-            activated.plugin_id, "authorization profile runtime contribution is invalid."
+            activated.plugin_id, "authorization runtime contribution is invalid."
         )
 
     active_plugin = ActivePluginDescriptor(
@@ -720,6 +732,7 @@ def materialize_runtime_contribution(
             _agent_tool_authorities=agent_tool_authorities,
             _function_tool_contributions=function_tool_contributions,
             _authorization_profiles=authorization_profiles,
+            _authorization_metadata_adapters=authorization_metadata_adapters,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
             _domain_record_external_authorities=domain_record_external_authorities,
             _relevance_provider_runtime_facets=relevance_provider_runtime_facets,

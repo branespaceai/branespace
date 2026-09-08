@@ -1,5 +1,19 @@
 """Pure fixed OAuth contracts; import grants no effect or credential authority."""
 
+from ._adapters import (
+    OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID,
+    OAUTH_PUBLIC_METADATA_MEMBRANE,
+    OAUTH_PUBLIC_METADATA_MEMBRANE_DIGEST,
+    OAUTH_PUBLIC_METADATA_MEMBRANE_ID,
+    OAUTH_PUBLIC_METADATA_MEMBRANE_REVISION,
+    OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA,
+    OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
+    OAUTH_PUBLIC_METADATA_RESULT_SCHEMA,
+    OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,
+    OAUTH_PUBLIC_METADATA_RUNTIME_SCHEMA_ID,
+    OAuthPublicMetadataAdapter,
+    oauth_metadata_runtime_contribution_digest,
+)
 from ._effects import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,
@@ -54,6 +68,16 @@ __all__ = (
     "OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION",
     "OAUTH_CODE_EXCHANGE",
     "OAUTH_METADATA_READ",
+    "OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID",
+    "OAUTH_PUBLIC_METADATA_RUNTIME_SCHEMA_ID",
+    "OAUTH_PUBLIC_METADATA_MEMBRANE_ID",
+    "OAUTH_PUBLIC_METADATA_MEMBRANE",
+    "OAUTH_PUBLIC_METADATA_MEMBRANE_DIGEST",
+    "OAUTH_PUBLIC_METADATA_MEMBRANE_REVISION",
+    "OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA",
+    "OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST",
+    "OAUTH_PUBLIC_METADATA_RESULT_SCHEMA",
+    "OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST",
     "OAUTH_STEWARD_PLUGIN_ID",
     "OAUTH_TOKEN_REFRESH",
     "STANDARD_OAUTH_AUTHORIZATION_PROFILE",
@@ -70,6 +94,7 @@ __all__ = (
     "OAuthMetadataReadRequest",
     "OAuthMetadataReadResponse",
     "OAuthPublicMetadataDocument",
+    "OAuthPublicMetadataAdapter",
     "OAuthPublicMetadataRequest",
     "OAuthPublicMetadataResult",
     "OAuthTokenRefreshRequest",
@@ -77,6 +102,7 @@ __all__ = (
     "canonical_oauth_endpoint",
     "canonical_oauth_issuer",
     "oauth_metadata_candidate_uri",
+    "oauth_metadata_runtime_contribution_digest",
     "oauth_resource_matches_endpoint",
     "validate_oauth_metadata_result",
 )

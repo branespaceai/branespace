@@ -19,13 +19,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import digest
 
+from .authorization_metadata import AuthorizationMetadataRuntimeRegistration
+
 
 def _invalid():
     raise CapabilityRegistrationError("authorization_profile_contribution_invalid")
 
 
 @dataclass(frozen=True)
-class AuthorizationProfileRuntimeRegistration:
+class AuthorizationProfileRuntimeRegistration(AuthorizationMetadataRuntimeRegistration):
     _authorization_profiles: list[OAuthAuthorizationProfile] = field(
         default_factory=list, init=False, repr=False
     )

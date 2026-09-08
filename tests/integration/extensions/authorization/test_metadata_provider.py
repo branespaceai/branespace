@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.authorizations.oauth_metadata_custody import (
@@ -20,6 +21,10 @@ from branespace.app.services.authorizations.oauth_metadata_custody import (
     OAuthMetadataCustodyUnavailable,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime.authorization_metadata import (
+    normalize_authorization_metadata,
+    require_current_metadata_adapter,
+)
 from branespace.app.services.plugin_runtime.authorization_profiles import (
     require_current_authorization_profile,
 )
@@ -33,6 +38,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthMetadataReadRequest,
     OAuthPublicMetadataDocument,
+    OAuthPublicMetadataRequest,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     OAuthMetadataHttpResponse,
@@ -53,23 +59,24 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         home = ensure_home(root / "home")
         initialize_database(home)
         plugins = root / "plugins"
-        source = plugins / "core.connections"
-        shutil.copytree(REPOSITORY_ROOT / "plugins/core.connections", source)
-        manifest_path = source / "plugin.json"
-        manifest = PluginManifest.from_mapping(json.loads(manifest_path.read_text()))
-        revision = stage_plugin_runtime_artifacts(
-            app_home=home,
-            plugin_id=manifest.id,
-            source_root=source,
-            artifact_paths=manifest.runtime_artifacts,
-        ).runtime_artifact_revision
-        install_and_activate(
-            app_home=home,
-            source_root=plugins,
-            manifest_path=manifest_path,
-            manifest=manifest,
-            runtime_artifact_revision=revision,
-        )
+        for name in ("core.connections", "integration.mcp"):
+            source = plugins / name
+            shutil.copytree(REPOSITORY_ROOT / "plugins" / name, source)
+            manifest_path = source / "plugin.json"
+            manifest = PluginManifest.from_mapping(json.loads(manifest_path.read_text()))
+            revision = stage_plugin_runtime_artifacts(
+                app_home=home,
+                plugin_id=manifest.id,
+                source_root=source,
+                artifact_paths=manifest.runtime_artifacts,
+            ).runtime_artifact_revision
+            install_and_activate(
+                app_home=home,
+                source_root=plugins,
+                manifest_path=manifest_path,
+                manifest=manifest,
+                runtime_artifact_revision=revision,
+            )
         cls.runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
         handlers = cls.runtime.provider_handlers
         if len(handlers) != 1 or handlers[0].provider_id != OAUTH_METADATA_READ.provider_id:
@@ -84,6 +91,103 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         )
         self.body = json.dumps(resource_document()).encode()
         self.calls = []
+
+    def adapter(self, runtime=None, **changes):
+        (facet,) = self.runtime.authorization_metadata_adapters
+        value = facet.descriptor.payload
+        arguments = {
+            "adapter_id": value["adapter_id"],
+            "descriptor_digest": facet.descriptor.digest,
+            "connection_type_owner_plugin_id": value["connection_type_owner_plugin_id"],
+            "connection_type_id": value["connection_type_id"],
+            "connection_type_declaration_digest": value["connection_type_declaration_digest"],
+            "profile_id": value["authorization_profile_id"],
+            "profile_digest": value["authorization_profile_digest"],
+        }
+        return require_current_metadata_adapter(
+            self.runtime if runtime is None else runtime, **(arguments | changes)
+        )
+
+    def test_actual_adapter_preserves_complete_public_metadata_and_has_no_capability(self):
+        facet = self.adapter()
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("unapproved metadata did DNS")),
+            self.assertRaisesRegex(RuntimeError, "^oauth_metadata_unavailable$"),
+        ):
+            self.read_metadata(self.sent, None)
+        self.assertFalse(self.calls)
+        supplied = document()
+        value = facet.descriptor.payload
+        request = OAuthPublicMetadataRequest(
+            {
+                "schema_id": OAuthPublicMetadataRequest.SCHEMA_ID,
+                "schema_version": 1,
+                "document": supplied.payload,
+                **{
+                    name: value[name]
+                    for name in (
+                        "connection_type_id",
+                        "connection_type_declaration_digest",
+                        "authorization_profile_id",
+                        "authorization_profile_digest",
+                    )
+                },
+            }
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("pure adapter did DNS")):
+            returned = normalize_authorization_metadata(
+                facet, request, require_current=self.adapter
+            )
+        self.assertEqual(returned, supplied)
+        (owner,) = (
+            item for item in self.runtime.plugin_results if item.plugin_id == facet.plugin_id
+        )
+        self.assertFalse(owner.provider_ids)
+        self.assertIs(owner._authorization_metadata_adapters[0], facet)
+        self.assertEqual(len(self.runtime.provider_handlers), 1)
+        changed = OAuthPublicMetadataRequest(
+            dict(request.payload, connection_type_declaration_digest="sha256:" + "2" * 64)
+        )
+        with self.assertRaisesRegex(ValueError, "normalization_unavailable"):
+            normalize_authorization_metadata(facet, changed, require_current=self.adapter)
+        checks = iter((facet, None))
+        with self.assertRaisesRegex(ValueError, "normalization_unavailable"):
+            normalize_authorization_metadata(facet, request, require_current=lambda: next(checks))
+
+    def test_adapter_requires_exact_owner_artifact_facet_and_connection_type(self):
+        facet = self.adapter()
+        for changes in (
+            {"authorization_metadata_adapters": ()},
+            {"authorization_metadata_adapters": (None,)},
+            {"authorization_metadata_adapters": (facet, facet)},
+            {
+                "authorization_metadata_adapters": (
+                    replace(facet, runtime_artifact_revision="sha256:" + "2" * 64),
+                )
+            },
+            {
+                "authorization_metadata_adapters": (
+                    replace(facet, _normalizer=lambda request: request),
+                )
+            },
+            {
+                "plugin_results": tuple(
+                    replace(item, _authorization_metadata_adapters=())
+                    for item in self.runtime.plugin_results
+                )
+            },
+            {"source_error_count": 1},
+        ):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
+                self.adapter(replace(self.runtime, **changes))
+        for changes in (
+            {"adapter_id": "missing.adapter"},
+            {"descriptor_digest": "sha256:" + "2" * 64},
+            {"connection_type_id": "other.connection"},
+            {"connection_type_owner_plugin_id": "ai.fixture.other"},
+        ):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
+                self.adapter(**changes)
 
     def test_real_staged_profile_requires_complete_current_runtime_owner(self):
         def current(runtime):

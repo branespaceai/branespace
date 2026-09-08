@@ -3955,6 +3955,44 @@ browser/callback/token lifecycle, plugin-origin registration and the remaining
 HTTP/Shell/typed-tool integration still require implementation. No installed
 home, provider dependency pin or release artifact was changed.
 
+### R&D progress — activated pure metadata adapter
+
+The MCP connection integration now publishes one exact standard metadata
+adapter for its OAuth type. Host publication checks the closed descriptor,
+schema/membrane commitments, same-owner connection type and actual synchronous
+callable provenance, then retains the normalizer under its artifact import
+scope. Descriptor and callable publish atomically; missing, duplicate, stale or
+forged contributions cannot become a current option. Cross-plugin coordinates
+remain an exact later compatibility join. Host normalization checks all request
+parents, complete result equality and currentness before and after the call.
+The adapter receives public data only and declares no effect capability.
+
+The companion now distinguishes inert trusted runtime registration from
+operation admission. Loading the registered first-party handler gives it no
+private operation context, metadata I/O or phase approval. The actual staged
+handler rejects a context-free call, and the actual staged adapter normalizes
+public metadata without DNS. An initial incorrect local import path was fixed
+before real activation; its failure log is retained.
+
+```text
+.venv/bin/python -B -m unittest tests.contract.authorization.test_metadata_adapters tests.contract.authorization.test_profile_publication tests.contract.authorization.test_oauth_metadata tests.integration.extensions.authorization.test_metadata_provider tests.integration.extensions.authorization.test_source_setup tests.integration.extensions.catalogs.test_remote_source_commands tests.architecture.capabilities.test_accepted_agent_tools_adrs
+83 tests passed in 34.226s
+
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+1 test passed in 13.532s
+
+.venv/bin/python -B -m unittest tests.integration.extensions.authorization.test_metadata_provider.OAuthMetadataProviderTests.test_actual_adapter_preserves_complete_public_metadata_and_has_no_capability tests.architecture.capabilities.test_accepted_agent_tools_adrs
+26 tests passed in 10.372s
+```
+
+Ruff and whitespace checks pass. Inventory discovery reports 8,860 tests in
+942 modules; the exact runtime-package budget is 29. Evidence uses
+`/private/tmp/branespace-oauth-adapter-*`. Explicit adapter selection and
+approved discovery transport are next; the OAuth callback, credential lifecycle,
+typed tools and remaining surfaces are still incomplete. These focused checks
+are not exhaustive or release qualification, and used no real credentials,
+installed homes, dependency repins or release artifacts.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

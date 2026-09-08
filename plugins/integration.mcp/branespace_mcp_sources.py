@@ -1,6 +1,19 @@
 """Inert connection-owner facets. No gateway dependency, settings access, or I/O."""
 
 from branespace.plugin_api.contracts.agent_tools_v1 import AgentToolRemoteSource
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_AUTHORIZATION_PROFILE_ID,
+    OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID,
+    OAUTH_PUBLIC_METADATA_MEMBRANE_ID,
+    OAUTH_PUBLIC_METADATA_MEMBRANE_REVISION,
+    OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
+    OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthPublicMetadataAdapter,
+    OAuthPublicMetadataRequest,
+    OAuthPublicMetadataResult,
+    oauth_metadata_runtime_contribution_digest,
+)
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import (
     MCP_CATALOG_READ_CONTRACT_DIGEST,
     MCP_CATALOG_READ_CONTRACT_ID,
@@ -13,7 +26,44 @@ from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
 PLUGIN_ID = "ai.branespace.integration.mcp"
 
 
+def oauth_metadata_adapter():
+    fields = {
+        "adapter_id": PLUGIN_ID + ".oauth.public_metadata",
+        "adapter_plugin_id": PLUGIN_ID,
+        "connection_type_owner_plugin_id": PLUGIN_ID,
+        "connection_type_id": PLUGIN_ID + ".oauth",
+        "connection_type_declaration_digest": "sha256:cdb8e236a1e3c0d6f78bd1077beabddcd835d50a1c5e9b67033391ac5bdea3ac",
+        "authorization_profile_id": OAUTH_AUTHORIZATION_PROFILE_ID,
+        "authorization_profile_digest": STANDARD_OAUTH_AUTHORIZATION_PROFILE.digest,
+        "membrane_id": OAUTH_PUBLIC_METADATA_MEMBRANE_ID,
+        "membrane_revision": OAUTH_PUBLIC_METADATA_MEMBRANE_REVISION,
+        "request_schema_digest": OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
+        "result_schema_digest": OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,
+        "runtime_contribution_id": PLUGIN_ID + ".oauth.public_metadata.runtime",
+    }
+    return OAuthPublicMetadataAdapter(
+        {
+            "schema_id": OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID,
+            "schema_version": 1,
+            **fields,
+            "runtime_contribution_digest": oauth_metadata_runtime_contribution_digest(fields),
+        }
+    )
+
+
+def normalize_oauth_public_metadata(request):
+    """Standard no-quirks projection: one public request, with no host context or I/O."""
+    if type(request) is not OAuthPublicMetadataRequest:
+        raise ValueError("mcp_oauth_metadata_request_invalid")
+    return OAuthPublicMetadataResult(
+        dict(request.payload, schema_id=OAuthPublicMetadataResult.SCHEMA_ID)
+    )
+
+
 def register(context):
+    context.declare_oauth_public_metadata_adapter(
+        descriptor=oauth_metadata_adapter(), normalizer=normalize_oauth_public_metadata
+    )
     for suffix, name, authentication, declaration_digest in (
         (
             "public",

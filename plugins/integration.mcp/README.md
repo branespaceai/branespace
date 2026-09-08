@@ -5,6 +5,13 @@ MCP with the single named `bearer_token` vault requirement, and OAuth MCP for a
 public client. The first two also have inert Agent tool source facets. The
 OAuth type supports explicitly created custom sources. The required `endpoint`
 is the only setting.
+Its activated runtime publishes one pure public-metadata adapter for that exact
+OAuth type and the standard authorization profile. The adapter receives bounded
+public documents; it receives no connection object, credential or effect context.
+Core validates its callable's artifact provenance and preserves all supplied
+evidence when normalizing. Publication does not choose the adapter or authorize
+discovery. The explicit adapter-selection and discovery flow is still being
+implemented.
 No endpoint, token, gateway, default connection, or permission is supplied.
 Normal host connection commands enforce its 1 through 2048 character bound.
 The R&D host selection service offers an expiring compatible-client snapshot

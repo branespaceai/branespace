@@ -64,6 +64,10 @@ The same-date selection-record clarification fixes the two existing consumer
 variants, presenter/snapshot provenance and immutable per-slot choice identity.
 It also closes the selection's registration relation and historical parent joins;
 repair and inspection never confer current selection or effect authority.
+The same-date adapter-descriptor clarification closes the existing pure
+membrane's schema and acyclic contribution commitments and atomic publication.
+Trusted runtime registration supplies no effect context; metadata admission and
+dispatch still require the first consumed approval.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,
