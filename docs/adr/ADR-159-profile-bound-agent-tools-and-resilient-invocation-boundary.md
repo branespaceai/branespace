@@ -153,7 +153,7 @@ network client, or cross-plugin runtime import is exposed. ADR-160 governs the
 exact-instance OAuth and bearer-response joins.
 
 Clarification on 2026-09-08: static-MCP recipient acceptance is event-backed,
-with accepted/invalidated revisions and proof joins coupled to exact catalog grants.
+with accepted/invalidated revisions and a separate signed recipient review coupled to exact catalog grants.
 Replay restores metadata only; repair requires fresh explicit rebind/regrant.
 
 Clarification on 2026-09-07: the existing dispatch-marker acknowledgement

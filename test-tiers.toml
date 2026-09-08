@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8728
-test_id_sha256 = "b8b1b98de4e470890a054cd82dd64eb46598498a700214e403f566ffb18f27ce"
+test_count = 8736
+test_id_sha256 = "293b196745cb1028d92e065028c0303f1b26fc789ddd41881183fd0507677657"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -12,24 +12,24 @@ test_count = 757
 test_id_sha256 = "953ef1f258ce5542d4c50df3d0f18cd715076e2c52847a1e1807fe7c4285e79b"
 
 [lanes.architecture]
-test_count = 440
-test_id_sha256 = "308e886910a0f26ac735bb431bdba96d89799416d56f82e65e40c61805f3ab11"
+test_count = 441
+test_id_sha256 = "22ef20831cc4df56b99c2cfdb39e5ad08140c102f98b685055e0bf5002001698"
 
 [lanes.fast]
-test_count = 3245
-test_id_sha256 = "330ff0feacfd89fca9c2061035c53ba182f0dcd68e698bfad5891412ca363ac1"
+test_count = 3246
+test_id_sha256 = "9b08fcee104575df2391b6115263551ce6a5ec61897997d2e588f9c3bcca29d0"
 
 [lanes.integration]
-test_count = 4728
-test_id_sha256 = "bfc71117d651fbba4385ada5998ac2d04412e77b9f60f7df24dd1536c7b14f0a"
+test_count = 4735
+test_id_sha256 = "24cafbe559d1230ed6a8b60c7c8e1e9c37c285cfeec2660efbc16d3ce83d69c2"
 
 [lanes.system]
 test_count = 754
 test_id_sha256 = "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"
 
 [lanes.extended]
-test_count = 5482
-test_id_sha256 = "25e4e10b62c5708c76bdb8475ddcb2f7c7cc0c7f594856fd4da044288381b7fa"
+test_count = 5489
+test_id_sha256 = "4f227e980a864059255829e775965ca231ccf854591e6ae88135925c8e3b3cc9"
 
 [lanes.live]
 test_count = 1
@@ -433,6 +433,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.mcp_gateway.test_http_catalog_grants" = "integration"
 "tests.integration.extensions.mcp_gateway.test_http_client_selection" = "integration"
 "tests.integration.extensions.mcp_gateway.test_recipient_acceptance" = "integration"
+"tests.integration.extensions.mcp_gateway.test_recipient_review" = "integration"
 "tests.integration.extensions.mcp_gateway.test_registration" = "integration"
 "tests.integration.extensions.mcp_gateway.test_transport" = "integration"
 "tests.integration.extensions.registry.test_http_plugin_registry_sources" = "integration"

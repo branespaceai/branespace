@@ -4207,6 +4207,74 @@ settlement, and cannot be consumed or replayed again.
 
 ## Frozen static MCP recipient acceptance
 
+### Exact Web recipient review
+
+Static recipient acceptance uses its own closed Web proof, never a generic Run
+or tool-operation decision. It authorizes only recipient acceptance and the
+exact catalog grant; neither inspection nor signing dispatches a request.
+Core issues at most sixteen live, process-owned reviews, each lasting at most
+60 seconds and bounded by the source/client selection snapshot. There is no
+automatic acceptance on inspection, restart, credential readiness or grant replay.
+
+The host renders an ASCII JSON document (sorted keys, two-space indentation,
+escaped non-ASCII characters) containing exactly `disclosure`, `source_id`,
+`client_id`, `endpoint`, `connection_id`, `connection_revision`,
+`source_binding_digest`, `client_binding_digest`, `connection_binding_digest`,
+`endpoint_projection_digest`, `bearer_response_guard_digest`,
+`network_policy_class`, `data_egress_class` and `catalog_risk_class`. Disclosure
+states that the exact recipient receives the credential, must be trusted not to
+reflect it, remains an untrusted source of content, and that fixed response
+scans do not guarantee confidentiality. The rendering digest is
+`H(agent.tool.static_mcp_recipient_rendering.v1, rendering_text)`. It precedes
+the acceptance record digest; the fingerprint is its first sixteen hex digits.
+An unchanged current accepted record may be reused. Any invalidation or binding,
+connection-event, disclosure or guard-policy change requires a fresh revision.
+
+The canonical request digest is
+`H(agent.tool.static_mcp_recipient_request.v1, request)`, whose closed fields
+are `authority_requirement_id`, `source_id`, `connection_id`,
+`selection_revision`, `expected_grant_revision`, `acceptance_digest`, `grant`,
+`issued_at`, and `expires_at`. Grant is the existing exact five-field scoped
+grant tuple. Expected grant revision is null or its positive canonical event
+sequence. Request timestamps are host-issued UTC seconds. This request follows
+the acceptance digest, so the grant and signed proof have no circular preimage.
+
+The public review has schema id `agent.tool.static_mcp_recipient_review.v1`,
+integer version 1 and exactly `schema_id`, `schema_version`,
+`authority_requirement_id`, `acceptance_digest`, `canonical_request_digest`,
+`trusted_rendering_digest`, `fingerprint`, `issued_at`, `expires_at`, and
+`rendering`. It contains neither a signing key nor credential material.
+
+The proof has schema id `agent.tool.web_shell_static_mcp_recipient_proof.v1`,
+integer version 1 and exactly `schema_id`, `schema_version`,
+`presenter_session_id`, `host_generation_id`, `target_kind`,
+`authority_requirement_id`, `decision`, `canonical_request_digest`,
+`trusted_rendering_digest`, `fingerprint`, `actor_id`, `authority_scope`,
+`shell_origin`, `issued_at`, `expires_at`, and `mac`. Target kind is exactly
+`static_mcp_recipient`, decision is exactly `accept`, and the host-issued
+requirement UUID is also the one-use nonce. The request and rendering digests
+must equal the exact host review. The complete proof is at most 16,384 bytes.
+MAC encoding, preimage and proof digest use the same HMAC/canonical-JSON rules
+as the tool-operation proof above, with this distinct schema id as domain.
+
+The private Shell signer requires the exact displayed review and active parent
+presenter before and after signing; no raw key or general signer is exposed.
+Host generation, actor, authority and Origin must match the active root session.
+Both session and review issuance precede proof issuance; issuance is not in the
+future and now precedes expiry, which cannot exceed either session or review
+expiry. Under the root-session lock Core verifies the target/MAC and consumes
+the requirement nonce before the bounded atomic grant/acceptance CAS and readback.
+This shares the existing root session's 4,096 decision limit; no live nonce is
+evicted or restored after callback failure. The callback performs no effect and
+never reenters the presenter registry. Duplicate completed command inspection
+may return metadata but never consumes another proof or repairs acceptance.
+After an uncertain response, an explicit retry may resend only the exact retained
+signed command and idempotency key while the original presenter remains active.
+It never signs again, renews consent or
+automatically retries. A changed selector, review or key requires fresh review.
+
+### Record and event custody
+
 The static-Bearer MCP catalog and invocation consumers share one current
 `agent.tool.recipient_acceptance.static_mcp.v1` brane per exact source and
 connection. This is the existing recipient-confidentiality acceptance, not a

@@ -36,6 +36,7 @@ from .dtos import (
     _timestamp,
     _uuid,
 )
+from .recipient_proof import apply_recipient_proof
 from .tool_operation_proof import (
     MAX_TOOL_OPERATION_PRESENTER_DECISIONS,
     ToolOperationPresenterProof,
@@ -695,6 +696,11 @@ class InMemoryWebShellPresenterRegistry:
                 raise _proof_rejected()
             record.used_tool_nonces.add(exact.payload["presenter_nonce"])
             return approval_cas(target, replacement, timestamp)
+
+    def apply_verified_static_mcp_recipient_proof(self, *, proof, review, acceptance_cas):
+        return apply_recipient_proof(
+            self, proof=proof, review=review, acceptance_cas=acceptance_cas
+        )
 
     def close(self) -> None:
         """Invalidate the generation and wipe retained key bytes best-effort."""

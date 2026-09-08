@@ -23,6 +23,33 @@ const DISPOSERS: (() => void)[] = [];
 afterEach(() => { DISPOSERS.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("MCP Settings interactions", () => {
+  test("displays the credential-recipient disclosure and passes only the displayed review on explicit acceptance", async () => {
+    const operations = remoteOperations(true);
+    const recipient = {
+      schema_id: "agent.tool.static_mcp_recipient_review.v1" as const, schema_version: 1 as const,
+      authority_requirement_id: REQUIREMENT, acceptance_digest: `sha256:${"a".repeat(64)}`,
+      canonical_request_digest: `sha256:${"b".repeat(64)}`, trusted_rendering_digest: `sha256:${"c".repeat(64)}`,
+      fingerprint: "c".repeat(16), issued_at: new Date(Date.now() - 1000).toISOString(),
+      expires_at: new Date(Date.now() + 59000).toISOString(), rendering: '{"endpoint": "https://tools.example.test/mcp", "disclosure": "Synthetic exact review"}',
+    };
+    operations.reviewRemoteCatalogAccess.mockImplementation(async (scope) => ({
+      ...scope, requirementId: REQUIREMENT, clientId: "fixture.gateway", endpoint: "https://tools.example.test/mcp",
+      authenticationClass: "static_bearer", recipientReview: recipient, selectionRevision: 1, grantRevision: null,
+      grantStatus: "missing", callerPluginId: "ai.branespace.core.remote_tool_catalog_caller", capabilityName: "mcp.catalog.read",
+      riskClass: "high", authorityScopeDigest: `sha256:${"d".repeat(64)}`, providerId: "fixture.catalog",
+      providerPluginId: "fixture.provider", networkPolicyClass: "strict", dataEgressClass: "remote", expiresInSeconds: 60,
+    }));
+    const host = mountSetup(operations, customSource({ authenticationClass: "static_bearer" }));
+    await reviewActive(host);
+    expect(host.textContent).toContain("Response scans cannot guarantee confidentiality");
+    expect(host.querySelector("pre")?.textContent).toBe(recipient.rendering);
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    button(host, "Trust recipient and allow catalog access").click();
+    await vi.waitFor(() => expect(operations.authorizeRemoteCatalog).toHaveBeenCalledTimes(1));
+    expect(operations.authorizeRemoteCatalog.mock.calls[0]?.[0].recipientReview).toBe(recipient);
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("requires explicit connection, gateway, access and discovery choices", async () => {
     const operations = remoteOperations();
     const host = mountSetup(operations, pluginSource());

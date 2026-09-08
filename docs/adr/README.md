@@ -276,7 +276,7 @@ the private parent key and exact public metadata. HTTP returns no tool key;
 bearer authority still cannot supply argument consent or revive a retired child.
 Its same-date static-recipient clarification fixes the existing static-MCP
 acceptance as an event-backed brane coupled to the exact catalog grant. Closed
-acceptance/invalidation revisions and proof joins preserve fresh explicit
+acceptance/invalidation revisions and a separate signed Web recipient review preserve fresh explicit
 repair, stale-scope fencing and ADR-160's separate OAuth-generation rule.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated

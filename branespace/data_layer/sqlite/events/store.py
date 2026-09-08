@@ -79,6 +79,17 @@ class SQLiteEventStore:
         ).fetchone()
         return None if row is None else event_from_row(row)
 
+    def get_event_at_sequence(self, sequence: int) -> Event | None:
+        """Resolve one exact causal revision without loading the event ledger."""
+        if type(sequence) is not int or not 1 <= sequence < 2**63:
+            raise EventValidationError("event sequence is invalid.")
+        row = self._connection.execute(
+            "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+            "FROM events WHERE sequence = ?",
+            (sequence,),
+        ).fetchone()
+        return None if row is None else event_from_row(row)
+
     def _event_by_id(self, event_id: str) -> Event:
         event = self.get_event(event_id)
         if event is None:

@@ -79,6 +79,7 @@ class AppFunctionToolPresetEndpoint:
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 mounted_runtime=mounted_runtime,
+                presenter_registry=presenter_registry,
             )
             if type(mounted_runtime) is MountedPluginRuntime
             else None

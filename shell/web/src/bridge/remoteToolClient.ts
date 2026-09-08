@@ -1,6 +1,7 @@
 import {
   RemoteToolMutationError,
-  type RemoteCatalogCommand, type RemoteSourceCreate, type RemoteSourceTransition,
+  type RemoteCatalogCommand, type RemoteCatalogAuthorization, type RemoteCatalogAccess,
+  type StaticMcpRecipientReview, type RemoteSourceCreate, type RemoteSourceTransition,
   type RemoteTargetRequest, type RemoteToolOperations,
 } from "../contracts/remoteTools";
 import { ApiClientError } from "./apiClient";
@@ -19,7 +20,11 @@ const MAX_RESPONSE_BYTES = 262_144;
 type Options<Name extends keyof RemoteToolOperations> = Parameters<RemoteToolOperations[Name]>[0];
 type Request = { readonly signal?: AbortSignal };
 
-export function createRemoteToolOperations(client: TrustedRouteClient): RemoteToolOperations {
+export function createRemoteToolOperations(client: TrustedRouteClient, recipientSigner?: {
+  sign(review: StaticMcpRecipientReview): Promise<Record<string, unknown>>;
+}): RemoteToolOperations {
+  const recipientReviews = new Map<string, RemoteCatalogAccess>();
+  const uncertainAcceptances = new Map<string, { selector: string; review: StaticMcpRecipientReview; proof: Record<string, unknown> }>();
   function get<T>(path: string, options: Request, parse: (value: unknown) => T): Promise<T> {
     return client.get(path, { signal: options.signal, maxResponseBytes: MAX_RESPONSE_BYTES }).then(parse);
   }
@@ -53,14 +58,52 @@ export function createRemoteToolOperations(client: TrustedRouteClient): RemoteTo
     }), (value) => sourceMutation(value, options.sourceId));
   }
 
-  function catalogCommand(options: RemoteCatalogCommand, action: "authorize" | "revoke") {
-    return command(action === "authorize" ? "put" : "delete", options, () => ({
-      path: `${sourcePath(options.sourceId)}/catalog-authority`, body: grantBody(options),
-    }), (value) => {
-      const result = matchRemoteTarget(parseRemoteCatalogMutation(value), options);
-      if (result.action !== action || result.requirementId !== options.requirementId) return invalidRemoteResponse();
+  async function catalogCommand(options: RemoteCatalogAuthorization, action: "authorize" | "revoke") {
+    let body: Record<string, unknown>;
+    let path: string;
+    try { body = grantBody(options); path = `${sourcePath(options.sourceId)}/catalog-authority`; }
+    catch { throw new RemoteToolMutationError("refused"); }
+    const selector = JSON.stringify({ path, body });
+    let proof: Record<string, unknown> | undefined;
+    if (action === "authorize") {
+      const reviewed = recipientReviews.get(options.requirementId);
+      const uncertain = uncertainAcceptances.get(options.requirementId);
+      if (uncertain !== undefined) {
+        if (uncertain.selector !== selector || uncertain.review !== options.recipientReview || options.signal?.aborted) {
+          throw new RemoteToolMutationError("refused");
+        }
+        proof = uncertain.proof;
+      } else if (reviewed !== undefined || options.recipientReview !== undefined) {
+        try {
+          if (reviewed === undefined || reviewed.recipientReview !== options.recipientReview ||
+            options.recipientReview === undefined || recipientSigner === undefined || options.signal?.aborted ||
+            uncertainAcceptances.size >= 16 ||
+            reviewed.sourceId !== options.sourceId || reviewed.connectionId !== options.connectionId ||
+            reviewed.selectionRevision !== options.expectedSelectionRevision || reviewed.grantRevision !== options.expectedGrantRevision ||
+            Date.parse(options.recipientReview.expires_at) <= Date.now()) throw new Error();
+          recipientReviews.delete(options.requirementId);
+          proof = await recipientSigner.sign(options.recipientReview);
+          if (options.signal?.aborted || Date.parse(options.recipientReview.expires_at) <= Date.now()) throw new Error();
+        } catch { throw new RemoteToolMutationError("refused"); }
+      }
+    }
+    try {
+      const result = await command(action === "authorize" ? "put" : "delete", options, () => ({
+        path, body: { ...body, ...(proof === undefined ? {} : { presenter_proof: proof }) },
+      }), (value) => {
+        const result = matchRemoteTarget(parseRemoteCatalogMutation(value), options);
+        if (result.action !== action || result.requirementId !== options.requirementId) return invalidRemoteResponse();
+        return result;
+      });
+      if (action === "authorize") uncertainAcceptances.delete(options.requirementId);
       return result;
-    });
+    } catch (error) {
+      if (proof !== undefined && options.recipientReview !== undefined &&
+        error instanceof RemoteToolMutationError && error.outcome === "outcome_unknown") {
+        uncertainAcceptances.set(options.requirementId, { selector, review: options.recipientReview, proof });
+      }
+      throw error;
+    }
   }
 
   return Object.freeze({
@@ -121,10 +164,17 @@ export function createRemoteToolOperations(client: TrustedRouteClient): RemoteTo
       return get(targetPath(options, `catalog-authority${suffix}`), options, (value) => {
         const result = matchRemoteTarget(parseRemoteCatalogAccess(value), options);
         if (options.requirementId !== undefined && result.requirementId !== options.requirementId) return invalidRemoteResponse();
+        for (const [identity, reviewed] of recipientReviews) {
+          if (Date.parse(reviewed.recipientReview!.expires_at) <= Date.now()) recipientReviews.delete(identity);
+        }
+        if (result.recipientReview !== undefined) {
+          if (recipientReviews.size >= 16 && !recipientReviews.has(result.requirementId)) return invalidRemoteResponse();
+          recipientReviews.set(result.requirementId, result);
+        }
         return result;
       });
     },
-    authorizeRemoteCatalog(options: RemoteCatalogCommand) { return catalogCommand(options, "authorize"); },
+    authorizeRemoteCatalog(options: RemoteCatalogAuthorization) { return catalogCommand(options, "authorize"); },
     revokeRemoteCatalog(options: RemoteCatalogCommand) { return catalogCommand(options, "revoke"); },
     discoverRemoteCatalog(options: Options<"discoverRemoteCatalog">) {
       return command("post", options, () => ({ path: `${sourcePath(options.sourceId)}/catalog-operations`,

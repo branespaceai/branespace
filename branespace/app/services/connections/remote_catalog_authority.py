@@ -19,6 +19,17 @@ from branespace.app.services.connections.remote_client_options import (
     RemoteToolClientOptionsCatalog,
     RemoteToolClientSelection,
 )
+from branespace.app.services.connections.remote_recipient_review import (
+    StaticRecipientCandidate,
+    prepare_static_recipient,
+    recipient_review,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+)
+from branespace.app.services.local_access.web_shell_presenter.recipient_proof import (
+    StaticMcpRecipientProof,
+)
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     load_plugin_runtime_providers,
@@ -105,6 +116,8 @@ class RemoteCatalogGrantInspection:
     provider_plugin_id: str
     network_policy_class: str
     data_egress_class: str
+    authentication_class: str
+    recipient_review: dict | None
     expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
 
 
@@ -126,6 +139,9 @@ class _Requirement:
     generation: PluginRuntimeLoadingResult = field(compare=False)
     deadline: float
     saved_selection: SavedRemoteClientSelection
+    recipient: StaticRecipientCandidate | None
+    issued_at: str
+    expires_at: str
 
 
 class RemoteCatalogAuthority:
@@ -143,12 +159,14 @@ class RemoteCatalogAuthority:
         home: Path | None,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
+        presenter_registry=None,
         monotonic=time.monotonic,
     ):
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
         self._clock = monotonic
+        self._presenters = presenter_registry
         self._options = RemoteToolClientOptionsCatalog(
             home=self._home,
             plugin_source_roots=self._roots,
@@ -246,6 +264,7 @@ class RemoteCatalogAuthority:
         expected_selection_revision=None,
         expected_grant_revision=None,
         idempotency_key=None,
+        presenter_proof=None,
     ):
         return self._grant_command(
             "authorize",
@@ -258,6 +277,7 @@ class RemoteCatalogAuthority:
                 "expected_selection_revision": expected_selection_revision,
                 "expected_grant_revision": expected_grant_revision,
             },
+            presenter_proof=presenter_proof,
         )
 
     def revoke(
@@ -284,9 +304,12 @@ class RemoteCatalogAuthority:
             },
         )
 
-    def _grant_command(self, action, origin, key, payload):
+    def _grant_command(self, action, origin, key, payload, *, presenter_proof=None):
         _admit(action, origin)
         with self._lock, _boundary():
+            proof = None if presenter_proof is None else StaticMcpRecipientProof(presenter_proof)
+            if proof is not None:
+                payload = {**payload, "presenter_decision_proof_digest": proof.digest}
             command_scope, digest = self._command(action, origin, key, payload)
             if self._completed(command_scope, digest, key):
                 return self._result(action, payload, duplicate=True)
@@ -303,7 +326,29 @@ class RemoteCatalogAuthority:
                 raise RemoteCatalogAuthorityConflict("remote_catalog_selection_conflict")
 
             def operation():
-                return self._mutate_grant(action, key, payload, command_scope, digest, requirement)
+                def mutate(proof_digest=None):
+                    return self._mutate_grant(
+                        action, key, payload, command_scope, digest, requirement, proof_digest
+                    )
+
+                if action == "authorize" and requirement.recipient is not None:
+                    if (
+                        origin != LOCAL_HTTP_COMMAND_ORIGIN
+                        or type(self._presenters) is not InMemoryWebShellPresenterRegistry
+                    ):
+                        raise RemoteCatalogAuthorityUnavailable(
+                            "remote_catalog_recipient_proof_required"
+                        )
+                    return self._presenters.apply_verified_static_mcp_recipient_proof(
+                        proof=proof,
+                        review=recipient_review(requirement, payload["expected_grant_revision"]),
+                        acceptance_cas=mutate,
+                    )
+                if proof is not None:
+                    raise RemoteCatalogAuthorityUnavailable(
+                        "remote_catalog_recipient_proof_unexpected"
+                    )
+                return mutate()
 
             if action == "authorize":
                 with self._mounted.open_operation_scope() as scope:
@@ -343,7 +388,7 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown")
         return True
 
-    def _mutate_grant(self, action, key, payload, command_scope, digest, requirement):
+    def _mutate_grant(self, action, key, payload, command_scope, digest, requirement, proof_digest):
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         duplicate = False
@@ -385,6 +430,14 @@ class RemoteCatalogAuthority:
                             authority_scope=requirement.authority.payload,
                             actor_id="local.node.operator",
                         )
+                        if requirement.recipient is not None:
+                            requirement.recipient.persist(
+                                database=database,
+                                transactions=transactions,
+                                scope=scope,
+                                grant=requirement.grant,
+                                proof_digest=proof_digest,
+                            )
                         self._require_current(requirement)
                     else:
                         result = service.revoke_in_current_transaction(
@@ -446,22 +499,33 @@ class RemoteCatalogAuthority:
         )
         selection = self._options.resolve(**query)
         saved_selection = self._options._require_saved_selection(selection)
-        authority, grant = self._derive_authority(selection, generation)
+        authority, grant, recipient = self._derive_authority(selection, generation)
+        deadline = min(
+            self._clock() + SNAPSHOT_LIFETIME_SECONDS,
+            self._options._deadline_for_selection(selection),
+        )
+        now = datetime.now(UTC).replace(microsecond=0)
         return _Requirement(
             str(uuid.uuid4()),
             selection,
             authority,
             grant,
             generation,
-            min(
-                self._clock() + SNAPSHOT_LIFETIME_SECONDS,
-                self._options._deadline_for_selection(selection),
-            ),
+            deadline,
             saved_selection,
+            recipient,
+            now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            (now + timedelta(seconds=max(0, int(deadline - self._clock())))).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
         )
 
     def _derive_authority(self, selection, generation):
-        if selection.endpoint_projection.payload["authentication_class"] != "none":
+        authentication = selection.endpoint_projection.payload["authentication_class"]
+        if authentication != "none" and (
+            authentication != "static_bearer"
+            or type(self._presenters) is not InMemoryWebShellPresenterRegistry
+        ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_recipient_acceptance_required")
         fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
         discovery = discover_source_plugins(self._roots)
@@ -495,6 +559,11 @@ class RemoteCatalogAuthority:
         effective = combine_agent_tool_policy(
             policy, active_provider_risk=provider.risk_class, contract=None
         )
+        recipient = (
+            None
+            if authentication == "none"
+            else prepare_static_recipient(home=self._home, selection=selection, effective=effective)
+        )
         authority = McpAuthorityScope(
             CATALOG_SCOPE_ID,
             {
@@ -516,6 +585,12 @@ class RemoteCatalogAuthority:
                     }
                 ),
                 "connection_binding_digest": selection.connection_binding_digest,
+                "bearer_response_guard_digest": None
+                if recipient is None
+                else recipient.record.payload["bearer_response_guard_digest"],
+                "recipient_confidentiality_acceptance_digest": None
+                if recipient is None
+                else recipient.record.digest,
                 "remote_source_id": selection.source_binding.payload["source_id"],
                 "remote_source_binding_digest": selection.source_binding.digest,
                 "remote_client_binding_digest": client.binding.digest,
@@ -537,7 +612,7 @@ class RemoteCatalogAuthority:
             is not generation
         ):
             raise ValueError
-        return authority, grant
+        return authority, grant, recipient
 
     def _require_current(self, requirement):
         selected = requirement.selection
@@ -567,7 +642,7 @@ class RemoteCatalogAuthority:
             != requirement.saved_selection
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-        authority, grant = self._derive_authority(requirement.selection, requirement.generation)
+        authority, grant, _ = self._derive_authority(requirement.selection, requirement.generation)
         if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
@@ -659,6 +734,8 @@ def _view(requirement, record, revision, now):
         requirement.authority.payload["provider"]["provider_plugin_id"],
         requirement.authority.payload["network_policy_class"],
         requirement.authority.payload["data_egress_class"],
+        requirement.selection.endpoint_projection.payload["authentication_class"],
+        recipient_review(requirement, revision),
         expires_in_seconds=max(0, math.ceil(requirement.deadline - now)),
     )
 

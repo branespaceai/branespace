@@ -166,7 +166,8 @@ generation followed by rebind/regrant; static MCP requires explicit fresh
 recipient acceptance over the revalidated credential binding.
 
 ADR-159's 2026-09-08 static-recipient clarification fixes that existing MCP
-acceptance as an event-backed brane and closes its revision/proof metadata.
+acceptance as an event-backed brane and closes its revision/proof metadata,
+including its separate generation-bound Web recipient-review signature.
 It introduces no OAuth same-generation repair or replacement acceptance path.
 
 ### Durable credentials, concurrency, and recovery

@@ -76,6 +76,24 @@ class RemoteCatalogGrantRequest(RemoteClientQuery):
     idempotency_key: str = Field(min_length=1, max_length=128)
 
 
+class RemoteCatalogAuthorizeRequest(RemoteCatalogGrantRequest):
+    presenter_proof: dict[str, object] | None = Field(default=None, max_length=16)
+
+
+class StaticMcpRecipientReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_id: Literal["agent.tool.static_mcp_recipient_review.v1"]
+    schema_version: Literal[1]
+    authority_requirement_id: OpaqueId
+    acceptance_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    canonical_request_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    trusted_rendering_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{16}$")
+    issued_at: str = Field(max_length=20)
+    expires_at: str = Field(max_length=20)
+    rendering: str = Field(min_length=1, max_length=16_384)
+
+
 class RemoteCatalogGrantResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     authority_requirement_id: OpaqueId
@@ -83,7 +101,8 @@ class RemoteCatalogGrantResponse(BaseModel):
     connection_id: ConnectionId
     client_id: str = Field(min_length=1, max_length=255)
     endpoint: str = Field(min_length=1, max_length=2048)
-    authentication_class: Literal["none"]
+    authentication_class: Literal["none", "static_bearer"]
+    recipient_review: StaticMcpRecipientReviewResponse | None = None
     selection_revision: int = Field(ge=1, lt=2**63)
     grant_revision: int | None = Field(ge=1, lt=2**63)
     grant_status: Literal["missing", "active", "revoked"]

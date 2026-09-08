@@ -45,6 +45,29 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_static_recipient_review_is_a_distinct_closed_signed_decision(self):
+        from branespace.app.services.local_access.web_shell_presenter.recipient_proof import (
+            _FIELDS,
+            STATIC_MCP_RECIPIENT_PROOF_SCHEMA_ID,
+        )
+
+        text = (
+            companion(159)
+            .split("### Exact Web recipient review", 1)[1]
+            .split("### Record and event custody", 1)[0]
+        )
+        self.assertIn(STATIC_MCP_RECIPIENT_PROOF_SCHEMA_ID, text)
+        self.assertEqual(len(_FIELDS), 16)
+        for field in _FIELDS:
+            self.assertIn("`" + field + "`", text)
+        for invariant in (
+            "60 seconds",
+            "4,096 decision limit",
+            "never reenters the presenter registry",
+            "no circular preimage",
+        ):
+            self.assertIn(invariant, text)
+
     def test_static_recipient_acceptance_and_fence_match_the_exact_companion(self):
         from branespace.kernel.domain.remote_tools.recipient_acceptance import (
             RECIPIENT_ACCEPTANCE_EVENTS,

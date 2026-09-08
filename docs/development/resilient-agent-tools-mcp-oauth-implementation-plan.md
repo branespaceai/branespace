@@ -3556,6 +3556,66 @@ tool result settlement remain required before production bearer eligibility.
 All credentials and presenter/provider coordinates here were synthetic;
 the user's saved OpenAI key, installed home and shared daemon were untouched.
 
+### R&D checkpoint — exact signed static-MCP recipient review (2026-09-08)
+
+The normal catalog setup composition now issues a bounded recipient disclosure
+for a saved static-Bearer source/client/connection. Inspection reads metadata
+only. The private Shell presenter signs the exact displayed review under a
+separate HMAC domain, binding the host generation, root session, request and
+rendering commitments, expiry and one-use requirement nonce. An ordinary HTTP
+command bearer cannot accept a recipient. Core consumes the nonce before the
+bounded atomic catalog-grant/recipient-acceptance transaction; callback failure
+does not restore it. An exact current acceptance can be reused, while reflection
+or binding drift requires a new acceptance revision and new grant scope.
+
+The Shell shows the confidentiality limitation, exact escaped recipient review
+and fingerprint, and requires an explicit “Trust recipient and allow catalog
+access” action. Its private bridge rejects copied/changed/expired reviews and
+late signatures after presenter invalidation. After an uncertain response,
+an explicit retry with the original live presenter retains only the identical signed command and idempotency key;
+it never signs again or automatically retries. Core's duplicate path returns
+metadata without restoring invalidated acceptance. No key or signer enters the
+public operation facade. The existing unsigned unauthenticated setup remains
+available. ADR-159's sole companion records the exact proof and rendering
+mechanics; reciprocal ADR-160/register metadata remains aligned.
+
+Focused verification:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_recipient_review
+  tests.integration.extensions.mcp_gateway.test_http_catalog_grants` — 11 passed,
+  25.287 seconds. These include actual HTTP routing/composition, valid signed
+  acceptance, bare-bearer refusal, forged MAC/target/Origin/generation, stale
+  connection and review, atomic rollback, nonce consumption after failure,
+  durable reflection fencing, explicit fresh repair, and duplicate inspection.
+- `.venv/bin/python -B -m unittest
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_repository_satisfies_architecture_policy`
+  — 25 passed, 12.788 seconds. Five focused ADR structural checks plus the
+  no-presenter authenticated-source eligibility regression passed (6 tests,
+  10.018 seconds).
+- `node node_modules/vitest/vitest.mjs run --environment jsdom
+  src/bridge/staticMcpRecipientClient.test.ts src/bridge/remoteToolClient.test.ts
+  src/host/SystemRemoteToolsPanel.interaction.test.tsx` — 30 passed; focused Shell review,
+  private-key and existing setup checks, including the original signed-command
+  retry. The canonical rendering test uses a digest produced by Core and checks
+  the browser MAC against an independent HMAC implementation. A malformed
+  acknowledgement permits exact-command inspection while the presenter remains
+  live; transport loss retires it and prevents any retained-command resend.
+- `node node_modules/typescript/bin/tsc --noEmit`, Vite build, changed-Python
+  Ruff checks/format and `git diff --check` passed. Vite retained its existing
+  large-chunk advisory. Test inventory is 8,736 tests / 928 modules.
+
+Evidence is in `/private/tmp/branespace-static-recipient-review-*`. Initial
+failures preserved a fixture's omitted update arguments and a browser fixture
+using ordinary JSON newline escaping instead of Core canonical JSON; both were
+corrected and their exact scenarios rerun. This checkpoint performs no vault
+read or MCP request and uses only disposable connection references and presenter
+keys. Production bearer release, joined raw/normalized admission, authenticated
+catalog discovery and invocation, OAuth, typed tools, remaining callbacks and
+the complete disposable integrated workflow remain unfinished. No real API key,
+installed-home mutation, release artifact, repin or qualification was performed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

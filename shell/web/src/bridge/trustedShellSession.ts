@@ -37,6 +37,7 @@ import { createPluginViewOperations } from "./pluginViewClient";
 import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
 import { createConnectionOperations } from "./connectionClient";
 import { createRemoteToolOperations } from "./remoteToolClient";
+import { signStaticMcpRecipientProof } from "../presenter/staticMcpRecipientProof";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import { createFunctionToolConversationHost } from "./functionToolRunClient";
@@ -471,7 +472,14 @@ export function createTrustedShellSession(
     ...createMemoryManagerOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
-    ...createRemoteToolOperations(routeClient),
+    ...createRemoteToolOperations(routeClient, {
+      async sign(review) {
+        const parent = functionToolParent();
+        const proof = await signStaticMcpRecipientProof(review, parent);
+        if (functionToolParent().key !== parent.key) throw new Error("MCP recipient presenter unavailable.");
+        return proof;
+      },
+    }),
     ...createFunctionToolProfileOperations(routeClient),
     ...createFunctionToolGrantOperations(routeClient, () => {
       const metadata = retainedPresenterMetadata;

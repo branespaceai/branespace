@@ -77,6 +77,7 @@ class RemoteCatalogGrantProjection:
     network_policy_class: str
     data_egress_class: str
     expires_in_seconds: int
+    recipient_review: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +223,7 @@ class RemoteToolEndpoint(Protocol):
         expected_selection_revision: int,
         expected_grant_revision: int | None,
         idempotency_key: str,
+        presenter_proof: dict | None = None,
     ) -> RemoteCatalogGrantMutationProjection: ...
 
     def revoke_catalog(

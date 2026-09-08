@@ -49,11 +49,12 @@ from branespace.surfaces.http.features.connections.remote_tool_contracts import 
 
 
 class AppRemoteToolEndpoint:
-    def __init__(self, *, app_home, plugin_source_roots, mounted_runtime):
+    def __init__(self, *, app_home, plugin_source_roots, mounted_runtime, presenter_registry=None):
         self._authority = RemoteCatalogAuthority(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            presenter_registry=presenter_registry,
         )
         self.catalog = RemoteCatalogDiscovery(authority=self._authority)
         self._sources = RemoteSourceInventory(
@@ -164,8 +165,7 @@ class AppRemoteToolEndpoint:
             values = asdict(result)
             values.update(values.pop("grant"))
             values["risk_class"] = result.grant.risk_class.value
-            # Bearer sources are refused by the authority until recipient custody exists.
-            return RemoteCatalogGrantProjection(**values, authentication_class="none")
+            return RemoteCatalogGrantProjection(**values)
 
     def authorize_catalog(self, **values):
         with _endpoint_errors():

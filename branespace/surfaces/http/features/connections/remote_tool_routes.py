@@ -28,6 +28,7 @@ from .remote_tool_contracts import (
 )
 from .remote_tool_schemas import (
     OpaqueId,
+    RemoteCatalogAuthorizeRequest,
     RemoteCatalogDiscoverRequest,
     RemoteCatalogGrantMutationResponse,
     RemoteCatalogGrantRequest,
@@ -248,7 +249,7 @@ async def authorize_catalog(
 ) -> JSONResponse:
     require_authority(services, authorization)
     source_id = _source_id(source_id)
-    body = await _body(request, RemoteCatalogGrantRequest)
+    body = await _body(request, RemoteCatalogAuthorizeRequest)
     projection = await _call(_endpoint(services).authorize_catalog, source_id=source_id, **body)
     return no_store_model(RemoteCatalogGrantMutationResponse.model_validate(asdict(projection)))
 

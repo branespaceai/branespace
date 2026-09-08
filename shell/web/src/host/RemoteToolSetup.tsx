@@ -136,7 +136,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         return;
       }
       setAccess(result);
-      setAccessDeadline(Date.now() + result.expiresInSeconds * 1_000);
+      setAccessDeadline(Math.min(Date.now() + result.expiresInSeconds * 1_000,
+        result.recipientReview === undefined ? Infinity : Date.parse(result.recipientReview.expires_at)));
     } catch {
       if (expected === generation) setError("Catalog access cannot be reviewed for this connection right now.");
     } finally {
@@ -219,7 +220,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         const result = await operations.discoverRemoteCatalog({ ...request, expectedGrantRevision: reviewed.grantRevision!, signal });
         return { message: undefined, apply: () => setOperation(result) };
       }
-      const result = action === "authorize" ? await operations.authorizeRemoteCatalog({ ...request, signal }) : await operations.revokeRemoteCatalog({ ...request, signal });
+      const result = action === "authorize" ? await operations.authorizeRemoteCatalog({ ...request, recipientReview: reviewed.recipientReview, signal }) : await operations.revokeRemoteCatalog({ ...request, signal });
       return { message: result.action === "authorize" ? "Access request recorded. Review current access before discovery." : "Revocation recorded. Review current access to confirm its state.",
         apply: () => setAccess(undefined) };
     });
@@ -275,9 +276,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             <div><dt>Destination</dt><dd>{reviewed().endpoint}</dd></div>
             <div><dt>Risk</dt><dd>{reviewed().riskClass}</dd></div>
             <div><dt>Access</dt><dd>{reviewed().grantStatus}</dd></div>
-            <div><dt>Authentication</dt><dd>No credentials</dd></div>
+            <div><dt>Authentication</dt><dd>{reviewed().authenticationClass === "static_bearer" ? "Bearer credential" : "No credentials"}</dd></div>
           </dl>
           <p>Allow this gateway to contact the destination and read its tool catalog. Calling tools requires separate authority.</p>
+          <Show when={reviewed().recipientReview}>{(recipient) => <section aria-label="Credential recipient review">
+            <h4>Trust this credential recipient</h4>
+            <p>The destination receives this connection's bearer credential. Accept only if you trust it not to reflect or disclose the credential. Response scans cannot guarantee confidentiality; returned content remains untrusted.</p>
+            <details open><summary>Exact recipient review · {recipient().fingerprint}</summary><pre>{recipient().rendering}</pre></details>
+          </section>}</Show>
           <details><summary>Technical scope</summary><dl>
             <div><dt>Capability</dt><dd>{reviewed().capabilityName}</dd></div>
             <div><dt>Provider</dt><dd>{reviewed().providerId}</dd></div>
@@ -287,7 +293,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           <Show when={!freshAccess()}><p>This review expired. Review catalog access again.</p></Show>
           <div class="remote-tools__actions">
             <button class="system-action" type="button" disabled={locked() || !freshAccess() || reviewed().grantStatus === "active"}
-              onClick={() => catalogAction("authorize")}>Allow catalog access</button>
+              onClick={() => catalogAction("authorize")}>{reviewed().recipientReview === undefined ? "Allow catalog access" : "Trust recipient and allow catalog access"}</button>
             <button class="system-action system-action--quiet" type="button" disabled={locked() || !freshAccess() || reviewed().grantStatus !== "active"}
               onClick={() => catalogAction("revoke")}>Revoke catalog access</button>
             <button class="system-action" type="button" disabled={locked() || !freshAccess() || reviewed().grantStatus !== "active" || unresolved()}

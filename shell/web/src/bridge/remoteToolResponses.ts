@@ -3,6 +3,7 @@ import type {
   RemoteCatalogOperation, RemoteClientOptions, RemoteClientSelection,
   RemoteClientSelectionMutation, RemoteSource, RemoteSourceMutation,
   RemoteSourcePage, RemoteTarget,
+  StaticMcpRecipientReview,
 } from "../contracts/remoteTools";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -169,9 +170,10 @@ export function parseRemoteClientMutation(value: unknown): RemoteClientSelection
 }
 
 export function parseRemoteCatalogAccess(value: unknown): RemoteCatalogAccess {
+  const optional = typeof value === "object" && value !== null && Object.hasOwn(value, "recipient_review") ? ["recipient_review"] : [];
   const record = remoteRecord(value, ["authority_requirement_id", "source_id", "connection_id", "client_id", "endpoint",
     "authentication_class", "selection_revision", "grant_revision", "grant_status", "caller_plugin_id", "capability_name", "risk_class",
-    "authority_scope_schema_id", "authority_scope_digest", "provider_id", "provider_plugin_id", "network_policy_class", "data_egress_class", "expires_in_seconds"]);
+    "authority_scope_schema_id", "authority_scope_digest", "provider_id", "provider_plugin_id", "network_policy_class", "data_egress_class", "expires_in_seconds", ...optional]);
   remoteOneOf(record.authority_scope_schema_id, ["mcp.catalog.read.authority_scope.v1"]);
   const digest = remoteString(record.authority_scope_digest, 71);
   if (!/^sha256:[0-9a-f]{64}$/.test(digest)) return invalidRemoteResponse();
@@ -180,7 +182,8 @@ export function parseRemoteCatalogAccess(value: unknown): RemoteCatalogAccess {
   try { url = new URL(endpoint); } catch { return invalidRemoteResponse(); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) return invalidRemoteResponse();
   const result: RemoteCatalogAccess = { ...target(record), requirementId: remoteIdentity(record.authority_requirement_id),
-    clientId: remoteString(record.client_id), endpoint, authenticationClass: remoteOneOf(record.authentication_class, ["none"]),
+    clientId: remoteString(record.client_id), endpoint, authenticationClass: remoteOneOf(record.authentication_class, ["none", "static_bearer"]),
+    ...(record.recipient_review == null ? {} : { recipientReview: parseStaticRecipientReview(record.recipient_review) }),
     selectionRevision: positive(record.selection_revision), grantRevision: nullable(record.grant_revision, positive),
     grantStatus: remoteOneOf(record.grant_status, ["missing", "active", "revoked"]),
     callerPluginId: remoteOneOf(record.caller_plugin_id, ["ai.branespace.core.remote_tool_catalog_caller"]),
@@ -189,7 +192,29 @@ export function parseRemoteCatalogAccess(value: unknown): RemoteCatalogAccess {
     networkPolicyClass: remoteString(record.network_policy_class, 128), dataEgressClass: remoteString(record.data_egress_class, 128),
     expiresInSeconds: remoteInteger(record.expires_in_seconds, 0, 60) };
   if ((result.grantStatus === "missing") !== (result.grantRevision === null)) return invalidRemoteResponse();
-  return result;
+  if ((result.authenticationClass === "static_bearer") !== (result.recipientReview !== undefined) ||
+      (result.recipientReview !== undefined && result.recipientReview.authority_requirement_id !== result.requirementId)) return invalidRemoteResponse();
+  return Object.freeze(result);
+}
+
+function parseStaticRecipientReview(value: unknown): StaticMcpRecipientReview {
+  const record = remoteRecord(value, ["schema_id", "schema_version", "authority_requirement_id", "acceptance_digest",
+    "canonical_request_digest", "trusted_rendering_digest", "fingerprint", "issued_at", "expires_at", "rendering"]);
+  remoteOneOf(record.schema_id, ["agent.tool.static_mcp_recipient_review.v1"]);
+  remoteInteger(record.schema_version, 1, 1);
+  remoteIdentity(record.authority_requirement_id);
+  for (const field of ["acceptance_digest", "canonical_request_digest", "trusted_rendering_digest"]) {
+    if (!/^sha256:[0-9a-f]{64}$/.test(remoteString(record[field], 71))) return invalidRemoteResponse();
+  }
+  if (record.fingerprint !== (record.trusted_rendering_digest as string).slice(7, 23)) return invalidRemoteResponse();
+  for (const field of ["issued_at", "expires_at"]) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(remoteString(record[field], 20)) ||
+      !Number.isFinite(Date.parse(record[field] as string))) return invalidRemoteResponse();
+  }
+  const lifetime = Date.parse(record.expires_at as string) - Date.parse(record.issued_at as string);
+  if (lifetime <= 0 || lifetime > 60_000 || typeof record.rendering !== "string" || record.rendering.length === 0 ||
+    record.rendering.length > 16_384 || /[^\x20-\x7e\n]/.test(record.rendering)) return invalidRemoteResponse();
+  return Object.freeze({ ...record }) as unknown as StaticMcpRecipientReview;
 }
 
 export function parseRemoteCatalogMutation(value: unknown): RemoteCatalogAccessMutation {

@@ -60,11 +60,25 @@ export interface RemoteClientSelectionMutation {
 }
 
 /** Core-derived review; this is never an authority selected by the Shell. */
+export interface StaticMcpRecipientReview {
+  readonly schema_id: "agent.tool.static_mcp_recipient_review.v1";
+  readonly schema_version: 1;
+  readonly authority_requirement_id: string;
+  readonly acceptance_digest: string;
+  readonly canonical_request_digest: string;
+  readonly trusted_rendering_digest: string;
+  readonly fingerprint: string;
+  readonly issued_at: string;
+  readonly expires_at: string;
+  readonly rendering: string;
+}
+
 export interface RemoteCatalogAccess extends RemoteTarget {
   readonly requirementId: string;
   readonly clientId: string;
   readonly endpoint: string;
-  readonly authenticationClass: "none";
+  readonly authenticationClass: "none" | "static_bearer";
+  readonly recipientReview?: StaticMcpRecipientReview;
   readonly selectionRevision: number;
   readonly grantRevision: number | null;
   readonly grantStatus: "missing" | "active" | "revoked";
@@ -138,6 +152,10 @@ export interface RemoteCatalogCommand extends RemoteTargetRequest {
   readonly idempotencyKey: string;
 }
 
+export interface RemoteCatalogAuthorization extends RemoteCatalogCommand {
+  readonly recipientReview?: StaticMcpRecipientReview;
+}
+
 export interface RemoteCatalogDiscover extends RemoteCatalogCommand {
   readonly expectedGrantRevision: number;
 }
@@ -173,7 +191,7 @@ export interface RemoteToolOperations {
   reviewRemoteCatalogAccess(options: RemoteTargetRequest & {
     readonly requirementId?: string;
   }): Promise<RemoteCatalogAccess>;
-  authorizeRemoteCatalog(options: RemoteCatalogCommand): Promise<RemoteCatalogAccessMutation>;
+  authorizeRemoteCatalog(options: RemoteCatalogAuthorization): Promise<RemoteCatalogAccessMutation>;
   revokeRemoteCatalog(options: RemoteCatalogCommand): Promise<RemoteCatalogAccessMutation>;
   discoverRemoteCatalog(options: RemoteCatalogDiscover): Promise<RemoteCatalogOperation>;
   inspectLatestRemoteCatalog(options: RemoteTargetRequest): Promise<RemoteCatalogLatest>;
