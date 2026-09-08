@@ -63,3 +63,60 @@ def select_oauth_client_registration(*, snapshot):
             display_bytes=display, accepted_phrases=phrases + (b"CANCEL",)
         )
     return None if selected == len(options) else options[selected]["option_id"]
+
+
+def select_oauth_metadata_adapter(*, snapshot):
+    options = snapshot["options"]
+    phrases = tuple(("SELECT " + option["option_id"]).encode("ascii") for option in options)
+    display = (
+        "Choose the metadata adapter for this OAuth discovery attempt.\n"
+        "The selected plugin receives only public metadata after a separate review.\n\n"
+        + json.dumps(
+            to_json_compatible(snapshot),
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n\nType one SELECT phrase, or CANCEL:\n"
+        + "\n".join(phrase.decode("ascii") for phrase in phrases)
+        + "\nCANCEL\n"
+    ).encode("ascii")
+    if len(display) > 131072:
+        raise ValueError("oauth_terminal_rendering_unavailable")
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        selected = terminal.present_and_select_exact(
+            display_bytes=display, accepted_phrases=phrases + (b"CANCEL",)
+        )
+    return None if selected == len(options) else options[selected]["option_id"]
+
+
+def oauth_discovery_display(*, rendering):
+    phrase = "DISCOVER " + rendering["review"]["approval_id"]
+    display = (
+        "Review OAuth public metadata discovery for this connection.\n"
+        "Approval permits at most one HTTPS GET to each of the two metadata URLs below.\n"
+        "The server metadata is untrusted. The host will validate it before continuing.\n"
+        "Browser sign-in and credential exchange require the next separate approval.\n\n"
+        + json.dumps(
+            to_json_compatible(rendering),
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n\nType "
+        + phrase
+        + " to approve these reads, or any other line to deny:\n"
+    ).encode("ascii")
+    if len(display) > 131072:
+        raise ValueError("oauth_terminal_rendering_unavailable")
+    return display
+
+
+def review_oauth_metadata_discovery(*, display, approval):
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        return terminal.present_and_confirm_prepared(
+            display_bytes=display,
+            expected_phrase=("DISCOVER " + approval.payload["approval_id"]).encode("ascii"),
+        )

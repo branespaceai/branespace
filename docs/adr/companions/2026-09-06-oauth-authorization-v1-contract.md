@@ -2950,6 +2950,90 @@ identities and public commitments, and has no live authority.
 }
 ```
 
+## Frozen terminal discovery review
+
+The terminal-discovery clarification on 2026-09-08 closes the host-created
+initial-authorization presenter inputs. It changes neither approval phases nor
+effect contracts. The exact inventories below are preimages, not additional
+canonical objects or caller-supplied authority.
+
+```json
+{
+  "options_schema_id": "connection.authorization.oauth.metadata_adapter_options.v1",
+  "options_fields": [
+    "authorization_id", "authorization_profile_digest", "authorization_profile_id",
+    "connection_binding_digest", "connection_id", "connection_revision",
+    "expected_authorization_revision", "expires_at_epoch_ms", "issued_at_epoch_ms",
+    "lease_generation", "nonce", "options", "presenter_origin", "presenter_session_id",
+    "registration_record_digest", "registration_selection_digest", "remote_source_binding_digest",
+    "schema_id", "schema_version", "snapshot_id"
+  ],
+  "rendering_schema_id": "connection.authorization.oauth.metadata_discovery_terminal.v1",
+  "rendering_fields": [
+    "connection_name", "endpoint_projection", "metadata_urls", "registration_record",
+    "resource_endpoint_binding", "resource_indicator", "review", "schema_id", "schema_version"
+  ],
+  "request_schema_id": "connection.authorization.oauth.connect_request.v1",
+  "request_fields": [
+    "authorization_id", "expected_authorization_revision", "lease_generation",
+    "operation_id", "options_snapshot_digest", "parents", "presenter_origin", "schema_version"
+  ],
+  "owner_schema_id": "connection.authorization.oauth.coordinator_owner.v1",
+  "owner_fields": ["nonce", "operation_id", "owner_id", "schema_version"]
+}
+```
+
+The options snapshot contains the complete, deterministically adapter-id-sorted
+eligible set, with the previously frozen five-field adapter-choice record for
+each option. UUID option and snapshot ids and a 32-byte hexadecimal nonce are
+fresh for this host presentation. The host bounds the complete snapshot to
+64 KiB and never truncates or selects a default, including a sole option.
+Only an exact visible `SELECT <option UUID>` chooses; `CANCEL` chooses none.
+The snapshot digest is H(options schema id, complete snapshot). Its single
+120-second wall-clock deadline and original monotonic cutoff cover selection,
+review and discovery. A reconstructed object or a clock rollback cannot extend
+them. The presenter branch is `local.cli` with null session and Web proof.
+
+The rendering contains the prepared review except `trusted_rendering_digest`,
+the source's public name, complete public registration, the three derived
+resource/endpoint records, and the two exact deterministic metadata URLs keyed
+by `protected_resource` and `authorization_server`. The JSON projection has
+sorted keys, ASCII escaping, two-space indentation and no NaN. The fixed host
+terminal text states the two one-use HTTPS reads, untrusted metadata, the next
+separate browser/credential approval, and the exact `DISCOVER <approval UUID>`
+phrase. The trusted rendering commitment is H(rendering schema id,
+`{display_text}`) over the complete exact ASCII display, including explanatory
+text, newlines and phrase. It contains no own commitment and is recomputed
+before publication and every subsequent live use. The structured rendering is
+bounded to 64 KiB and its complete display to 128 KiB. The host passes exactly
+those bytes to the controlling terminal; stdin, caller booleans and historical
+approved records cannot stand in for that decision.
+
+The initial request commitment is H(request schema id, the complete listed
+request). `parents` is the already frozen 23-field first-review parent record.
+The operation's owner commitment is H(owner schema id, the complete listed
+owner preimage), using a fresh host-only owner UUID and 32-byte hexadecimal
+nonce. It identifies this coordinator; possessing a digest is not ownership
+or a recovery grant. The initial operation deadline is ten minutes from the
+options' issue time; the narrower first-review deadline still governs every
+metadata read. These encodings contain no approval digest cycle.
+
+This initial prefix accepts only the replay-verified `absent` lifecycle with
+an empty resolved lease. The currently closed journal prefix contains no
+credential inventory or generation publication; therefore its proposed first
+resource binding uses generation 1. A known cancelled attempt reuses the
+canonical authorization identity and next lease generation, without treating
+that lease as a credential-generation counter. Unknown acknowledgement keeps
+the old attempt and supplies no dispatch or automatic retry. The host repeats
+source, connection, registration, explicit registration selection, complete
+adapter option set, fixed profile, actual network policy and mounted-runtime
+joins in the writer before approval consumption and every effect boundary.
+
+Discovery observations remain private until separately admitted complete
+candidate-set and issuer-selection records exist. A successful metadata read
+trace attests only to that read. It does not publish those records, validate a
+credential candidate, authorize browser navigation or make a connection ready.
+
 ## Frozen public metadata network policy
 
 The concrete discovery-policy commitment fixes the existing

@@ -322,6 +322,8 @@ The concrete discovery-policy commitment binds the public-address rules and
 bounded DNS/TLS/HTTP behavior used by the host reader.
 The discovery-input clarification fixes the derived resource/endpoint preimages
 and exact correspondence with the independently admitted MCP projection.
+The terminal-discovery clarification closes option, rendering and initial
+request commitments without adding another approval or effect authority.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

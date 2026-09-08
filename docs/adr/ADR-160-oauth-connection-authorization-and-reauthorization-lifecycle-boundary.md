@@ -87,6 +87,9 @@ commitment rather than accepting a caller's arbitrary policy digest.
 The discovery-input clarification fixes the existing resource-indicator and
 endpoint-binding commitment preimages. They remain deterministic projections
 of exact local ancestors; a matching digest grants no consent or credential use.
+The terminal-discovery clarification fixes host-issued adapter options, exact
+review rendering and initial attempt commitments. Only the controlling-terminal
+decision may consume that review; historical readback never restarts discovery.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

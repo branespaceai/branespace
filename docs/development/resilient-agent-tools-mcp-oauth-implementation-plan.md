@@ -3993,6 +3993,55 @@ typed tools and remaining surfaces are still incomplete. These focused checks
 are not exhaustive or release qualification, and used no real credentials,
 installed homes, dependency repins or release artifacts.
 
+### R&D progress — terminal OAuth metadata discovery (2026-09-08)
+
+The initial discovery prefix now joins the actual activated source, explicit
+client registration selection, resource/endpoint projections and complete
+eligible adapter set. A controlling-terminal adapter choice and exact rendered
+first approval precede canonical consumption and the two one-use metadata
+effects. The registered HIGH-risk provider, kernel policy, exclusive writer,
+live parent checks, private result custody and bounded HTTPS transport are
+composed in that path. Durable traces precede release of observed public data.
+Cancellation reuses the authorization identity on a later attempt; lost
+consumption, dispatch or trace acknowledgement retains the existing attempt
+without another request or writer takeover.
+
+This is an internal discovery prefix, not a usable public OAuth Connect command.
+It retains complete issuer candidates and rejects a missing registered issuer
+or absent RFC 9207 support. Complete durable candidate/issuer proofs, the second
+approval, browser/callback, token exchange/custody, refresh, recovery and downstream
+OAuth tool use remain unfinished. Leaving the current internal context performs
+explicit pre-exchange cleanup, retaining the metadata traces. It neither creates
+credentials nor declares authorization success.
+
+Focused verification:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.integration.extensions.authorization.test_discovery_attempt \
+  tests.integration.extensions.authorization.test_ceremony_journal \
+  tests.integration.extensions.authorization.test_metadata_effect_journal \
+  tests.contract.authorization.test_resource_bindings
+
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_repository_architecture_policy \
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+```
+
+These passed 42 tests in 60.843 seconds and 26 checks in 13.109 seconds.
+Changed Python files pass Ruff checking and formatting; `git diff --check`
+passes. Test inventory discovery records 8,935 tests in 950 modules; that is
+an inventory update, not an exhaustive test run.
+
+The disposable real controlling-terminal rehearsal also passed, using the
+actual registered provider and sealed HTTP transport with fake TLS sockets:
+two explicit terminal decisions, two metadata requests, two successful traces,
+zero credential access, zero external network requests, and no held writer
+after explicit cleanup. Its local result is
+`/private/tmp/branespace-oauth-discovery-tty-result.json`. The ordinary sandbox
+denied `/dev/tty`; the approved terminal-access rehearsal passed. This evidence
+does not establish a complete OAuth journey or release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

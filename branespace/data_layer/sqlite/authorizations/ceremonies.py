@@ -23,7 +23,10 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationLease,
     ExternalAuthorizationState,
 )
-from branespace.kernel.domain.substrate.connections import connection_binding_digest
+from branespace.kernel.domain.substrate.connections import (
+    connection_binding_digest,
+    validate_connection_id,
+)
 from branespace.kernel.ports.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -138,6 +141,32 @@ class SQLiteAuthorizationCeremonyStore:
                 for op in snapshot.operations
                 if op.record.payload["operation_id"] == operation_id
             )
+
+    def get_for_connection(self, connection_id, authorization_profile_id):
+        """Resolve the one canonical identity, including a settled absent predecessor."""
+        validate_connection_id(connection_id)
+        with self._snapshot():
+            identities = set()
+            rows = self._db.execute(
+                "SELECT * FROM events WHERE event_type = ? AND "
+                "(json_extract(payload_json, '$.connection_id') = ? OR "
+                "json_extract(payload_json, '$.operation_record.connection_id') = ?)",
+                (OPERATION_RESERVED_EVENT, connection_id, connection_id),
+            )
+            for row in rows:
+                fact = event_from_row(row)
+                if (fact.source, fact.actor_id) != (OPERATION_EVENT_SOURCE, "local.node.operator"):
+                    raise AuthorizationCeremonyUnavailable
+                value = replay_operation_event(
+                    None,
+                    OPERATION_RESERVED_EVENT,
+                    parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
+                ).record.payload
+                if value["authorization_profile_id"] == authorization_profile_id:
+                    identities.add(value["authorization_id"])
+            if len(identities) > 1:
+                raise AuthorizationCeremonyUnavailable
+            return None if not identities else self._read(identities.pop())[0]
 
     def prepare(self, *, scope, operation, approval):
         with self._mutation(scope):

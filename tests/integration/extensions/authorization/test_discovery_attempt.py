@@ -1,0 +1,370 @@
+"""Actual host discovery with activated plugins, SQLite, terminal seam and HTTPS wire."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import unittest
+from contextlib import closing, contextmanager
+from dataclasses import replace
+from unittest.mock import patch
+
+from branespace.app.services.authorizations import discovery_attempt as discovery
+from branespace.app.services.authorizations import discovery_review as review_module
+from branespace.app.services.authorizations.discovery_review import (
+    OAuthDiscoveryOptions,
+    OAuthDiscoveryReviewUnavailable,
+)
+from branespace.app.services.connections import update_connection
+from branespace.data_layer.sqlite.authorizations.ceremonies import (
+    AuthorizationCeremonyUnavailable,
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.contract.authorization.test_oauth_contracts import frozen
+from tests.integration.extensions.authorization import test_discovery_sources as source_fixture
+from tests.integration.extensions.authorization.test_registration_journal import (
+    _LostCommitConnection,
+)
+from tests.support.extensions.mcp_gateway import public_dns
+from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
+
+
+def forbidden(*args):
+    raise AssertionError("inspection attempted authority")
+
+
+class OAuthDiscoveryAttemptTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source_fixture.OAuthDiscoverySourceTests.setUpClass.__func__(cls)
+
+    setUp = source_fixture.OAuthDiscoverySourceTests.setUp
+    commands_for = source_fixture.OAuthDiscoverySourceTests.commands_for
+    new_connection = source_fixture.OAuthDiscoverySourceTests.new_connection
+    registration_command = source_fixture.OAuthDiscoverySourceTests.registration_command
+    selection_setup = source_fixture.OAuthDiscoverySourceTests.selection_setup
+    selected = source_fixture.OAuthDiscoverySourceTests.selected
+    resolve = source_fixture.OAuthDiscoverySourceTests.resolve
+    review_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.review_patch)
+    selection_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.selection_patch)
+
+    def open_attempt(self, source):
+        return discovery.open_oauth_metadata_discovery(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8765,
+            source_id=source.source_brane_id,
+            expected_source_revision=source.revision,
+        )
+
+    @contextmanager
+    def presenter(self, *, accept=True, choose=None, during_review=None):
+        self.shown = []
+
+        def select(*, snapshot):
+            self.shown.append(snapshot)
+            return snapshot["options"][0]["option_id"] if choose is None else choose(snapshot)
+
+        def review(*, display, approval):
+            self.shown.append((display, approval))
+            if during_review is not None:
+                during_review(approval)
+            return accept
+
+        with (
+            patch.object(discovery, "select_oauth_metadata_adapter", side_effect=select),
+            patch.object(discovery, "review_oauth_metadata_discovery", side_effect=review),
+        ):
+            yield
+
+    def inspect(self):
+        with closing(connect_existing_database(database_path(self.home))) as db:
+            store = SQLiteAuthorizationCeremonyStore(
+                db,
+                transactions=SQLiteUnitOfWork(db),
+                require_parents_current=forbidden,
+                require_presenter_decision=forbidden,
+                require_coordinator_start=forbidden,
+            )
+            return store.get_for_connection(
+                self.connection.connection_id,
+                "connection.authorization.oauth.authorization_code_pkce.v1",
+            )
+
+    def documents(self):
+        return (
+            {
+                "resource": "https://mcp.example/mcp",
+                "authorization_servers": ["https://other.example", "https://issuer.example"],
+                "unknown_extension": "private-raw-marker",
+            },
+            {
+                "issuer": "https://issuer.example",
+                "authorization_endpoint": "https://issuer.example/authorize",
+                "token_endpoint": "https://issuer.example/token",
+                "response_types_supported": ["code"],
+                "authorization_response_iss_parameter_supported": True,
+            },
+        )
+
+    @contextmanager
+    def network(self, documents=None):
+        documents = self.documents() if documents is None else documents
+        self.sockets = []
+
+        def connect(pin):
+            current = self.inspect()
+            self.assertEqual(current.effects[-1].state.stage, "dispatched")
+            self.assertEqual(current.approvals[-1].payload["state"], "consumed")
+            wire = response(json.dumps(documents[len(self.sockets)]).encode())
+            socket = FakeTlsSocket(wire, chunk_size=11)
+            self.sockets.append((pin, socket))
+            return socket
+
+        with (
+            patch("socket.getaddrinfo", side_effect=public_dns),
+            patch.object(
+                discovery.OAuthMetadataHttpTransport, "_open_connection", side_effect=connect
+            ),
+        ):
+            yield
+
+    def test_actual_two_read_path_keeps_all_candidates_and_cleans_up_without_credentials(self):
+        source, *_ = self.selected()
+        with self.presenter(), self.network(), self.open_attempt(source) as attempt:
+            resource = attempt.read("protected_resource")
+            server = attempt.read("authorization_server")
+            self.assertEqual(len(resource.payload["public_document"]["authorization_servers"]), 2)
+            self.assertEqual(server.payload["public_document"]["issuer"], "https://issuer.example")
+            current = self.inspect()
+            self.assertEqual(current.lifecycle.state, "authorizing")
+            self.assertEqual(
+                [e.trace["terminal_state"] for e in current.effects], ["succeeded", "succeeded"]
+            )
+            self.assertEqual(current.lease.operation_id, attempt.operation_id)
+        settled = self.inspect()
+        self.assertEqual(settled.lifecycle.state, "absent")
+        self.assertIsNone(settled.lease.operation_id)
+        self.assertEqual(len(self.sockets), 2)
+        for _, socket in self.sockets:
+            self.assertEqual(len(socket.sent), 1)
+            self.assertNotIn(b"Authorization:", socket.sent[0])
+            self.assertTrue(socket.closed)
+        display, approval = self.shown[1]
+        self.assertIn(b"https://mcp.example/.well-known/oauth-protected-resource/mcp", display)
+        self.assertIn(b"https://issuer.example/.well-known/oauth-authorization-server", display)
+        self.assertIn(approval.payload["approval_id"].encode(), display)
+        with closing(connect_existing_database(database_path(self.home))) as db:
+            persisted = json.dumps(
+                [to_json_compatible(e.payload) for e in SQLiteEventStore(db).list_events()],
+                sort_keys=True,
+            )
+        self.assertNotIn("private-raw-marker", persisted)
+
+    def test_cancel_and_deny_do_no_dns_and_the_next_attempt_reuses_the_authorization_identity(self):
+        source, *_ = self.selected()
+        with patch("socket.getaddrinfo", side_effect=AssertionError("denial did DNS")):
+            with (
+                self.presenter(choose=lambda snapshot: None),
+                self.assertRaises(discovery.OAuthDiscoveryDeclined),
+                self.open_attempt(source),
+            ):
+                self.fail("cancel entered discovery")
+            self.assertIsNone(self.inspect())
+            with (
+                self.presenter(accept=False),
+                self.assertRaises(discovery.OAuthDiscoveryDeclined),
+                self.open_attempt(source),
+            ):
+                self.fail("denial entered discovery")
+            first = self.inspect()
+            self.assertEqual(first.approvals[-1].payload["state"], "denied")
+            self.assertEqual(first.lifecycle.state, "absent")
+            self.assertIsNone(first.lease.operation_id)
+            with self.presenter(), self.open_attempt(source):
+                second = self.inspect()
+                self.assertEqual(first.authorization_id, second.authorization_id)
+                self.assertEqual(second.lease.generation, first.lease.generation + 1)
+                self.assertEqual(
+                    second.operations[-1].record.payload["expected_authorization_revision"],
+                    first.lifecycle.revision,
+                )
+        self.assertEqual(len(self.inspect().effects), 0)
+
+    def test_live_parent_change_during_review_rejects_without_a_network_effect(self):
+        source, *_ = self.selected()
+
+        def change(approval):
+            update_connection(
+                home=self.home,
+                plugin_source_roots=self.roots,
+                connection_id=self.connection.connection_id,
+                display_name="Changed during discovery review",
+                settings={"endpoint": "https://mcp.example/mcp"},
+                secret_refs={},
+                command_origin="local.cli",
+            )
+
+        with (
+            self.presenter(during_review=change),
+            patch("socket.getaddrinfo", side_effect=AssertionError("stale review did DNS")),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            self.open_attempt(source),
+        ):
+            self.fail("stale review consumed")
+        current = self.inspect()
+        self.assertEqual(current.approvals[-1].payload["state"], "invalidated")
+        self.assertIsNone(current.lease.operation_id)
+        self.assertEqual(current.effects, ())
+
+    def test_host_options_are_explicit_and_expire_under_wall_clock_rollback(self):
+        source, *_ = self.selected()
+        inputs = self.resolve(source)
+        options = OAuthDiscoveryOptions.prepare(inputs, None)
+        for selection in (True, 0, "missing", options.snapshot["snapshot_id"]):
+            with self.assertRaises(OAuthDiscoveryReviewUnavailable):
+                options.choose(selection)
+        with (
+            patch.object(review_module.time, "monotonic", return_value=options.monotonic_end + 1),
+            patch.object(
+                review_module.time,
+                "time_ns",
+                return_value=options.snapshot["issued_at_epoch_ms"] * 1_000_000,
+            ),
+            self.assertRaises(OAuthDiscoveryReviewUnavailable),
+        ):
+            options.choose(options.snapshot["options"][0]["option_id"])
+        with patch.object(
+            review_module, "value_digest", wraps=review_module.value_digest
+        ) as hashes:
+            review = options.choose(options.snapshot["options"][0]["option_id"])
+        expected = frozen("Frozen terminal discovery review")
+        preimages = {
+            call.args[0]: to_json_compatible(call.args[1]) for call in hashes.call_args_list
+        }
+        for name in ("options", "request", "owner"):
+            protocol = expected[name + "_schema_id"]
+            self.assertEqual(sorted(preimages[protocol]), expected[name + "_fields"])
+        self.assertEqual(sorted(review.rendering), expected["rendering_fields"])
+        for name, actual in (
+            ("options", review.approval.payload["options_snapshot_digest"]),
+            ("request", review.operation.payload["request_commitment_digest"]),
+            ("owner", review.operation.payload["owner_digest"]),
+            ("rendering", review.approval.payload["trusted_rendering_digest"]),
+        ):
+            protocol = expected[name + "_schema_id"]
+            encoded = json.dumps(
+                {"protocol": protocol, "value": preimages[protocol]},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+            if name == "rendering":
+                # The canonical contract uses Unicode escapes for controls.
+                # This fixture has LF formatting, with no literal backslash-n.
+                self.assertNotIn("\\n", preimages[protocol]["display_text"])
+                encoded = encoded.replace(b"\\n", b"\\u000a")
+            self.assertEqual(actual, "sha256:" + hashlib.sha256(encoded).hexdigest(), name)
+        changed = replace(review, display=review.display + b"altered")
+        with self.assertRaises(OAuthDiscoveryReviewUnavailable):
+            changed.require_records(review.operation, review.approval)
+
+    def test_wrong_resource_or_missing_registered_issuer_blocks_the_second_read(self):
+        source, *_ = self.selected()
+        resource, server = self.documents()
+        documents = (resource | {"authorization_servers": ["https://other.example"]}, server)
+        with (
+            self.presenter(),
+            self.network(documents),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            self.open_attempt(source) as attempt,
+        ):
+            attempt.read("protected_resource")
+            attempt.read("authorization_server")
+        self.assertEqual(len(self.sockets), 1)
+        self.assertEqual(len(self.inspect().effects), 1)
+        self.assertEqual(self.inspect().lifecycle.state, "absent")
+
+    def test_repeated_read_and_changed_issuer_response_never_produce_extra_requests(self):
+        source, *_ = self.selected()
+        resource, server = self.documents()
+        with (
+            self.presenter(),
+            self.network(
+                (resource, server | {"authorization_response_iss_parameter_supported": False})
+            ),
+            self.open_attempt(source) as attempt,
+        ):
+            with self.assertRaises(discovery.OAuthDiscoveryUnavailable):
+                attempt.read("authorization_server")
+            attempt.read("protected_resource")
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                attempt.read("protected_resource")
+            with self.assertRaises(discovery.OAuthDiscoveryUnavailable):
+                attempt.read("authorization_server")
+        self.assertEqual(len(self.sockets), 2)
+        self.assertEqual(len(self.inspect().effects), 2)
+
+    def assert_lost_commit(self, stage):
+        source, *_ = self.selected()
+        owner = (
+            SQLiteAuthorizationCeremonyStore
+            if stage == "consume"
+            else discovery.SQLiteAuthorizationMetadataEffectStore
+        )
+        original = getattr(owner, stage)
+
+        def lose(store, **kwargs):
+            result = original(store, **kwargs)
+            db = store._db if stage == "consume" else store._journal._db
+            db.lose_commit = True
+            return result
+
+        def connect(path):
+            db = sqlite3.connect(path, isolation_level=None, factory=_LostCommitConnection)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            return db
+
+        with (
+            self.presenter(),
+            self.network(),
+            patch.object(discovery, "connect_existing_database", side_effect=connect),
+            patch.object(owner, stage, lose),
+            self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as caught,
+            self.open_attempt(source) as attempt,
+        ):
+            attempt.read("protected_resource")
+        current = self.inspect()
+        self.assertEqual(current.lifecycle.state, "authorizing")
+        self.assertEqual(current.lease.operation_id, caught.exception.operation_id)
+        self.assertEqual(current.approvals[-1].payload["state"], "consumed")
+        self.assertEqual(len(self.sockets), 1 if stage == "trace" else 0)
+        self.assertEqual(len(current.effects), 0 if stage == "consume" else 1)
+        if current.effects:
+            self.assertEqual(
+                current.effects[0].state.stage, "traced" if stage == "trace" else "dispatched"
+            )
+        with (
+            self.presenter(),
+            patch("socket.getaddrinfo", side_effect=AssertionError("unknown attempt replayed")),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            self.open_attempt(source),
+        ):
+            self.fail("held writer was stolen")
+        self.assertEqual(self.inspect(), current)
+
+    def test_lost_consumption_commit_starts_no_network_and_retains_the_owner(self):
+        self.assert_lost_commit("consume")
+
+    def test_lost_dispatch_commit_does_no_dns_and_retains_the_marker(self):
+        self.assert_lost_commit("dispatch")
+
+    def test_lost_trace_commit_retains_the_result_without_repeating_the_read(self):
+        self.assert_lost_commit("trace")
