@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import ipaddress
 
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
+
 _BLOCKED = tuple(
     ipaddress.ip_network(value)
     for value in (
@@ -33,6 +35,24 @@ _BLOCKED = tuple(
     )
 )
 _V6_GLOBAL = ipaddress.ip_network("2000::/3")
+
+# Data describing the fixed classifier for exact policy commitments. This is
+# not a configurable allowlist, destination proof, or permission to send bytes.
+PUBLIC_ADDRESS_RULES = freeze_json_like(
+    {
+        "classifier": "python_ipaddress_global_nonreserved",
+        "reject_flags": [
+            "is_reserved",
+            "is_multicast",
+            "is_unspecified",
+            "is_loopback",
+            "is_link_local",
+        ],
+        "reject_scoped_ipv6": True,
+        "allowed_ipv6_network": str(_V6_GLOBAL),
+        "denied_networks": [str(network) for network in _BLOCKED],
+    }
+)
 
 
 def require_public_address(value):

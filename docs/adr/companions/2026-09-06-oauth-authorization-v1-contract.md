@@ -2825,6 +2825,119 @@ identities and public commitments, and has no live authority.
 }
 ```
 
+## Frozen public metadata network policy
+
+The concrete discovery-policy commitment fixes the existing
+`oauth_public_strict.v1` value below. Its digest is H(policy id, complete value).
+This is a fixed description of the implemented host transport and public-address
+classifier, not ordinary configuration, a selectable policy, a destination proof,
+or a capability grant. Numeric limits in the host reader are taken from this
+immutable value. The other fields describe the fixed wire/TLS/parser behavior;
+they do not enable switches or alternate transports. The classifier still
+requires the standard library's global classification and rejects reserved,
+multicast, unspecified, loopback, link-local and scoped addresses, in addition
+to the explicit excluded networks and IPv6 restriction below.
+
+The first review and every derived metadata scope must equal this exact current
+policy id and digest. A correctly shaped arbitrary hash does not admit an
+operation. Changed policy requires a new review; a stale scope cannot replace
+its hash or reuse a dispatch marker. DNS observations, selected numeric address
+and TLS identity still require independent live validation by the sealed reader.
+No network policy value authorizes remote metadata to choose a client or issuer.
+This fingerprint does not change the independent MCP data-plane policy.
+
+```json
+{
+  "policy": {
+    "schema_version": 1,
+    "address_rules": {
+      "classifier": "python_ipaddress_global_nonreserved",
+      "reject_flags": [
+        "is_reserved",
+        "is_multicast",
+        "is_unspecified",
+        "is_loopback",
+        "is_link_local"
+      ],
+      "reject_scoped_ipv6": true,
+      "allowed_ipv6_network": "2000::/3",
+      "denied_networks": [
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "168.63.129.16/32",
+        "2001::/23",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20"
+      ]
+    },
+    "maximum_dns_answers": 32,
+    "maximum_outstanding_resolvers": 4,
+    "dns_deadline_ms": 5000,
+    "connect_tls_deadline_ms": 10000,
+    "io_deadline_ms": 10000,
+    "operation_deadline_ms": 60000,
+    "maximum_document_bytes": 131072,
+    "maximum_header_bytes": 16384,
+    "maximum_chunk_framing_bytes": 16384,
+    "maximum_chunk_size_line_bytes": 128,
+    "receive_chunk_bytes": 8192,
+    "dns_rechecks": [
+      "before_connect",
+      "before_result_release"
+    ],
+    "address_choice": "first_sorted_only",
+    "tls_minimum": "1.2",
+    "tls_identity": "native_ca_and_exact_hostname",
+    "tls_alpn": "http/1.1",
+    "allow_no_alpn": true,
+    "tls_key_logging": false,
+    "method": "GET",
+    "http_versions": [
+      "HTTP/1.0",
+      "HTTP/1.1"
+    ],
+    "request_headers": {
+      "Accept": "application/json",
+      "Accept-Encoding": "identity",
+      "Connection": "close",
+      "Host": "exact_canonical_authority"
+    },
+    "response_statuses": [
+      200,
+      404
+    ],
+    "success_content_type": "application/json",
+    "accepted_charset": "utf-8",
+    "response_framing": [
+      "content_length",
+      "chunked_without_extensions_or_trailers",
+      "connection_close"
+    ],
+    "header_rules": "ascii_without_duplicates_or_folding",
+    "redirects": false,
+    "retries": false,
+    "ambient_proxy": false,
+    "ambient_credentials": false,
+    "cookie_jar": false
+  },
+  "digest": "sha256:08395b5ff2545c9c71a20b84d18db53d2ff74d54ff5b726663db2f821900c16c"
+}
+```
+
 ## Frozen metadata effect journal
 
 The effect-journal clarification on 2026-09-08 closes the metadata variant of

@@ -81,6 +81,9 @@ dedicated invocation, its reservation/dispatch CAS, and terminal causal trace.
 Each discovery role has one attempt per authorization operation, including
 failed or uncertain acknowledgements. This supplies the already required
 pre-I/O marker; no operation stage becomes reentrant effect authority.
+Its concrete discovery-policy commitment includes the fixed public-address
+rules, DNS/read limits and TLS/wire restrictions; admission rechecks that
+commitment rather than accepting a caller's arbitrary policy digest.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

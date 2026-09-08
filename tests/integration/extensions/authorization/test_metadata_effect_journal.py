@@ -14,6 +14,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime import oauth_metadata_http as metadata_http
+from branespace.app.services.authorizations import metadata_effect_admission as admission_module
 from branespace.app.services.authorizations.metadata_effect_admission import (
     OAuthMetadataEffectAdmission,
 )
@@ -77,6 +78,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
         value["parents"] |= {
             r + "_candidate_digest": metadata_source_digest(r, u) for r, u in SOURCES.items()
         }
+        value["parents"]["network_policy_digest"] = metadata_http.PUBLIC_METADATA_POLICY_DIGEST
         self.approval = OAuthMetadataDiscoveryApproval(value)
         self.prepare()
         current = self.consume(self.decide().approvals[0])
@@ -234,6 +236,29 @@ class MetadataEffectJournalTests(unittest.TestCase):
                 self.dispatch(first)
         finally:
             object.__setattr__(handler, "handler", original)
+        self.assertEqual(
+            self.effects.get(authorization_id=uid(2), effect_id=first.record.payload["effect_id"]),
+            first,
+        )
+
+    def test_first_review_and_read_must_match_the_actual_current_network_policy(self):
+        value = to_json_compatible(self.review.payload)
+        value["parents"]["network_policy_digest"] = DIGEST
+        with self.assertRaises(admission_module.OAuthMetadataEffectAdmissionUnavailable):
+            self.admission.prepare(
+                operation=self.op,
+                approval=OAuthMetadataDiscoveryApproval(value),
+                metadata_role="protected_resource",
+                source_uri=SOURCES["protected_resource"],
+            )
+        first = self.reserve()
+        count, calls = self.count(), list(self.effect_calls)
+        with (
+            patch.object(admission_module, "PUBLIC_METADATA_POLICY_DIGEST", DIGEST),
+            self.assertRaises((AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)),
+        ):
+            self.dispatch(first)
+        self.assertEqual((self.count(), self.effect_calls), (count, calls))
         self.assertEqual(
             self.effects.get(authorization_id=uid(2), effect_id=first.record.payload["effect_id"]),
             first,

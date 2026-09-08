@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import pickle
 import socket
 import time
@@ -10,10 +12,11 @@ from threading import Event
 from unittest.mock import patch
 
 from branespace.app.runtime import oauth_metadata_http as http
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataReadRequest,
 )
-from tests.contract.authorization.test_oauth_contracts import request
+from tests.contract.authorization.test_oauth_contracts import frozen, request
 from tests.support.extensions.mcp_gateway import public_dns
 
 SOURCE = "https://mcp.example/.well-known/oauth-protected-resource/mcp"
@@ -52,6 +55,29 @@ def response(body=b"{}", *, status=200, fields=()):
 
 
 class OAuthMetadataHttpTests(unittest.TestCase):
+    def test_actual_fixed_network_policy_matches_the_frozen_commitment(self):
+        expected = frozen("Frozen public metadata network policy")
+        actual = to_json_compatible(http.PUBLIC_METADATA_POLICY)
+        self.assertEqual(actual, expected["policy"])
+        independent = (
+            "sha256:"
+            + hashlib.sha256(
+                json.dumps(
+                    {"protocol": http.PUBLIC_METADATA_POLICY_ID, "value": actual},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode()
+            ).hexdigest()
+        )
+        self.assertEqual(independent, expected["digest"])
+        self.assertEqual(http.PUBLIC_METADATA_POLICY_DIGEST, independent)
+        with self.assertRaises(TypeError):
+            http.PUBLIC_METADATA_POLICY["maximum_dns_answers"] = 1000
+        with self.assertRaises(TypeError):
+            http.PUBLIC_METADATA_POLICY["address_rules"]["allowed_ipv6_network"] = "::/0"
+
     def setUp(self):
         self.sent = OAuthMetadataReadRequest(
             request() | {"deadline_epoch_ms": time.time_ns() // 1_000_000 + 30_000}

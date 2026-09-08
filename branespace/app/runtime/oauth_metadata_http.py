@@ -17,15 +17,68 @@ from queue import Queue
 from threading import BoundedSemaphore, Lock, Thread
 from urllib.parse import urlsplit
 
-from branespace.app.services.connections.public_addresses import require_public_address
+from branespace.app.services.connections.public_addresses import (
+    PUBLIC_ADDRESS_RULES,
+    require_public_address,
+)
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataReadRequest,
     canonical_oauth_endpoint,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
 
-MAX_DOCUMENT = 131_072
-MAX_HEADERS = 16_384
-MAX_FRAMING = 16_384
+PUBLIC_METADATA_POLICY_ID = "oauth_public_strict.v1"
+PUBLIC_METADATA_POLICY = freeze_json_like(
+    {
+        "schema_version": 1,
+        "address_rules": PUBLIC_ADDRESS_RULES,
+        "maximum_dns_answers": 32,
+        "maximum_outstanding_resolvers": 4,
+        "dns_deadline_ms": 5000,
+        "connect_tls_deadline_ms": 10000,
+        "io_deadline_ms": 10000,
+        "operation_deadline_ms": 60000,
+        "maximum_document_bytes": 131072,
+        "maximum_header_bytes": 16384,
+        "maximum_chunk_framing_bytes": 16384,
+        "maximum_chunk_size_line_bytes": 128,
+        "receive_chunk_bytes": 8192,
+        "dns_rechecks": ["before_connect", "before_result_release"],
+        "address_choice": "first_sorted_only",
+        "tls_minimum": "1.2",
+        "tls_identity": "native_ca_and_exact_hostname",
+        "tls_alpn": "http/1.1",
+        "allow_no_alpn": True,
+        "tls_key_logging": False,
+        "method": "GET",
+        "http_versions": ["HTTP/1.0", "HTTP/1.1"],
+        "request_headers": {
+            "Accept": "application/json",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+            "Host": "exact_canonical_authority",
+        },
+        "response_statuses": [200, 404],
+        "success_content_type": "application/json",
+        "accepted_charset": "utf-8",
+        "response_framing": [
+            "content_length",
+            "chunked_without_extensions_or_trailers",
+            "connection_close",
+        ],
+        "header_rules": "ascii_without_duplicates_or_folding",
+        "redirects": False,
+        "retries": False,
+        "ambient_proxy": False,
+        "ambient_credentials": False,
+        "cookie_jar": False,
+    }
+)
+PUBLIC_METADATA_POLICY_DIGEST = value_digest(PUBLIC_METADATA_POLICY_ID, PUBLIC_METADATA_POLICY)
+MAX_DOCUMENT = PUBLIC_METADATA_POLICY["maximum_document_bytes"]
+MAX_HEADERS = PUBLIC_METADATA_POLICY["maximum_header_bytes"]
+MAX_FRAMING = PUBLIC_METADATA_POLICY["maximum_chunk_framing_bytes"]
 _HEADER_NAME = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 
 
@@ -46,10 +99,10 @@ class OAuthPublicDnsResolver:
     """Explicit host-owned pool; timed-out OS resolvers retain their slots."""
 
     def __init__(self):
-        self._slots = BoundedSemaphore(4)
+        self._slots = BoundedSemaphore(PUBLIC_METADATA_POLICY["maximum_outstanding_resolvers"])
 
     def resolve(self, host, port, *, remaining):
-        seconds = min(5.0, remaining())
+        seconds = min(PUBLIC_METADATA_POLICY["dns_deadline_ms"] / 1000, remaining())
         if not self._slots.acquire(blocking=False):
             raise OAuthMetadataTransportUnavailable
         result = Queue(maxsize=1)
@@ -57,7 +110,12 @@ class OAuthPublicDnsResolver:
         def resolve():
             try:
                 answers = socket.getaddrinfo(host, port, socket.AF_UNSPEC, socket.SOCK_STREAM)
-                result.put(answers if type(answers) is list and 1 <= len(answers) <= 32 else None)
+                result.put(
+                    answers
+                    if type(answers) is list
+                    and 1 <= len(answers) <= PUBLIC_METADATA_POLICY["maximum_dns_answers"]
+                    else None
+                )
             except Exception:
                 result.put(None)
             finally:
@@ -142,7 +200,7 @@ class OAuthMetadataHttpTransport:
     def _remaining(self):
         wall = self._request.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000
         mono = (self._deadline_ns - time.monotonic_ns()) / 1_000_000_000
-        if not 0 < wall <= 60_000 or mono <= 0:
+        if not 0 < wall <= PUBLIC_METADATA_POLICY["operation_deadline_ms"] or mono <= 0:
             raise OAuthMetadataTransportUnavailable
         return min(wall / 1000, mono)
 
@@ -182,10 +240,12 @@ class OAuthMetadataHttpTransport:
                 f"GET {parsed.path} HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
                 "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
             ).encode("ascii")
-            connection.settimeout(min(10.0, self._remaining()))
+            connection.settimeout(
+                min(PUBLIC_METADATA_POLICY["io_deadline_ms"] / 1000, self._remaining())
+            )
             connection.sendall(wire)
             response = _MetadataResponse(connection, self._remaining)
-            if response.status not in (200, 404):
+            if response.status not in PUBLIC_METADATA_POLICY["response_statuses"]:
                 raise OAuthMetadataTransportUnavailable
             body = response.body()
             if response.status == 200 and response.content_type != "application/json":
@@ -208,7 +268,11 @@ class OAuthMetadataHttpTransport:
         address = pin.addresses[0]
         family = socket.AF_INET6 if ":" in address else socket.AF_INET
         connection = socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
-        stage_end = time.monotonic_ns() + min(10.0, self._remaining()) * 1_000_000_000
+        stage_end = (
+            time.monotonic_ns()
+            + min(PUBLIC_METADATA_POLICY["connect_tls_deadline_ms"] / 1000, self._remaining())
+            * 1_000_000_000
+        )
 
         def remaining():
             value = min(self._remaining(), (stage_end - time.monotonic_ns()) / 1_000_000_000)
@@ -279,9 +343,14 @@ class _MetadataResponse:
             raise OAuthMetadataTransportUnavailable
 
     def _receive(self):
-        self.connection.settimeout(min(10.0, self.remaining()))
+        self.connection.settimeout(
+            min(PUBLIC_METADATA_POLICY["io_deadline_ms"] / 1000, self.remaining())
+        )
         chunk = self.connection.recv(
-            min(8192, MAX_DOCUMENT + MAX_HEADERS + MAX_FRAMING - self.received + 1)
+            min(
+                PUBLIC_METADATA_POLICY["receive_chunk_bytes"],
+                MAX_DOCUMENT + MAX_HEADERS + MAX_FRAMING - self.received + 1,
+            )
         )
         self.received += len(chunk)
         if self.received > MAX_DOCUMENT + MAX_HEADERS + MAX_FRAMING:
@@ -320,7 +389,7 @@ class _MetadataResponse:
             if transfer.lower() != "chunked" or length is not None:
                 raise OAuthMetadataTransportUnavailable
             while True:
-                line = self._until(b"\r\n", 128)
+                line = self._until(b"\r\n", PUBLIC_METADATA_POLICY["maximum_chunk_size_line_bytes"])
                 self.framing += len(line) + 2
                 if self.framing > MAX_FRAMING or not re.fullmatch(rb"[0-9a-fA-F]{1,8}\r\n", line):
                     raise OAuthMetadataTransportUnavailable

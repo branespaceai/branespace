@@ -6,6 +6,10 @@ import secrets
 import time
 from uuid import uuid4
 
+from branespace.app.runtime.oauth_metadata_http import (
+    PUBLIC_METADATA_POLICY_DIGEST,
+    PUBLIC_METADATA_POLICY_ID,
+)
 from branespace.app.services.plugin_runtime.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
@@ -78,6 +82,7 @@ class OAuthMetadataEffectAdmission:
         """Fresh immutable proposal, never effect admission or a reusable grant."""
         self._route_current()
         o, a, p = operation.record.payload, approval.payload, approval.payload["parents"]
+        self._require_network_policy(p)
         scope = {
             **{f: o[f] for f in ("operation_id", "authorization_id", "lease_generation")},
             "approval_id": a["approval_id"],
@@ -141,6 +146,7 @@ class OAuthMetadataEffectAdmission:
             raise OAuthMetadataEffectAdmissionUnavailable
         invocation.require_parents(operation, approval)
         v = invocation.payload
+        self._require_network_policy(v["authority_scope"])
         if (
             v["activated_manifest_digest"],
             v["runtime_artifact_revision"],
@@ -164,3 +170,11 @@ class OAuthMetadataEffectAdmission:
 
     def _route_current(self):
         _revalidate_exact_provider_runtime_route(runtime_snapshot=self._runtime, seal=self._route)
+
+    @staticmethod
+    def _require_network_policy(value):
+        if (value["network_policy_id"], value["network_policy_digest"]) != (
+            PUBLIC_METADATA_POLICY_ID,
+            PUBLIC_METADATA_POLICY_DIGEST,
+        ):
+            raise OAuthMetadataEffectAdmissionUnavailable
