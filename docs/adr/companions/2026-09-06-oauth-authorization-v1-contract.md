@@ -1648,6 +1648,131 @@ slot may be computed directly from canonical events; no separate pointer table
 is required. Graph repair rebuilds only from those events and never replaces
 an unrelated brane or relation sharing an identity.
 
+## Frozen resource and endpoint commitments
+
+The discovery-input clarification on 2026-09-08 closes preimages of the already
+required deterministic local projections. None is a registration, issuer
+selection, approval, generation publication, credential or effect grant.
+Their ancestors are the exact canonical connection, registration and explicit
+registration-selection facts; raw remote documents are not inputs. Rebuilding
+these projections supplies no live currentness. Their containing authority
+must independently repeat the complete local parent and runtime joins.
+
+The protected-resource digest is H(`connection.authorization.oauth.protected_resource.v1`,
+`{schema_version:1, protected_resource}`) over the exact canonical resource.
+The registration-issuer digest is H(`connection.authorization.oauth.registration_issuer.v1`,
+`{schema_version:1, issuer}`) over the registration's exact canonical issuer;
+the optional empty issuer path retains its existing simple-string semantics.
+The endpoint digest keeps the existing MCP encoding
+H(`connection.endpoint.v1`, `{schema_version:1, endpoint}`).
+
+The `connection.authorization.oauth.resource_indicator.v1` record has exactly
+`schema_id`, `schema_version=1`, `authorization_profile_id`,
+`authorization_profile_digest`, `audience_mechanism=rfc8707_single_resource`,
+`registration_selection_digest`, `registration_record_digest`,
+`protected_resource`, `protected_resource_digest`. It uses the fixed standard
+profile. The selected registration id/digest, type and profile must match the
+selection before construction. Its digest is H(schema id, complete record).
+
+The `connection.authorization.oauth.endpoint_projection.v1` record has exactly
+`schema_id`, `schema_version=1`, `connection_type_id`,
+`connection_type_declaration_digest`, `endpoint_field_projection_digest`,
+`endpoint`, `endpoint_digest`. It accepts only the frozen canonical HTTPS
+endpoint encoding and independently recomputes the endpoint digest. For MCP,
+every shared declared-field and endpoint coordinate must equal the independent
+`agent.tool.remote_endpoint_projection.v1` record; that record must itself be
+`streamable_http` and `oauth_bearer`. These two domain-separated record digests
+are distinct; correspondence never permits a different field or destination.
+Typed correspondence remains the same independently admitted projection check
+at its own boundary. The projection digest is H(schema id, complete record).
+
+The `connection.authorization.oauth.resource_endpoint_binding.v1` record has
+exactly `schema_id`, `schema_version=1`, `authorization_id`, `generation`,
+`connection_binding_digest`, `registration_selection_digest`,
+`registration_record_digest`, `authorization_profile_id`,
+`authorization_profile_digest`, `protected_resource_digest`,
+`audience_mechanism=rfc8707_single_resource`, `resource_indicator_digest`,
+`endpoint_projection_digest`, `endpoint_digest`, `match_policy_id`,
+`canonical_origin_digest`, `resource_path_digest`, `endpoint_path_digest`.
+The sole match-policy id is
+`connection.authorization.oauth.same_origin_segment_path.v1`. The existing
+same-origin and equal-or-slash-descendant path check must succeed before
+construction; each use recomputes the record from the exact parents. The
+canonical origin digest is H(`connection.authorization.oauth.canonical_origin.v1`,
+`{scheme:"https", host, effective_port}`), with an omitted HTTPS port represented
+by integer 443. Both path digests use
+H(`connection.authorization.oauth.canonical_path.v1`, `{path}`), preserving the
+already canonical percent-encoded path. The binding digest is H(schema id,
+complete record); it is not included in its own preimage.
+
+Authorization id uses the canonical UUID grammar and generation is a positive
+signed-64-bit integer. The generation is supplied by the authorization's exact
+admitted attempt and inventory ancestry; this projection cannot reserve or
+publish one. A proposed binding in the discovery review does not create a
+credential generation. No lease/generation alias or independent counter is
+introduced. The first review's parent digests commit deterministic projections
+from its local ancestors, rather than an omitted independent canonical record.
+These three complete records are each bounded to 8 KiB; unknown fields, Boolean
+integers, changed resource bytes and different digest encodings reject.
+
+The fixed public fixture below commits complete records. Its ancestor digests
+are inert test coordinates, never evidence of activation or consent.
+
+```json
+{
+  "binding": {
+    "digest": "sha256:ddaad51ec40249b84bdb3ca731ba5d91a8f48fe51cd9d1a384438b1d963e7ca0",
+    "record": {
+      "audience_mechanism": "rfc8707_single_resource",
+      "authorization_id": "00000000-0000-4000-8000-000000000078",
+      "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+      "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1",
+      "canonical_origin_digest": "sha256:dce7327636022fa50563d2f2750a07c023aaef5b4cdb1c945ba9f0edddefce6b",
+      "connection_binding_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "endpoint_digest": "sha256:fb5992bf9b060fe18cff6a47135ac555185d1a68350d83bfecc87d5bfbd2f99c",
+      "endpoint_path_digest": "sha256:1a4f113f018f37b2fbbf293d154b67345ee864a88e45aa2c979ecd467d71dd7e",
+      "endpoint_projection_digest": "sha256:14b39249f60989f2125911f161bd3ed09dfc5733c290672dd940b28362f2959d",
+      "generation": 1,
+      "match_policy_id": "connection.authorization.oauth.same_origin_segment_path.v1",
+      "protected_resource_digest": "sha256:169cdc6e097f18ca4fdb641f24ee3e31bed17ee557e71e0c3726a1c7538585ee",
+      "registration_record_digest": "sha256:9ca115ccedd47ed8f4fa8a2354d93cfcb61af80906d22f0e89f569da206b566e",
+      "registration_selection_digest": "sha256:695c18692e8f667a5878f2eaa026294a09938e90b643a326c54e60a68205f1dd",
+      "resource_indicator_digest": "sha256:7ec99aeced75f8c875ac8dd078f29675c209e36476960b31910d985fe831872f",
+      "resource_path_digest": "sha256:a69cb017ea5cecd78f83c12b1433170c77465666be52e5dcc3c75bc1790332c0",
+      "schema_id": "connection.authorization.oauth.resource_endpoint_binding.v1",
+      "schema_version": 1
+    }
+  },
+  "endpoint_projection": {
+    "digest": "sha256:14b39249f60989f2125911f161bd3ed09dfc5733c290672dd940b28362f2959d",
+    "record": {
+      "connection_type_declaration_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "connection_type_id": "fixture.connection",
+      "endpoint": "https://resource.example/workspace/mcp",
+      "endpoint_digest": "sha256:fb5992bf9b060fe18cff6a47135ac555185d1a68350d83bfecc87d5bfbd2f99c",
+      "endpoint_field_projection_digest": "sha256:740370ecf58a04a7f6e4e55cf354c3b97364069be10e2dfd9d28ef6c8c63bf66",
+      "schema_id": "connection.authorization.oauth.endpoint_projection.v1",
+      "schema_version": 1
+    }
+  },
+  "indicator": {
+    "digest": "sha256:7ec99aeced75f8c875ac8dd078f29675c209e36476960b31910d985fe831872f",
+    "record": {
+      "audience_mechanism": "rfc8707_single_resource",
+      "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+      "authorization_profile_id": "connection.authorization.oauth.authorization_code_pkce.v1",
+      "protected_resource": "https://resource.example/workspace",
+      "protected_resource_digest": "sha256:169cdc6e097f18ca4fdb641f24ee3e31bed17ee557e71e0c3726a1c7538585ee",
+      "registration_record_digest": "sha256:9ca115ccedd47ed8f4fa8a2354d93cfcb61af80906d22f0e89f569da206b566e",
+      "registration_selection_digest": "sha256:695c18692e8f667a5878f2eaa026294a09938e90b643a326c54e60a68205f1dd",
+      "schema_id": "connection.authorization.oauth.resource_indicator.v1",
+      "schema_version": 1
+    }
+  },
+  "issuer_digest": "sha256:08ebe2cd372dcb18559e28ceef282690cf2e5faec2af2afc3602f15341c9301c"
+}
+```
+
 ## Frozen public metadata normalization
 
 The adapter-descriptor clarification on 2026-09-08 fixes the already required

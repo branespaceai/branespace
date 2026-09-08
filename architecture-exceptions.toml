@@ -2,6 +2,14 @@ version = 1
 
 [[exceptions]]
 rule = "package_direct_children"
+path = "branespace/plugin_api/contracts/connection_authorization_oauth_v1"
+ceiling = 17
+owner = "ADR-160"
+reason = "Keep deterministic resource and endpoint commitment records separate from URI parsing, registration provenance, presenter approvals and effect journals. Combining them with URI parsing would introduce a registration/parser dependency cycle; these projections grant no consent, currentness or credential authority."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
 path = "tests/integration/agents/function_tools"
 ceiling = 17
 owner = "ADR-159/ADR-160"

@@ -20,6 +20,11 @@ from branespace.kernel.ports.transactions import TransactionScopeError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_bindings import (
+    OAuthEndpointProjection,
+    OAuthResourceEndpointBinding,
+    OAuthResourceIndicator,
+)
 from tests.integration.extensions.authorization import test_source_setup as setup_fixture
 from tests.support.connections.fixtures import last_event_sequence
 
@@ -73,6 +78,24 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
         with patch("socket.getaddrinfo", side_effect=AssertionError("input resolution did DNS")):
             result = self.resolve(source)
             self.assertEqual(self.resolve(source), result)
+            parents = {
+                "authorization_id": str(uuid4()),
+                "generation": 1,
+                "connection_binding_digest": result.origin.connection_digest,
+                "indicator": OAuthResourceIndicator.from_registration(
+                    result.registration, result.selection
+                ),
+                "endpoint_projection": OAuthEndpointProjection.from_remote_projection(
+                    result.origin.endpoint_projection
+                ),
+            }
+            binding = OAuthResourceEndpointBinding.from_parents(**parents)
+            self.assertIsNone(binding.require_parents(**parents))
+            self.assertEqual(binding.payload["registration_selection_digest"], selection.digest)
+            self.assertEqual(
+                binding.payload["endpoint_digest"],
+                result.origin.endpoint_projection.endpoint_digest,
+            )
         self.assertEqual((result.registration, result.selection), (registration, selection))
         self.assertEqual(result.origin.endpoint, "https://mcp.example/mcp")
         self.assertEqual(

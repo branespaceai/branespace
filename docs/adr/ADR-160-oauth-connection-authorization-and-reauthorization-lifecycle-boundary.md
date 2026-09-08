@@ -84,6 +84,9 @@ pre-I/O marker; no operation stage becomes reentrant effect authority.
 Its concrete discovery-policy commitment includes the fixed public-address
 rules, DNS/read limits and TLS/wire restrictions; admission rechecks that
 commitment rather than accepting a caller's arbitrary policy digest.
+The discovery-input clarification fixes the existing resource-indicator and
+endpoint-binding commitment preimages. They remain deterministic projections
+of exact local ancestors; a matching digest grants no consent or credential use.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

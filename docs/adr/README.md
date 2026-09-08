@@ -320,6 +320,8 @@ one-use reservation/dispatch CAS and terminal trace. Each discovery role has
 one attempt per authorization operation; uncertain acknowledgement never retries.
 The concrete discovery-policy commitment binds the public-address rules and
 bounded DNS/TLS/HTTP behavior used by the host reader.
+The discovery-input clarification fixes the derived resource/endpoint preimages
+and exact correspondence with the independently admitted MCP projection.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,
