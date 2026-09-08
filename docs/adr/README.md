@@ -308,6 +308,10 @@ The adapter-descriptor clarification fixes the existing pure schema/membrane
 coordinates and acyclic runtime contribution commitment, with no effect grant.
 Trusted code loading for registration supplies no metadata-operation context or
 I/O; the distinct approval remains mandatory before effect admission.
+The discovery-ceremony clarification fixes attempt-scoped adapter choice,
+replayable reservation intent, initial graph ownership and review revisions.
+The existing approval and exclusive-writer graphs remain unchanged; canonical
+inspection, replay and expiry never supply consent or repeat an effect.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

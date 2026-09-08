@@ -14,6 +14,7 @@ from ._adapters import (
     OAuthPublicMetadataAdapter,
     oauth_metadata_runtime_contribution_digest,
 )
+from ._approvals import OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID, OAuthMetadataDiscoveryApproval
 from ._effects import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,
@@ -43,6 +44,7 @@ from ._metadata import (
     oauth_metadata_candidate_uri,
     validate_oauth_metadata_result,
 )
+from ._operations import OAUTH_OPERATION_RECORD_SCHEMA_ID, OAuthAuthorizationOperation
 from ._profile import STANDARD_OAUTH_AUTHORIZATION_PROFILE, OAuthAuthorizationProfile
 from ._registration import (
     OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
@@ -68,6 +70,8 @@ __all__ = (
     "OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION",
     "OAUTH_CODE_EXCHANGE",
     "OAUTH_METADATA_READ",
+    "OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID",
+    "OAUTH_OPERATION_RECORD_SCHEMA_ID",
     "OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID",
     "OAUTH_PUBLIC_METADATA_RUNTIME_SCHEMA_ID",
     "OAUTH_PUBLIC_METADATA_MEMBRANE_ID",
@@ -82,6 +86,7 @@ __all__ = (
     "OAUTH_TOKEN_REFRESH",
     "STANDARD_OAUTH_AUTHORIZATION_PROFILE",
     "OAuthAuthorizationProfile",
+    "OAuthAuthorizationOperation",
     "OAuthBrowserLaunchRequest",
     "OAuthBrowserLaunchResponse",
     "OAuthClientRegistration",
@@ -92,6 +97,7 @@ __all__ = (
     "OAuthContractValidationError",
     "OAuthEffectPackage",
     "OAuthMetadataReadRequest",
+    "OAuthMetadataDiscoveryApproval",
     "OAuthMetadataReadResponse",
     "OAuthPublicMetadataDocument",
     "OAuthPublicMetadataAdapter",

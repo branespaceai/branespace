@@ -508,6 +508,22 @@ binds that descriptor to one pure callable and its runtime artifact. Facet and
 runtime stage, publish, disable, and disappear atomically under the ordinary
 plugin lifecycle; partial publication is unavailable.
 
+One plugin may stage at most 128 such descriptors. Each runtime contribution
+uses one plain synchronous Python function with exactly one mandatory positional
+request argument; asynchronous/generator functions, callable objects, optional
+arguments and extra arguments are outside this membrane. These registration
+restrictions grant no operation context or execution authority.
+
+The discovery-ceremony clarification on 2026-09-08 scopes this explicit adapter
+choice to its authorization attempt. Connect offers a fresh compatible-adapter
+snapshot and requires an explicit choice, including for a sole option. The
+first approval's closed parent metadata retains the complete inert descriptor,
+activated manifest/artifact coordinates and option/presenter commitments. It
+is the durable evidence of that attempt's choice; there is no ambient default
+or independent adapter pointer to follow. The chosen commitment is carried
+unchanged into the second approval and successful authorization binding.
+Changing it requires the existing full explicit reauthorization path.
+
 A host-owned, prevalidated `OAuthClientRegistration` catalog is the sole source
 of client identity. Each immutable record binds its registration id and digest,
 stable registration-slot digest;
@@ -2565,13 +2581,236 @@ that custody. Private comparison custody is cleared on all terminal paths;
 this does not revoke bytes already received by the trusted gateway or remote
 recipient and does not classify whether an external effect happened.
 
+## Frozen discovery ceremony records
+
+The discovery-ceremony clarification on 2026-09-08 fixes the existing attempt
+and first review as closed metadata records. Their domain-separated digests
+use their schema ids, respectively
+`connection.authorization.oauth.operation.v1` and
+`connection.authorization.oauth.metadata_discovery_approval.v1`, over the
+complete record. Operation records are immutable; subsequent stage revisions
+do not rewrite reservation intent. Connection ids retain ADR-074's
+`conn_` plus 32 lowercase hex encoding. Authorization, operation, approval,
+challenge and option/snapshot identities use canonical UUIDs. Revisions,
+generations and times are signed-64-bit integers; Boolean coercion rejects.
+
+The first reservation introduces the authorization identity and its exact
+connection/profile coordinates from that full operation record. Its
+authorization revision is initially zero in `absent`, with generation zero
+and no binding. The first consumed discovery approval starts `authorizing`
+at the next authorization revision, together with the `discovering` operation
+stage in one writer transaction. An introducing reservation cannot replace an
+existing authorization identity for the same connection/profile or steal a
+held writer; a known settlement leaves the lease generation intact when
+emptying it. Every subsequent reservation uses the next generation and the
+exact lifecycle predecessor/revision. Unknown settlement retains its owner.
+
+Both authorization and operation branes use the introducing reservation event
+as their source (the authorization retains the first reservation across
+attempts). The authorization relation has UUIDv5(authorization UUID, relation
+type), position 1 role `authorization` targeting that brane, and position 2
+role `connection` targeting the exact earlier connection-created event.
+Connections are not fabricated as branes. The operation relation has
+UUIDv5(operation UUID, relation type), position 1 role `operation` and
+position 2 role `authorization`, both brane targets. Relations use schema
+version 1, weight 1 and the appropriate introducing event as source.
+An approval is a brane of its phase schema, sourced by its first
+`approval.transitioned` event; its closed event/record retain the exact
+operation and authorization. Repair reconstructs owned branes, relations and
+adjacency from these facts, never consent, current eligibility or dispatch.
+
+A prepared review has revision 1. Approve or deny is revision 2; consume
+is revision 3 and only follows approval. Expiry/invalidation has revision 2
+when prepared, or 3 when already approved. Every transition retains every
+parent, option, challenge, rendering, nonce and deadline unchanged; only its
+state, revision and the presenter proof introduced by the decision may change.
+The CLI branch always has null presenter session and Web-proof digest.
+The HTTP branch requires an exact session UUID and proof digest for approve,
+deny and all successors of approval. Validating these shapes cannot establish
+a trusted presenter; that separate participant must validate the decision.
+
+The adapter choice retains its complete descriptor and independently checked
+digest, activated manifest and runtime artifact, and one explicitly selected
+option UUID from the host-issued snapshot. Its selection digest is
+H(`connection.authorization.oauth.adapter_selection.v1`, complete choice).
+Snapshot/presenter commitments live in the containing approval. The descriptor
+must exactly match its connection type and fixed authorization profile.
+The fixed `connection.authorization.oauth.standard_discovery.v1` rule derives
+one protected-resource candidate and one authorization-server candidate;
+`maximum_reads=2` for this rule, within the general eight-document ceiling.
+The first-phase network identity is `oauth_public_strict.v1`; its digest
+must independently match the actual host policy before effect admission.
+URI and resource commitments are revalidated from exact local parents; raw
+endpoints and remote documents do not enter this review record.
+
+Preparation atomically reserves the writer, records the prepared approval and
+advances to `discovery_approval`. A trusted decision changes only the prepared
+review. Consumption atomically commits the consumed review, its exact digest
+as the stage commitment, and the lifecycle transition; uncertain commit or
+readback supplies no dispatch. Historical preparation replay returns metadata
+only. Neither read nor replay may reconsume a review or extend its deadline.
+
+Proven pre-exchange cleanup retains one closed reason: `cancelled`, `denied`,
+`expired`, `parents_changed`, `discovery_failed` or
+`interrupted_before_exchange`. Its absence commitment is
+H(`connection.authorization.oauth.pre_exchange_absence.v1`,
+`{operation_record_digest, operation_revision, approval_record_digest,
+lease_generation, diagnostic_code}`), after any approval invalidation.
+This commitment is never evidence by itself: the coordinator must establish
+durable credential-dispatch absence. An unknown/unimplemented effect or custody
+fact cannot be ignored to manufacture that absence. A consumed review remains
+consumed after cleanup. Metadata discovery success alone cannot settle the
+whole authorization as succeeded.
+
+The fixture below freezes complete field inventories and independent example
+record commitments. The example uses the fixed descriptor above, synthetic
+identities and public commitments, and has no live authority.
+
+```json
+{
+  "operation_fields": [
+    "authorization_id",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "connection_binding_digest",
+    "connection_id",
+    "deadline_epoch_ms",
+    "expected_authorization_revision",
+    "expected_connection_revision",
+    "lease_generation",
+    "operation_id",
+    "operation_kind",
+    "owner_digest",
+    "predecessor_state",
+    "request_commitment_digest",
+    "schema_id",
+    "schema_version"
+  ],
+  "approval_fields": [
+    "approval_id",
+    "authorization_id",
+    "challenge_id",
+    "deadline_epoch_ms",
+    "issued_at_epoch_ms",
+    "nonce",
+    "operation_id",
+    "options_snapshot_digest",
+    "options_snapshot_id",
+    "parents",
+    "phase",
+    "presenter_origin",
+    "presenter_proof_digest",
+    "presenter_session_id",
+    "revision",
+    "schema_id",
+    "schema_version",
+    "state",
+    "trusted_rendering_digest"
+  ],
+  "discovery_parent_fields": [
+    "adapter_choice",
+    "adapter_selection_digest",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "authorization_server_candidate_digest",
+    "connection_binding_digest",
+    "connection_id",
+    "connection_revision",
+    "connection_type_declaration_digest",
+    "connection_type_id",
+    "discovery_rules_id",
+    "maximum_reads",
+    "network_policy_digest",
+    "network_policy_id",
+    "protected_resource_candidate_digest",
+    "protected_resource_digest",
+    "registration_id",
+    "registration_issuer_digest",
+    "registration_record_digest",
+    "registration_selection_digest",
+    "registration_selection_id",
+    "resource_endpoint_binding_digest",
+    "resource_indicator_digest"
+  ],
+  "adapter_choice_fields": [
+    "activated_manifest_digest",
+    "descriptor_digest",
+    "descriptor_record",
+    "option_id",
+    "runtime_artifact_revision"
+  ],
+  "approval_event_fields": [
+    "approval_id",
+    "approval_record",
+    "authorization_id",
+    "expected_revision",
+    "from_state",
+    "operation_id",
+    "phase",
+    "presenter_proof_digest",
+    "record_digest",
+    "revision",
+    "schema_version",
+    "subject_id",
+    "to_state"
+  ],
+  "operation_event_fields": {
+    "kernel.connection_authorization.oauth.operation.reserved": [
+      "authorization_id",
+      "connection_id",
+      "deadline_epoch_ms",
+      "expected_authorization_revision",
+      "expected_connection_revision",
+      "expected_revision",
+      "lease_generation",
+      "operation_id",
+      "operation_kind",
+      "operation_record",
+      "owner_digest",
+      "predecessor_state",
+      "record_digest",
+      "request_commitment_digest",
+      "revision",
+      "schema_version",
+      "subject_id"
+    ],
+    "kernel.connection_authorization.oauth.operation.staged": [
+      "authorization_id",
+      "expected_revision",
+      "from_stage",
+      "lease_generation",
+      "operation_id",
+      "revision",
+      "schema_version",
+      "stage_commitment_digest",
+      "subject_id",
+      "to_stage"
+    ],
+    "kernel.connection_authorization.oauth.operation.settled": [
+      "authorization_id",
+      "diagnostic_code",
+      "expected_revision",
+      "lease_generation",
+      "operation_id",
+      "outcome",
+      "revision",
+      "schema_version",
+      "settlement_evidence_digest",
+      "subject_id"
+    ]
+  },
+  "example_operation_digest": "sha256:ab8d033f3261a6843dd67dc2b7b333394997523df2959eb005eabb6505977172",
+  "example_prepared_approval_digest": "sha256:2bae4f67b04005e37689ef969116ae513d5072d6b2c88f1b6410a2b26204ad54"
+}
+```
+
 ## Frozen durable records, events, and replay
 
 Canonical source is `kernel.connection_authorizations.oauth`. Every metadata
 event has schema_version=1, its exact subject UUID, positive revision, and
 expected_revision (0 only for a new subject, otherwise its predecessor).
-Unknown fields reject. The existing event envelope supplies event/transaction
-identity, source, timestamp, and actor; these are not duplicated as loose
+Unknown fields reject. The existing event envelope supplies event identity,
+source, timestamp, and actor; these are not duplicated as loose
 payload. Record digests use ADR-117 canonical bytes and domain-separated
 H(protocol,value) as defined by the owning record identity, excluding only its
 own digest. Durable authority scopes retain the existing scoped-permission
@@ -2612,7 +2851,7 @@ credentials, credential derivatives, vault addresses, or secret references.
 | client_registration.retired | registration_id, slot_digest, record_digest | exact current slot only; no replacement and no cross-slot target |
 | client_registration_selection.published | selection_id, slot_digest, selection_record, record_digest, expected_slot_revision, supersedes_selection_id_and_digest | fresh immutable UUID; full closed record; exact predecessor and next slot revision; trusted presenter and current option/parents required at admission |
 | client_registration_selection.cleared | selection_id, slot_digest, record_digest, expected_slot_revision | exact current record only; preserves history and increments the slot revision even when emptied |
-| operation.reserved | operation_id, authorization_id, connection_id, operation_kind, predecessor_state, expected_connection_revision, expected_authorization_revision, lease_generation, owner_digest, request_commitment_digest, deadline_epoch_ms | kinds authorize, reauthorize, refresh, reconcile, disconnect; one writer lease, retain exact predecessor/quarantine |
+| operation.reserved | operation_id, authorization_id, connection_id, operation_kind, predecessor_state, expected_connection_revision, expected_authorization_revision, lease_generation, owner_digest, request_commitment_digest, deadline_epoch_ms, operation_record, record_digest | full immutable attempt includes exact connection binding and profile; kinds authorize, reauthorize, refresh, reconcile, disconnect; one writer lease, retain exact predecessor/quarantine |
 | operation.staged | operation_id, authorization_id, from_stage, to_stage, lease_generation, stage_commitment_digest | exact closed stage predecessor and matching lease |
 | approval.transitioned | approval_id, operation_id, authorization_id, phase, from_state, to_state, approval_record, record_digest, presenter_proof_digest | phases metadata_discovery or browser_ceremony; separate prepared/approved/consumed graph; CLI proof null only for validated controlling-terminal branch |
 | lifecycle.transitioned | authorization_id, operation_id, from_state, to_state, binding_digest, generation, diagnostic_code | exact graph below; host evidence, never provider state claim |

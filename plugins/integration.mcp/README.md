@@ -68,7 +68,10 @@ registration or profile changes invalidate them. The saved selection remains
 inspectable after replacement or restart, and an uncertain result reports its
 selection id. Selection does not grant authorization or make OAuth tools ready.
 
-This R&D checkpoint includes local registration and selection. The callback receiver,
-metadata-discovery approval, browser ceremony, token custody and OAuth tool
-readiness are still under implementation. The registration command itself
-does not start a receiver or contact the issuer.
+This R&D checkpoint includes local registration and selection. Core also has
+an internal event-backed first-approval journal with exclusive attempt leases,
+restart inspection and proven pre-exchange cancellation. Its host participants
+still need the Connect presenter and effect coordinator. The callback receiver,
+metadata network dispatch, browser ceremony, token custody and OAuth tool
+readiness are still under implementation. The registration command itself does
+not start a receiver or contact the issuer.

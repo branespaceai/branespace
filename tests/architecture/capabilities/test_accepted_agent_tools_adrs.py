@@ -49,6 +49,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         text = companion(160)
         for kind, record_name, digest_name in (
             ("client_registration.published", "registration_record", "record_digest"),
+            ("operation.reserved", "operation_record", "record_digest"),
             ("approval.transitioned", "approval_record", "record_digest"),
             ("credential_candidate.validated", "validation_fact", "validation_fact_digest"),
             ("binding.published", "binding_record", "binding_digest"),
@@ -96,6 +97,33 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             "*.py"
         ):
             self.assertNotRegex(path.read_text(), r"(?i)\b(?:oauth|pkce|browser|endpoint|token)\b")
+
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval_events import (
+            APPROVAL_EVENT_FIELDS,
+            APPROVAL_TRANSITIONED_EVENT,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+            OPERATION_EVENT_FIELDS,
+        )
+
+        for kind, inventory in dict(
+            OPERATION_EVENT_FIELDS,
+            **{
+                APPROVAL_TRANSITIONED_EVENT: APPROVAL_EVENT_FIELDS,
+            },
+        ).items():
+            suffix = kind.removeprefix("kernel.connection_authorization.oauth.")
+            row = next(line for line in text.splitlines() if line.startswith(f"| {suffix} |"))
+            self.assertEqual(
+                inventory - {"schema_version", "subject_id", "revision", "expected_revision"},
+                set(row.split("|")[2].strip().split(", ")),
+            )
+        for phrase in (
+            "discovery-ceremony clarification",
+            "Connections are not fabricated as branes",
+            "uncertain commit or\nreadback supplies no dispatch",
+        ):
+            self.assertIn(phrase, text)
 
     def test_static_recipient_review_is_a_distinct_closed_signed_decision(self):
         from branespace.app.services.local_access.web_shell_presenter.recipient_proof import (

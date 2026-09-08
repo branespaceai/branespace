@@ -455,13 +455,18 @@
     ],
     "requires": []
   },
-  "brane_types": ["connection.authorization.oauth.client_registration.v1", "connection.authorization.oauth.client_registration_selection.v1"],
-  "relation_types": ["connection.authorization.oauth.client_registration.source.v1", "connection.authorization.oauth.client_registration_selection.registration.v1"],
+  "brane_types": ["connection.authorization.oauth.client_registration.v1", "connection.authorization.oauth.client_registration_selection.v1", "connection.authorization.oauth.record.v1", "connection.authorization.oauth.operation.v1", "connection.authorization.oauth.metadata_discovery_approval.v1"],
+  "relation_types": ["connection.authorization.oauth.client_registration.source.v1", "connection.authorization.oauth.client_registration_selection.registration.v1", "connection.authorization.oauth.connection.v1", "connection.authorization.oauth.operation.authorization.v1"],
   "event_types": [
     "kernel.connection_authorization.oauth.client_registration.published",
     "kernel.connection_authorization.oauth.client_registration.retired",
     "kernel.connection_authorization.oauth.client_registration_selection.published",
-    "kernel.connection_authorization.oauth.client_registration_selection.cleared"
+    "kernel.connection_authorization.oauth.client_registration_selection.cleared",
+    "kernel.connection_authorization.oauth.operation.reserved",
+    "kernel.connection_authorization.oauth.operation.staged",
+    "kernel.connection_authorization.oauth.operation.settled",
+    "kernel.connection_authorization.oauth.approval.transitioned",
+    "kernel.connection_authorization.oauth.lifecycle.transitioned"
   ],
   "projections": [],
   "streams": [],

@@ -68,6 +68,12 @@ The same-date adapter-descriptor clarification closes the existing pure
 membrane's schema and acyclic contribution commitments and atomic publication.
 Trusted runtime registration supplies no effect context; metadata admission and
 dispatch still require the first consumed approval.
+The same-date discovery-ceremony clarification retains the explicit adapter
+choice in its attempt's first approval and the complete immutable attempt in
+its reservation event. It closes initial authorization graph ownership and
+review revision encoding. The two existing approvals share one protocol-neutral
+state graph; exclusive writer generations cannot be stolen on deadline. These
+mechanical records confer neither consent nor effect authority.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,
