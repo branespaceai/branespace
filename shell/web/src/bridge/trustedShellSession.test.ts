@@ -196,6 +196,14 @@ describe("trusted Web Shell session expiry", () => {
       presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
       toolBindingId: "11111111-1111-4111-8111-111111111111",
     })).rejects.toThrow("Command authority unavailable.");
+    await expect(session.commands.inspectFunctionToolGrants({
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      computerAllowance: 16, delegationLifetimeSeconds: 1800,
+    })).rejects.toThrow("Presenter authority unavailable.");
+    await expect(session.commands.authorizeFunctionToolGrants({
+      presetId: `preset_${"1".repeat(32)}`, expectedPresetRevision: `rev_${"2".repeat(32)}`,
+      snapshotId: "11111111-1111-4111-8111-111111111111", idempotencyKey: "expired",
+    })).rejects.toMatchObject({ state: "refused" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

@@ -38,6 +38,7 @@ import { createDefaultConnectionCredentialOperations } from "./defaultConnection
 import { createConnectionOperations } from "./connectionClient";
 import { createRemoteToolOperations } from "./remoteToolClient";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
+import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
 import { createRelevanceAuthorizationOperations } from "./relevanceAuthorizationClient";
 import {
@@ -52,6 +53,7 @@ import type { DefaultConnectionCredentialOperations } from "../contracts/default
 import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { FunctionToolProfileOperations } from "../contracts/functionTools";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type { DomainRecordOperations } from "../contracts/domainRecords";
@@ -93,6 +95,7 @@ export interface TrustedCommandOperations
     ConnectionOperations,
     RemoteToolOperations,
     FunctionToolProfileOperations,
+    FunctionToolGrantOperations,
     DomainRecordAuthorityOperations,
     RelevanceAuthorizationOperations,
     Partial<BrowserBindingOperations> {}
@@ -417,6 +420,13 @@ export function createTrustedShellSession(
     ...createConnectionOperations(routeClient),
     ...createRemoteToolOperations(routeClient),
     ...createFunctionToolProfileOperations(routeClient),
+    ...createFunctionToolGrantOperations(routeClient, () => {
+      const metadata = retainedPresenterMetadata;
+      if (!isActive() || metadata === undefined) {
+        throw new Error("Presenter authority unavailable.");
+      }
+      return metadata.presenterSessionId;
+    }),
     ...domainRecordAuthorities,
     ...createRelevanceAuthorizationOperations(routeClient),
     ...domainRecords,

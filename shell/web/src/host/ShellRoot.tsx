@@ -234,6 +234,7 @@ function ProductShell(props: ProductShellProps) {
           connections={props.commands}
           remoteTools={props.commands}
           functionToolProfiles={props.commands}
+          functionToolGrants={props.commands}
           browserBindings={props.commands}
           domainRecordAuthorities={props.commands}
           relevanceAuthorizations={props.commands}

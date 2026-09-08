@@ -6,11 +6,13 @@ import {
 } from "../contracts/functionTools";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 
 export interface FunctionToolProfileServices {
   readonly profiles: FunctionToolProfileOperations | undefined;
   readonly remoteTools: RemoteToolOperations | undefined;
   readonly connections: ConnectionOperations | undefined;
+  readonly grants?: FunctionToolGrantOperations;
 }
 
 export function createFunctionToolProfilesController(props: {

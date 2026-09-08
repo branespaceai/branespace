@@ -22,6 +22,10 @@ import type { OnboardingOperations } from "../contracts/onboarding";
 import { SystemProfilesPanel } from "./SystemProfilesPanel";
 import { createFunctionToolProfilesController } from "./functionToolProfilesController";
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
+import {
+  GRANT_PROFILE,
+  GRANT_REVIEW,
+} from "../../test-support/functionToolGrants";
 
 vi.mock("../bridge/agenticClient", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../bridge/agenticClient")>()),
@@ -91,6 +95,11 @@ function fixture(initial: readonly FunctionToolProfile[] = []) {
       .fn()
       .mockResolvedValue({ ...OPTIONS, options: [] }),
   } satisfies FunctionToolProfileOperations;
+  const grants = {
+    inspectFunctionToolGrants: vi.fn().mockResolvedValue(GRANT_REVIEW),
+    authorizeFunctionToolGrants: vi.fn(),
+    revokeFunctionToolGrant: vi.fn(),
+  };
   const changed = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
@@ -108,13 +117,14 @@ function fixture(initial: readonly FunctionToolProfile[] = []) {
             profiles,
             remoteTools: undefined,
             connections: undefined,
+            grants,
           }}
         />
       ),
       host,
     ),
   );
-  return { host, old, profiles, changed };
+  return { host, old, profiles, changed, grants };
 }
 function button(host: HTMLElement, name: string) {
   const item = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -135,6 +145,72 @@ function change(host: HTMLElement, label: string, value: string) {
 }
 
 describe("function-tool profiles in Settings", () => {
+  test("keeps saved provider selections visible after asynchronous choices arrive", async () => {
+    const { host, profiles } = fixture([GRANT_PROFILE]);
+    let finish!: (value: typeof CHOICES) => void;
+    profiles.listFunctionToolCompositionOptions.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+      ).not.toBeNull(),
+    );
+    button(host, `Edit ${DRAFT.displayName}`).click();
+    await vi.waitFor(() =>
+      expect(
+        profiles.listFunctionToolCompositionOptions,
+      ).toHaveBeenCalledOnce(),
+    );
+    finish(CHOICES);
+    await vi.waitFor(() => {
+      const value = (label: string) =>
+        host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!
+          .selectedOptions[0]!.value;
+      expect(value("Agent provider")).toBe(DRAFT.agentProviderId);
+      expect(value("Function-tool model")).toContain(DRAFT.modelId);
+      expect(value("Function-tool computer")).toBe(
+        GRANT_PROFILE.computerSelectionId,
+      );
+    });
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("keeps Profile details open until an in-flight permission command settles", async () => {
+    const { host, grants } = fixture([GRANT_PROFILE]);
+    let finish!: () => void;
+    grants.authorizeFunctionToolGrants.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector(`[data-profile-id="${PRESET_ID}"]`),
+      ).not.toBeNull(),
+    );
+    button(host, `View details for ${DRAFT.displayName}`).click();
+    button(host, "Review current permissions").click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain("Authorize captured permission set"),
+    );
+    button(host, "Authorize captured permission set").click();
+    expect(button(host, "Close profile details").disabled).toBe(true);
+    expect(button(host, "Done").disabled).toBe(true);
+    const dialog = host.querySelector('[role="dialog"]')!;
+    dialog.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(host.querySelector('[role="dialog"]')).toBe(dialog);
+    finish();
+    await vi.waitFor(() => expect(button(host, "Done").disabled).toBe(false));
+    button(host, "Done").click();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   test("reads shared MCP dependencies only on request and follows a page with no matches", async () => {
     const { host, profiles } = fixture([fixtureProfile()]);
     await vi.waitFor(() =>

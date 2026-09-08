@@ -176,6 +176,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
         def control_scan_source(source: str, relative_path: str) -> str:
+            if relative_path == "host/FunctionToolGrantPanel.tsx":
+                # ADR-159 admits revocation of a captured, exact Profile grant.
+                # Only this selector-bound control is exempt from the legacy
+                # generic permission-prompt/recovery presentation ban.
+                for exact_control in (
+                    "Revoke shared permission",
+                    "Revoke ${roleLabel(requirement)} for all exact grant dependents",
+                    "controller.revoke(requirement)",
+                ):
+                    source = source.replace(exact_control, "")
             if relative_path == "contracts/permissionGrantAudit.ts":
                 for diagnostic in allowed_permission_grant_audit_diagnostics:
                     source = re.sub(

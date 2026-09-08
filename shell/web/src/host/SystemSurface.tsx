@@ -45,6 +45,7 @@ import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { FunctionToolProfileOperations } from "../contracts/functionTools";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 import { parseSettingsDraft, formatSettings, systemErrorMessage } from "./systemSettingsDraft";
 import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
@@ -124,6 +125,7 @@ interface SystemSurfaceProps {
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
   functionToolProfiles?: FunctionToolProfileOperations;
+  functionToolGrants?: FunctionToolGrantOperations;
   browserBindings?: Partial<BrowserBindingOperations>;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
   relevanceAuthorizations?: RelevanceAuthorizationOperations;
@@ -934,7 +936,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           error={profilesError()}
           loading={systemLoading()}
           operations={props.compositionPresets}
-          functionTools={{ profiles: props.functionToolProfiles, remoteTools: props.remoteTools, connections: props.connections }}
+          functionTools={{ profiles: props.functionToolProfiles, remoteTools: props.remoteTools, connections: props.connections, grants: props.functionToolGrants }}
           agenticHost={props.agenticHost}
           onRunProfilesChanged={props.onRunProfilesChanged}
         />

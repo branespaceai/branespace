@@ -24,6 +24,7 @@ import type { PluginViewOperations } from "../contracts/pluginViews";
 import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { FunctionToolProfileOperations } from "../contracts/functionTools";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type {
@@ -59,6 +60,7 @@ interface SurfaceHostProps {
   connections?: ConnectionOperations | undefined;
   remoteTools?: RemoteToolOperations | undefined;
   functionToolProfiles?: FunctionToolProfileOperations | undefined;
+  functionToolGrants?: FunctionToolGrantOperations | undefined;
   browserBindings?: Partial<BrowserBindingOperations> | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
   relevanceAuthorizations?: RelevanceAuthorizationOperations | undefined;
@@ -569,6 +571,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           connections={props.connections}
           remoteTools={props.remoteTools}
           functionToolProfiles={props.functionToolProfiles}
+          functionToolGrants={props.functionToolGrants}
           browserBindings={props.browserBindings}
           domainRecordAuthorities={props.domainRecordAuthorities}
           relevanceAuthorizations={props.relevanceAuthorizations}

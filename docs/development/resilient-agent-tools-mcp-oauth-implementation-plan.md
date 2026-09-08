@@ -2983,6 +2983,74 @@ OAuth and the complete disposable integrated rehearsal. No saved API key, live
 external service, installed home, release artifact or qualification gate was
 used.
 
+### Shell grant review, authorization and revocation — 2026-09-08
+
+Profile details now expose the captured grant review through three fixed trusted
+operations. The client validates the closed response, complete model/context
+and Agent-use/MCP pairs, critical MCP risk, presenter, Profile revision and
+requested computer policy. Mutation bodies contain only captured selectors,
+revision fences and an idempotency key. Presenter and bearer custody remain in
+the existing trusted session. No raw scope, risk, provider or destination is
+accepted from the panel.
+
+The panel shows destinations, effects, data transfer, current grant states and
+the exact shared revocation scope. Review limits are explicit (initially 16
+computer actions and 1800 seconds, one initial goal and per-operation approval).
+Changing choices, policy or authority invalidates pending/captured reads. A
+review expires after at most sixty seconds; commands also check expiry when a
+suspended page has not fired its timer. A pending mutation locks the details
+dialog. An uncertain command remains visible and requires an explicit current
+read before another action; it is never automatically retried. Successful
+commands also require a fresh review before further changes.
+
+The disposable browser exercised the actual HTTP grant owner and actual
+ephemeral presenter registry: four missing grants became active after one
+explicit authorization; revoking the MCP leaf left the other three active;
+another saved Profile read that same leaf as revoked. Those operations caused
+no additional MCP request or computer invocation. Desktop and 390px layouts
+were inspected; the narrow dialog's scroll and client widths were both 368px.
+
+The extended browser exercise encountered the existing five-minute catalog
+custody boundary. Expired observations fail review; a new observation alone
+does not substitute for the one saved in the Profile. The explicit recovery
+path was then exercised: discover a fresh catalog, include it in the Profile
+editor, remove the stale selection, select the current definition, and save
+under the revision fence. Grant review then succeeded. The new binding required
+new model/context/Agent-use grants while the exact MCP leaf remained revoked.
+Improving this renewal experience remains part of the broader Run/setup work.
+The exercise also exposed and fixed saved Agent/model/computer options appearing
+blank after asynchronous choice loading, with a focused regression test.
+
+Focused R&D evidence:
+
+- TypeScript validation passes. The grant client, panel, Profile interactions
+  and trusted-session expiry checks pass: 27 tests in four files, 1.76 s.
+- The Shell build passes; it retains the existing large-chunk advisory.
+- Repository architecture policy passes. A twenty-test Shell/repository check
+  recorded eight failures. Repeating the nineteen Shell checks against the
+  immutable preceding commit `60a82d73549db312da6bed53a7d65118a9eb344d` reproduced
+  the same eight failures: legacy lexical/header inventories and presentation
+  bans have drifted from previously implemented surfaces. These broad checks
+  are not reported as passing. The old prompt/control scan now admits only the
+  exact selector-bound revoke label, accessible label and callback in this
+  panel; generic permission controls remain subject to that scan. The same
+  guard is also exercised separately on the five new grant-owned source files.
+- Ruff, formatting and diff checks pass. No backend behavior, migration, ADR
+  decision, dependency or test inventory changed in this slice.
+- Temporary evidence uses `/private/tmp/branespace-function-tool-shell-grants-*`
+  and `/private/tmp/branespace-function-tool-grants-browser-*`. Browser driver
+  failures are retained: an unbounded response-body wait was stopped, and the
+  later renewal check used ordinary UI actions. Final fixture evidence records
+  three loopback catalog requests (initial plus two explicit refreshes), two
+  Profiles and zero computer invocations. Fixture browser/server processes were
+  stopped; screenshots and fixture entrypoints were moved outside the checkout.
+
+This completes the bounded Shell grant-management lane, not function-tool Run
+activation or release qualification. Full Run controls, other role dependencies,
+typed and retained-role authority, catalog renewal integration, bearer custody,
+OAuth, legacy architecture-check alignment and the complete disposable workflow
+remain. No saved API key, live external service or installed home was used.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

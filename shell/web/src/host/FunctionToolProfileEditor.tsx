@@ -417,7 +417,10 @@ export function FunctionToolProfileEditor(props: {
             </Show>
             <For each={choices()?.agentOptions}>
               {(item) => (
-                <option value={item.providerId}>
+                <option
+                  value={item.providerId}
+                  selected={agentId() === item.providerId}
+                >
                   {providerDisplayName(item.providerId, item.providerPluginId)}
                 </option>
               )}
@@ -442,7 +445,12 @@ export function FunctionToolProfileEditor(props: {
               )}
             >
               {(item) => (
-                <option value={modelIdentity(item.providerId, item.modelId)}>
+                <option
+                  value={modelIdentity(item.providerId, item.modelId)}
+                  selected={
+                    modelKey() === modelIdentity(item.providerId, item.modelId)
+                  }
+                >
                   {providerDisplayName(item.providerId, item.providerPluginId)}{" "}
                   · {item.modelId}
                 </option>
@@ -464,7 +472,10 @@ export function FunctionToolProfileEditor(props: {
             </Show>
             <For each={choices()?.computerOptions}>
               {(item) => (
-                <option value={item.computerSelectionId}>
+                <option
+                  value={item.computerSelectionId}
+                  selected={computerId() === item.computerSelectionId}
+                >
                   {item.displayLabel}
                 </option>
               )}

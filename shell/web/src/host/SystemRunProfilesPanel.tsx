@@ -23,6 +23,8 @@ import type {
   FunctionToolProfileOperations,
 } from "../contracts/functionTools";
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
+import { FunctionToolGrantPanel } from "./FunctionToolGrantPanel";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 import type {
   FunctionToolProfileServices,
   FunctionToolProfilesController,
@@ -71,6 +73,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [deleteProfile, setDeleteProfile] = createSignal<RunProfile>();
   const [makeDefault, setMakeDefault] = createSignal(true);
   const [functionEditorBusy, setFunctionEditorBusy] = createSignal(false);
+  const [grantBusy, setGrantBusy] = createSignal(false);
   let dialogOrigin: HTMLElement | undefined;
 
   const profiles = createMemo<readonly RunProfile[]>(() => {
@@ -553,6 +556,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               title={profile().preset.displayName}
               description={`${familyLabel(profile().family)} profile details`}
               closeLabel="Close profile details"
+              locked={grantBusy()}
               onClose={() => {
                 setDetailsProfile(undefined);
                 restoreOrigin();
@@ -561,11 +565,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               <ProfileDetails
                 profile={profile()}
                 functionTools={props.functionTools?.profiles}
+                grants={props.functionTools?.grants}
+                onGrantBusyChange={setGrantBusy}
               />
               <div class="profile-subdialog__actions">
                 <button
                   class="system-action"
                   type="button"
+                  disabled={grantBusy()}
                   onClick={() => {
                     setDetailsProfile(undefined);
                     restoreOrigin();
@@ -754,6 +761,8 @@ function RunProfileRow(props: {
 function ProfileDetails(props: {
   readonly profile: RunProfile;
   readonly functionTools?: FunctionToolProfileOperations;
+  readonly grants?: FunctionToolGrantOperations;
+  readonly onGrantBusyChange?: (busy: boolean) => void;
 }) {
   const preset = () => props.profile.preset;
   return (
@@ -855,6 +864,11 @@ function ProfileDetails(props: {
                 )}
               </For>
             </ol>
+            <FunctionToolGrantPanel
+              profile={profile()}
+              operations={props.grants}
+              onBusyChange={props.onGrantBusyChange}
+            />
           </section>
         )}
       </Show>
