@@ -291,7 +291,7 @@ contain credential derivatives or substitute for live context and recipient
 authority; ADR-159's package shapes and OAuth credential fences are unchanged.
 Its same-date replay-record clarification requires the complete closed metadata
 record in each introducing event, with digest and repeated-coordinate checks.
-It preserves canonical replay without adding protocol payload or remote-document
+It preserves canonical replay without adding protocol payload or raw-document
 custody to the journal; no precedence or state transition changes.
 The same-date metadata-projection clarification fixes standard well-known
 candidates and bounded secretless adapter fields without changing discovery
@@ -324,6 +324,10 @@ The discovery-input clarification fixes the derived resource/endpoint preimages
 and exact correspondence with the independently admitted MCP projection.
 The terminal-discovery clarification closes option, rendering and initial
 request commitments without adding another approval or effect authority.
+The issuer-evidence amendment replaces identical per-role metadata scopes
+with a second-read scope that also commits complete normalized candidate
+evidence and its successful first-read ancestry. The reservation preserves
+that closed record; raw documents remain private and replay grants no effects.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

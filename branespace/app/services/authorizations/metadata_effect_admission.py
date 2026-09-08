@@ -24,6 +24,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effects 
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+    OAuthAuthorizationServerCandidates,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
     INVOCATION_SCHEMA_ID,
     METADATA_SCOPE_SCHEMA_ID,
@@ -79,7 +82,14 @@ class OAuthMetadataEffectAdmission:
         )
 
     def prepare(
-        self, *, operation, approval, metadata_role, source_uri, earlier_deadline_epoch_ms=None
+        self,
+        *,
+        operation,
+        approval,
+        metadata_role,
+        source_uri,
+        earlier_deadline_epoch_ms=None,
+        candidates=None,
     ):
         """Fresh immutable proposal, never effect admission or a reusable grant."""
         self._route_current()
@@ -112,6 +122,18 @@ class OAuthMetadataEffectAdmission:
                 )
             },
         }
+        if metadata_role == "authorization_server":
+            if type(candidates) is not OAuthAuthorizationServerCandidates:
+                raise OAuthMetadataEffectAdmissionUnavailable
+            scope |= {
+                "authorization_server_candidates_digest": candidates.digest,
+                **{
+                    k: candidates.payload[k]
+                    for k in ("protected_resource_metadata_digest", "registration_issuer_digest")
+                },
+            }
+        elif candidates is not None:
+            raise OAuthMetadataEffectAdmissionUnavailable
         value = {
             "schema_id": INVOCATION_SCHEMA_ID,
             "schema_version": 1,
@@ -142,6 +164,8 @@ class OAuthMetadataEffectAdmission:
         value["operation_seal_digest"] = metadata_operation_seal(value)
         result = OAuthMetadataEffect(value)
         result.require_parents(operation, approval)
+        if candidates is not None:
+            candidates.require_invocation(result)
         return result
 
     def require_current(self, invocation, operation, approval, lease, transaction_scope):

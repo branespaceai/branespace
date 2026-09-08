@@ -3034,10 +3034,149 @@ source, connection, registration, explicit registration selection, complete
 adapter option set, fixed profile, actual network policy and mounted-runtime
 joins in the writer before approval consumption and every effect boundary.
 
-Discovery observations remain private until separately admitted complete
-candidate-set and issuer-selection records exist. A successful metadata read
+Discovery observations remain private until the complete closed candidate
+record is admitted in the second reservation, or the later issuer-selection
+record is admitted in its owning ceremony. A successful metadata read
 trace attests only to that read. It does not publish those records, validate a
 credential candidate, authorize browser navigation or make a connection ready.
+
+## Frozen issuer candidate evidence
+
+The 2026-09-08 issuer-evidence amendment closes the existing
+`connection.authorization.oauth.authorization_server_candidates.v1` record.
+It is an immutable projection introduced inside the second metadata-effect
+reservation, not a new authority owner or lifecycle. Its complete field
+inventory and inert example commitments are below. Schema version and
+observation revision are exactly integer 1: one observation per exact
+operation/writer generation, with no replacement or cache revision. Lease
+generation remains a positive signed-64-bit writer coordinate, not credential
+generation. UUID, digest, fixed-profile and URI encodings remain unchanged.
+
+`protected_resource_metadata_record` is the complete four-field normalized
+public-document membrane defined above, including its raw-document digest.
+Unknown extensions and raw response bytes never enter this record. The public
+projection preserves the original complete issuer array; `authorization_servers`
+contains every canonical member in ascending order. Duplicate canonical
+identities, omitted members, reordered canonical members and non-arrays are
+invalid. The exact registered issuer must occur once. An issuer with no root
+path and one with `/` retain their distinct canonical identities. Canonical
+resource and issuer commitments use the resource-binding preimages above.
+
+The configured resource determines the sole protected-resource candidate URI.
+Its admitted source, complete successful evidence and observation commitment
+are represented by the document, first invocation/request and successful trace
+joins. No absence or failed first read can introduce this record; the fixed
+one-candidate policy permits no unrecorded fallback. The first read's scope
+source digest must equal the document's source commitment. The selected issuer
+determines the second URI, which must also equal the first review's approved
+authorization-server candidate commitment.
+
+The full record digest is H(candidate schema id, complete record). The metadata
+digest is the existing public-document digest. The trace digest is H(the
+existing trace schema id, complete validated first trace). Its successful
+private result commitment must equal H(
+`connection.authorization.oauth.effect_result_sink.v1`,
+`{request_digest, metadata_role, source_uri, outcome, document_digest}`), with
+the exact first request, `metadata_role=protected_resource`, `outcome=found`
+and this complete normalized document. Rehashing a substituted document cannot
+replace the canonical prior trace. The canonical journal independently checks
+the first effect's successful dispatched trace and exact operation, consumed
+review, writer and request ancestry; a syntactically valid trace digest alone
+is insufficient.
+
+The profile, registration selection/record, adapter selection, policy/rules,
+resource indicator and endpoint-binding commitments repeat the consumed first
+review. The resource indicator is independently reconstructed from its exact
+resource, profile and registration parents. `adapter_currentness_digest` is
+H(`connection.authorization.oauth.adapter_currentness.v1`,
+`{schema_version: 1, descriptor_digest, activated_manifest_digest,
+runtime_artifact_revision}`), using the actual selected choice. It is a
+provenance commitment, not proof of live activation. Existing complete local
+parent and mounted-runtime checks remain mandatory before each effect.
+
+The candidate record is bounded to 192 KiB: the existing 128 KiB normalized
+document, at most sixteen 2048-byte canonical issuer identities, and bounded
+parent coordinates. The existing 4096-node and depth-16 limits also apply;
+oversize records reject as a whole. The second reservation's 256 KiB bound
+includes this record and the existing 16 KiB invocation. Its duplicated digest
+must equal both the full record digest and the second scope's candidate
+digest. Later dispatch and trace snapshots retain the same immutable candidate
+record from this reservation. They do not copy it into trace payloads, whose
+`response_data_persisted=false` assertion remains literal. Reopening or
+rebuilding the journal neither calls a normalizer nor repeats either read.
+
+```json
+{
+  "candidate_fields": [
+    "adapter_currentness_digest",
+    "adapter_selection_digest",
+    "authorization_id",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "authorization_servers",
+    "discovery_approval_digest",
+    "discovery_rules_id",
+    "lease_generation",
+    "metadata_effect_id",
+    "metadata_invocation_digest",
+    "metadata_request_digest",
+    "metadata_result_commitment_digest",
+    "metadata_trace_digest",
+    "network_policy_digest",
+    "network_policy_id",
+    "observation_revision",
+    "operation_id",
+    "protected_resource",
+    "protected_resource_digest",
+    "protected_resource_metadata_digest",
+    "protected_resource_metadata_record",
+    "registered_issuer",
+    "registration_issuer_digest",
+    "registration_record_digest",
+    "registration_selection_digest",
+    "resource_endpoint_binding_digest",
+    "resource_indicator_digest",
+    "schema_id",
+    "schema_version"
+  ],
+  "server_scope_fields": [
+    "approval_id",
+    "approval_record_digest",
+    "authorization_id",
+    "authorization_server_candidates_digest",
+    "discovery_rules_id",
+    "lease_generation",
+    "maximum_reads",
+    "metadata_role",
+    "network_policy_digest",
+    "network_policy_id",
+    "operation_id",
+    "protected_resource_metadata_digest",
+    "read_number",
+    "registration_issuer_digest",
+    "source_uri_digest"
+  ],
+  "server_reservation_fields": [
+    "authorization_id",
+    "authorization_server_candidates_digest",
+    "authorization_server_candidates_record",
+    "effect_id",
+    "expected_revision",
+    "invocation_digest",
+    "invocation_record",
+    "lease_generation",
+    "operation_id",
+    "revision",
+    "schema_version",
+    "subject_id"
+  ],
+  "candidate_maximum_bytes": 196608,
+  "example_candidate_digest": "sha256:089764bced1476f2165dd66d322c929c49bbbf1de3e6f8af2fa4ae61f6f20d48",
+  "example_server_invocation_digest": "sha256:67a69cb31ef20a178527cd2d44b4c6b01e448c00b5716f72f63975a56faebd3f",
+  "example_server_scope_digest": "sha256:af09a70f8335b7fd155838e83d13b13c97f8418bde3ae6a1a3a57b3d47125087",
+  "example_server_seal_digest": "sha256:29a35a8ca9d1e25b699a160583142854f8bccbc6eaf9164169a8b037968567b5"
+}
+```
 
 ## Frozen public metadata network policy
 
@@ -3183,10 +3322,14 @@ identify its parent authorization operation; a fresh effect UUID distinguishes
 each individual read without changing the seven-field public package.
 
 The scope schema is `connection.authorization.oauth.metadata.scope.v1`. Its
-complete value has exactly `operation_id`, `authorization_id`, `lease_generation`,
+protected-resource variant has exactly `operation_id`, `authorization_id`, `lease_generation`,
 `approval_id`, `approval_record_digest`, `metadata_role`, `read_number`,
 `source_uri_digest`, `network_policy_id`, `network_policy_digest`,
-`discovery_rules_id`, `maximum_reads`. Roles are `protected_resource` at read 1
+`discovery_rules_id`, `maximum_reads`. The authorization-server variant adds
+exactly `protected_resource_metadata_digest`,
+`authorization_server_candidates_digest` and `registration_issuer_digest`.
+These equal the complete candidate record introduced by that reservation.
+Roles are `protected_resource` at read 1
 and `authorization_server` at read 2; maximum reads is exactly integer 2.
 Rule/policy ids retain the first review's fixed ids. The source commitment is
 H(`connection.authorization.oauth.metadata_source.v1`,
@@ -3216,6 +3359,15 @@ including failed or abandoned attempts. Read 2 additionally requires read 1's
 successful traced result and current host validation of the complete candidate
 set and registration-constrained issuer. A new nonce or effect UUID cannot
 retry either role. Repeated reservation inspection never resumes execution.
+The second reservation additionally contains `authorization_server_candidates_record`
+and its `authorization_server_candidates_digest`. The first reservation has
+neither field. The full closed record is defined below and joined to read 1's
+successful trace during both live reservation and historical replay. This
+bounded 2026-09-08 amendment replaces the earlier identical per-role scope
+inventory, which omitted already required observation descendants. An old
+prototype second reservation without this evidence is invalid; repair must
+not invent it. The second reservation is bounded to 256 KiB; other effect
+events retain the 32 KiB bound.
 
 `effect.dispatched` consumes only its exact reserved revision, becoming revision
 2, and commits the reconstructed request digest. A successful writer commit and

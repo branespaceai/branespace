@@ -42,12 +42,21 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_e
     effect_event,
     trace_record,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+    OAuthAuthorizationServerCandidates,
+    metadata_document_result_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
     OAuthMetadataEffect,
     metadata_operation_seal,
     metadata_source_digest,
 )
 from tests.contract.authorization.test_ceremony_records import DIGEST, EPOCH, uid
+from tests.contract.authorization.test_issuer_candidates import (
+    ISSUER,
+    candidate_review,
+    resource_document,
+)
 from tests.contract.authorization.test_metadata_effect_records import SOURCES
 from tests.integration.extensions.authorization import test_ceremony_journal as ceremony_fixture
 from tests.integration.extensions.authorization import test_metadata_provider as provider_fixture
@@ -79,7 +88,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
             r + "_candidate_digest": metadata_source_digest(r, u) for r, u in SOURCES.items()
         }
         value["parents"]["network_policy_digest"] = metadata_http.PUBLIC_METADATA_POLICY_DIGEST
-        self.approval = OAuthMetadataDiscoveryApproval(value)
+        self.approval = OAuthMetadataDiscoveryApproval(candidate_review(value))
         self.prepare()
         current = self.consume(self.decide().approvals[0])
         self.op, self.review, self.lease = (
@@ -89,6 +98,8 @@ class MetadataEffectJournalTests(unittest.TestCase):
         )
         self.effect_calls, self.validated = [], {}
         self.effect_failure = None
+        self.candidates = None
+        self.resource_document = resource_document()
         self.admission = OAuthMetadataEffectAdmission(
             self.runtime, require_parents_current=self.require_effect
         )
@@ -112,30 +123,62 @@ class MetadataEffectJournalTests(unittest.TestCase):
 
     def invocation(self, role="protected_resource"):
         return self.admission.prepare(
-            operation=self.op, approval=self.review, metadata_role=role, source_uri=SOURCES[role]
+            operation=self.op,
+            approval=self.review,
+            metadata_role=role,
+            source_uri=SOURCES[role],
+            candidates=self.candidates if role == "authorization_server" else None,
         )
 
     def reserve(self, invocation=None):
+        invocation = invocation or self.invocation()
         with self.transactions.transaction() as scope:
-            return self.effects.reserve(scope=scope, invocation=invocation or self.invocation())
+            return self.effects.reserve(
+                scope=scope,
+                invocation=invocation,
+                candidates=self.candidates
+                if invocation.payload["authority_scope"]["metadata_role"] == "authorization_server"
+                else None,
+            )
 
     def dispatch(self, reserved):
         with self.transactions.transaction() as scope:
             return self.effects.dispatch(scope=scope, expected=reserved)
 
     def finish(self, current, *, success=True):
+        result = DIGEST if success else None
+        if (
+            success
+            and current.record.payload["authority_scope"]["metadata_role"] == "protected_resource"
+        ):
+            result = metadata_document_result_digest(
+                current.record.request.digest, self.resource_document
+            )
         if success:
-            self.validated[current.record.digest] = DIGEST
+            self.validated[current.record.digest] = result
         trace = trace_record(
             current,
-            result_commitment_digest=DIGEST if success else None,
+            result_commitment_digest=result,
             diagnostic_code=None if success else "metadata_provider_failed",
         )
         with self.transactions.transaction() as scope:
-            return self.effects.trace(scope=scope, expected=current, trace=trace)
+            finished = self.effects.trace(scope=scope, expected=current, trace=trace)
+        if (
+            success
+            and current.record.payload["authority_scope"]["metadata_role"] == "protected_resource"
+        ):
+            self.candidates = OAuthAuthorizationServerCandidates.from_parents(
+                operation=self.op,
+                approval=self.review,
+                first_effect=current.record,
+                trace=finished.trace,
+                document=self.resource_document,
+                registered_issuer=ISSUER,
+            )
+        return finished
 
     def test_two_read_budget_survives_restart_and_cannot_retry_with_new_uuid_or_nonce(self):
-        with self.assertRaises((AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)):
+        with self.assertRaises(admission_module.OAuthMetadataEffectAdmissionUnavailable):
             self.reserve(self.invocation("authorization_server"))
         first = self.reserve()
         with self.assertRaises((AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)):
@@ -153,6 +196,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
             history = reopened.get_authorization(uid(2))
         self.assertEqual(len(history.effects), 2)
         self.assertEqual(history.effects[0], terminal)
+        self.assertEqual(history.effects[1].candidates, self.candidates)
         self.assertTrue(
             all(e.state.stage == "traced" and e.state.dispatched for e in history.effects)
         )
@@ -166,13 +210,80 @@ class MetadataEffectJournalTests(unittest.TestCase):
         terminal = self.finish(self.dispatch(first), success=False)
         for role in SOURCES:
             with self.assertRaises(
-                (AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)
+                (
+                    AuthorizationCeremonyConflict,
+                    AuthorizationCeremonyUnavailable,
+                    admission_module.OAuthMetadataEffectAdmissionUnavailable,
+                )
             ):
                 self.reserve(self.invocation(role))
         cleaned = self.cancel(self.op)
         self.assertEqual(cleaned.effects, (terminal,))
         self.assertIsNone(cleaned.lease.operation_id)
         self.assertEqual(cleaned.operations[0].state.outcome, "no_effect")
+
+    def test_second_reservation_rejects_missing_or_substituted_first_trace_before_live_admission(
+        self,
+    ):
+        self.finish(self.dispatch(self.reserve()))
+        invocation = self.invocation("authorization_server")
+        before = self.count(), list(self.effect_calls)
+        with (
+            self.assertRaises((AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)),
+            self.transactions.transaction() as scope,
+        ):
+            self.effects.reserve(scope=scope, invocation=invocation)
+        for field in (
+            "metadata_trace_digest",
+            "adapter_currentness_digest",
+            "metadata_invocation_digest",
+        ):
+            changed = OAuthAuthorizationServerCandidates(
+                to_json_compatible(self.candidates.payload) | {field: "sha256:" + "7" * 64}
+            )
+            proposed = self.admission.prepare(
+                operation=self.op,
+                approval=self.review,
+                metadata_role="authorization_server",
+                source_uri=SOURCES["authorization_server"],
+                candidates=changed,
+            )
+            with (
+                self.subTest(field=field),
+                self.assertRaises(
+                    (AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)
+                ),
+                self.transactions.transaction() as scope,
+            ):
+                self.effects.reserve(scope=scope, invocation=proposed, candidates=changed)
+        self.assertEqual((self.count(), self.effect_calls), before)
+        self.assertEqual(len(self.store.get_authorization(uid(2)).effects), 1)
+
+    def test_replay_rejects_rehashed_candidate_event_whose_trace_parent_was_substituted(self):
+        self.finish(self.dispatch(self.reserve()))
+        changed = OAuthAuthorizationServerCandidates(
+            to_json_compatible(self.candidates.payload)
+            | {"metadata_trace_digest": "sha256:" + "7" * 64}
+        )
+        proposed = self.admission.prepare(
+            operation=self.op,
+            approval=self.review,
+            metadata_role="authorization_server",
+            source_uri=SOURCES["authorization_server"],
+            candidates=changed,
+        )
+        kind, payload = effect_event(proposed, candidates=changed)
+        with self.transactions.transaction():
+            self.events.append(
+                event_type=kind,
+                source="kernel.connection_authorizations.oauth",
+                actor_id="local.node.operator",
+                payload=payload,
+            )
+        with closing(connect_existing_database(self.path)) as db:
+            reopened = self.make_store(db, SQLiteUnitOfWork(db))
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                reopened.get_authorization(uid(2))
 
     def test_explicit_cleanup_interrupts_untraced_read_without_erasing_possible_dispatch(self):
         first = self.reserve()

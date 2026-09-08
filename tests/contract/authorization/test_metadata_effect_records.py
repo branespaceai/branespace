@@ -92,7 +92,7 @@ def discovering_operation():
     )
 
 
-def effect_payload(*, operation=None, approval=None, read_number=1):
+def effect_payload(*, operation=None, approval=None, read_number=1, candidates=None):
     o, a = (operation or discovering_operation()), (approval or consumed_review())
     role = "protected_resource" if read_number == 1 else "authorization_server"
     scope = {
@@ -114,6 +114,14 @@ def effect_payload(*, operation=None, approval=None, read_number=1):
             )
         },
     }
+    if candidates is not None:
+        scope |= {
+            "authorization_server_candidates_digest": candidates.digest,
+            **{
+                k: candidates.payload[k]
+                for k in ("protected_resource_metadata_digest", "registration_issuer_digest")
+            },
+        }
     value = {
         "schema_id": INVOCATION_SCHEMA_ID,
         "schema_version": 1,

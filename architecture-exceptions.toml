@@ -3,9 +3,9 @@ version = 1
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/plugin_api/contracts/connection_authorization_oauth_v1"
-ceiling = 17
+ceiling = 18
 owner = "ADR-160"
-reason = "Keep deterministic resource and endpoint commitment records separate from URI parsing, registration provenance, presenter approvals and effect journals. Combining them with URI parsing would introduce a registration/parser dependency cycle; these projections grant no consent, currentness or credential authority."
+reason = "Keep resource projections and complete issuer evidence in separate cohesive modules. Issuer evidence joins the metadata invocation and first review; moving it into the metadata parser would create an approval/adapter/parser dependency cycle. Effect-event replay depends on this pure evidence contract, never the reverse. These records grant no consent, currentness or credential authority."
 review_by = 2026-10-31
 
 [[exceptions]]

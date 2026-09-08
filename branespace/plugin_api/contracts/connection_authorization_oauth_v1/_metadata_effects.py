@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
@@ -40,6 +41,11 @@ SCOPE_FIELDS = frozenset(
         "maximum_reads",
     )
 )
+SERVER_SCOPE_FIELDS = SCOPE_FIELDS | {
+    "protected_resource_metadata_digest",
+    "authorization_server_candidates_digest",
+    "registration_issuer_digest",
+}
 INVOCATION_FIELDS = frozenset(
     (
         "schema_id",
@@ -146,9 +152,18 @@ class OAuthMetadataEffect:
             or initiator["origin"] not in ("local.cli", "local.http")
         ):
             _invalid()
-        s = record(v["authority_scope"], SCOPE_FIELDS)
+        if not isinstance(v["authority_scope"], Mapping):
+            _invalid()
+        fields = (
+            SERVER_SCOPE_FIELDS
+            if v["authority_scope"].get("metadata_role") == "authorization_server"
+            else SCOPE_FIELDS
+        )
+        s = record(v["authority_scope"], fields)
         identity(s["approval_id"])
         for field in ("approval_record_digest", "source_uri_digest", "network_policy_digest"):
+            digest(s[field])
+        for field in fields - SCOPE_FIELDS:
             digest(s[field])
         if (
             any(
@@ -224,6 +239,10 @@ class OAuthMetadataEffect:
                 )
             )
             or s["source_uri_digest"] != p[s["metadata_role"] + "_candidate_digest"]
+            or (
+                s["metadata_role"] == "authorization_server"
+                and s["registration_issuer_digest"] != p["registration_issuer_digest"]
+            )
             or v["deadline_epoch_ms"] > min(o["deadline_epoch_ms"], a["deadline_epoch_ms"])
         ):
             _invalid()

@@ -55,6 +55,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
     trace_record,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+    OAuthAuthorizationServerCandidates,
+)
 
 _COMMAND = "connection.authorization.oauth.connect"
 _POLICY = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli",)),))
@@ -110,6 +113,7 @@ class _DiscoveryAttempt:
         self._runtime_scope = self._runtime = self._route = self._review = None
         self._decision = self._consume_expected = self._invocation = self._effect = None
         self._validated_result = self._resource_document = None
+        self._candidates = None
         self._discovery_deadline_ms = self._discovery_monotonic_end = None
         self._entered = self._reserved = self._uncertain = self._closed = False
         self._reason = "interrupted_before_exchange"
@@ -248,6 +252,9 @@ class _DiscoveryAttempt:
                         == "authorization_server"
                     ):
                         self._require_resource_document()
+                        if self._candidates is None:
+                            raise OAuthDiscoveryUnavailable
+                        self._candidates.require_invocation(invocation)
 
                 def result(invocation, trace, participant_scope):
                     transactions.require_active_for_connection(participant_scope, connection=db)
@@ -328,15 +335,36 @@ class _DiscoveryAttempt:
         self._validated_result = None
 
         def reserve(store, effects, admission, scope, resolve):
-            _, operation, approval = self._current(store)
+            current, operation, approval = self._current(store)
+            self._candidates = None
+            if metadata_role == "authorization_server":
+                first = tuple(
+                    e
+                    for e in current.effects
+                    if e.record.payload["operation_id"] == self.operation_id
+                    and e.record.payload["authority_scope"]["metadata_role"] == "protected_resource"
+                )
+                if len(first) != 1 or first[0].state.stage != "traced":
+                    raise OAuthDiscoveryUnavailable
+                self._candidates = OAuthAuthorizationServerCandidates.from_parents(
+                    operation=operation,
+                    approval=approval,
+                    first_effect=first[0].record,
+                    trace=first[0].trace,
+                    document=self._resource_document,
+                    registered_issuer=self._review.options.inputs.registration.payload["issuer"],
+                )
             self._invocation = admission.prepare(
                 operation=operation,
                 approval=approval,
                 metadata_role=metadata_role,
                 source_uri=source_uri,
                 earlier_deadline_epoch_ms=self._discovery_deadline_ms,
+                candidates=self._candidates,
             )
-            return effects.reserve(scope=scope, invocation=self._invocation)
+            return effects.reserve(
+                scope=scope, invocation=self._invocation, candidates=self._candidates
+            )
 
         self._effect = self._writer(reserve)
         request = self._invocation.request

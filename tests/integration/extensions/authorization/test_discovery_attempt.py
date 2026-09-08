@@ -26,6 +26,9 @@ from branespace.data_layer.sqlite.database.manager import connect_existing_datab
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthPublicMetadataDocument,
+)
 from tests.contract.authorization.test_oauth_contracts import frozen
 from tests.integration.extensions.authorization import test_discovery_sources as source_fixture
 from tests.integration.extensions.authorization.test_registration_journal import (
@@ -149,6 +152,18 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
                 [e.trace["terminal_state"] for e in current.effects], ["succeeded", "succeeded"]
             )
             self.assertEqual(current.lease.operation_id, attempt.operation_id)
+            candidates = current.effects[1].candidates
+            self.assertEqual(
+                tuple(candidates.payload["authorization_servers"]),
+                ("https://issuer.example", "https://other.example"),
+            )
+            self.assertEqual(
+                candidates.payload["protected_resource_metadata_record"], resource.payload
+            )
+            self.assertEqual(
+                candidates.payload["metadata_result_commitment_digest"],
+                current.effects[0].trace["private_result_commitment_digest"],
+            )
             self.assertEqual(
                 current.effects[0].record.payload["deadline_epoch_ms"],
                 current.effects[1].record.payload["deadline_epoch_ms"],
@@ -156,6 +171,7 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
         settled = self.inspect()
         self.assertEqual(settled.lifecycle.state, "absent")
         self.assertIsNone(settled.lease.operation_id)
+        self.assertEqual(settled.effects[1].candidates, candidates)
         self.assertEqual(len(self.sockets), 2)
         for _, socket in self.sockets:
             self.assertEqual(len(socket.sent), 1)
@@ -171,6 +187,29 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
                 sort_keys=True,
             )
         self.assertNotIn("private-raw-marker", persisted)
+
+    def test_replaced_private_document_cannot_authorize_the_second_request(self):
+        source, *_ = self.selected()
+        with (
+            self.presenter(),
+            self.network(),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            self.open_attempt(source) as attempt,
+        ):
+            document = attempt.read("protected_resource")
+            public = to_json_compatible(document.payload["public_document"])
+            public["authorization_servers"] = ["https://issuer.example"]
+            attempt._resource_document = OAuthPublicMetadataDocument.from_bytes(
+                json.dumps(public).encode(),
+                metadata_role="protected_resource",
+                source_uri=document.payload["source_uri"],
+            )
+            attempt.read("authorization_server")
+        self.assertEqual(len(self.sockets), 1)
+        settled = self.inspect()
+        self.assertEqual(len(settled.effects), 1)
+        self.assertEqual(settled.effects[0].trace["terminal_state"], "succeeded")
+        self.assertIsNone(settled.lease.operation_id)
 
     def test_cancel_and_deny_do_no_dns_and_the_next_attempt_reuses_the_authorization_identity(self):
         source, *_ = self.selected()

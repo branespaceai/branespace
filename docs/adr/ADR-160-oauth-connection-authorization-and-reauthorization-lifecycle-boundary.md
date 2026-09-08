@@ -49,7 +49,7 @@ record carries that complete closed record as well as its digest. Replay
 recomputes the digest and checks the event's repeated coordinates. A digest
 alone cannot reconstruct registration, approval, validation, binding, pointer,
 or trace metadata. This clarifies the existing event-backed ownership; private
-protocol material and remote documents remain outside the journal.
+protocol material and raw remote documents remain outside the journal.
 
 The same-date metadata-projection clarification closes the already required
 standard public-document membrane and deterministic well-known candidates.
@@ -90,6 +90,14 @@ of exact local ancestors; a matching digest grants no consent or credential use.
 The terminal-discovery clarification fixes host-issued adapter options, exact
 review rendering and initial attempt commitments. Only the controlling-terminal
 decision may consume that review; historical readback never restarts discovery.
+The issuer-evidence amendment on 2026-09-08 replaces the effect-journal's
+underspecified identical scopes for both reads: the second scope also seals
+the complete candidate record, protected-resource projection and exact issuer.
+Its reservation embeds the closed normalized evidence and joins the first
+read's successful trace. This makes the already required issuer ancestry
+replayable. Raw documents and unknown extensions remain outside the journal;
+the trace itself still contains no response data. Missing prototype evidence
+is rejected, never reconstructed from a mutable cache or a new network read.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

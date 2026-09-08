@@ -13,6 +13,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_e
     trace_record,
     validate_trace,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+    OAuthAuthorizationServerCandidates,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
     OAuthMetadataEffect,
 )
@@ -54,6 +57,9 @@ class MetadataEffectReplay:
             if len(rows) != 1 or rows[0]["id"] != event.id:
                 raise AuthorizationMetadataEffectConflict
             require_unused_role(tuple(self.effects.values()), new.record)
+            require_candidate_parents(
+                tuple(self.effects.values()), new.record, new.candidates, operation, approval
+            )
             self.reservations[effect_id] = event
         self.effects[effect_id] = new
 
@@ -91,6 +97,31 @@ def require_unused_role(effects, invocation):
         raise AuthorizationMetadataEffectConflict
 
 
+def require_candidate_parents(effects, invocation, candidates, operation, approval):
+    if invocation.payload["authority_scope"]["metadata_role"] == "protected_resource":
+        if candidates is not None:
+            raise AuthorizationMetadataEffectConflict
+        return
+    if type(candidates) is not OAuthAuthorizationServerCandidates:
+        raise AuthorizationMetadataEffectConflict
+    first = tuple(
+        e
+        for e in effects
+        if e.record.payload["operation_id"] == invocation.payload["operation_id"]
+        and e.record.payload["authority_scope"]["metadata_role"] == "protected_resource"
+    )
+    if (
+        len(first) != 1
+        or first[0].state.stage != "traced"
+        or first[0].trace["terminal_state"] != "succeeded"
+    ):
+        raise AuthorizationMetadataEffectConflict
+    candidates.require_invocation(invocation)
+    candidates.require_parents(
+        operation=operation, approval=approval, first_effect=first[0].record, trace=first[0].trace
+    )
+
+
 class SQLiteAuthorizationMetadataEffectStore:
     """Requires trusted live admission and validated-result participants.
 
@@ -117,15 +148,16 @@ class SQLiteAuthorizationMetadataEffectStore:
             )
         )
 
-    def reserve(self, *, scope, invocation):
+    def reserve(self, *, scope, invocation, candidates=None):
         j = self._journal
         with j._mutation(scope):
             if type(invocation) is not OAuthMetadataEffect:
                 raise AuthorizationMetadataEffectConflict
             current, operation, approval = self._parents(invocation)
             require_unused_role(current.effects, invocation)
+            require_candidate_parents(current.effects, invocation, candidates, operation, approval)
             self._admit(scope, current, operation, approval, invocation)
-            kind, value = effect_event(invocation)
+            kind, value = effect_event(invocation, candidates=candidates)
             j._append(kind, value)
             result = j._read(invocation.payload["authorization_id"], repair=True)[0]
             return next(e for e in result.effects if e.record == invocation)

@@ -4058,6 +4058,50 @@ tests.integration.extensions.authorization.test_metadata_effect_journal` passed
 records 8,936 tests in 950 modules. The before/after evidence is retained under
 `/private/tmp/branespace-oauth-discovery-budget-*.log`; this remains focused R&D.
 
+### R&D progress — durable issuer candidates (2026-09-08)
+
+The second metadata reservation now introduces the complete closed normalized
+protected-resource observation and canonical issuer set. Its scope commits
+that record, the resource metadata and exact registration-constrained issuer.
+Live admission and canonical replay independently join the successful first
+read's invocation, request, trace and private result commitment. Omitting a
+candidate, substituting a document and rehashing it, or citing a different
+trace cannot authorize the second request. The original public issuer array
+is preserved beside the complete sorted canonical set; unknown extensions
+and raw response bytes remain outside the journal. The first-read record and
+its existing example commitments are unchanged.
+
+The bounded in-place ADR-160 amendment closes the previously underspecified
+second-read scope and its reservation variant. No new state machine, table,
+migration or effect capability was added. The pure evidence module keeps
+dependencies acyclic; its reviewed contract-package allowance increases from
+17 to 18 direct children. Missing evidence in an old disposable prototype
+second reservation is rejected, never synthesized through repair or retry.
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.contract.authorization.test_issuer_candidates \
+  tests.contract.authorization.test_metadata_effect_records \
+  tests.integration.extensions.authorization.test_metadata_effect_journal \
+  tests.integration.extensions.authorization.test_discovery_attempt
+
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_repository_architecture_policy \
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+```
+
+These passed 35 focused tests in 58.468 seconds and 26 architecture checks in
+13.350 seconds. They include the actual registered two-read coordinator,
+journal reopen, large complete candidate records, missing evidence, altered
+trace ancestry and a substituted private document blocked before another
+request. An earlier focused behavior run passed 15 tests in 33.461 seconds.
+Evidence is retained under `/private/tmp/branespace-oauth-candidates-*.log`.
+Changed Python files pass Ruff and whitespace checks; inventory discovery
+records 8,945 tests in 951 modules. No external network, credentials, installed
+home or release artifact was used. Issuer-selection proof, second approval,
+browser/callback, credential lifecycle and the remaining tool/surface work
+remain unfinished; this is focused R&D evidence, not release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

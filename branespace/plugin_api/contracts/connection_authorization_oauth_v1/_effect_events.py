@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from branespace.kernel.domain.external_authorizations.effects import ExternalEffectState
 
+from ._issuer_candidates import OAuthAuthorizationServerCandidates
 from ._metadata_effects import OAuthMetadataEffect
 from ._values import (
     OAuthContractValidationError,
@@ -37,6 +39,10 @@ EFFECT_EVENT_FIELDS = {
     EFFECT_RESERVED_EVENT: _BASE | {"invocation_record", "invocation_digest"},
     EFFECT_DISPATCHED_EVENT: _BASE | {"invocation_digest", "request_digest"},
     EFFECT_TRACED_EVENT: _BASE | {"trace_record", "trace_record_digest"},
+}
+SERVER_RESERVED_FIELDS = EFFECT_EVENT_FIELDS[EFFECT_RESERVED_EVENT] | {
+    "authorization_server_candidates_record",
+    "authorization_server_candidates_digest",
 }
 TRACE_COORDINATES = frozenset(
     (
@@ -91,6 +97,7 @@ class OAuthMetadataEffectSnapshot:
     record: OAuthMetadataEffect
     state: ExternalEffectState
     trace: object = None
+    candidates: OAuthAuthorizationServerCandidates | None = None
 
     def __post_init__(self):
         if (
@@ -101,6 +108,12 @@ class OAuthMetadataEffectSnapshot:
             _invalid()
         if self.trace is not None:
             object.__setattr__(self, "trace", validate_trace(self.record, self.state, self.trace))
+        if self.record.payload["authority_scope"]["metadata_role"] == "authorization_server":
+            if type(self.candidates) is not OAuthAuthorizationServerCandidates:
+                _invalid()
+            self.candidates.require_invocation(self.record)
+        elif self.candidates is not None:
+            _invalid()
 
 
 def validate_trace(invocation, state, value):
@@ -159,10 +172,14 @@ def trace_record(current, *, result_commitment_digest=None, diagnostic_code=None
     )
 
 
-def effect_event(invocation, current=None, *, trace=None):
+def effect_event(invocation, current=None, *, trace=None, candidates=None):
     if type(invocation) is not OAuthMetadataEffect or (
         current is not None
         and (type(current) is not OAuthMetadataEffectSnapshot or current.record != invocation)
+    ):
+        _invalid()
+    if candidates is not None and (
+        current is not None or type(candidates) is not OAuthAuthorizationServerCandidates
     ):
         _invalid()
     revision = 1 if current is None else current.state.revision + 1
@@ -185,6 +202,11 @@ def effect_event(invocation, current=None, *, trace=None):
     elif current is None:
         kind = EFFECT_RESERVED_EVENT
         value |= {"invocation_record": invocation.payload, "invocation_digest": invocation.digest}
+        if candidates is not None:
+            value |= {
+                "authorization_server_candidates_record": candidates.payload,
+                "authorization_server_candidates_digest": candidates.digest,
+            }
     else:
         kind = EFFECT_DISPATCHED_EVENT
         value |= {
@@ -192,7 +214,22 @@ def effect_event(invocation, current=None, *, trace=None):
             "request_digest": invocation.request.digest,
         }
     replay_effect_event(current, kind, value)
-    return kind, bounded_value(value, maximum_bytes=32768)
+    return kind, bounded_value(value, maximum_bytes=_event_limit(kind, value))
+
+
+def _server_reservation(kind, payload):
+    return (
+        kind == EFFECT_RESERVED_EVENT
+        and isinstance(payload, Mapping)
+        and isinstance(payload.get("invocation_record"), Mapping)
+        and isinstance(payload["invocation_record"].get("authority_scope"), Mapping)
+        and payload["invocation_record"]["authority_scope"].get("metadata_role")
+        == "authorization_server"
+    )
+
+
+def _event_limit(kind, payload):
+    return 262144 if _server_reservation(kind, payload) else 32768
 
 
 def replay_effect_event(current, event_type, payload):
@@ -200,7 +237,12 @@ def replay_effect_event(current, event_type, payload):
         current is not None and type(current) is not OAuthMetadataEffectSnapshot
     ):
         _invalid()
-    v = record(bounded_value(payload, maximum_bytes=32768), EFFECT_EVENT_FIELDS[event_type])
+    fields = (
+        SERVER_RESERVED_FIELDS
+        if _server_reservation(event_type, payload)
+        else EFFECT_EVENT_FIELDS[event_type]
+    )
+    v = record(bounded_value(payload, maximum_bytes=_event_limit(event_type, payload)), fields)
     for field in ("subject_id", "effect_id", "operation_id", "authorization_id"):
         identity(v[field])
     if (
@@ -220,9 +262,16 @@ def replay_effect_event(current, event_type, payload):
         invocation = OAuthMetadataEffect(v["invocation_record"])
         if invocation.digest != v["invocation_digest"]:
             _invalid()
-        state, trace = ExternalEffectState(), None
+        state, trace, candidates = ExternalEffectState(), None, None
+        if fields == SERVER_RESERVED_FIELDS:
+            candidates = OAuthAuthorizationServerCandidates(
+                v["authorization_server_candidates_record"]
+            )
+            if candidates.digest != v["authorization_server_candidates_digest"]:
+                _invalid()
     else:
         invocation = current.record
+        candidates = current.candidates
         trace = None
         if event_type == EFFECT_DISPATCHED_EVENT:
             if (
@@ -243,4 +292,4 @@ def replay_effect_event(current, event_type, payload):
         for f in ("effect_id", "operation_id", "authorization_id", "lease_generation")
     ):
         _invalid()
-    return OAuthMetadataEffectSnapshot(invocation, state, trace)
+    return OAuthMetadataEffectSnapshot(invocation, state, trace, candidates)
