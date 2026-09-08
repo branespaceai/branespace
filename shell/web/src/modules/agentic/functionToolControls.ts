@@ -3,6 +3,7 @@ import type {
   FunctionToolConsentReview,
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
+  FunctionToolRetirementState,
 } from "../../contracts/functionToolRuns";
 import type { WorkspaceElements } from "./view";
 
@@ -17,6 +18,8 @@ export class FunctionToolRunControls {
   readonly #approve = document.createElement("button");
   readonly #deny = document.createElement("button");
   readonly #refresh = document.createElement("button");
+  readonly #stopApproving = document.createElement("button");
+  readonly #close = document.createElement("button");
   #turnId: string | undefined;
   #abort = new AbortController();
   #initialRevision = 0;
@@ -33,6 +36,7 @@ export class FunctionToolRunControls {
   #active = false;
   #expiry: ReturnType<typeof setTimeout> | undefined;
   #disposed = false;
+  #stopped = false;
 
   constructor(
     readonly operations: FunctionToolConversationOperations,
@@ -54,6 +58,8 @@ export class FunctionToolRunControls {
       [this.#approve, "Approve"],
       [this.#deny, "Deny"],
       [this.#refresh, "Refresh status"],
+      [this.#stopApproving, "Stop approving tools"],
+      [this.#close, "Return to conversation"],
     ] as const) {
       button.type = "button";
       button.className = "agentic-secondary-action";
@@ -63,6 +69,19 @@ export class FunctionToolRunControls {
     this.#approve.addEventListener("click", () => void this.decide("approve"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
     this.#refresh.addEventListener("click", () => this.resume());
+    this.#stopApproving.hidden = this.#close.hidden = true;
+    this.#stopApproving.title =
+      "Stop future tool approvals. This does not undo effects or stop other Run work.";
+    this.#stopApproving.addEventListener(
+      "click",
+      () => void this.stopApproving(),
+    );
+    this.#close.addEventListener("click", () => {
+      if (this.#active && this.#stopped && !this.#deciding) {
+        this.attention(false);
+        this.hide();
+      }
+    });
     this.root.append(
       this.#title,
       this.#copy,
@@ -90,6 +109,8 @@ export class FunctionToolRunControls {
     this.#turnId = turnId;
     this.#initialRevision = this.#operationRevision = 0;
     this.#operationStarted = false;
+    this.#stopped = false;
+    this.#stopApproving.hidden = this.#close.hidden = true;
     this.#deciding = false;
     this.#issue = false;
     this.clearReview();
@@ -119,7 +140,13 @@ export class FunctionToolRunControls {
   }
 
   private async resume(): Promise<void> {
-    if (!this.#turnId || this.#disposed || this.#deciding || this.#resuming)
+    if (
+      !this.#turnId ||
+      this.#disposed ||
+      this.#deciding ||
+      this.#resuming ||
+      this.#stopped
+    )
       return;
     this.#resuming = true;
     this.#refresh.disabled = true;
@@ -219,7 +246,7 @@ export class FunctionToolRunControls {
     stage: "initial" | "operation",
     value: FunctionToolConsentReview,
   ): void {
-    if (this.#deciding || this.#disposed) return;
+    if (this.#deciding || this.#disposed || this.#stopped) return;
     if (this.#review?.value.reviewId === value.reviewId) return;
     this.clearReview();
     this.#issue = false;
@@ -239,6 +266,9 @@ export class FunctionToolRunControls {
     this.#approve.disabled = this.#deny.disabled = false;
     this.#refresh.hidden = true;
     this.#refresh.disabled = false;
+    this.#stopApproving.hidden = stage !== "operation";
+    this.#stopApproving.disabled = false;
+    this.#close.hidden = true;
     this.root.hidden = false;
     this.attention(true);
     this.focus();
@@ -260,6 +290,7 @@ export class FunctionToolRunControls {
       this.#deciding ||
       !this.#active ||
       this.#disposed ||
+      this.#stopped ||
       Date.parse(review.value.expiresAt) <= Date.now()
     )
       return;
@@ -267,6 +298,7 @@ export class FunctionToolRunControls {
       turnId = this.#turnId;
     this.#deciding = true;
     this.#approve.disabled = this.#deny.disabled = true;
+    this.#stopApproving.disabled = true;
     this.#status.textContent = "Submitting your decision…";
     clearTimeout(this.#expiry);
     let outcome: FunctionToolDecisionState;
@@ -299,7 +331,56 @@ export class FunctionToolRunControls {
     }
   }
 
+  private async stopApproving(): Promise<void> {
+    if (
+      !this.#turnId ||
+      !this.#operationStarted ||
+      !this.#active ||
+      this.#disposed ||
+      this.#deciding ||
+      this.#stopped
+    )
+      return;
+    const turnId = this.#turnId;
+    this.#stopped = this.#deciding = true;
+    this.#abort.abort();
+    this.clearReview();
+    this.#approve.hidden =
+      this.#deny.hidden =
+      this.#refresh.hidden =
+      this.#stopApproving.hidden =
+        true;
+    this.#request.hidden = this.#fingerprint.hidden = true;
+    this.#title.textContent = "Stopping tool approvals";
+    this.#copy.textContent =
+      "No further tool approvals will be sent from this view. Waiting for Core to retire this Run’s approval session…";
+    this.#status.textContent = "";
+    let state: FunctionToolRetirementState;
+    try {
+      state = await this.operations.retireToolPresenter({
+        sessionId: this.sessionId,
+        turnId,
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      state = "outcome_unknown";
+    }
+    if (this.#disposed || this.#turnId !== turnId) return;
+    this.#deciding = false;
+    this.#title.textContent =
+      state === "retired"
+        ? "Tool approvals stopped"
+        : "Tool approval retirement unconfirmed";
+    this.#copy.textContent =
+      state === "retired"
+        ? "Core retired this Run’s tool approval session. Already dispatched effects may still finish, and other Run work can continue. Review the conversation’s tool activity for outcomes."
+        : "No further tool approvals will be sent from this view. Core’s retirement could not be confirmed, and the request will not be sent again. Inspect the Run for its current outcome.";
+    this.#close.hidden = false;
+    this.attention(state !== "retired");
+  }
+
   private unavailable(message: string): void {
+    if (this.#stopped) return;
     this.#issue = true;
     this.clearReview();
     this.#title.textContent = "Approval needs attention";
@@ -309,6 +390,9 @@ export class FunctionToolRunControls {
     this.#approve.hidden = this.#deny.hidden = true;
     this.#refresh.hidden = false;
     this.#refresh.disabled = false;
+    this.#stopApproving.hidden = !this.#operationStarted;
+    this.#stopApproving.disabled = false;
+    this.#close.hidden = true;
     this.root.hidden = false;
     this.attention(true);
     this.focus();

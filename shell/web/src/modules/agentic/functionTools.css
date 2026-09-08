@@ -1,6 +1,7 @@
 .agentic-function-profile[hidden],
 .product-shell .agentic-authority-management-action[hidden],
 .product-shell .agentic-card.agentic-tool-consent[hidden],
+.product-shell .agentic-card.agentic-tool-consent [hidden],
 .agentic-tool-consent[hidden] {
   display: none;
 }

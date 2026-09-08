@@ -346,6 +346,9 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         )
 
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
+        self.exercise_hosted_tool_worker(retire=False)
+
+    def exercise_hosted_tool_worker(self, *, retire):
         alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
             0
         ].definition.payload["tool_alias"]
@@ -470,7 +473,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             )
             signer = run_fixture.approval_fixture.RemoteToolOperationReviewTests()
             signer.session = session
-            approved = self.endpoint.decide_tool(
+            decision = dict(
                 **tool_surface,
                 run_id=review.approval.payload["run_id"],
                 worker_generation=review.approval.payload["worker_generation"],
@@ -481,7 +484,26 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 idempotency_key=str(uuid4()),
                 wait_ms=30_000,
             )
-            self.assertEqual(approved["state"], "approved")
+            if retire:
+                with self.assertRaises(FunctionToolWebEndpointUnavailable):
+                    self.endpoint.retire_tool_session(
+                        **(tool_surface | {"tool_presenter_session_id": str(uuid4())})
+                    )
+                self.assertIsNotNone(
+                    self.f.registry.resolve_tool_operation_session(
+                        job_id=job_id, presenter_session_id=session.presenter_session_id
+                    )
+                )
+                retired = self.endpoint.retire_tool_session(**tool_surface)
+                self.assertTrue(retired["retired"])
+                self.assertEqual(retired["presenter_session_id"], session.presenter_session_id)
+                with self.assertRaises(FunctionToolWebEndpointUnavailable):
+                    self.endpoint.decide_tool(**decision)
+                with self.assertRaises(FunctionToolWebEndpointUnavailable):
+                    self.endpoint.tool_session(**self.surface, job_id=job_id)
+            else:
+                approved = self.endpoint.decide_tool(**decision)
+                self.assertEqual(approved["state"], "approved")
             while current["state"] == "running":
                 updated = self.initial(turn, current["revision"])
                 self.assertGreater(updated["revision"], current["revision"])
@@ -493,7 +515,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         self.assertEqual(
             canonical.output_text_blocks, (run_fixture.worker_fixture.FINAL["assistant_text"],)
         )
-        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(seen), 0 if retire else 1)
         self.assertEqual(len(self.h.requests()), 2)
         self.assertIsNone(
             self.f.registry.resolve_tool_operation_session(

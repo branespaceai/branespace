@@ -59,6 +59,11 @@ export type FunctionToolDecisionState =
   | "unavailable"
   | "outcome_unknown";
 
+export type FunctionToolRetirementState =
+  | "retired"
+  | "unavailable"
+  | "outcome_unknown";
+
 type TurnRequest = {
   readonly sessionId: string;
   readonly turnId: string;
@@ -93,6 +98,9 @@ export interface FunctionToolConversationOperations
     options: ObservationRequest,
   ): Promise<FunctionToolOperationObservation>;
   decideOperation(options: DecisionRequest): Promise<FunctionToolDecisionState>;
+  retireToolPresenter(
+    options: TurnRequest,
+  ): Promise<FunctionToolRetirementState>;
   forgetTurn(options: TurnRequest): void;
   clear(): void;
 }

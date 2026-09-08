@@ -67,6 +67,7 @@ interface OwnedTurn {
   key: CryptoKey | null;
   terminal: boolean;
   toolReady: boolean;
+  toolApprovalsStopped: boolean;
   initialQuery: boolean;
   operationQuery: boolean;
   decisions: Set<string>;
@@ -147,7 +148,11 @@ export function createFunctionToolConversationHost(
         return owned(owner, options);
       }
       function stillCurrent(turn: OwnedTurn) {
-        if (turnFor(turn.selection) !== turn || turn.terminal)
+        if (
+          turnFor(turn.selection) !== turn ||
+          turn.terminal ||
+          turn.toolApprovalsStopped
+        )
           throw unavailable();
       }
       const operations: FunctionToolConversationOperations = {
@@ -232,6 +237,7 @@ export function createFunctionToolConversationHost(
                 key: null,
                 terminal: false,
                 toolReady: false,
+                toolApprovalsStopped: false,
                 initialQuery: false,
                 operationQuery: false,
                 decisions: new Set(),
@@ -280,7 +286,8 @@ export function createFunctionToolConversationHost(
             turn.jobId = observed.jobId;
             turn.runId = observed.runId;
             turn.initial = parsed.material;
-            turn.toolReady = observed.toolPresenterReady;
+            turn.toolReady =
+              observed.toolPresenterReady && !turn.toolApprovalsStopped;
             turn.terminal = [
               "finished",
               "unavailable",
@@ -294,7 +301,7 @@ export function createFunctionToolConversationHost(
               turn.initial = null;
               return { ...observed, state: "outcome_unknown", review: null };
             }
-            return observed;
+            return { ...observed, toolPresenterReady: turn.toolReady };
           } catch (error) {
             turn.initial = null;
             throw error;
@@ -366,6 +373,7 @@ export function createFunctionToolConversationHost(
           const turn = turnFor(options);
           if (
             turn.terminal ||
+            turn.toolApprovalsStopped ||
             !turn.toolReady ||
             turn.jobId === null ||
             turn.runId === null ||
@@ -507,6 +515,49 @@ export function createFunctionToolConversationHost(
             return oneOf(response.state, DECISION_STATES);
           } catch (error) {
             return decisionFailure(error, dispatched);
+          }
+        },
+        async retireToolPresenter(options) {
+          const turn = turnFor(options);
+          if (turn.toolApprovalsStopped) return "unavailable";
+          const descriptor = turn.descriptor;
+          const jobId = turn.jobId;
+          // Synchronously fence late reads/signatures. This local fence is not
+          // a claim that the remote retirement command succeeded.
+          turn.toolApprovalsStopped = true;
+          wipe(turn);
+          if (descriptor === null || jobId === null || turn.terminal)
+            return "unavailable";
+          let dispatched = false;
+          try {
+            const commandHeaders = headers(true);
+            dispatched = true;
+            const value = await client.delete(
+              `${toolPath(turn)}/presenter-session/${descriptor.presenter_session_id}`,
+              {
+                signal: options.signal,
+                headers: commandHeaders,
+                body: undefined,
+                maxResponseBytes: 4096,
+              },
+            );
+            const response = requireExactRecord(value, [
+              "job_id",
+              "presenter_session_id",
+              "retired",
+            ]);
+            if (
+              response.job_id !== jobId ||
+              response.presenter_session_id !==
+                descriptor.presenter_session_id ||
+              typeof response.retired !== "boolean"
+            )
+              throw unavailable();
+            return response.retired ? "retired" : "unavailable";
+          } catch (error) {
+            return decisionFailure(error, dispatched) === "outcome_unknown"
+              ? "outcome_unknown"
+              : "unavailable";
           }
         },
         forgetTurn(options) {

@@ -82,6 +82,23 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         self.assertNotIn("hosted Web argument", receipts.text)
         self.assertNotIn("hosted Web result", receipts.text)
 
+    def test_retiring_exact_tool_presenter_invalidates_pending_approval_without_dispatch(self):
+        self.exercise_hosted_tool_worker(retire=True)
+        session_id = self.f.f.session_id
+        turn = self.f.f.sessions.get_session(session_id=session_id).turns[-1]
+        response = self.client.get(
+            f"/api/v1/agent-sessions/{session_id}/turns/{turn.turn_id}/tool-receipts",
+            headers=AUTHORIZATION,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        page = response.json()
+        self.assertTrue(page["completed_with_tool_limitations"])
+        self.assertEqual(page["known_unsuccessful_count"], 1)
+        self.assertEqual(page["items"][0]["effect_certainty"], "no_effect")
+        self.assertEqual(page["items"][0]["settlement"], "failed")
+        self.assertEqual(page["items"][0]["reason_code"], "presenter_unavailable")
+        self.assertIsNone(page["items"][0]["move_id"])
+
 
 class _HttpControls:
     def __init__(self, case, client):
@@ -128,6 +145,17 @@ class _HttpControls:
             f"/api/v1/agent-runs/{job}/function-tool-operation-approval/presenter-session",
             headers=headers,
             json=command,
+        )
+
+    def retire_tool_session(self, **command):
+        headers = self.headers(command, mutation=True)
+        job = command.pop("job_id")
+        child = command.pop("tool_presenter_session_id")
+        self.case.assertEqual(command, {})
+        return self.request(
+            "DELETE",
+            f"/api/v1/agent-runs/{job}/function-tool-operation-approval/presenter-session/{child}",
+            headers=headers,
         )
 
     def tool_approval(self, **query):

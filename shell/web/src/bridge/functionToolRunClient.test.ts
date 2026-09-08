@@ -74,11 +74,17 @@ async function fixture() {
   let operation = operationResponse();
   let delivered: unknown = { job_id: JOB, session: descriptor };
   let loseDecision = false;
+  let retirement: unknown = {
+    job_id: JOB,
+    presenter_session_id: CHILD,
+    retired: true,
+  };
   const requests: {
     url: URL;
     method: string;
     body: Record<string, any>;
     headers: Headers;
+    hasBody: boolean;
   }[] = [];
   const fetchImpl = vi.fn<typeof fetch>(async (input, options) => {
     const url = new URL(String(input));
@@ -90,9 +96,13 @@ async function fixture() {
       method,
       body,
       headers: new Headers(options?.headers),
+      hasBody: options?.body !== undefined,
     });
     let value: unknown;
-    if (url.pathname.endsWith("/function-tool-turns"))
+    if (method === "DELETE") {
+      if (loseDecision) return new Response("unknown", { status: 503 });
+      value = retirement;
+    } else if (url.pathname.endsWith("/function-tool-turns"))
       value = { turn: turnResponse(), duplicate: false };
     else if (url.pathname.endsWith("/initial-consent")) value = initial;
     else if (url.pathname.includes("/initial-consent/")) {
@@ -188,6 +198,9 @@ async function fixture() {
     setDescriptor(value: unknown) {
       delivered = value;
     },
+    setRetirement(value: unknown) {
+      retirement = value;
+    },
     loseDecision() {
       loseDecision = true;
     },
@@ -195,6 +208,118 @@ async function fixture() {
 }
 
 describe("conversation-bound function-tool bridge", () => {
+  test("retirement fences an approval whose asynchronous signature has not dispatched", async () => {
+    const f = await fixture();
+    let release!: () => void;
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    try {
+      await f.submit();
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      await f.ops.observeOperation(coordinates);
+      const original = crypto.subtle.sign.bind(crypto.subtle);
+      const signer = vi
+        .spyOn(crypto.subtle, "sign")
+        .mockImplementation(async (...args) => {
+          const result = await original(...args);
+          await gate;
+          return result;
+        });
+      const approving = f.ops.decideOperation({
+        ...coordinates,
+        reviewId: APPROVAL,
+        decision: "approve",
+      });
+      expect(await f.ops.retireToolPresenter(coordinates)).toBe("retired");
+      release();
+      expect(await approving).toBe("unavailable");
+      expect(
+        f.requests.some((request) =>
+          request.url.pathname.endsWith(`/${APPROVAL}/approve`),
+        ),
+      ).toBe(false);
+      signer.mockRestore();
+    } finally {
+      release();
+      f.session.invalidate();
+    }
+  });
+  test("retires only the owned child with a bodyless DELETE and never restores or repeats it", async () => {
+    const f = await fixture();
+    try {
+      await f.submit();
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      await f.ops.observeOperation(coordinates);
+      const before = f.requests.length;
+      await expect(f.other.retireToolPresenter(coordinates)).rejects.toThrow();
+      expect(f.requests).toHaveLength(before);
+      expect(await f.ops.retireToolPresenter(coordinates)).toBe("retired");
+      const command = f.requests.at(-1)!;
+      expect(command.method).toBe("DELETE");
+      expect(command.url.pathname).toBe(
+        `/api/v1/agent-runs/${JOB}/function-tool-operation-approval/presenter-session/${CHILD}`,
+      );
+      expect(command.hasBody).toBe(false);
+      expect(command.headers.get("Origin")).toBe(origin);
+      expect(command.headers.get("Branespace-Presenter-Session-Id")).toBe(ROOT);
+      expect(await f.ops.retireToolPresenter(coordinates)).toBe("unavailable");
+      await expect(f.ops.observeOperation(coordinates)).rejects.toThrow();
+      await expect(
+        f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "approve",
+        }),
+      ).rejects.toThrow();
+      expect((await f.ops.observeInitial(coordinates)).toolPresenterReady).toBe(
+        false,
+      );
+      expect(
+        f.requests.filter((request) => request.method === "DELETE"),
+      ).toHaveLength(1);
+      expect(
+        f.requests.filter((request) =>
+          request.url.pathname.endsWith("/presenter-session"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      f.session.invalidate();
+    }
+  });
+
+  test("lost or forged retirement receipts keep the local fence and never claim remote retirement", async () => {
+    for (const forged of [false, true]) {
+      const f = await fixture();
+      try {
+        await f.submit();
+        f.running();
+        await f.ops.observeInitial(coordinates);
+        await f.ops.observeOperation(coordinates);
+        if (forged)
+          f.setRetirement({
+            job_id: JOB,
+            presenter_session_id: ROOT,
+            retired: true,
+          });
+        else f.loseDecision();
+        expect(await f.ops.retireToolPresenter(coordinates)).toBe(
+          "outcome_unknown",
+        );
+        await expect(f.ops.observeOperation(coordinates)).rejects.toThrow();
+        expect(await f.ops.retireToolPresenter(coordinates)).toBe(
+          "unavailable",
+        );
+        expect(
+          f.requests.filter((request) => request.method === "DELETE"),
+        ).toHaveLength(1);
+      } finally {
+        f.session.invalidate();
+      }
+    }
+  });
   test("a fresh view reads durable receipts without owning the original approval session", async () => {
     const f = await fixture();
     const response = receiptPageResponse();

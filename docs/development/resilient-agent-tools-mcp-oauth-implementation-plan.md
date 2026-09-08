@@ -3391,6 +3391,56 @@ roles, ordinary CLI orchestration, catalog renewal, static-bearer custody and
 reflection fences, OAuth lifecycle, remaining legacy guard alignment, and the
 complete disposable integrated rehearsal.
 
+### R&D checkpoint — explicit tool-presenter retirement, 2026-09-08
+
+The conversation's tool review now offers **Stop approving tools**. The private
+bridge resolves the owned child from its retained Core descriptor, fences
+subsequent approvals immediately, clears its private review/key references and
+sends one bodyless DELETE to the existing exact-child retirement route. A
+foreign view cannot retire the owner, and a late asynchronous approval signature
+cannot dispatch after the local fence. A later initial-status read cannot
+restore tool readiness or mint another child. Clearing a view still only clears
+local custody; retirement is an explicit action.
+
+The UI distinguishes a confirmed Core retirement from an unavailable or
+uncertain acknowledgement. It never claims Run cancellation, rollback or
+absence of already dispatched effects. It does not automatically retry a lost
+DELETE, recover the old presenter or reenable its approvals. The operator can
+return to the conversation and inspect canonical receipts. Inactive views
+cannot submit retirement or take focus. Hidden controls remain hidden under
+the product's button styles.
+
+Focused verification:
+
+- The initial real HTTP retirement test passed **1 test in 77.420 seconds**.
+  A foreign child was rejected without retiring the live one; exact retirement
+  rejected the prepared signature and repeated metadata delivery. The parent
+  remained usable, two deterministic model calls completed the turn, and no
+  MCP call dispatched.
+- After adding exact receipt assertions and extracting the shared worker
+  scenario, the retirement and preserved approval-success HTTP branches passed
+  **2 tests in 165.826 seconds**. Retirement records a known unsuccessful,
+  no-effect proposal with `presenter_unavailable` and no tool Move. Log:
+  `/private/tmp/branespace-function-tool-retirement-http-final.log`.
+- The existing/new bridge, consent controls and conversation interaction tests
+  passed **120 tests in 7.16 seconds**. An additional asynchronous-signature
+  fence test was then added; the two affected bridge/control files passed
+  **15 tests in 1.17 seconds**. Logs:
+  `/private/tmp/branespace-function-tool-retirement-first.log` and
+  `/private/tmp/branespace-function-tool-retirement-fence.log`.
+- TypeScript, the production Vite build, Ruff and whitespace checks passed.
+  The existing build chunk-size advisory remains. The selected Shell authority,
+  Accepted ADR and repository policy checks passed **23 tests in 12.940 seconds**.
+  Logs use `/private/tmp/branespace-function-tool-retirement-{types-final,build,architecture}.log`.
+  Inventory discovery is now **8,695 tests in 923 modules**; it is not a full
+  test-suite execution. No browser retirement ceremony or release-qualification
+  gate ran in this slice; the preceding receipt/reload browser rehearsal remains
+  the latest browser evidence.
+
+This exposes existing Accepted retirement semantics and adds no new authority,
+durable state or retry path. The remaining full-plan work is unchanged apart
+from completion of the explicit child-retirement control.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

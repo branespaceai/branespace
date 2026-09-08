@@ -53,6 +53,9 @@ export function functionToolOperations() {
       FunctionToolConversationOperations["decideOperation"]
     >(async () => "approved"),
     forgetTurn: vi.fn<FunctionToolConversationOperations["forgetTurn"]>(),
+    retireToolPresenter: vi.fn<
+      FunctionToolConversationOperations["retireToolPresenter"]
+    >(async () => "retired"),
     clear: vi.fn<FunctionToolConversationOperations["clear"]>(),
   };
 }

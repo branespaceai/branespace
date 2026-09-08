@@ -112,6 +112,77 @@ test("renders each complete Core request as text and sends exactly one explicit 
   expect(button("Deny").hidden).toBe(true);
 });
 
+test("explicit retirement stops observations, remains distinct from Run cancellation and can be dismissed", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({
+    revision: 1,
+    state: "pending",
+    review: toolReview("operation"),
+  });
+  controls.start("turn");
+  await vi.waitFor(() =>
+    expect(button("Stop approving tools").hidden).toBe(false),
+  );
+  const observer = operations.observeOperation.mock.calls[0]![0].signal!;
+  button("Stop approving tools").click();
+  button("Stop approving tools").click();
+  await vi.waitFor(() =>
+    expect(controls.root.querySelector("h3")?.textContent).toBe(
+      "Tool approvals stopped",
+    ),
+  );
+  expect(observer.aborted).toBe(true);
+  expect(operations.retireToolPresenter).toHaveBeenCalledTimes(1);
+  expect(operations.retireToolPresenter).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionId: "session", turnId: "turn" }),
+  );
+  expect(controls.root.textContent).toContain(
+    "Already dispatched effects may still finish",
+  );
+  expect(controls.root.textContent).toContain("other Run work can continue");
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  const queries = operations.observeInitial.mock.calls.length;
+  button("Refresh status").click();
+  expect(operations.observeInitial).toHaveBeenCalledTimes(queries);
+  button("Return to conversation").click();
+  expect(controls.root.hidden).toBe(true);
+});
+
+test("uncertain retirement is not retried and does not claim that Core revoked authority", async () => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({
+    revision: 1,
+    state: "pending",
+    review: toolReview("operation"),
+  });
+  operations.retireToolPresenter.mockResolvedValueOnce("outcome_unknown");
+  controls.start("turn");
+  await vi.waitFor(() =>
+    expect(button("Stop approving tools").hidden).toBe(false),
+  );
+  controls.setActive(false);
+  button("Stop approving tools").click();
+  expect(operations.retireToolPresenter).not.toHaveBeenCalled();
+  controls.setActive(true);
+  button("Stop approving tools").click();
+  await vi.waitFor(() =>
+    expect(controls.root.textContent).toContain(
+      "Core’s retirement could not be confirmed",
+    ),
+  );
+  expect(controls.root.querySelector("h3")?.textContent).toBe(
+    "Tool approval retirement unconfirmed",
+  );
+  expect(button("Approve").hidden).toBe(true);
+  expect(button("Stop approving tools").hidden).toBe(true);
+  button("Stop approving tools").click();
+  expect(operations.retireToolPresenter).toHaveBeenCalledTimes(1);
+  button("Return to conversation").click();
+  expect(controls.root.hidden).toBe(true);
+});
+
 test("an uncertain status snapshot does not abort an initial decision awaiting its receipt", async () => {
   const { operations, controls, button } = render();
   const observing = deferred<FunctionToolInitialObservation>();
