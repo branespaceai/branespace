@@ -3750,6 +3750,60 @@ is under `/private/tmp/branespace-catalog-renewal-*`. This is focused component
 R&D, not an installed bootstrap or live-provider rehearsal. OAuth and the
 other remaining full-workflow items in the preceding checkpoint remain open.
 
+### R&D checkpoint — OAuth public contracts and metadata custody (2026-09-08)
+
+This is a bounded implementation checkpoint, not an implemented Connect flow or
+release evidence. The two Accepted public API leaves now contain the four exact
+metadata-only effect packages and request/response validators, the strict URI
+and bounded JSON rules, the standard public metadata projection, and the first
+private metadata context/transport/result-sink interfaces. Candidate arrays
+retain every original member and order, reject canonical duplicates, and cannot
+be filtered or replaced by a normalizer. Raw unknown metadata extensions never
+cross the secretless projection. This does not establish issuer compatibility,
+an explicitly selected adapter, registration, approval, or authorization.
+
+The new source catalog plugin `ai.branespace.core.connections` publishes all four
+frozen packages and implements only the metadata provider so far. Browser,
+exchange and refresh handlers and the refresh caller requirement remain unwired.
+The staged metadata handler was loaded through ordinary runtime discovery over
+disposable canonical activation fixtures, then exercised with host custody and
+fixture dispatch/read participants. The host independently parses the bounded
+transport observation, admits exactly one matching private result, and checks
+its public commitment before release. Private wrappers reject copying and
+serialization, and revoke after consumption or handler return. Concurrent or
+repeated attempts, lost dispatch acknowledgement, malformed input, invented
+metadata, currentness loss and expiry release no admitted observation or retry.
+These tests do not exercise public DNS/TLS/HTTP, a real approval/operation
+journal, registration, browser launch, callback, credential custody or refresh.
+
+ADR-160's existing canonical-replay rule is clarified to carry the complete
+closed metadata record, alongside its independently checked digest, in each
+introducing event. The companion also fixes the implemented standard metadata
+projection and well-known candidate mechanics. Neither clarification grants
+effects, persists private protocol material, or changes lifecycle transitions.
+The exact application-service child count changes from 30 to 31 for dedicated
+external-authorization custody, with no general architecture-budget increase.
+
+Verification:
+
+```text
+.venv/bin/python -B -m unittest tests.contract.authorization.test_oauth_contracts tests.contract.authorization.test_oauth_metadata tests.integration.extensions.authorization.test_metadata_provider tests.contract.tools.test_generic_exclusions tests.architecture.capabilities.test_accepted_agent_tools_adrs
+55 tests passed in 10.305s
+
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+1 test passed in 13.036s
+```
+
+Ruff check/format and `git diff --check` pass for the changed source. Inventory
+contains 8,782 tests in 933 modules; this is discovery, not an exhaustive run.
+Initial fixture failures (wrong manifest `requires` shape and noncanonical
+temporary activation paths) are preserved under
+`/private/tmp/branespace-oauth-metadata-*.log`; canonical fixture paths load the
+actual staged handler. No installed-home changes, dependency repins, live API
+calls or release qualification were performed. Registration, its canonical
+journal, both approval phases, the real strict transport, and the remaining
+OAuth/tool/CLI/native callback workflow are still required.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -289,6 +289,13 @@ Its 2026-09-08 bearer-admission clarification freezes the guard-policy digest
 and static-MCP host-only raw/normalized commitment. These metadata joins never
 contain credential derivatives or substitute for live context and recipient
 authority; ADR-159's package shapes and OAuth credential fences are unchanged.
+Its same-date replay-record clarification requires the complete closed metadata
+record in each introducing event, with digest and repeated-coordinate checks.
+It preserves canonical replay without adding protocol payload or remote-document
+custody to the journal; no precedence or state transition changes.
+The same-date metadata-projection clarification fixes standard well-known
+candidates and bounded secretless adapter fields without changing discovery
+approval, issuer selection, or effect authority.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

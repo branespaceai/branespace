@@ -45,6 +45,24 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_authorization_replay_events_retain_the_metadata_they_introduce(self):
+        text = companion(160)
+        for kind, record_name, digest_name in (
+            ("client_registration.published", "registration_record", "record_digest"),
+            ("approval.transitioned", "approval_record", "record_digest"),
+            ("credential_candidate.validated", "validation_fact", "validation_fact_digest"),
+            ("binding.published", "binding_record", "binding_digest"),
+            ("credential_pointer.published", "pointer_record", "pointer_digest"),
+            ("effect.traced", "trace_record", "trace_record_digest"),
+        ):
+            row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
+            fields = row.split("|")[2].strip().split(", ")
+            self.assertIn(record_name, fields)
+            self.assertIn(digest_name, fields)
+        self.assertIn("require every\nrepeated event coordinate to equal", text)
+        self.assertIn("digest-only event", text)
+        self.assertIn("replay-record clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_static_recipient_review_is_a_distinct_closed_signed_decision(self):
         from branespace.app.services.local_access.web_shell_presenter.recipient_proof import (
             _FIELDS,

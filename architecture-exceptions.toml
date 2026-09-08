@@ -115,9 +115,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services"
-ceiling = 30
-owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156"
-reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, and authority-affine relevance coordination as separate transport-neutral application services rather than folding their distinct authority and lifecycle boundaries into durable sessions or generic capability services."
+ceiling = 31
+owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156/ADR-160"
+reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, authority-affine relevance coordination, and dedicated external-authorization effect custody as separate transport-neutral application services. Their distinct authority and lifecycle boundaries do not belong in durable sessions, static connection settings, or generic capability services."
 review_by = 2026-10-31
 
 [[exceptions]]

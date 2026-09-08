@@ -1393,6 +1393,88 @@ automatic dynamic client registration, remote token revocation, background
 account sync, private-network endpoints, and same-Run continuation after
 reauthorization.
 
+## Frozen public metadata normalization
+
+The standard profile uses the RFC 9728 `oauth-protected-resource` and RFC 8414
+`oauth-authorization-server` well-known suffixes. Each role has one deterministic
+candidate: remove a terminating slash from the already canonical resource or
+issuer path, then insert `/.well-known/<suffix>` between its authority and that
+path. Revalidate the resulting URI under the same 2,048-byte limit. No remote
+hint, alternate suffix, origin fallback, or first-success selection adds a
+candidate. The configured resource itself still requires a nonempty absolute
+path; the issuer may have an empty path. This follows the URI construction in
+[RFC 9728 section 3.1](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1)
+and [RFC 8414 section 3.1](https://www.rfc-editor.org/rfc/rfc8414.html#section-3.1).
+
+The fixed first-party parser and host independently validate the bounded raw
+JSON. The secretless document projection has the following closed fields.
+Its digest is H(`connection.authorization.oauth.public_metadata.document.v1`,
+projection); `source_document_digest` is SHA-256 over the complete admitted raw
+UTF-8 document bytes, not over a filtered or re-encoded document.
+
+```json
+{
+  "connection.authorization.oauth.public_metadata.document.v1": [
+    "metadata_role", "public_document", "source_document_digest", "source_uri"
+  ],
+  "connection.authorization.oauth.public_metadata.request.v1": [
+    "authorization_profile_digest", "authorization_profile_id",
+    "connection_type_declaration_digest", "connection_type_id", "document",
+    "schema_id", "schema_version"
+  ],
+  "connection.authorization.oauth.public_metadata.result.v1": [
+    "authorization_profile_digest", "authorization_profile_id",
+    "connection_type_declaration_digest", "connection_type_id", "document",
+    "schema_id", "schema_version"
+  ]
+}
+```
+
+`metadata_role` is exactly `protected_resource | authorization_server`.
+`public_document` for the first role requires `resource` and the complete
+original `authorization_servers` array; optional fields are
+`bearer_methods_supported` and `scopes_supported`. The server role requires
+`issuer`, `authorization_endpoint`, `token_endpoint`, and
+`response_types_supported`; optional fields are `grant_types_supported`,
+`code_challenge_methods_supported`, `token_endpoint_auth_methods_supported`,
+`authorization_response_iss_parameter_supported`, and `scopes_supported`.
+Unknown remote extensions are ignored after the entire source passes bounded
+strict JSON parsing. They never become adapter fields. Unknown projection or
+adapter-envelope fields reject. No dynamic-registration or private-protocol
+field crosses this projection.
+
+The resource and server's own issuer retain exact canonical strings; endpoint
+fields must satisfy the strict URI parser. The candidate array preserves every
+original member and its order. Canonicalization is used only to reject duplicate
+identities and later derive the complete sorted host candidate commitment.
+Candidate count is 1–16. Other present arrays contain 1–64 distinct bounded
+ASCII values of at most 128 bytes each; scope members use the OAuth scope-token
+grammar, and response-type members may contain internal spaces. The issuer
+response support field is an exact Boolean, never a coerced integer or string.
+These are structural facts; a false or omitted support field does not establish
+compatibility. The host separately requires true before issuer proof.
+
+The standard no-quirks normalizer returns the exact supplied document and parent
+coordinates under the result schema. Host validation compares all fields with
+the request, including original candidate order and raw-document commitment.
+It rejects filtering, ranking, invented endpoints, changed provenance, or a
+different profile or connection type. Standard normalization itself confers no
+issuer choice, readiness, provider selection, approval, or effect authority.
+
+The metadata effect transport returns one nonserializable
+`OAuthMetadataHttpResponse` affine to the complete exact typed request. Only
+bounded status 200 body bytes or status 404 absence are admitted; other statuses
+are failures, never fallback evidence. The fixed handler consumes it once and
+submits one `OAuthPrivateMetadataResult` through `submit_metadata`. The host
+compares that proposal with its independently parsed transport custody, then
+returns H(`connection.authorization.oauth.effect_result_sink.v1`, the closed
+fields `request_digest`, `metadata_role`, `source_uri`, `outcome`, and
+`document_digest`). Outcome is `found | absent`, with null document digest only
+for absence. The public package response carries only this commitment and its
+existing operation metadata. Exact public/private pairing and currentness must
+pass before coordinator release. Import, activation, a constructed wrapper,
+parser success, or a digest never admits a dedicated effect.
+
 ## Frozen public package inventory
 
 The JSON below is the exact package data, including semantic document bytes.
@@ -2090,23 +2172,34 @@ All rows carry the base revision envelope above; listed fields are the complete
 additional payload. Record/digest fields reference validated closed metadata
 records described in the contract rules, never unvalidated dictionaries.
 
+Replay-record clarification, 2026-09-08: an introducing event carries the full
+closed metadata record alongside its digest. Admission and replay independently
+validate the record, recompute its domain-separated digest, and require every
+repeated event coordinate to equal the record coordinate. A digest-only event,
+missing record, mismatched record, or record with an unknown field rejects;
+replay must not consult a mutable cache to recover omitted canonical metadata.
+Later events may refer to an already introduced record by its exact digest.
+These records contain only the metadata allowed by their respective contracts,
+never raw remote documents, authorization parameters, codes, state, verifiers,
+credentials, credential derivatives, vault addresses, or secret references.
+
 | Event suffix | Additional fields | Exact admission / replay rule |
 | --- | --- | --- |
-| client_registration.published | registration_id, slot_digest, record_digest, expected_catalog_current, supersedes_registration_id_and_digest | one publication replaces exact current slot in one event; null predecessor iff empty |
+| client_registration.published | registration_id, slot_digest, registration_record, record_digest, expected_catalog_current, supersedes_registration_id_and_digest | one publication replaces exact current slot in one event; null predecessor iff empty |
 | client_registration.retired | registration_id, slot_digest, record_digest | exact current slot only; no replacement and no cross-slot target |
 | operation.reserved | operation_id, authorization_id, connection_id, operation_kind, predecessor_state, expected_connection_revision, expected_authorization_revision, lease_generation, owner_digest, request_commitment_digest, deadline_epoch_ms | kinds authorize, reauthorize, refresh, reconcile, disconnect; one writer lease, retain exact predecessor/quarantine |
 | operation.staged | operation_id, authorization_id, from_stage, to_stage, lease_generation, stage_commitment_digest | exact closed stage predecessor and matching lease |
-| approval.transitioned | approval_id, operation_id, authorization_id, phase, from_state, to_state, record_digest, presenter_proof_digest | phases metadata_discovery or browser_ceremony; separate prepared/approved/consumed graph; CLI proof null only for validated controlling-terminal branch |
+| approval.transitioned | approval_id, operation_id, authorization_id, phase, from_state, to_state, approval_record, record_digest, presenter_proof_digest | phases metadata_discovery or browser_ceremony; separate prepared/approved/consumed graph; CLI proof null only for validated controlling-terminal branch |
 | lifecycle.transitioned | authorization_id, operation_id, from_state, to_state, binding_digest, generation, diagnostic_code | exact graph below; host evidence, never provider state claim |
 | custody.reserved | authorization_id, operation_id, generation, bundle_kind, bundle_revision, lease_generation | pending or credential; unique coordinate, intent before any vault write |
 | custody.observed | authorization_id, operation_id, generation, bundle_kind, bundle_revision, from_status, to_status, evidence_digest | exact custody graph and OS-vault evidence; missing is not proved deleted |
-| credential_candidate.validated | authorization_id, operation_id, generation, bundle_revision, validation_fact_digest, lease_generation | complete eligible validation under exact original parents; reconciliation cannot create it |
-| binding.published | authorization_id, operation_id, generation, binding_digest, validation_fact_digest, prior_binding_digest | eligible exchange, monotone new generation, exact writer/connection/registration/parent CAS |
-| credential_pointer.published | authorization_id, operation_id, generation, bundle_revision, pointer_digest, prior_pointer_digest, validation_fact_digest, lease_generation | eligible complete bundle, no held use fence, original parent CAS; atomic pointer and publication event |
+| credential_candidate.validated | authorization_id, operation_id, generation, bundle_revision, validation_fact, validation_fact_digest, lease_generation | complete eligible validation under exact original parents; reconciliation cannot create it |
+| binding.published | authorization_id, operation_id, generation, binding_record, binding_digest, validation_fact_digest, prior_binding_digest | eligible exchange, monotone new generation, exact writer/connection/registration/parent CAS |
+| credential_pointer.published | authorization_id, operation_id, generation, bundle_revision, pointer_record, pointer_digest, prior_pointer_digest, validation_fact_digest, lease_generation | eligible complete bundle, no held use fence, original parent CAS; atomic pointer and publication event |
 | credential_use.reserved | authorization_id, operation_id, generation, bundle_revision, use_fence_digest, owner_digest | one exact protected operation; writer cannot advance pointer while held |
 | credential_use.released | authorization_id, operation_id, generation, bundle_revision, use_fence_digest, settlement_evidence_digest | exact holder and proven settlement or explicit local reconciliation; no guessed expiry release |
 | quarantine.recorded | authorization_id, operation_id, generation, bundle_kind, bundle_revision, diagnostic_code | retain every possibly written/ineligible/unsettled candidate across generations |
-| effect.traced | operation_id, authorization_id, trace_record_digest | exact closed effect_trace record, payload_persisted=false and response_data_persisted=false; trace loss never repeats effect |
+| effect.traced | operation_id, authorization_id, trace_record, trace_record_digest | exact closed effect_trace record, payload_persisted=false and response_data_persisted=false; trace loss never repeats effect |
 | operation.settled | operation_id, authorization_id, outcome, diagnostic_code, settlement_evidence_digest, lease_generation | known no-effect/success/action-required/unknown; unknown preserves unresolved lease and custody fences |
 | disconnect.proven | authorization_id, operation_id, custody_inventory_digest, deletion_evidence_digest, lease_generation | fenced use/writers and proved deletion of every inventory coordinate across every generation |
 

@@ -44,6 +44,18 @@ connection `active | disabled | deleted` lifecycle is unchanged. Authorization
 does not grant a capability, select a Profile, approve an effect, permit model
 egress, or prove a provider current. These gates remain conjunctive.
 
+Clarification on 2026-09-08: a canonical event introducing a validated metadata
+record carries that complete closed record as well as its digest. Replay
+recomputes the digest and checks the event's repeated coordinates. A digest
+alone cannot reconstruct registration, approval, validation, binding, pointer,
+or trace metadata. This clarifies the existing event-backed ownership; private
+protocol material and remote documents remain outside the journal.
+
+The same-date metadata-projection clarification closes the already required
+standard public-document membrane and deterministic well-known candidates.
+Complete candidate preservation, independent host validation, and the exact
+private/public result pair remain prerequisites; parser success grants nothing.
+
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,
 endpoint, token, or PKCE vocabulary. The activated first-party plugin
