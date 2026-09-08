@@ -1,7 +1,7 @@
 """Explicit catalog discovery through an exact registered client and host journal.
 
-This lane admits unauthenticated sources. A grant, a context, and a complete
-catalog observation have separate lifetimes. Only bounded catalog contents
+This lane admits public and explicitly accepted static-Bearer sources. A grant,
+a context, and a complete catalog observation have separate lifetimes. Only bounded catalog contents
 remain in this mounted owner; durable facts never revive private custody.
 """
 
@@ -135,7 +135,7 @@ class RemoteCatalogDiscovery:
     Closing the owner revokes contexts immediately and clears catalog custody.
     """
 
-    def __init__(self, *, authority: RemoteCatalogAuthority):
+    def __init__(self, *, authority: RemoteCatalogAuthority, vault=None):
         if type(authority) is not RemoteCatalogAuthority:
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_authority_unavailable")
         self._authority, self._mounted = authority, authority._mounted
@@ -144,6 +144,7 @@ class RemoteCatalogDiscovery:
         self._closed, self._lock = Event(), RLock()
         self._busy, self._live = False, None
         self._observations: dict[str, _Observation] = {}
+        self._vault = vault
 
     def discover_command(
         self,
@@ -313,6 +314,13 @@ class RemoteCatalogDiscovery:
             request = self._envelope(record, route, origin)
             returned = route._handler_callable(request, context)
             diagnostic = "catalog_invalid"
+            admission = context._admit_normalized(
+                returned.data
+                if type(returned) is CapabilityInvocationResponseEnvelope
+                else returned.payload
+                if type(returned) is McpCatalogReadResponse
+                else returned
+            )
             response = self._response(request, returned)
             if response.payload["status"] != "succeeded":
                 diagnostic = response.payload["failure_code"]
@@ -327,7 +335,7 @@ class RemoteCatalogDiscovery:
                 expected=self._read(operation_id),
                 response=response,
                 observed_at_epoch_ms=time.time_ns() // 1_000_000,
-                response_admission_digest=None,
+                response_admission_digest=admission,
                 context=context,
             )
             context._require_live()
@@ -367,6 +375,12 @@ class RemoteCatalogDiscovery:
         except Exception as exc:
             if isinstance(exc, RemoteNetworkPolicyUnavailable):
                 diagnostic = "endpoint_rejected"
+            if context is not None and context._reflection_blocked:
+                diagnostic = "credential_reflection_blocked"
+                if context._reflection_fence_unconfirmed:
+                    return CatalogDiscoveryResult(
+                        operation_id, "unavailable", "unknown", diagnostic
+                    )
             return self._failed(operation_id, diagnostic)
         finally:
             if context is not None:

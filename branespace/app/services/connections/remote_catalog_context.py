@@ -5,6 +5,13 @@ from __future__ import annotations
 import time
 from threading import current_thread
 
+from branespace.app.services.connections.remote_catalog_credentials import (
+    create_catalog_bearer_custody,
+)
+from branespace.app.services.secrets.mcp_bearer_response import MCP_NORMALIZED_RESPONSE_LIMIT
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
 
 class RemoteCatalogContextUnavailable(RuntimeError):
     def __init__(self):
@@ -25,6 +32,9 @@ class _CatalogContext:
         "_attempted",
         "_acknowledged",
         "_poisoned",
+        "_bearer",
+        "_raw_admission",
+        "_reflection_fence_unconfirmed",
     )
 
     def __init__(self, owner, requirement, scope, route, record, pin, cutoff):
@@ -32,6 +42,8 @@ class _CatalogContext:
         self._route, self._record, self._pin = route, record, pin
         self._cutoff, self._thread = cutoff, current_thread()
         self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
+        self._bearer, self._raw_admission = None, None
+        self._reflection_fence_unconfirmed = False
 
     def __repr__(self):
         return "<private catalog operation context>"
@@ -75,13 +87,45 @@ class _CatalogContext:
         return self._unavailable()
 
     def require_secret(self, requirement_name):
-        return self._unavailable()
+        try:
+            self._require_live()
+            if self._bearer is None:
+                self._bearer = create_catalog_bearer_custody(self)
+            return self._bearer.release_static_bearer(requirement_name)
+        except Exception:
+            return self._unavailable()
 
     def require_oauth_access_token(self):
         return self._unavailable()
 
     def admit_bearer_response(self, bounded_response_bytes):
-        return self._unavailable()
+        try:
+            self._require_live()
+            if self._bearer is None:
+                raise RemoteCatalogContextUnavailable
+            self._raw_admission = self._bearer.admit_raw(bounded_response_bytes)
+            return self._raw_admission
+        except Exception:
+            return self._unavailable()
+
+    def _admit_normalized(self, payload):
+        self._require_live()
+        if self._requirement.recipient is None:
+            return None
+        if self._bearer is None:
+            return self._unavailable()
+        return self._bearer.admit_normalized(
+            canonical_json_bytes(
+                bounded_json_value(
+                    payload, maximum_bytes=MCP_NORMALIZED_RESPONSE_LIMIT, maximum_depth=4
+                )
+            ),
+            raw_admission=self._raw_admission,
+        )
+
+    @property
+    def _reflection_blocked(self):
+        return self._bearer is not None and self._bearer.reflection_blocked
 
     def _unavailable(self):
         self._poisoned = True
@@ -105,3 +149,6 @@ class _CatalogContext:
 
     def _close(self):
         self._open = False
+        if self._bearer is not None:
+            self._bearer.close()
+        self._raw_admission = None

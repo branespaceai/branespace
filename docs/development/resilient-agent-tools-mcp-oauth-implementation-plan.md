@@ -3616,6 +3616,53 @@ catalog discovery and invocation, OAuth, typed tools, remaining callbacks and
 the complete disposable integrated workflow remain unfinished. No real API key,
 installed-home mutation, release artifact, repin or qualification was performed.
 
+### R&D checkpoint — authenticated static MCP catalogs (2026-09-08)
+
+An explicitly accepted static source now uses its exact bound vault reference
+only after the canonical catalog dispatch marker is committed and acknowledged.
+The private one-call context revalidates the current source, client, connection,
+grant and recipient acceptance around credential access and response admission.
+All catalog pages share one bounded raw response and one credential release.
+Core independently scans the normalized catalog and commits the joined response
+admission digest with the catalog observation before exposing definitions.
+
+Reflection atomically invalidates the exact acceptance and rejects that catalog.
+Transaction or post-commit readback loss closes live custody and returns an
+unavailable/unknown result without a separate fallback rejection or response.
+The exact accepted predecessor or committed pair remains inspectable. Fresh
+signed recipient review, regrant and explicit discovery can produce a new
+catalog; old custody and command replay cannot repair acceptance. The raw wire
+budget remains 1 MiB; the normalized scan uses the existing catalog contract's
+larger enclosing-JSON budget.
+
+Focused verification:
+
+- `.venv/bin/python -B -m unittest
+  tests.integration.extensions.mcp_gateway.test_static_catalog
+  tests.integration.extensions.mcp_gateway.test_catalog_discovery
+  tests.unit.app.services.secrets.test_mcp_bearer_response` — 34 passed,
+  51.255 seconds. This covers two-page discovery, exact lazy vault access,
+  raw and normalizer-injected reflection, secret-free durable facts, stale
+  recipient refusal, fresh repair, revoked grants, lost marker acknowledgement,
+  atomic rollback and lost invalidation readback.
+- Test inventory now contains 8,744 tests in 929 modules. The exact 17-child
+  connection and gateway-test package budgets record their separate custody
+  and fault-injection ownership; no package limit is widened generally.
+- `tests.architecture.capabilities.test_accepted_agent_tools_adrs` — 24 passed.
+  `tests.architecture.repository.test_repository_architecture_policy` — 1 passed,
+  11.737 seconds, after recording those two exact package budgets. Changed-file
+  Ruff check/format and `git diff --check` passed.
+
+Evidence is in `/private/tmp/branespace-static-catalog-*`. Early failures
+identified a fixture using the HTTP entry point without its canonical command
+key and a currentness callback returning a record where the private custody
+contract requires no value. Both were corrected and the exact scenarios passed.
+Tests use a disposable staged gateway, synthetic recipient and vault, and
+loopback routing in place of public DNS/TLS. No real credential or installed
+home was used. Authenticated Profile selection/invocation, OAuth, typed tools,
+remaining callbacks and the complete disposable workflow are still unfinished.
+This is focused R&D evidence, not release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

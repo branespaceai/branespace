@@ -225,6 +225,16 @@ class SQLiteCatalogOperationStore:
                 raise CatalogPersistenceUnavailable("catalog_observation_changed")
             return own["sequence"]
 
+    def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
+        """Read the exact still-authorized dispatch before credential use or admission."""
+        with self._read_snapshot():
+            if type(expected) is not CatalogOperation or expected.state != "dispatch_started":
+                raise ValueError
+            if self.get(expected.record.payload["operation_id"]) != expected:
+                raise ValueError
+            self._require_current(expected.record)
+            return expected
+
     def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
         with self._mutation(scope):
             fact = catalog_reservation_fact(record)

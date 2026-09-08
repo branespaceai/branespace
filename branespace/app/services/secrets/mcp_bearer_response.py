@@ -20,9 +20,11 @@ from branespace.kernel.domain.governance.credential_response_policy import (
     CredentialResponseUnavailable,
     require_unreflected_credential_response,
 )
+from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 from branespace.kernel.domain.substrate.secrets import SecretValue
 
 MCP_RAW_RESPONSE_LIMIT = 1_048_576
+MCP_NORMALIZED_RESPONSE_LIMIT = 6 * MAX_CATALOG_BYTES + 4096
 MCP_BEARER_ADMISSION_PROTOCOL = "agent.tool.mcp_bearer_response_admission.v1"
 
 
@@ -75,7 +77,7 @@ class McpBearerResponseCustody:
                 require_digest(value)
             if (
                 type(normalized_limit) is not int
-                or not 1 <= normalized_limit <= MCP_RAW_RESPONSE_LIMIT
+                or not 1 <= normalized_limit <= MCP_NORMALIZED_RESPONSE_LIMIT
                 or not all(
                     callable(item) for item in (require_current, read_bearer, invalidate_recipient)
                 )

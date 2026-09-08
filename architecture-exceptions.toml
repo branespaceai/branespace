@@ -1,6 +1,22 @@
 version = 1
 
 [[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/connections"
+ceiling = 17
+owner = "ADR-074/ADR-159/ADR-160"
+reason = "Keep the exact static catalog credential release and atomic recipient-invalidation transaction separate from one-call provider context, catalog discovery, recipient review, and ordinary connection management. This is host-only custody composition, with no shared vault or plugin-facing resolver."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/integration/extensions/mcp_gateway"
+ceiling = 17
+owner = "ADR-159/ADR-160"
+reason = "Keep actual static catalog credential release, two-stage response admission, reflection transaction/readback failures, and explicit repair coverage separate from signed recipient review and unauthenticated discovery regressions."
+review_by = 2026-10-31
+
+[[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/web_shell_supervisor.py"
 ceiling = 1394

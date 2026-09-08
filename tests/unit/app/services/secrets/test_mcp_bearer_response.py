@@ -20,6 +20,18 @@ DIGEST = "sha256:" + "1" * 64
 
 
 class McpBearerResponseCustodyTests(unittest.TestCase):
+    def test_normalized_catalog_budget_is_independent_of_the_smaller_wire_budget(self):
+        from branespace.app.services.secrets.mcp_bearer_response import (
+            MCP_NORMALIZED_RESPONSE_LIMIT,
+        )
+
+        custody, _, _, _ = self.make(normalized_limit=MCP_NORMALIZED_RESPONSE_LIMIT)
+        custody.release_static_bearer("bearer_token")
+        raw = custody.admit_raw(b"safe bounded wire response")
+        self.assertRegex(
+            custody.admit_normalized(b"x" * 1_048_577, raw_admission=raw), r"^sha256:[0-9a-f]{64}$"
+        )
+
     def make(self, **changes):
         vault = RecordingReadWriteVault()
         ref = SecretRef("os", "fixture.bearer_token")
