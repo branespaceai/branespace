@@ -39,6 +39,11 @@ import { createConnectionOperations } from "./connectionClient";
 import { createRemoteToolOperations } from "./remoteToolClient";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
+import { createFunctionToolConversationHost } from "./functionToolRunClient";
+import {
+  deriveToolPresenterKey,
+  parseToolPresenterDescriptor,
+} from "../presenter/functionToolProof";
 import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
 import { createRelevanceAuthorizationOperations } from "./relevanceAuthorizationClient";
 import {
@@ -371,6 +376,54 @@ export function createTrustedShellSession(
       );
     },
   });
+  function functionToolParent() {
+    const metadata = retainedPresenterMetadata;
+    const key = retainedPresenterKey;
+    const generation = options.runtimeGenerationId;
+    if (
+      !isActive() ||
+      metadata === undefined ||
+      key === undefined ||
+      generation === undefined
+    ) {
+      throw new Error("Function-tool presenter authority unavailable.");
+    }
+    return { metadata, key, generation };
+  }
+  const functionTools = createFunctionToolConversationHost(routeClient, {
+    current() {
+      const { metadata, generation } = functionToolParent();
+      return { metadata, generation };
+    },
+    async signInitial(unsigned) {
+      const { metadata, key } = functionToolParent();
+      if (
+        unsigned.target_kind !== "run_plan" ||
+        unsigned.presenter_session_id !== metadata.presenterSessionId ||
+        unsigned.actor_id !== metadata.actorId ||
+        unsigned.authority_scope !== metadata.authorityScope ||
+        unsigned.shell_origin !== metadata.shellOrigin
+      ) {
+        throw new Error("Function-tool presenter authority unavailable.");
+      }
+      const proof = await signWebShellPresenterProof(unsigned, key);
+      if (functionToolParent().key !== key) {
+        throw new Error("Function-tool presenter authority unavailable.");
+      }
+      return proof;
+    },
+    async deriveKey(descriptor) {
+      const { metadata, key, generation } = functionToolParent();
+      const exact = parseToolPresenterDescriptor(
+        descriptor, metadata, generation, descriptor.job_id,
+      );
+      const derived = await deriveToolPresenterKey(exact, key);
+      if (functionToolParent().key !== key) {
+        throw new Error("Function-tool presenter authority unavailable.");
+      }
+      return derived;
+    },
+  });
   const agentic = createAgenticHostOperations(routeClient, {
     currentMetadata() {
       const metadata = retainedPresenterMetadata;
@@ -398,7 +451,7 @@ export function createTrustedShellSession(
       }
       return signWebShellPresenterProof(unsigned, key);
     },
-  });
+  }, functionTools);
   clearAgenticAttempts = agentic.clear;
   const domainRecordAuthorities = createDomainRecordAuthorityOperations(
     routeClient,

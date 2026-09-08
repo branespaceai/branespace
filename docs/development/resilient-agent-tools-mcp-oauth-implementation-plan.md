@@ -3236,6 +3236,78 @@ callbacks, CLI wiring, credential custody and OAuth remain in the authorized
 implementation scope. No paid model call, live account, shared daemon,
 dependent-repository repin or release qualification ran.
 
+### R&D checkpoint — private Shell consent and conversation selection, 2026-09-08
+
+The existing conversation composer now offers the opt-in function-tool Profile
+family without changing legacy defaults. The saved model is fixed. Read-only
+permission inspection binds the saved revision and visible computer allowance
+and Run lifetime; stale, incomplete or mismatched reviews disable submission.
+Listing saved intent reports indeterminate readiness, and the actual Run still
+checks authority independently. The System grant panel and composer share the
+same exact-selection check. Rapid limit changes coalesce behind the current
+read instead of overlapping the Core review owner.
+
+The trusted Shell owns initial challenge packets, operation nonces and derived
+non-extractable Job keys. A conversation receives only complete Core-authored
+renderings, fingerprints, expiry and fixed decision controls. Foreign views,
+changed parent/generation, malformed descriptors, altered rendering and expired
+reviews cannot dispatch. Decisions are sent once; an uncertain response never
+reactivates its approval button. Terminalization and disposal clear local key
+references. Local forgetting alone does not claim acknowledged Core revocation.
+
+The ordinary conversation renderer, private bridge, actual Core HTTP schemas,
+worker and MCP gateway completed a disposable browser Run with two model calls,
+one MCP call, three Moves, one successful receipt and zero unsuccessful
+attempts. The initial and operation approvals were separate clicks; Core
+accepted the derived child-key proof. The model was a deterministic fixture,
+and the gateway's live socket target was independently observed as loopback.
+This fixture substitutes parent bootstrap and does not qualify production
+browser registration or a live external MCP service.
+
+The browser exposed and corrected hidden-panel CSS precedence and overlapping
+limit-review requests. An earlier completed fixture turn had a no-effect
+`binding_drifted` receipt after its catalog observation expired; this is not a
+successful tool invocation. Another approval expired while automatic approval
+review checked the fixture's displayed external destination. After read-only
+inspection proved that the mounted gateway used the test connector and its
+actual socket was `127.0.0.1`, review accepted the same local-only test action.
+No external transmission or approval bypass was used.
+
+Focused checks:
+
+- Node 24.16.0: `node_modules/typescript/bin/tsc --noEmit` passed.
+- `node_modules/vitest/vitest.mjs run --environment jsdom src/bridge/agenticClient.test.ts src/bridge/trustedShellSession.test.ts src/bridge/functionToolRunClient.test.ts src/presenter/presenterProof.test.ts src/presenter/functionToolProof.test.ts src/host/FunctionToolGrantPanel.interaction.test.tsx src/modules/agentic/module.interaction.test.ts src/modules/agentic/functionToolControls.test.ts src/modules/agentic/functionToolProfiles.test.ts`:
+  **168 passed, 7.27 s**, including the existing conversation scenarios, exact
+  HMAC checks, foreign-view rejection, lost receipts, active-view focus, expiry
+  and coalesced permission reads. An initial test reproduced premature abortion
+  of an in-flight decision on an uncertain status snapshot; the fix preserves
+  that request until its receipt or canonical settlement.
+- `node_modules/vite/bin/vite.js build` passed, with the existing large-chunk
+  advisory. No release artifact was published or repinned.
+- `.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_http_presets.FunctionToolHttpLifecycleTests.test_catalog_create_replace_and_delete_through_real_endpoint`:
+  **1 passed, 10.389 s** for the readiness projection and saved lifecycle.
+- `.venv/bin/python -B -m unittest tests.architecture.shell.test_invocation_boundaries.ArchitectureBoundaryTests.test_web_shell_authority_handoff_is_memory_only tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.repository.test_repository_architecture_policy`:
+  **23 passed** after updating the four existing oversized-file records with
+  exact counts and the bounded composition rationale. The Shell guard now also
+  checks private function-tool custody and the conversation facade's exclusions.
+
+Evidence is under `/private/tmp`: `branespace-function-tool-conversation-final-*`,
+`branespace-function-tool-browser-success-run-inspection.json`,
+`branespace-function-tool-browser-third-counts.log`, and
+`branespace-function-tool-browser-loopback-proof.log`. The known-failure receipt
+is in `branespace-function-tool-browser-first-run-inspection.json`; initial UI
+failure evidence is in `branespace-function-tool-composer-first.log`. Disposable
+screenshots and browser entry sources are in
+`branespace-function-tool-browser-artifacts/`. The fixture servers are stopped.
+
+This remains focused R&D. The next conversation gap is displaying canonical
+tool receipts, including known failed attempts when the Agent itself completes.
+Catalog renewal UX, typed integration authority, retained native callbacks,
+ordinary CLI wiring, static credential custody, OAuth, full Shell layout and
+bootstrap verification, and the complete integrated rehearsal remain in scope.
+No live OpenAI key was read or used. The previously recorded broad Shell
+architecture baseline failures and exhaustive/release gates were not rerun.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

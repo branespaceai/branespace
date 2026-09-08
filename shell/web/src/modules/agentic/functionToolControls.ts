@@ -1,0 +1,357 @@
+import type { AgentSessionView } from "../../contracts/agentic";
+import type {
+  FunctionToolConsentReview,
+  FunctionToolConversationOperations,
+  FunctionToolDecisionState,
+} from "../../contracts/functionToolRuns";
+import type { WorkspaceElements } from "./view";
+
+/** Disposable rendering and observation; only Core can settle a turn or effect. */
+export class FunctionToolRunControls {
+  readonly root = document.createElement("section");
+  readonly #title = document.createElement("h3");
+  readonly #copy = document.createElement("p");
+  readonly #fingerprint = document.createElement("p");
+  readonly #request = document.createElement("pre");
+  readonly #status = document.createElement("p");
+  readonly #approve = document.createElement("button");
+  readonly #deny = document.createElement("button");
+  readonly #refresh = document.createElement("button");
+  #turnId: string | undefined;
+  #abort = new AbortController();
+  #initialRevision = 0;
+  #operationRevision = 0;
+  #operationStarted = false;
+  #initialTask: Promise<void> | undefined;
+  #operationTask: Promise<void> | undefined;
+  #issue = false;
+  #review:
+    | { stage: "initial" | "operation"; value: FunctionToolConsentReview }
+    | undefined;
+  #deciding = false;
+  #resuming = false;
+  #active = false;
+  #expiry: ReturnType<typeof setTimeout> | undefined;
+  #disposed = false;
+
+  constructor(
+    readonly operations: FunctionToolConversationOperations,
+    readonly sessionId: string,
+    readonly elements: WorkspaceElements,
+    readonly attention: (pending: boolean) => void,
+  ) {
+    this.root.className = "agentic-card agentic-tool-consent";
+    this.root.hidden = true;
+    this.root.tabIndex = -1;
+    this.root.setAttribute("role", "dialog");
+    this.root.setAttribute("aria-label", "Review Agent tool access");
+    this.#request.tabIndex = 0;
+    this.#request.setAttribute("aria-label", "Complete request from Core");
+    this.#status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "agentic-tool-consent__actions";
+    for (const [button, text] of [
+      [this.#approve, "Approve"],
+      [this.#deny, "Deny"],
+      [this.#refresh, "Refresh status"],
+    ] as const) {
+      button.type = "button";
+      button.className = "agentic-secondary-action";
+      button.textContent = text;
+      actions.append(button);
+    }
+    this.#approve.addEventListener("click", () => void this.decide("approve"));
+    this.#deny.addEventListener("click", () => void this.decide("deny"));
+    this.#refresh.addEventListener("click", () => this.resume());
+    this.root.append(
+      this.#title,
+      this.#copy,
+      this.#fingerprint,
+      this.#request,
+      this.#status,
+      actions,
+    );
+    elements.operationApprovalDock.append(this.root);
+  }
+
+  owns(turnId: string | null | undefined): boolean {
+    return turnId !== undefined && turnId !== null && turnId === this.#turnId;
+  }
+
+  setActive(active: boolean): void {
+    this.#active = active;
+    if (active && !this.root.hidden) this.focus();
+  }
+
+  start(turnId: string): void {
+    if (this.#disposed) return;
+    this.#abort.abort();
+    this.#abort = new AbortController();
+    this.#turnId = turnId;
+    this.#initialRevision = this.#operationRevision = 0;
+    this.#operationStarted = false;
+    this.#deciding = false;
+    this.#issue = false;
+    this.clearReview();
+    this.hide();
+    this.#initialTask = this.observeInitial(this.#abort.signal);
+  }
+
+  reconcile(view: AgentSessionView): void {
+    const turn = view.turns.find((item) => item.turnId === this.#turnId);
+    if (
+      turn &&
+      !["queued", "running", "cancellation_requested"].includes(turn.state)
+    ) {
+      this.#abort.abort();
+      this.clearReview();
+      this.hide();
+      try {
+        this.operations.forgetTurn({
+          sessionId: this.sessionId,
+          turnId: turn.turnId,
+        });
+      } catch {
+        /* Parent may already be retired. */
+      }
+      this.#turnId = undefined;
+    }
+  }
+
+  private async resume(): Promise<void> {
+    if (!this.#turnId || this.#disposed || this.#deciding || this.#resuming)
+      return;
+    this.#resuming = true;
+    this.#refresh.disabled = true;
+    const turnId = this.#turnId;
+    this.#abort.abort();
+    await Promise.allSettled([this.#initialTask, this.#operationTask]);
+    this.#resuming = false;
+    if (this.#disposed || this.#turnId !== turnId) return;
+    this.#abort = new AbortController();
+    this.#operationStarted = false;
+    this.#initialRevision = this.#operationRevision = 0;
+    this.clearReview();
+    this.#initialTask = this.observeInitial(this.#abort.signal);
+  }
+
+  private async observeInitial(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && this.#turnId) {
+      try {
+        const observed = await this.operations.observeInitial({
+          ...this.coordinates(),
+          afterRevision: this.#initialRevision,
+          waitMilliseconds: 20_000,
+          signal: boundedSignal(signal, 30_000),
+        });
+        if (signal.aborted) return;
+        this.#initialRevision = observed.revision;
+        if (observed.review) this.showReview("initial", observed.review);
+        else if (observed.state === "running") {
+          if (this.#review?.stage === "initial") this.clearReview();
+          if (!this.#review && !this.#deciding && !this.#issue) this.hide();
+          if (observed.toolPresenterReady && !this.#operationStarted) {
+            this.#operationStarted = true;
+            this.#operationTask = this.observeOperation(signal);
+          }
+        } else if (observed.state === "outcome_unknown") {
+          if (!this.#deciding) {
+            this.unavailable(
+              "The decision could not be confirmed. It will not be sent again. Inspect this turn for its outcome.",
+            );
+            return;
+          }
+        } else if (["finished", "unavailable"].includes(observed.state)) {
+          this.#abort.abort();
+          this.clearReview();
+          this.hide();
+          // The canonical session stream supplies the final outcome.
+          return;
+        }
+      } catch {
+        if (!signal.aborted)
+          this.unavailable(
+            "Initial approval status could not be confirmed. Refresh status or inspect the conversation.",
+          );
+        return;
+      }
+    }
+  }
+
+  private async observeOperation(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted && this.#turnId) {
+      try {
+        const observed = await this.operations.observeOperation({
+          ...this.coordinates(),
+          afterRevision: this.#operationRevision,
+          waitMilliseconds: 20_000,
+          signal: boundedSignal(signal, 30_000),
+        });
+        if (signal.aborted) return;
+        this.#operationRevision = observed.revision;
+        if (observed.review) this.showReview("operation", observed.review);
+        else if (observed.state === "outcome_unknown" && !this.#deciding) {
+          this.unavailable(
+            "The decision could not be confirmed. It will not be sent again. Inspect this turn for its outcome.",
+          );
+          return;
+        } else if (observed.state !== "pending" && !this.#deciding) {
+          this.clearReview();
+          this.hide();
+          if (
+            ["closed", "unavailable", "invalidated", "expired"].includes(
+              observed.state,
+            )
+          )
+            return;
+        }
+      } catch {
+        if (!signal.aborted)
+          this.unavailable(
+            "Tool approval status could not be confirmed. Refresh status or inspect the conversation.",
+          );
+        return;
+      }
+    }
+  }
+
+  private showReview(
+    stage: "initial" | "operation",
+    value: FunctionToolConsentReview,
+  ): void {
+    if (this.#deciding || this.#disposed) return;
+    if (this.#review?.value.reviewId === value.reviewId) return;
+    this.clearReview();
+    this.#issue = false;
+    this.#review = { stage, value };
+    this.#title.textContent =
+      stage === "initial" ? "Allow this Run?" : "Allow this tool request?";
+    this.#copy.textContent =
+      stage === "initial"
+        ? "Review the selected model, tools, destinations and limits. Each tool request will ask for its own approval."
+        : "Review the complete request and destination. Approval applies once to these exact arguments.";
+    this.#fingerprint.textContent = `Fingerprint ${value.fingerprint} · Expires ${value.expiresAt}`;
+    this.#request.textContent = value.rendering;
+    this.#request.hidden = false;
+    this.#fingerprint.hidden = false;
+    this.#status.textContent = "";
+    this.#approve.hidden = this.#deny.hidden = false;
+    this.#approve.disabled = this.#deny.disabled = false;
+    this.#refresh.hidden = true;
+    this.#refresh.disabled = false;
+    this.root.hidden = false;
+    this.attention(true);
+    this.focus();
+    this.#expiry = setTimeout(
+      () => {
+        this.clearReview();
+        this.unavailable(
+          "This approval expired. Refresh status to inspect the turn.",
+        );
+      },
+      Math.max(0, Date.parse(value.expiresAt) - Date.now()),
+    );
+  }
+
+  private async decide(decision: "approve" | "deny"): Promise<void> {
+    const review = this.#review;
+    if (
+      !review ||
+      this.#deciding ||
+      !this.#active ||
+      this.#disposed ||
+      Date.parse(review.value.expiresAt) <= Date.now()
+    )
+      return;
+    const signal = this.#abort.signal,
+      turnId = this.#turnId;
+    this.#deciding = true;
+    this.#approve.disabled = this.#deny.disabled = true;
+    this.#status.textContent = "Submitting your decision…";
+    clearTimeout(this.#expiry);
+    let outcome: FunctionToolDecisionState;
+    try {
+      const command =
+        review.stage === "initial"
+          ? this.operations.decideInitial.bind(this.operations)
+          : this.operations.decideOperation.bind(this.operations);
+      outcome = await command({
+        ...this.coordinates(),
+        reviewId: review.value.reviewId,
+        decision,
+        signal: boundedSignal(signal, 40_000),
+      });
+    } catch {
+      outcome = "outcome_unknown";
+    }
+    if (this.#disposed || signal.aborted || this.#turnId !== turnId) return;
+    this.#deciding = false;
+    this.clearReview();
+    if (["initialized", "approved", "denied"].includes(outcome)) {
+      this.#issue = false;
+      this.hide();
+    } else {
+      this.unavailable(
+        outcome === "outcome_unknown" || outcome === "pending"
+          ? "The decision could not be confirmed. It will not be sent again. Inspect this turn for its outcome."
+          : "This approval is no longer available. Refresh status to inspect the turn.",
+      );
+    }
+  }
+
+  private unavailable(message: string): void {
+    this.#issue = true;
+    this.clearReview();
+    this.#title.textContent = "Approval needs attention";
+    this.#copy.textContent = message;
+    this.#status.textContent = "";
+    this.#request.hidden = this.#fingerprint.hidden = true;
+    this.#approve.hidden = this.#deny.hidden = true;
+    this.#refresh.hidden = false;
+    this.#refresh.disabled = false;
+    this.root.hidden = false;
+    this.attention(true);
+    this.focus();
+  }
+
+  private focus(): void {
+    if (this.#active && !this.#disposed && !this.root.hidden)
+      this.root.focus({ preventScroll: true });
+  }
+
+  private hide(): void {
+    const ownedFocus = this.root.contains(document.activeElement);
+    this.root.hidden = true;
+    if (
+      ownedFocus &&
+      this.#active &&
+      !this.elements.reader.hidden &&
+      !this.elements.reader.inert
+    )
+      this.elements.history.focus({ preventScroll: true });
+  }
+
+  private clearReview(): void {
+    clearTimeout(this.#expiry);
+    this.#review = undefined;
+    this.#request.textContent = "";
+    this.#fingerprint.textContent = "";
+    this.#approve.disabled = this.#deny.disabled = true;
+    this.attention(false);
+  }
+  private coordinates() {
+    if (!this.#turnId) throw new Error("Tool turn is unavailable.");
+    return { sessionId: this.sessionId, turnId: this.#turnId };
+  }
+  dispose(): void {
+    this.#disposed = true;
+    this.#abort.abort();
+    this.clearReview();
+    this.operations.clear();
+    this.root.remove();
+  }
+}
+
+function boundedSignal(parent: AbortSignal, milliseconds: number): AbortSignal {
+  return AbortSignal.any([parent, AbortSignal.timeout(milliseconds)]);
+}

@@ -1,0 +1,537 @@
+import { createHash, createHmac, webcrypto } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { TEXT_FUNCTION_TOOLS } from "../contracts/functionTools";
+import { canonicalJsonV1Bytes } from "../presenter/canonicalJson";
+import {
+  TOOL_KEY_PROTOCOL,
+  TOOL_PROOF_SCHEMA,
+  TOOL_SESSION_SCHEMA,
+} from "../presenter/functionToolProof";
+import { createTrustedShellSession } from "./trustedShellSession";
+
+const id = (n: number) =>
+  `${String(n).padStart(8, "0")}-1111-4111-8111-111111111111`;
+const ROOT = id(1),
+  SESSION = id(2),
+  TURN = id(3),
+  JOB = id(4),
+  RUN = id(5),
+  CHILD = id(6),
+  GENERATION = id(7),
+  INITIAL = id(8),
+  APPROVAL = id(9);
+const PRESET = "preset_" + "1".repeat(32),
+  REVISION = "rev_" + "2".repeat(32);
+const ISSUED = "2026-09-08T10:00:00Z",
+  NOW = "2026-09-08T10:01:00Z",
+  EXPIRES = "2026-09-08T10:05:00Z";
+const ROOT_BYTES = Buffer.alloc(32, 107);
+const origin = "http://127.0.0.1:18873",
+  scope = "app_home:/tmp/shell-tools-fixture";
+const selection = {
+  presetId: PRESET,
+  presetRevision: REVISION,
+  computerAllowance: 1,
+  delegationLifetimeSeconds: 600,
+};
+const coordinates = { sessionId: SESSION, turnId: TURN };
+const meta = {
+  presenterSessionId: ROOT,
+  actorId: "local.node.operator" as const,
+  authorityScope: scope,
+  shellOrigin: origin,
+  issuedAt: ISSUED,
+  expiresAt: "2026-09-08T10:10:00Z",
+};
+const descriptor = {
+  schema_id: TOOL_SESSION_SCHEMA,
+  schema_version: 1,
+  job_id: JOB,
+  presenter_session_id: CHILD,
+  parent_presenter_session_id: ROOT,
+  host_generation_id: GENERATION,
+  actor_id: meta.actorId,
+  authority_scope: scope,
+  shell_origin: origin,
+  issued_at: ISSUED,
+  expires_at: EXPIRES,
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(NOW));
+  vi.stubGlobal("crypto", webcrypto);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function fixture() {
+  let initial = initialResponse();
+  let operation = operationResponse();
+  let delivered: unknown = { job_id: JOB, session: descriptor };
+  let loseDecision = false;
+  const requests: {
+    url: URL;
+    method: string;
+    body: Record<string, any>;
+    headers: Headers;
+  }[] = [];
+  const fetchImpl = vi.fn<typeof fetch>(async (input, options) => {
+    const url = new URL(String(input));
+    const method = options?.method ?? "GET";
+    const body =
+      options?.body === undefined ? {} : JSON.parse(String(options.body));
+    requests.push({
+      url,
+      method,
+      body,
+      headers: new Headers(options?.headers),
+    });
+    let value: unknown;
+    if (url.pathname.endsWith("/function-tool-turns"))
+      value = { turn: turnResponse(), duplicate: false };
+    else if (url.pathname.endsWith("/initial-consent")) value = initial;
+    else if (url.pathname.includes("/initial-consent/")) {
+      if (loseDecision) throw new Error("synthetic lost acknowledgement");
+      value = {
+        state: "initialized",
+        challenge_id: INITIAL,
+        job_id: JOB,
+        run_id: RUN,
+      };
+    } else if (url.pathname.endsWith("/presenter-session")) value = delivered;
+    else if (method === "GET") value = operation;
+    else {
+      if (loseDecision) return new Response("unknown", { status: 503 });
+      value = {
+        state: "approved",
+        approval_id: APPROVAL,
+        approval_revision: 2,
+      };
+    }
+    return new Response(JSON.stringify(value), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  const key = await crypto.subtle.importKey(
+    "raw",
+    ROOT_BYTES,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const session = createTrustedShellSession(
+    "synthetic-development-bearer",
+    meta,
+    key,
+    {
+      fetchImpl,
+      apiBase: "http://127.0.0.1:18874",
+      runtimeGenerationId: GENERATION,
+    },
+  );
+  const ops = session.commands.bindAgenticView({
+    moduleId: "agentic",
+    viewId: "owner",
+  }).functionTools!;
+  const other = session.commands.bindAgenticView({
+    moduleId: "agentic",
+    viewId: "other",
+  }).functionTools!;
+  return {
+    session,
+    ops,
+    other,
+    requests,
+    async submit() {
+      return ops.submit({
+        ...selection,
+        sessionId: SESSION,
+        goalTextBlocks: ["Use the selected tool."],
+      });
+    },
+    running() {
+      initial = {
+        ...initial,
+        revision: 2,
+        state: "running",
+        job_id: JOB,
+        run_id: RUN,
+        tool_presenter_ready: true,
+        prepare_result: null,
+        rendering: null,
+      };
+    },
+    finished() {
+      initial = {
+        ...initial,
+        revision: 3,
+        state: "finished",
+        tool_presenter_ready: false,
+        prepare_result: null,
+        rendering: null,
+      };
+    },
+    setInitial(value: typeof initial) {
+      initial = value;
+    },
+    setOperation(value: typeof operation) {
+      operation = value;
+    },
+    setDescriptor(value: unknown) {
+      delivered = value;
+    },
+    loseDecision() {
+      loseDecision = true;
+    },
+  };
+}
+
+describe("conversation-bound function-tool bridge", () => {
+  test("signs the exact initial and tool decisions without exposing private material or crossing views", async () => {
+    const f = await fixture();
+    try {
+      expect((await f.submit()).turn.turnId).toBe(TURN);
+      const beforeForeign = f.requests.length;
+      await expect(f.other.observeInitial(coordinates)).rejects.toThrow(
+        "unavailable",
+      );
+      expect(f.requests).toHaveLength(beforeForeign);
+      const prepared = await f.ops.observeInitial(coordinates);
+      expect(prepared.review?.rendering).toBe("Core initial rendering\n");
+      expect(JSON.stringify(prepared)).not.toMatch(
+        /challenge_packet|challenge_token|presenter_nonce|presenter_session_key/,
+      );
+      expect(
+        await f.ops.decideInitial({
+          ...coordinates,
+          reviewId: INITIAL,
+          decision: "approve",
+        }),
+      ).toBe("initialized");
+      const initial = f.requests.at(-1)!;
+      const { mac: initialMac, ...initialUnsigned } =
+        initial.body.presenter_proof;
+      expect(initialUnsigned.target_kind).toBe("run_plan");
+      expect(initialMac).toBe(
+        "hmac-sha256:" +
+          createHmac("sha256", ROOT_BYTES)
+            .update(canonicalJsonV1Bytes(initialUnsigned))
+            .digest("hex"),
+      );
+      expect(initial.body.challenge_packet.challenge_id).toBe(INITIAL);
+      expect(initial.headers.get("Origin")).toBe(origin);
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      const pending = await f.ops.observeOperation(coordinates);
+      expect(pending.review?.reviewId).toBe(APPROVAL);
+      expect(pending.review?.rendering).toBe(
+        "Core exact tool request\nmessage: hello\n",
+      );
+      const beforeDecision = f.requests.length;
+      await expect(
+        f.other.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "approve",
+        }),
+      ).rejects.toThrow("unavailable");
+      expect(f.requests).toHaveLength(beforeDecision);
+      expect(
+        await f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "approve",
+        }),
+      ).toBe("approved");
+      const command = f.requests.at(-1)!;
+      const { mac, ...unsigned } = command.body.presenter_proof;
+      const childBytes = createHmac("sha256", ROOT_BYTES)
+        .update(TOOL_KEY_PROTOCOL + "\0")
+        .update(canonicalJsonV1Bytes(descriptor))
+        .update(Buffer.from([1]))
+        .digest();
+      expect(mac).toBe(
+        "hmac-sha256:" +
+          createHmac("sha256", childBytes)
+            .update(TOOL_PROOF_SCHEMA + "\0")
+            .update(canonicalJsonV1Bytes(unsigned))
+            .digest("hex"),
+      );
+      expect(command.body).toMatchObject({
+        tool_presenter_session_id: CHILD,
+        run_id: RUN,
+        worker_generation: GENERATION,
+        approval_revision: 1,
+      });
+      await expect(
+        f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "approve",
+        }),
+      ).rejects.toThrow("unavailable");
+      expect(f.requests.at(-1)).toBe(command);
+      expect(Object.keys(f.ops)).not.toEqual(
+        expect.arrayContaining(["sign", "deriveKey", "key"]),
+      );
+      f.finished();
+      await f.ops.observeInitial(coordinates);
+      const afterTerminal = f.requests.length;
+      await expect(f.ops.observeOperation(coordinates)).rejects.toThrow(
+        "unavailable",
+      );
+      expect(f.requests).toHaveLength(afterTerminal);
+    } finally {
+      f.session.invalidate();
+    }
+  });
+
+  test("rejects a mismatched initial plan and raw-key or foreign child delivery before signing", async () => {
+    const f = await fixture();
+    try {
+      await f.submit();
+      const wrong = initialResponse();
+      wrong.prepare_result!.plan.saved_profile_revision =
+        "rev_" + "f".repeat(32);
+      f.setInitial(wrong);
+      await expect(f.ops.observeInitial(coordinates)).rejects.toThrow(
+        "unavailable",
+      );
+      await expect(
+        f.ops.decideInitial({
+          ...coordinates,
+          reviewId: INITIAL,
+          decision: "approve",
+        }),
+      ).rejects.toThrow("unavailable");
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      for (const change of [
+        { presenter_session_key: "synthetic-secret" },
+        { parent_presenter_session_id: CHILD },
+      ]) {
+        f.setDescriptor({ job_id: JOB, session: { ...descriptor, ...change } });
+        await expect(f.ops.observeOperation(coordinates)).rejects.toThrow(
+          "unavailable",
+        );
+      }
+      expect(
+        f.requests.filter((request) =>
+          request.url.pathname.endsWith("/approve"),
+        ),
+      ).toEqual([]);
+    } finally {
+      f.session.invalidate();
+    }
+  });
+
+  test("does not authorize modified rendering or retry a decision with a lost acknowledgement", async () => {
+    const f = await fixture();
+    try {
+      await f.submit();
+      f.running();
+      await f.ops.observeInitial(coordinates);
+      await f.ops.observeOperation(coordinates);
+      f.setOperation({
+        ...operationResponse(),
+        rendering: "Uncommitted substituted request\n",
+      });
+      await expect(f.ops.observeOperation(coordinates)).rejects.toThrow(
+        "unavailable",
+      );
+      await expect(
+        f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "approve",
+        }),
+      ).rejects.toThrow("unavailable");
+      f.setOperation(operationResponse());
+      await f.ops.observeOperation(coordinates);
+      f.loseDecision();
+      expect(
+        await f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "deny",
+        }),
+      ).toBe("outcome_unknown");
+      const decisions = () =>
+        f.requests.filter((request) => request.url.pathname.endsWith("/deny"));
+      expect(decisions()).toHaveLength(1);
+      const stillPending = await f.ops.observeOperation(coordinates);
+      expect(stillPending.state).toBe("outcome_unknown");
+      expect(stillPending.review).toBeNull();
+      await expect(
+        f.ops.decideOperation({
+          ...coordinates,
+          reviewId: APPROVAL,
+          decision: "deny",
+        }),
+      ).rejects.toThrow("unavailable");
+      expect(decisions()).toHaveLength(1);
+    } finally {
+      f.session.invalidate();
+    }
+  });
+
+  test("clears view and root custody before any subsequent request", async () => {
+    const f = await fixture();
+    await f.submit();
+    f.running();
+    await f.ops.observeInitial(coordinates);
+    await f.ops.observeOperation(coordinates);
+    f.ops.clear();
+    const before = f.requests.length;
+    await expect(
+      f.ops.decideOperation({
+        ...coordinates,
+        reviewId: APPROVAL,
+        decision: "approve",
+      }),
+    ).rejects.toThrow("unavailable");
+    f.session.invalidate();
+    await expect(
+      f.other.submit({
+        ...selection,
+        sessionId: SESSION,
+        goalTextBlocks: ["after expiry"],
+      }),
+    ).rejects.toThrow("unavailable");
+    expect(f.requests).toHaveLength(before);
+  });
+});
+
+function initialResponse(): any {
+  return {
+    revision: 1,
+    state: "prepared",
+    session_id: SESSION,
+    turn_id: TURN,
+    job_id: null,
+    run_id: null,
+    tool_presenter_ready: false,
+    rendering: "Core initial rendering\n",
+    prepare_result: {
+      schema_id:
+        "agent.run.prepare_result.sequential_function_tools_trusted_host.v1",
+      schema_version: 1,
+      plan_commitment: "hmac-sha256:" + "a".repeat(64),
+      fingerprint: "a".repeat(16),
+      challenge_packet: {
+        schema_id:
+          "agent.run.challenge_packet.sequential_function_tools_trusted_host.v1",
+        schema_version: 1,
+        challenge_id: INITIAL,
+        challenge_token: "synthetic-fixture-token",
+        safe_computer_resource_descriptor: {},
+        prepare_request: {},
+      },
+      plan: {
+        schema_id: "agent.run.plan.sequential_function_tools_trusted_host.v1",
+        schema_version: 1,
+        command_origin: "local.http",
+        challenge_id: INITIAL,
+        presenter_session_id: ROOT,
+        host_generation_id: GENERATION,
+        actor_id: meta.actorId,
+        authority_scope: scope,
+        saved_profile_id: PRESET,
+        saved_profile_revision: REVISION,
+        computer_allowance: 1,
+        delegation_lifetime_seconds: 600,
+        memory_mode: "disabled",
+        execution_profile: TEXT_FUNCTION_TOOLS,
+        issued_at: ISSUED,
+        challenge_expires_at: EXPIRES,
+        presenter_nonce: "A".repeat(43),
+        request: {
+          metadata: {
+            "branespace.conversation_turn.v1": {
+              turn_id: TURN,
+              conversation_id: SESSION,
+              preset_id: PRESET,
+              preset_revision: REVISION,
+            },
+          },
+        },
+      },
+    },
+  };
+}
+function operationResponse() {
+  const rendering = "Core exact tool request\nmessage: hello\n";
+  return {
+    job_id: JOB,
+    presenter_session_id: CHILD,
+    state: "pending",
+    approval_revision: 1,
+    approval_id: APPROVAL,
+    rendering,
+    approval: {
+      schema_id: "agent.run.tool_operation_approval.v1",
+      schema_version: 1,
+      state: "prepared",
+      revision: 1,
+      approval_id: APPROVAL,
+      challenge_id: id(10),
+      job_id: JOB,
+      run_id: RUN,
+      presenter_session_id: CHILD,
+      presenter_origin: "local.http",
+      worker_generation: GENERATION,
+      issued_at: ISSUED,
+      deadline: EXPIRES,
+      nonce: id(11),
+      canonical_request_digest: "sha256:" + "c".repeat(64),
+      trusted_rendering_digest:
+        "sha256:" + createHash("sha256").update(rendering).digest("hex"),
+    },
+  };
+}
+function turnResponse() {
+  return {
+    turn_id: TURN,
+    session_id: SESSION,
+    state: "running",
+    revision: 2,
+    selection: {
+      preset_id: PRESET,
+      preset_revision: REVISION,
+      preset_display_name: "Tool Profile",
+      agent_provider_id: "fixture.agent",
+      agent_provider_plugin_id: "fixture.agent",
+      model_provider_id: "fixture.model",
+      model_provider_plugin_id: "fixture.model",
+      model_id: "fixture-model",
+    },
+    submitted_message_id: id(12),
+    submitted_text_blocks: ["Use the selected tool."],
+    submitted_content_error: null,
+    attachments: [],
+    attachment_egress_confirmed: false,
+    output_message_id: null,
+    output_text_blocks: [],
+    output_content_error: null,
+    output_artifacts: [],
+    output_artifacts_error: null,
+    agent_run_invocation_id: null,
+    job_id: null,
+    run_id: null,
+    move_id: null,
+    reason_code: "dispatch_started",
+    reason: "Core started durable turn execution.",
+    provider_failure_code: null,
+    accepted_event_sequence: 40,
+    latest_event_sequence: 41,
+    created_at: ISSUED,
+    updated_at: NOW,
+    started_at: NOW,
+    terminal_at: null,
+  };
+}

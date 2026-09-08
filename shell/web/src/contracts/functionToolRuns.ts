@@ -1,0 +1,96 @@
+import type { AgentSessionTurnSubmissionOutcome } from "./agentic";
+import type { FunctionToolGrantOperations } from "./functionToolGrants";
+import type { FunctionToolProfileOperations } from "./functionTools";
+
+export interface FunctionToolRunSelection {
+  readonly presetId: string;
+  readonly presetRevision: string;
+  readonly computerAllowance: number;
+  readonly delegationLifetimeSeconds: number;
+}
+
+export interface FunctionToolConsentReview {
+  readonly reviewId: string;
+  readonly fingerprint: string;
+  readonly rendering: string;
+  readonly expiresAt: string;
+}
+
+export interface FunctionToolInitialObservation {
+  readonly revision: number;
+  readonly state:
+    | "preparing"
+    | "prepared"
+    | "running"
+    | "finished"
+    | "unavailable"
+    | "outcome_unknown";
+  readonly jobId: string | null;
+  readonly runId: string | null;
+  readonly toolPresenterReady: boolean;
+  readonly review: FunctionToolConsentReview | null;
+}
+
+export interface FunctionToolOperationObservation {
+  readonly revision: number;
+  readonly state:
+    | "idle"
+    | "pending"
+    | "approved"
+    | "denied"
+    | "expired"
+    | "invalidated"
+    | "unavailable"
+    | "outcome_unknown"
+    | "closed";
+  readonly review: FunctionToolConsentReview | null;
+}
+
+export type FunctionToolDecisionState =
+  | "pending"
+  | "rejected"
+  | "initialized"
+  | "approved"
+  | "denied"
+  | "expired"
+  | "invalidated"
+  | "already_decided"
+  | "unavailable"
+  | "outcome_unknown";
+
+type TurnRequest = {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly signal?: AbortSignal;
+};
+type ObservationRequest = TurnRequest & {
+  readonly afterRevision?: number;
+  readonly waitMilliseconds?: number;
+};
+type DecisionRequest = TurnRequest & {
+  readonly reviewId: string;
+  readonly decision: "approve" | "deny";
+};
+
+/** Conversation-bound controls; no proof, key, packet or generic invocation escapes. */
+export interface FunctionToolConversationOperations
+  extends Pick<FunctionToolProfileOperations, "listFunctionToolProfiles">,
+    Pick<FunctionToolGrantOperations, "inspectFunctionToolGrants"> {
+  submit(
+    options: FunctionToolRunSelection & {
+      readonly sessionId: string;
+      readonly goalTextBlocks: readonly string[];
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<AgentSessionTurnSubmissionOutcome>;
+  observeInitial(
+    options: ObservationRequest,
+  ): Promise<FunctionToolInitialObservation>;
+  decideInitial(options: DecisionRequest): Promise<FunctionToolDecisionState>;
+  observeOperation(
+    options: ObservationRequest,
+  ): Promise<FunctionToolOperationObservation>;
+  decideOperation(options: DecisionRequest): Promise<FunctionToolDecisionState>;
+  forgetTurn(options: TurnRequest): void;
+  clear(): void;
+}

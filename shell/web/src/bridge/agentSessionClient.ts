@@ -586,11 +586,7 @@ export async function submitAgentSessionTurn(
     },
   );
   try {
-    const record = requireExactRecord(value, ["turn", "duplicate"]);
-    return {
-      turn: parseTurn(record.turn, request.sessionId),
-      duplicate: requireBoolean(record.duplicate, "Duplicate turn result"),
-    };
+    return parseAgentSessionTurnSubmission(value, request.sessionId);
   } catch (error) {
     if (error instanceof TypeError) {
       // Reaching this point proves that Core returned a successful HTTP
@@ -605,6 +601,17 @@ export async function submitAgentSessionTurn(
     }
     throw error;
   }
+}
+
+export function parseAgentSessionTurnSubmission(
+  value: unknown,
+  sessionId: string,
+): AgentSessionTurnSubmissionOutcome {
+  const record = requireExactRecord(value, ["turn", "duplicate"]);
+  return {
+    turn: parseTurn(record.turn, sessionId),
+    duplicate: requireBoolean(record.duplicate, "Duplicate turn result"),
+  };
 }
 
 function validateAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {

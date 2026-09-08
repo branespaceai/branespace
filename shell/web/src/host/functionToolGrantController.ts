@@ -6,6 +6,7 @@ import {
   type FunctionToolGrantReview,
 } from "../contracts/functionToolGrants";
 import type { FunctionToolProfile } from "../contracts/functionTools";
+import { functionToolGrantReviewMatchesProfile } from "../presenter/functionToolGrantReview";
 
 const UNKNOWN =
   "The permission change could not be confirmed. Review current permissions before taking another action; the command has not been retried.";
@@ -115,27 +116,12 @@ export function createFunctionToolGrantController(props: {
         active.signal.aborted
       )
         return;
-      const bindings = profile.functionToolBindings;
-      const required = result.requirements;
-      const modelScope = profile.executionProfile.includes("contextual_")
-        ? "model.infer.contextual_tools.authority_scope.v1"
-        : "model.infer.tools.authority_scope.v1";
       if (
-        result.computerSelectionId !== profile.computerSelectionId ||
-        result.presetId !== profile.presetId ||
-        result.presetRevision !== profile.revision ||
-        result.computerAllowance !== allowance() ||
-        result.delegationLifetimeSeconds !== lifetime() ||
-        required[0]?.grant.authorityScopeSchemaId !== modelScope ||
-        required.some(
-          (item) => item.grant.callerPluginId !== profile.agentProviderPluginId,
-        ) ||
-        required.length !== 2 + bindings.length * 2 ||
-        bindings.some(
-          (tool, i) =>
-            tool.sourceClass !== "remote_mcp" ||
-            required[2 + i * 2]?.toolBindingId !== tool.bindingId ||
-            required[3 + i * 2]?.toolBindingId !== tool.bindingId,
+        !functionToolGrantReviewMatchesProfile(
+          result,
+          profile,
+          allowance(),
+          lifetime(),
         )
       )
         throw new Error("Profile permission selection changed.");

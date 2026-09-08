@@ -60,6 +60,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "bootstrap/trustedShellReattachment.ts",
         )
         source = launch_source + bootstrap_source + bridge_source + session_source
+        source += "".join(
+            shell_web_required_source(sources, name)
+            for name in (
+                "bridge/functionToolRunClient.ts",
+                "bridge/functionToolRunProjections.ts",
+                "presenter/functionToolProof.ts",
+            )
+        )
         forbidden_symbols = (
             "localStorage",
             "sessionStorage",
@@ -102,6 +110,34 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertNotIn("authorityToken", reattachment_source)
         self.assertNotIn("presenterSessionKey", reattachment_source)
         self.assertNotIn("export function authorized", session_source)
+        # ADR-159: a conversation can choose a retained review and decision,
+        # but cannot obtain custody, construct proofs, or call a generic route.
+        tool_views = "".join(
+            shell_web_required_source(sources, name)
+            for name in (
+                "contracts/functionToolRuns.ts",
+                "modules/agentic/functionToolControls.ts",
+                "modules/agentic/functionToolProfiles.ts",
+            )
+        )
+        for forbidden in (
+            "CryptoKey",
+            "crypto.subtle",
+            "presenter_session_key",
+            "challenge_packet",
+            "signToolOperationProof",
+            "deriveToolPresenterKey",
+            "fetch(",
+            "/api/v1/",
+            "authorizeFunctionToolGrants",
+            "revokeFunctionToolGrant",
+        ):
+            self.assertNotIn(forbidden, tool_views)
+        for route in ("/function-tool-turns", "/function-tool-operation-approval"):
+            self.assertEqual(
+                shell_web_files_containing(sources, route),
+                ("bridge/functionToolRunClient.ts",),
+            )
 
     def test_web_shell_capability_invocation_authorization_is_narrow(self) -> None:
         sources = shell_web_source_map()

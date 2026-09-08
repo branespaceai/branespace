@@ -214,12 +214,12 @@ class AppFunctionToolPresetEndpoint:
 
 def _projection(result) -> FunctionToolPresetProjection:
     # Run readiness is a separate admission boundary. Saving or listing intent
-    # cannot advertise the unfinished production tool-host composition as ready.
+    # does not establish readiness for a particular presenter's Run limits.
     base = _preset_projection(
         result,
         SequentialAgentRunCompositionPresetAvailabilityResult(
-            "unavailable",
-            "preset_deleted" if result.status == "deleted" else "function_tool_runtime_unavailable",
+            "unavailable" if result.status == "deleted" else "indeterminate",
+            "preset_deleted" if result.status == "deleted" else "function_tool_run_review_required",
         ),
     )
     return FunctionToolPresetProjection(

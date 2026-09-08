@@ -1,0 +1,624 @@
+import type { AgenticViewAttribution } from "../contracts/agentic";
+import type {
+  FunctionToolConversationOperations,
+  FunctionToolDecisionState,
+  FunctionToolRunSelection,
+} from "../contracts/functionToolRuns";
+import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import { canonicalJsonV1Bytes } from "../presenter/canonicalJson";
+import {
+  parseToolPresenterDescriptor,
+  signToolOperationProof,
+  type ToolPresenterDescriptor,
+} from "../presenter/functionToolProof";
+import type {
+  UnsignedWebShellPresenterProof,
+  WebShellPresenterProof,
+} from "../presenter/presenterProof";
+import { ApiClientError } from "./apiClient";
+import { parseAgentSessionTurnSubmission } from "./agentSessionClient";
+import {
+  requireExactRecord,
+  requireString,
+} from "./agenticProjectionValidation";
+import { createFunctionToolProfileOperations } from "./functionToolClient";
+import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
+import {
+  parseFunctionToolInitial,
+  parseFunctionToolOperation,
+  oneOf,
+  sequence,
+  uuid,
+  type FunctionToolOwnedSelection,
+  type InitialConsentMaterial,
+  type OperationConsentMaterial,
+} from "./functionToolRunProjections";
+import type { TrustedRouteClient } from "./trustedRouteClient";
+
+/** Internal construction seam. None of these operations is exposed to a view. */
+export interface FunctionToolRunAuthority {
+  current(): {
+    readonly metadata: WebShellPresenterSessionMetadata;
+    readonly generation: string;
+  };
+  signInitial(
+    unsigned: UnsignedWebShellPresenterProof,
+  ): Promise<WebShellPresenterProof>;
+  deriveKey(descriptor: ToolPresenterDescriptor): Promise<CryptoKey>;
+}
+export interface FunctionToolConversationHost {
+  bindView(
+    attribution: AgenticViewAttribution,
+  ): FunctionToolConversationOperations;
+  clear(): void;
+}
+interface OwnedTurn {
+  owner: object;
+  selection: FunctionToolOwnedSelection;
+  parentId: string;
+  jobId: string | null;
+  runId: string | null;
+  initialRevision: number;
+  operationRevision: number;
+  initial: InitialConsentMaterial | null;
+  operation: OperationConsentMaterial | null;
+  descriptor: ToolPresenterDescriptor | null;
+  key: CryptoKey | null;
+  terminal: boolean;
+  toolReady: boolean;
+  initialQuery: boolean;
+  operationQuery: boolean;
+  decisions: Set<string>;
+}
+
+const MAX_TURNS = 16;
+const DECISION_STATES = [
+  "pending",
+  "rejected",
+  "initialized",
+  "approved",
+  "denied",
+  "expired",
+  "invalidated",
+  "already_decided",
+  "unavailable",
+  "outcome_unknown",
+] as const;
+
+export function createFunctionToolConversationHost(
+  client: TrustedRouteClient,
+  authority: FunctionToolRunAuthority,
+): FunctionToolConversationHost {
+  const turns = new Map<string, OwnedTurn>();
+  const profiles = createFunctionToolProfileOperations(client);
+  const grants = createFunctionToolGrantOperations(
+    client,
+    () => authority.current().metadata.presenterSessionId,
+  );
+  let pendingSubmissions = 0;
+  let retired = false;
+
+  function current() {
+    if (retired) throw unavailable();
+    return authority.current();
+  }
+  function headers(mutation = false): Record<string, string> {
+    const parent = current().metadata;
+    return {
+      "Branespace-Presenter-Session-Id": parent.presenterSessionId,
+      ...(mutation ? { Origin: parent.shellOrigin } : {}),
+    };
+  }
+  function wipe(turn: OwnedTurn) {
+    turn.initial = null;
+    turn.operation = null;
+    turn.key = null;
+    turn.descriptor = null;
+    turn.toolReady = false;
+  }
+  function owned(
+    owner: object,
+    options: { sessionId: string; turnId: string },
+  ): OwnedTurn {
+    const turn = turns.get(uuid(options.turnId));
+    const parent = current().metadata;
+    if (
+      turn === undefined ||
+      turn.owner !== owner ||
+      turn.selection.sessionId !== uuid(options.sessionId) ||
+      turn.parentId !== parent.presenterSessionId
+    )
+      throw unavailable();
+    return turn;
+  }
+
+  return {
+    bindView(_attribution) {
+      const owner = {};
+      let active = true;
+      function requireView() {
+        if (!active) throw unavailable();
+        current();
+      }
+      function turnFor(options: { sessionId: string; turnId: string }) {
+        requireView();
+        return owned(owner, options);
+      }
+      function stillCurrent(turn: OwnedTurn) {
+        if (turnFor(turn.selection) !== turn || turn.terminal)
+          throw unavailable();
+      }
+      const operations: FunctionToolConversationOperations = {
+        listFunctionToolProfiles(options) {
+          requireView();
+          return profiles.listFunctionToolProfiles(options);
+        },
+        inspectFunctionToolGrants(options) {
+          requireView();
+          return grants.inspectFunctionToolGrants(options);
+        },
+        async submit(options) {
+          requireView();
+          let request;
+          try {
+            request = submission(options);
+          } catch {
+            throw new ApiClientError(
+              "Function-tool turn request is invalid.",
+              "invalid_request",
+            );
+          }
+          for (const [id, previous] of turns) {
+            if (previous.terminal) {
+              wipe(previous);
+              turns.delete(id);
+            }
+          }
+          if (turns.size + pendingSubmissions >= MAX_TURNS) throw unavailable();
+          const parentId = current().metadata.presenterSessionId;
+          pendingSubmissions += 1;
+          try {
+            const value = await client.post(
+              `/api/v1/agent-sessions/${request.sessionId}/function-tool-turns`,
+              {
+                signal: options.signal,
+                headers: {
+                  ...headers(true),
+                  "Idempotency-Key": crypto.randomUUID(),
+                },
+                maxResponseBytes: 2_097_152,
+                body: request.body,
+              },
+            );
+            try {
+              requireView();
+              if (parentId !== current().metadata.presenterSessionId)
+                throw unavailable();
+              const submitted = parseAgentSessionTurnSubmission(
+                value,
+                request.sessionId,
+              );
+              const turn = submitted.turn;
+              if (
+                turn.selection.presetId !== options.presetId ||
+                turn.selection.presetRevision !== options.presetRevision ||
+                submitted.duplicate ||
+                turns.has(turn.turnId)
+              )
+                throw unavailable();
+              turns.set(turn.turnId, {
+                owner,
+                parentId,
+                selection: {
+                  ...request.selection,
+                  sessionId: request.sessionId,
+                  turnId: turn.turnId,
+                },
+                jobId: null,
+                runId: null,
+                initialRevision: 0,
+                operationRevision: 0,
+                initial: null,
+                operation: null,
+                descriptor: null,
+                key: null,
+                terminal: false,
+                toolReady: false,
+                initialQuery: false,
+                operationQuery: false,
+                decisions: new Set(),
+              });
+              return submitted;
+            } catch {
+              throw new ApiClientError(
+                "Core accepted the turn but its projection could not be confirmed.",
+                "invalid_json",
+                202,
+              );
+            }
+          } finally {
+            pendingSubmissions -= 1;
+          }
+        },
+        async observeInitial(options) {
+          const turn = turnFor(options);
+          if (turn.initialQuery) throw unavailable();
+          turn.initialQuery = true;
+          try {
+            const value = await client.get(
+              initialPath(turn) + waitQuery(options),
+              {
+                signal: options.signal,
+                headers: headers(),
+                maxResponseBytes: 8_388_608,
+              },
+            );
+            if (turnFor(options) !== turn) throw unavailable();
+            const parent = current();
+            const parsed = parseFunctionToolInitial(
+              value,
+              turn.selection,
+              parent.metadata,
+              parent.generation,
+            );
+            const observed = parsed.observation;
+            if (
+              observed.revision < turn.initialRevision ||
+              (turn.jobId !== null && observed.jobId !== turn.jobId) ||
+              (turn.runId !== null && observed.runId !== turn.runId)
+            )
+              throw unavailable();
+            turn.initialRevision = observed.revision;
+            turn.jobId = observed.jobId;
+            turn.runId = observed.runId;
+            turn.initial = parsed.material;
+            turn.toolReady = observed.toolPresenterReady;
+            turn.terminal = [
+              "finished",
+              "unavailable",
+              "outcome_unknown",
+            ].includes(observed.state);
+            if (turn.terminal) wipe(turn);
+            if (
+              observed.review &&
+              turn.decisions.has(observed.review.reviewId)
+            ) {
+              turn.initial = null;
+              return { ...observed, state: "outcome_unknown", review: null };
+            }
+            return observed;
+          } catch (error) {
+            turn.initial = null;
+            throw error;
+          } finally {
+            turn.initialQuery = false;
+          }
+        },
+        async decideInitial(options): Promise<FunctionToolDecisionState> {
+          const turn = turnFor(options);
+          const material = turn.initial;
+          const decision = oneOf(options.decision, [
+            "approve",
+            "deny",
+          ] as const);
+          if (
+            material === null ||
+            material.unsigned.target_id !== options.reviewId ||
+            Date.parse(material.unsigned.expires_at) <= Date.now()
+          )
+            throw unavailable();
+          reserveDecision(turn, options.reviewId);
+          turn.initial = null;
+          let dispatched = false;
+          try {
+            const proof = await authority.signInitial({
+              ...material.unsigned,
+              decision,
+            });
+            stillCurrent(turn);
+            const commandHeaders = {
+              ...headers(true),
+              "Idempotency-Key": crypto.randomUUID(),
+            };
+            dispatched = true;
+            const value = await client.post(
+              `${initialPath(turn)}/${uuid(options.reviewId)}/${decision}`,
+              {
+                signal: options.signal,
+                headers: commandHeaders,
+                maxResponseBytes: 16_384,
+                body: {
+                  challenge_packet: material.packet,
+                  presenter_proof: proof,
+                  wait_ms: 30_000,
+                },
+              },
+            );
+            const response = requireExactRecord(value, [
+              "state",
+              "challenge_id",
+              "job_id",
+              "run_id",
+            ]);
+            if (
+              response.challenge_id !== options.reviewId ||
+              (response.job_id === null) !== (response.run_id === null)
+            )
+              throw unavailable();
+            if (response.job_id !== null) {
+              uuid(response.job_id);
+              uuid(response.run_id);
+            }
+            return oneOf(response.state, DECISION_STATES);
+          } catch (error) {
+            return decisionFailure(error, dispatched);
+          }
+        },
+        async observeOperation(options) {
+          const turn = turnFor(options);
+          if (
+            turn.terminal ||
+            !turn.toolReady ||
+            turn.jobId === null ||
+            turn.runId === null ||
+            turn.operationQuery
+          )
+            throw unavailable();
+          turn.operationQuery = true;
+          try {
+            if (turn.descriptor === null || turn.key === null) {
+              const delivered = await client.post(
+                toolPath(turn) + "/presenter-session",
+                {
+                  signal: options.signal,
+                  headers: headers(true),
+                  maxResponseBytes: 16_384,
+                  body: {},
+                },
+              );
+              stillCurrent(turn);
+              const envelope = requireExactRecord(delivered, [
+                "job_id",
+                "session",
+              ]);
+              if (envelope.job_id !== turn.jobId) throw unavailable();
+              const parent = current();
+              const descriptor = parseToolPresenterDescriptor(
+                envelope.session,
+                parent.metadata,
+                parent.generation,
+                turn.jobId,
+              );
+              const key = await authority.deriveKey(descriptor);
+              stillCurrent(turn);
+              turn.key = key;
+              turn.descriptor = descriptor;
+            }
+            const descriptor = turn.descriptor;
+            const query =
+              waitQuery(options) +
+              `&tool_presenter_session_id=${descriptor.presenter_session_id}`;
+            const value = await client.get(toolPath(turn) + query, {
+              signal: options.signal,
+              headers: headers(),
+              maxResponseBytes: 524_288,
+            });
+            stillCurrent(turn);
+            const parsed = await parseFunctionToolOperation(
+              value,
+              descriptor,
+              turn.runId,
+            );
+            stillCurrent(turn);
+            if (
+              turn.descriptor !== descriptor ||
+              parsed.observation.revision < turn.operationRevision
+            )
+              throw unavailable();
+            turn.operationRevision = parsed.observation.revision;
+            turn.operation = parsed.material;
+            if (
+              parsed.observation.review &&
+              turn.decisions.has(parsed.observation.review.reviewId)
+            ) {
+              turn.operation = null;
+              return {
+                ...parsed.observation,
+                state: "outcome_unknown",
+                review: null,
+              };
+            }
+            return parsed.observation;
+          } catch (error) {
+            turn.operation = null;
+            throw error;
+          } finally {
+            turn.operationQuery = false;
+          }
+        },
+        async decideOperation(options): Promise<FunctionToolDecisionState> {
+          const turn = turnFor(options);
+          const material = turn.operation,
+            key = turn.key,
+            descriptor = turn.descriptor;
+          const decision = oneOf(options.decision, [
+            "approve",
+            "deny",
+          ] as const);
+          if (
+            material === null ||
+            key === null ||
+            descriptor === null ||
+            material.unsigned.approval_id !== options.reviewId ||
+            Date.parse(material.unsigned.expires_at) <= Date.now()
+          )
+            throw unavailable();
+          reserveDecision(turn, options.reviewId);
+          turn.operation = null;
+          let dispatched = false;
+          try {
+            const proof = await signToolOperationProof(
+              { ...material.unsigned, decision },
+              key,
+            );
+            stillCurrent(turn);
+            if (turn.key !== key || turn.descriptor !== descriptor)
+              throw unavailable();
+            const commandHeaders = {
+              ...headers(true),
+              "Idempotency-Key": crypto.randomUUID(),
+            };
+            dispatched = true;
+            const value = await client.post(
+              `${toolPath(turn)}/${uuid(options.reviewId)}/${decision}`,
+              {
+                signal: options.signal,
+                headers: commandHeaders,
+                maxResponseBytes: 16_384,
+                body: {
+                  tool_presenter_session_id: descriptor.presenter_session_id,
+                  run_id: material.runId,
+                  worker_generation: material.workerGeneration,
+                  approval_revision: material.approvalRevision,
+                  presenter_proof: proof,
+                  wait_ms: 30_000,
+                },
+              },
+            );
+            const response = requireExactRecord(value, [
+              "state",
+              "approval_id",
+              "approval_revision",
+            ]);
+            if (
+              response.approval_id !== options.reviewId ||
+              sequence(response.approval_revision, 1) <
+                material.approvalRevision
+            )
+              throw unavailable();
+            return oneOf(response.state, DECISION_STATES);
+          } catch (error) {
+            return decisionFailure(error, dispatched);
+          }
+        },
+        forgetTurn(options) {
+          const turn = turnFor(options);
+          wipe(turn);
+          turns.delete(options.turnId);
+        },
+        clear() {
+          active = false;
+          for (const [id, turn] of turns) {
+            if (turn.owner === owner) {
+              wipe(turn);
+              turns.delete(id);
+            }
+          }
+        },
+      };
+      return Object.freeze(operations);
+    },
+    clear() {
+      retired = true;
+      for (const turn of turns.values()) wipe(turn);
+      turns.clear();
+    },
+  };
+}
+
+function decisionFailure(
+  error: unknown,
+  dispatched: boolean,
+): FunctionToolDecisionState {
+  if (!dispatched) return "unavailable";
+  if (
+    error instanceof ApiClientError &&
+    error.status !== undefined &&
+    [400, 401, 403, 404, 409, 413, 422].includes(error.status)
+  )
+    return "rejected";
+  return "outcome_unknown";
+}
+
+function reserveDecision(turn: OwnedTurn, id: string): void {
+  if (turn.terminal || turn.decisions.has(id) || turn.decisions.size >= 128)
+    throw unavailable();
+  turn.decisions.add(id);
+}
+function submission(
+  options: FunctionToolRunSelection & {
+    sessionId: string;
+    goalTextBlocks: readonly string[];
+  },
+) {
+  const sessionId = uuid(options.sessionId);
+  const presetId = requireString(
+    options.presetId,
+    39,
+    39,
+    "Function-tool Profile",
+  );
+  const revision = requireString(
+    options.presetRevision,
+    36,
+    36,
+    "Function-tool Profile revision",
+  );
+  if (
+    !/^preset_[0-9a-f]{32}$/.test(presetId) ||
+    !/^rev_[0-9a-f]{32}$/.test(revision)
+  )
+    throw unavailable();
+  const selection: FunctionToolRunSelection = {
+    presetId,
+    presetRevision: revision,
+    computerAllowance: sequence(options.computerAllowance, 1, 16),
+    delegationLifetimeSeconds: sequence(
+      options.delegationLifetimeSeconds,
+      1,
+      3600,
+    ),
+  };
+  if (
+    !Array.isArray(options.goalTextBlocks) ||
+    options.goalTextBlocks.length < 1 ||
+    options.goalTextBlocks.length > 32
+  )
+    throw unavailable();
+  const goal = options.goalTextBlocks.map((text) => {
+    if (
+      typeof text !== "string" ||
+      text.length < 1 ||
+      text.length > 16_384 ||
+      text.includes("\0")
+    )
+      throw unavailable();
+    return { type: "text", text };
+  });
+  const body = {
+    preset_id: presetId,
+    expected_revision: revision,
+    goal,
+    computer_allowance: selection.computerAllowance,
+    delegation_lifetime_seconds: selection.delegationLifetimeSeconds,
+  };
+  if (canonicalJsonV1Bytes(body).byteLength > 2_000_000) throw unavailable();
+  return { sessionId, selection, body };
+}
+function initialPath(turn: OwnedTurn) {
+  return `/api/v1/agent-sessions/${turn.selection.sessionId}/function-tool-turns/${turn.selection.turnId}/initial-consent`;
+}
+function toolPath(turn: OwnedTurn) {
+  return `/api/v1/agent-runs/${uuid(turn.jobId)}/function-tool-operation-approval`;
+}
+function waitQuery(options: {
+  afterRevision?: number;
+  waitMilliseconds?: number;
+}) {
+  const after = sequence(options.afterRevision ?? 0);
+  const wait = sequence(options.waitMilliseconds ?? 20_000, 0, 30_000);
+  return `?after_revision=${after}&wait_ms=${wait}`;
+}
+function unavailable(): Error {
+  return new Error("Function-tool conversation control is unavailable.");
+}

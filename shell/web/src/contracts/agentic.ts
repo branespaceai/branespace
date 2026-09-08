@@ -1,5 +1,6 @@
 import type { SpatialSemanticNeighborhood } from "./spatial";
 import type { SequentialCompositionPresetList } from "./onboarding";
+import type { FunctionToolConversationOperations } from "./functionToolRuns";
 
 export interface AgenticProvider {
   readonly providerId: string;
@@ -568,6 +569,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readonly functionTools?: FunctionToolConversationOperations;
   importLocalArtifact(options: {
     input: LocalArtifactImportInput;
     signal?: AbortSignal;

@@ -49,6 +49,8 @@ import {
 } from "./module";
 import { ApiClientError } from "../../bridge/apiClient";
 import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
+import { CONVERSATION_TOOL_PROFILE, functionToolOperations, toolReview } from "../../../test-support/functionToolConversation";
+import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../test-support/functionToolGrants";
 
 const AGENT_PROVIDER = "ai.branespace.core.agentic_engine.agent_run";
 const SEQUENTIAL_AGENT_PROVIDER =
@@ -75,6 +77,113 @@ describe("Agentic workspace interaction boundary", () => {
     }
     pdfPreviewMocks.openLocalPdfPreview.mockReset();
     document.body.replaceChildren();
+  });
+
+  test("selects an opt-in tool Profile and submits its fixed model through canonical turn approval", async () => {
+    const tools = functionToolOperations();
+    const profile = CONVERSATION_TOOL_PROFILE;
+    const completed = completedSessionTurn(["Use the selected tool."], completedSubmission());
+    const turn: AgentSessionTurn = {
+      ...completed, state: "running", revision: 1, outputMessageId: null,
+      outputTextBlocks: [], terminalAt: null,
+      selection: { ...completed.selection, presetId: profile.presetId, presetRevision: profile.revision, modelId: profile.modelId },
+    };
+    let durable = emptySession();
+    tools.submit.mockImplementation(async () => {
+      durable = sessionWithTurn(durable, turn);
+      return { turn, duplicate: false };
+    });
+    const review = toolReview();
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    let publish: ((view: AgentSessionView) => void) | undefined;
+    const { host, operations } = await renderAgentic({
+      functionTools: tools,
+      getAgentSession: vi.fn(async () => durable),
+      streamAgentSession: vi.fn(async ({onSnapshot, signal}) => {
+        publish = onSnapshot;
+        await waitForAbort(signal);
+      }),
+    });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    expect(select.value).toBe(SEQUENTIAL_PRESET_ID);
+    expect([...select.options].find(item => item.value === profile.presetId)?.textContent).toContain("Check permissions");
+    const legacyQueries = vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length;
+    const accountQueries = vi.mocked(operations.listProviderAccountModels!).mock.calls.length;
+    select.value = profile.presetId;
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+    await waitFor(() => host.textContent?.includes("Exact permissions are active"));
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision,
+      computerAllowance: 16, delegationLifetimeSeconds: 1800,
+    }));
+    const model = host.querySelector<HTMLSelectElement>(".agentic-field--model select")!;
+    expect(model.disabled).toBe(true);
+    expect(model.value).toBe(profile.modelId);
+    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(legacyQueries);
+    expect(operations.listProviderAccountModels).toHaveBeenCalledTimes(accountQueries);
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Use the selected tool.";
+    goal.dispatchEvent(new Event("input", {bubbles: true}));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    await waitFor(() => !send.disabled);
+    send.click();
+    await waitFor(() => tools.observeInitial.mock.calls.length > 0);
+    expect(tools.submit).toHaveBeenCalledTimes(1);
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: SESSION_ID, presetId: profile.presetId, presetRevision: profile.revision,
+      computerAllowance: 16, delegationLifetimeSeconds: 1800, goalTextBlocks: [goal.value || "Use the selected tool."],
+    }));
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    await waitFor(() => !panel.hidden);
+    expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+    expect(panel.querySelector("script")).toBeNull();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    [...panel.querySelectorAll("button")].find(button => button.textContent === "Approve")!.click();
+    await waitFor(() => panel.hidden === true);
+    expect(tools.decideInitial).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: SESSION_ID, turnId: turn.turnId, reviewId: review.reviewId, decision: "approve",
+    }));
+    await waitFor(() => publish !== undefined);
+    durable = sessionWithTurn(durable, {...turn, state: "completed", revision: 3, outputMessageId: completed.outputMessageId, outputTextBlocks: ["The tool completed."], terminalAt: completed.terminalAt});
+    publish!(durable);
+    await waitFor(() => host.textContent?.includes("The tool completed."));
+    expect(tools.forgetTurn).toHaveBeenCalledWith({sessionId: SESSION_ID, turnId: turn.turnId});
+  });
+
+  test("tool Profile readiness expires on changed limits and rejects incomplete permission reviews", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockResolvedValue(GRANT_REVIEW);
+    const { host, operations } = await renderAgentic({ functionTools: tools });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+    await waitFor(() => host.textContent?.includes("4 required permissions need review"));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Run with these tools.";
+    goal.dispatchEvent(new Event("input", {bubbles: true}));
+    expect(send.disabled).toBe(true);
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    const refresh = host.querySelector<HTMLButtonElement>(".agentic-function-profile button")!;
+    tools.inspectFunctionToolGrants.mockResolvedValue(ACTIVE_GRANT_REVIEW);
+    refresh.click();
+    await waitFor(() => !send.disabled);
+    const allowance = host.querySelector<HTMLInputElement>(".agentic-function-profile input")!;
+    allowance.value = "8";
+    allowance.dispatchEvent(new Event("input", {bubbles: true}));
+    expect(send.disabled).toBe(true);
+    allowance.dispatchEvent(new Event("change", {bubbles: true}));
+    await waitFor(() => host.textContent?.includes("Permissions could not be checked"));
+    expect(send.disabled).toBe(true);
+    tools.inspectFunctionToolGrants.mockResolvedValue({...ACTIVE_GRANT_REVIEW, computerAllowance: 8, requirements: []});
+    refresh.click();
+    await waitFor(() => !refresh.disabled);
+    expect(send.disabled).toBe(true);
+    expect(tools.submit).not.toHaveBeenCalled();
   });
 
   test("shows shared loading indicators until the initial conversation and complete profile chain settle", async () => {
@@ -6936,6 +7045,7 @@ describe("Agentic workspace interaction boundary", () => {
 });
 
 interface RenderOptions {
+  readonly functionTools?: AgenticViewOperations["functionTools"];
   readonly awaitReady?: boolean;
   readonly catalog?: ModelOnlyCompositionPresetCatalog;
   readonly sequentialCatalog?: SequentialCompositionPresetList;
@@ -6971,6 +7081,7 @@ async function renderAgentic(options: RenderOptions = {}) {
   const submitLegacy =
     options.submitModelOnlyRun ?? vi.fn(async () => completedSubmission());
   const operations: AgenticViewOperations = {
+    functionTools: options.functionTools,
     importLocalArtifact:
       options.importLocalArtifact ??
       vi.fn(async ({ input }) => completedArtifactImport(input.content)),

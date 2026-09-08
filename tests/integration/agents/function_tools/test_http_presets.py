@@ -161,7 +161,8 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
                 "data_egress_class",
             },
         )
-        self.assertEqual(created["availability"], "unavailable")
+        self.assertEqual(created["availability"], "indeterminate")
+        self.assertEqual(created["availability_reason"], "function_tool_run_review_required")
         self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
         self.assertEqual(self.client.get(PATH).json()["presets"], [created])
         options = self.options(created)

@@ -67,6 +67,7 @@ import {
   waitForAgentSessionCorpusRevision,
 } from "./agentSessionClient";
 import { getSequentialCompositionPresets } from "./onboardingClient";
+import type { FunctionToolConversationHost } from "./functionToolRunClient";
 
 const MAX_GOAL_BYTES = 16_384;
 const MAX_OUTPUT_BLOCKS = 64;
@@ -133,6 +134,7 @@ export const agenticRuntimeOperations: AgenticRuntimeOperations = Object.freeze(
 export function createAgenticHostOperations(
   client: TrustedRouteClient,
   presenterAuthority?: AgenticPresenterAuthority,
+  functionTools?: FunctionToolConversationHost,
 ): RevocableAgenticHostOperations {
   const attempts = new Map<string, RetainedAttempt>();
   let modelOnlyPresetCatalogRequest:
@@ -218,6 +220,7 @@ export function createAgenticHostOperations(
     bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const viewOperations: AgenticViewOperations = {
+        functionTools: functionTools?.bindView(exactAttribution),
         importLocalArtifact(options) {
           return importLocalArtifact(client, options.input, options.signal);
         },
@@ -360,6 +363,7 @@ export function createAgenticHostOperations(
     clear() {
       attempts.clear();
       retainedComputerApprovals.clear();
+      functionTools?.clear();
     },
   };
 }

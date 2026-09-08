@@ -16,6 +16,7 @@ import type {
   AgentSessionLiveActivityItem,
   AgentSessionSummary,
   AgentSessionTurn,
+  AgentSessionTurnSubmissionOutcome,
   AgentSessionView,
   ImportedLocalArtifact,
   ModelOnlyCompositionPreset,
@@ -27,6 +28,9 @@ import type {
   SequentialCompositionPreset,
   SequentialCompositionPresetList,
 } from "../../contracts/onboarding";
+import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../contracts/functionTools";
+import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "./functionToolProfiles";
+import { FunctionToolRunControls } from "./functionToolControls";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
   MAX_SPATIAL_MESSAGE_FILE_ITEMS,
@@ -113,6 +117,7 @@ import {
 } from "./artifactPreview";
 import "./agentic.css";
 import "./attachments.css";
+import "./functionTools.css";
 
 const QUERY_DEADLINE_MS = 8_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
@@ -358,7 +363,7 @@ interface BoundedRequest {
 }
 
 interface SelectableSequentialProfile {
-  readonly preset: SequentialCompositionPreset;
+  readonly preset: SequentialCompositionPreset | FunctionToolProfile;
   readonly companion: ModelOnlyCompositionPreset | undefined;
   readonly availability: "available" | "unavailable" | "indeterminate";
   readonly availabilityReason: string | null;
@@ -408,6 +413,9 @@ class AgenticWorkspaceController implements FrontendViewController {
   #tooltipBinding: UiTooltipBinding | undefined;
   #profileChoices: readonly SelectableSequentialProfile[] = [];
   #selectedProfile: SelectableSequentialProfile | undefined;
+  #functionToolProfiles: FunctionToolProfileControls | undefined;
+  #functionToolRun: FunctionToolRunControls | undefined;
+  #functionToolAttention = false;
   #selectedModelId: string | undefined;
   #authority: ModelOnlyRunAuthority | undefined;
   #authorityProfileRepairRequired = false;
@@ -542,6 +550,17 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
     const elements = buildWorkspace(this.context.view.id);
     this.#elements = elements;
+    if (this.#operations?.functionTools) {
+      this.#functionToolProfiles = new FunctionToolProfileControls(
+        this.#operations.functionTools, elements, () => this.updateCommandAvailability(),
+      );
+      this.#functionToolRun = new FunctionToolRunControls(
+        this.#operations.functionTools, this.#sessionId, elements, (pending) => {
+          this.#functionToolAttention = pending;
+          this.notifyApprovalAttention();
+        },
+      );
+    }
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
     this.#tooltipBinding = bindUiTooltips(elements.root);
@@ -800,6 +819,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     const wasActive = this.#active;
     this.#active = true;
     this.#elements?.root.removeAttribute("aria-hidden");
+    this.#functionToolRun?.setActive(true);
     if (this.#elements?.operationApproval.hidden === false) {
       queueMicrotask(() => {
         if (
@@ -823,6 +843,7 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   deactivate(): void {
     this.#active = false;
+    this.#functionToolRun?.setActive(false);
     this.cancelConversationFollow();
     this.#conversationFollowScrollTop = undefined;
     this.clearSessionPoll();
@@ -845,6 +866,10 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private unmount(): void {
+    this.#functionToolProfiles?.dispose();
+    this.#functionToolRun?.dispose();
+    this.#functionToolProfiles = undefined;
+    this.#functionToolRun = undefined;
     this.cancelConversationFollow();
     this.#conversationFollowScrollTop = undefined;
     this.#artifactPreviewObserver?.disconnect();
@@ -2456,6 +2481,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     elements: WorkspaceElements,
     view: AgentSessionView,
   ): void {
+    this.#functionToolRun?.reconcile(view);
     this.syncActivityDisclosureState(view);
     renderAgentSession(
       elements,
@@ -2535,7 +2561,7 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   private syncComputerOperationApproval(view: AgentSessionView): void {
     const activeTurnId = view.summary.activeTurnId;
-    if (activeTurnId === null) {
+    if (activeTurnId === null || this.isFunctionToolTurn(activeTurnId)) {
       this.clearComputerOperationApproval();
       return;
     }
@@ -2569,6 +2595,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       typeof query !== "function" ||
       turnId === null ||
       turnId === undefined ||
+      this.isFunctionToolTurn(turnId) ||
       this.#disposed ||
       this.#computerOperationDecisionInFlight ||
       this.#computerOperationRequest !== undefined
@@ -2748,10 +2775,14 @@ class AgenticWorkspaceController implements FrontendViewController {
   private setComputerOperationApprovalAttention(pending: boolean): void {
     if (this.#computerOperationApprovalAttentionPending === pending) return;
     this.#computerOperationApprovalAttentionPending = pending;
+    this.notifyApprovalAttention();
+  }
+
+  private notifyApprovalAttention(): void {
     try {
       this.#onComputerOperationApprovalAttentionChange?.(
         this.context.view.id,
-        pending,
+        this.#computerOperationApprovalAttentionPending || this.#functionToolAttention,
       );
     } catch {
       // Attention is a disposable Shell projection and cannot affect approval
@@ -2828,14 +2859,29 @@ class AgenticWorkspaceController implements FrontendViewController {
       if (typeof listSequential !== "function") {
         throw new TypeError("Autonomous run profiles are unavailable.");
       }
-      const [catalog, sequentialCatalog] = await Promise.all([
+      const [catalog, sequentialCatalog, toolProfiles] = await Promise.all([
         operations.listModelOnlyCompositionPresets({ signal: request.signal }),
         listSequential({ signal: request.signal }),
+        operations.functionTools
+          ? listConversationFunctionToolProfiles(operations.functionTools, request.signal).catch(() => null)
+          : Promise.resolve([] as readonly FunctionToolProfile[]),
       ]);
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
       }
-      this.#profileChoices = selectableSequentialProfiles(catalog, sequentialCatalog);
+      this.#profileChoices = [
+        ...selectableSequentialProfiles(catalog, sequentialCatalog),
+        ...(toolProfiles === null
+          ? this.#profileChoices.filter((choice) => choice.preset.family === FUNCTION_TOOL_FAMILY).map((choice) => ({ ...choice, availability: "unavailable" as const, availabilityReason: "Tool Profiles could not be refreshed. Refresh or review them in System → Profiles." }))
+          : toolProfiles.map((preset) => ({
+              preset,
+              companion: undefined,
+              availability: preset.availability,
+              availabilityReason: preset.availability === "indeterminate"
+                ? "Check this Profile’s exact permissions for the selected Run limits."
+                : preset.availabilityReason,
+            }))),
+      ];
       const previousId = this.#selectedProfile?.preset.presetId;
       const exactPreferredChoice = this.#profileChoices.find(
         (choice) => choice.preset.presetId === preferredPresetId,
@@ -2933,6 +2979,18 @@ class AgenticWorkspaceController implements FrontendViewController {
         this.#selectedProfile,
         this.#selectedModelId,
       );
+      const toolProfile = this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY
+        ? {
+            ...this.#selectedProfile.preset,
+            availability: this.#selectedProfile.availability,
+            availabilityReason: this.#selectedProfile.availabilityReason,
+          }
+        : undefined;
+      await this.#functionToolProfiles?.select(toolProfile);
+      if (toolProfile !== undefined) {
+        this.updateCommandAvailability();
+        return;
+      }
       if (this.#selectedProfile?.availability === "available") {
         renderAuthorityPending(
           elements,
@@ -3251,7 +3309,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private async reconcileAuthorityAfterMutation(
-    profile: SelectableSequentialProfile,
+    profile: SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset },
     companion: ModelOnlyCompositionPreset,
     modelId: string,
     attachmentCount: number,
@@ -3302,14 +3360,18 @@ class AgenticWorkspaceController implements FrontendViewController {
     const operations = durableSessionOperations(this.#operations);
     const profile = this.#selectedProfile;
     const companion = profile?.companion;
+    const toolProfile = profile?.preset.family === FUNCTION_TOOL_FAMILY ? profile.preset : undefined;
+    const toolOperations = this.#operations?.functionTools;
+    const toolSelection = this.#functionToolProfiles?.selection;
     const modelId = this.#selectedModelId;
     if (
       elements === undefined ||
       operations === undefined ||
       profile === undefined ||
-      companion === undefined ||
+      (toolProfile === undefined && companion === undefined) ||
       modelId === undefined ||
-      !profileSupportsModelSelection(profile) ||
+      (toolProfile === undefined && !profileSupportsModelSelection(profile)) ||
+      (toolProfile !== undefined && (toolOperations === undefined || toolSelection === undefined)) ||
       !this.currentAuthorityIsActive() ||
       this.#running ||
       this.#authorityChanging ||
@@ -3319,6 +3381,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       return;
     }
     const sequentialPreset = profile.preset;
+    if (toolProfile && this.#attachments.length > 0) {
+      renderNotice(elements.result, "Remove attached files to send a text message with this tool Profile.", "warning");
+      return;
+    }
     const goal = elements.goal.value;
     if (goal.trim().length === 0) {
       renderNotice(elements.result, "Enter a message for this session.", "error");
@@ -3354,9 +3420,14 @@ class AgenticWorkspaceController implements FrontendViewController {
     clearNode(elements.resultFacts);
     const previousTurnCount = session.summary.turnCount;
     const submittedAttachments = this.submissionAttachments();
-    const request = this.request(SESSION_COMMAND_DEADLINE_MS);
+    const request = this.request(toolProfile ? 45_000 : SESSION_COMMAND_DEADLINE_MS);
     try {
-      const submission = await operations.submitAgentSessionTurn({
+      let submission: AgentSessionTurnSubmissionOutcome;
+      if (toolProfile && toolOperations && toolSelection) {
+        submission = await toolOperations.submit({ ...toolSelection, sessionId: session.summary.sessionId, goalTextBlocks: [goal], signal: request.signal });
+      } else {
+        if (companion === undefined) throw new Error("Conversation Profile is unavailable.");
+        submission = await operations.submitAgentSessionTurn({
         sessionId: session.summary.sessionId,
         presetId: companion.presetId,
         presetRevision: companion.revision,
@@ -3368,10 +3439,12 @@ class AgenticWorkspaceController implements FrontendViewController {
         attachmentEgressConfirmed: submittedAttachments.length > 0,
         signal: request.signal,
       });
+      }
       if (this.#disposed) {
         return;
       }
       this.#selectedSession = sessionViewWithAcceptedTurn(session, submission.turn);
+      if (toolProfile) this.#functionToolRun?.start(submission.turn.turnId);
       elements.goal.value = "";
       this.clearComposedAttachments();
       this.context.view.state = {
@@ -3425,6 +3498,10 @@ class AgenticWorkspaceController implements FrontendViewController {
   private async importFiles(files: readonly File[]): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
+    if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY) {
+      if (elements) renderNotice(elements.result, "This tool Profile currently accepts text messages. Choose another Profile to attach files.", "warning");
+      return;
+    }
     if (
       elements === undefined ||
       operations === undefined ||
@@ -3651,6 +3728,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
 
   private currentAuthorityIsActive(): boolean {
+    if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY) return this.#functionToolProfiles?.ready === true;
     const sequentialPreset = this.selectedSequentialPreset();
     if (sequentialPreset === undefined) return false;
     return authorityIsActiveForExecutionProfile(
@@ -3667,6 +3745,12 @@ class AgenticWorkspaceController implements FrontendViewController {
     return profile !== undefined && profileSupportsModelSelection(profile)
       ? profile.preset
       : undefined;
+  }
+
+  private isFunctionToolTurn(turnId: string): boolean {
+    if (this.#functionToolRun?.owns(turnId)) return true;
+    const presetId = this.#selectedSession?.turns.find((turn) => turn.turnId === turnId)?.selection.presetId;
+    return this.#profileChoices.some((choice) => choice.preset.presetId === presetId && choice.preset.family === FUNCTION_TOOL_FAMILY);
   }
 
   private selectedProfileMatches(expected: SelectableSequentialProfile): boolean {
@@ -3691,7 +3775,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     const modelSelected = this.#selectedModelId !== undefined;
     const authorityActive = this.currentAuthorityIsActive();
     const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#authority);
-    const sequentialReady = this.selectedSequentialPreset() !== undefined;
+    const functionProfile = this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY;
+    const sequentialReady = this.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
     const locked =
       this.#running ||
       this.#profileLoading ||
@@ -3701,7 +3786,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#uncertainLock;
     const sessionActive = this.#selectedSession?.summary.activeTurnId != null;
     elements.profile.disabled = locked || !authorityAvailable;
-    elements.model.disabled = locked || !authorityAvailable || !sequentialReady;
+    elements.model.disabled = locked || !authorityAvailable || !sequentialReady || functionProfile;
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
     elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;
@@ -3716,6 +3801,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       locked || !authorityAvailable || !sessionsAvailable || !presetSelected || sessionActive;
     elements.attachments.disabled =
       locked ||
+      functionProfile ||
       !authorityAvailable ||
       this.#attachments.length >= MAX_COMPOSED_ARTIFACTS;
     for (const remove of elements.attachmentList.querySelectorAll("button")) {
@@ -3733,6 +3819,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       !modelSelected ||
       !sequentialReady ||
       !authorityActive ||
+      (functionProfile && this.#attachments.length > 0) ||
       sessionActive ||
       elements.goal.value.trim().length === 0;
     setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
@@ -4508,7 +4595,7 @@ const MISSING_CONVERSATION_AUTHORITY_COMPANION_REASON =
 
 function profileSupportsModelSelection(
   profile: SelectableSequentialProfile,
-): boolean {
+): profile is SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset; readonly companion: ModelOnlyCompositionPreset } {
   return (
     profile.preset.family ===
       "agent.run.composition_preset.sequential_trusted_host.v5" &&
@@ -4624,7 +4711,11 @@ function renderPresetCatalog(
     const preset = profile.preset;
     const suffix = [
       preset.presetId === defaultPresetId ? "Default" : null,
-      profile.availability === "available" ? null : "Unavailable",
+      profile.availability === "available"
+        ? null
+        : preset.family === FUNCTION_TOOL_FAMILY && profile.availability === "indeterminate"
+          ? "Check permissions"
+          : "Unavailable",
     ]
       .filter((value): value is string => value !== null)
       .join(" · ");
@@ -5201,7 +5292,10 @@ function renderSelectedProfile(
       profile.companion.agentProviderId,
     );
   }
-  if (profile.availability !== "available") {
+  if (
+    profile.availability !== "available" &&
+    !(preset.family === FUNCTION_TOOL_FAMILY && profile.availability === "indeterminate")
+  ) {
     renderProfileUnavailable(
       elements,
       profile.availabilityReason ??

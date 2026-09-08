@@ -219,17 +219,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.interaction.test.ts"
-ceiling = 8088
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-163"
-reason = "Keep session lifecycle, archive and deletion, stream reconciliation, restart-stable exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, whole-conversation semantic cursor invalidation, and navigation in one interaction matrix pending fixture extraction."
+ceiling = 8199
+owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159/ADR-163"
+reason = "Keep session lifecycle, archive and deletion, stream reconciliation, restart-stable exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, whole-conversation semantic cursor invalidation, and navigation in one interaction matrix pending fixture extraction. Two opt-in function-tool composer cases reuse this existing harness; private consent, expiry, and concurrency cases live in separate focused modules."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 5254
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
-reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction."
+ceiling = 5348
+owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159"
+reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction. Opt-in function-tool selection and canonical submission compose separate Profile and consent controls; no proof custody or new authority rules enter this controller."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -724,17 +724,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/agentSessionClient.ts"
-ceiling = 1052
-owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145"
-reason = "Keep the strict HTTP adapter for session lifecycle, archive deletion, activity streams, provider failures, attachment and artifact custody, and bounded turn projections in one versioned client boundary."
+ceiling = 1059
+owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-159"
+reason = "Keep the strict HTTP adapter for session lifecycle, archive deletion, activity streams, provider failures, attachment and artifact custody, and bounded turn projections in one versioned client boundary. Export the existing canonical acceptance parser for the separate function-tool client instead of duplicating turn validation."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/agenticClient.ts"
-ceiling = 1526
-owner = "ADR-134/ADR-135/ADR-136/ADR-138/ADR-139/ADR-147/ADR-148"
-reason = "Keep strict parsing and bounded requests for Agentic profiles, composition options, history authority, model and native-tool providers, Run preparation, and closed failures in one Shell bridge."
+ceiling = 1530
+owner = "ADR-134/ADR-135/ADR-136/ADR-138/ADR-139/ADR-147/ADR-148/ADR-159"
+reason = "Keep strict parsing and bounded requests for Agentic profiles, composition options, history authority, model and native-tool providers, Run preparation, and closed failures in one Shell bridge. The function-tool path adds only factory composition, per-view binding, and disposal; its transport and signing custody remain in separate modules."
 review_by = 2026-10-31
 
 [[exceptions]]
