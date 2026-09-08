@@ -113,6 +113,8 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
                 "authorization_endpoint": "https://issuer.example/authorize",
                 "token_endpoint": "https://issuer.example/token",
                 "response_types_supported": ["code"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
                 "authorization_response_iss_parameter_supported": True,
             },
         )
@@ -210,6 +212,35 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
         self.assertEqual(len(settled.effects), 1)
         self.assertEqual(settled.effects[0].trace["terminal_state"], "succeeded")
         self.assertIsNone(settled.lease.operation_id)
+
+    def test_incompatible_bearer_method_and_missing_pkce_end_discovery_without_credentials(self):
+        source, *_ = self.selected()
+        resource, server = self.documents()
+        missing_pkce = dict(server)
+        del missing_pkce["code_challenge_methods_supported"]
+        for documents, expected_reads in (
+            ((resource | {"bearer_methods_supported": ["query"]}, server), 1),
+            ((resource, missing_pkce), 2),
+        ):
+            with (
+                self.subTest(reads=expected_reads),
+                self.presenter(),
+                self.network(documents),
+                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+                self.open_attempt(source) as attempt,
+            ):
+                operation_id = attempt.operation_id
+                attempt.read("protected_resource")
+                attempt.read("authorization_server")
+            self.assertEqual(len(self.sockets), expected_reads)
+            settled = self.inspect()
+            observed = [
+                e for e in settled.effects if e.record.payload["operation_id"] == operation_id
+            ]
+            self.assertEqual(len(observed), expected_reads)
+            self.assertTrue(all(e.trace["terminal_state"] == "succeeded" for e in observed))
+            self.assertEqual(settled.lifecycle.state, "absent")
+            self.assertIsNone(settled.lease.operation_id)
 
     def test_cancel_and_deny_do_no_dns_and_the_next_attempt_reuses_the_authorization_identity(self):
         source, *_ = self.selected()

@@ -11,6 +11,7 @@ from ._endpoints import canonical_oauth_issuer
 from ._metadata import OAuthPublicMetadataDocument, oauth_metadata_candidate_uri
 from ._metadata_effects import OAuthMetadataEffect, metadata_source_digest
 from ._operation_events import OAuthOperationSnapshot
+from ._registration import OAuthClientRegistration
 from ._resource_bindings import (
     INDICATOR_SCHEMA_ID,
     OAuthResourceIndicator,
@@ -119,6 +120,17 @@ def metadata_document_result_digest(request_digest, document):
     )
 
 
+def require_resource_header_method(document):
+    if (
+        type(document) is not OAuthPublicMetadataDocument
+        or document.payload["metadata_role"] != "protected_resource"
+    ):
+        _invalid()
+    public = document.payload["public_document"]
+    if "bearer_methods_supported" in public and "header" not in public["bearer_methods_supported"]:
+        _invalid()
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class OAuthAuthorizationServerCandidates:
     payload: object
@@ -145,6 +157,7 @@ class OAuthAuthorizationServerCandidates:
             if field.endswith("_digest"):
                 digest(v[field])
         document = OAuthPublicMetadataDocument(v["protected_resource_metadata_record"])
+        require_resource_header_method(document)
         d = document.payload
         if d["metadata_role"] != "protected_resource":
             _invalid()
@@ -286,5 +299,42 @@ class OAuthAuthorizationServerCandidates:
                     v["registered_issuer"], metadata_role="authorization_server"
                 ),
             )
+        ):
+            _invalid()
+
+    def require_server_document(self, *, registration, document):
+        """The fixed profile and RFC metadata defaults, without scope selection or effects."""
+        if (
+            type(registration) is not OAuthClientRegistration
+            or type(document) is not OAuthPublicMetadataDocument
+        ):
+            _invalid()
+        r, d, v = registration.payload, document.payload, self.payload
+        if (
+            registration.digest != v["registration_record_digest"]
+            or any(
+                r[k] != v[k]
+                for k in (
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                    "protected_resource",
+                )
+            )
+            or r["issuer"] != v["registered_issuer"]
+            or d["metadata_role"] != "authorization_server"
+            or d["source_uri"]
+            != oauth_metadata_candidate_uri(r["issuer"], metadata_role="authorization_server")
+        ):
+            _invalid()
+        public = d["public_document"]
+        if (
+            public["issuer"] != r["issuer"]
+            or public.get("authorization_response_iss_parameter_supported") is not True
+            or "code" not in public["response_types_supported"]
+            or "S256" not in public.get("code_challenge_methods_supported", ())
+            or "authorization_code"
+            not in public.get("grant_types_supported", ("authorization_code", "implicit"))
+            or r["token_endpoint_auth_method"]
+            not in public.get("token_endpoint_auth_methods_supported", ("client_secret_basic",))
         ):
             _invalid()

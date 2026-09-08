@@ -9,6 +9,7 @@ import unittest
 from branespace.kernel.domain.external_authorizations.effects import ExternalEffectState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthClientRegistration,
     OAuthMetadataDiscoveryApproval,
     OAuthPublicMetadataDocument,
 )
@@ -37,6 +38,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource
     oauth_registration_issuer_digest,
 )
 from tests.contract.authorization.test_ceremony_records import OTHER, uid
+from tests.contract.authorization.test_client_registrations import registration_payload
 from tests.contract.authorization.test_metadata_effect_records import (
     SOURCES,
     discovering_operation,
@@ -95,9 +97,9 @@ def resource_document(public=None):
     )
 
 
-def candidate_fixture(document=None):
+def candidate_fixture(document=None, *, review=None):
     operation = discovering_operation()
-    approval = OAuthMetadataDiscoveryApproval(candidate_review())
+    approval = OAuthMetadataDiscoveryApproval(candidate_review() if review is None else review)
     approval = approval.transition(expected=approval, successor="approved")
     approval = approval.transition(expected=approval, successor="consumed")
     first = OAuthMetadataEffect(effect_payload(operation=operation, approval=approval))
@@ -118,7 +120,133 @@ def candidate_fixture(document=None):
     return args, candidates, second
 
 
+def compatible_server_fixture(method="none", *, resource=None):
+    review = candidate_review()
+    p = review["parents"]
+    registration = OAuthClientRegistration(
+        registration_payload(
+            {
+                "origin_class": "local_operator",
+                "remote_source_brane_id": uid(81),
+                "source_revision": 1,
+                "source_content_digest": OTHER,
+                "source_relation_digest": OTHER,
+                "command_operation_id": uid(82),
+            },
+            registration_id=uid(83),
+        )
+        | {
+            "issuer": ISSUER,
+            "protected_resource": RESOURCE,
+            "authorization_profile_digest": p["authorization_profile_digest"],
+            "client_class": "public" if method == "none" else "confidential",
+            "token_endpoint_auth_method": method,
+            "client_secret_requirement": None if method == "none" else "oauth_client_secret",
+        }
+    )
+    p["registration_record_digest"] = registration.digest
+    _, candidates, _ = candidate_fixture(resource, review=candidate_review(review))
+    public = {
+        "issuer": ISSUER,
+        "authorization_endpoint": ISSUER + "/authorize",
+        "token_endpoint": ISSUER + "/token",
+        "response_types_supported": ["code"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": [method],
+        "authorization_response_iss_parameter_supported": True,
+    }
+    return registration, candidates, public
+
+
+def server_document(public):
+    return OAuthPublicMetadataDocument.from_bytes(
+        json.dumps(public).encode(),
+        metadata_role="authorization_server",
+        source_uri=SOURCES["authorization_server"],
+    )
+
+
 class OAuthIssuerCandidateTests(unittest.TestCase):
+    def test_standard_server_defaults_do_not_invent_public_or_post_secret_support(self):
+        for method in ("none", "client_secret_basic", "client_secret_post"):
+            registration, candidates, public = compatible_server_fixture(method)
+            with self.subTest(method=method):
+                self.assertIsNone(
+                    candidates.require_server_document(
+                        registration=registration, document=server_document(public)
+                    )
+                )
+                del public["token_endpoint_auth_methods_supported"]
+                if method == "client_secret_basic":
+                    self.assertIsNone(
+                        candidates.require_server_document(
+                            registration=registration, document=server_document(public)
+                        )
+                    )
+                else:
+                    with self.assertRaises(ValueError):
+                        candidates.require_server_document(
+                            registration=registration, document=server_document(public)
+                        )
+
+    def test_incompatible_server_metadata_rejects_without_pkce_or_authentication_downgrade(self):
+        registration, candidates, public = compatible_server_fixture()
+        for field, value in (
+            ("issuer", ISSUER + "/"),
+            ("response_types_supported", ["code token"]),
+            ("grant_types_supported", ["refresh_token"]),
+            ("code_challenge_methods_supported", ["plain"]),
+            ("code_challenge_methods_supported", None),
+            ("authorization_response_iss_parameter_supported", False),
+            ("authorization_response_iss_parameter_supported", None),
+            ("token_endpoint_auth_methods_supported", ["client_secret_post"]),
+        ):
+            altered = public | {field: value}
+            if value is None:
+                del altered[field]
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                candidates.require_server_document(
+                    registration=registration, document=server_document(altered)
+                )
+
+    def test_resource_header_and_non_exhaustive_scope_advertisements_preserve_local_request(self):
+        resource = to_json_compatible(resource_document().payload["public_document"])
+        resource |= {
+            "bearer_methods_supported": ["header"],
+            "scopes_supported": ["undisclosed-alternative"],
+        }
+        registration, candidates, public = compatible_server_fixture(
+            resource=resource_document(resource)
+        )
+        public["scopes_supported"] = ["another-scope"]
+        self.assertIsNone(
+            candidates.require_server_document(
+                registration=registration, document=server_document(public)
+            )
+        )
+        self.assertEqual(tuple(registration.payload["default_scopes"]), ("read",))
+        resource["bearer_methods_supported"] = ["query", "body"]
+        with self.assertRaises(ValueError):
+            compatible_server_fixture(resource=resource_document(resource))
+
+    def test_server_validation_requires_exact_registration_source_and_role(self):
+        registration, candidates, public = compatible_server_fixture()
+        changed = OAuthClientRegistration(
+            to_json_compatible(registration.payload) | {"client_id": "another-client"}
+        )
+        with self.assertRaises(ValueError):
+            candidates.require_server_document(
+                registration=changed, document=server_document(public)
+            )
+        document = server_document(public)
+        changed = OAuthPublicMetadataDocument(
+            to_json_compatible(document.payload)
+            | {"source_uri": "https://another.example/metadata"}
+        )
+        for invalid in (changed, resource_document()):
+            with self.assertRaises(ValueError):
+                candidates.require_server_document(registration=registration, document=invalid)
+
     def test_frozen_fields_and_independently_encoded_complete_record(self):
         _, candidates, second = candidate_fixture()
         expected = frozen("Frozen issuer candidate evidence")

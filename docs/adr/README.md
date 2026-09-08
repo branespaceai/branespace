@@ -328,6 +328,8 @@ The issuer-evidence amendment replaces identical per-role metadata scopes
 with a second-read scope that also commits complete normalized candidate
 evidence and its successful first-read ancestry. The reservation preserves
 that closed record; raw documents remain private and replay grants no effects.
+The standard-server clarification applies RFC metadata defaults and the fixed
+PKCE/client-authentication profile while retaining local scope derivation.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

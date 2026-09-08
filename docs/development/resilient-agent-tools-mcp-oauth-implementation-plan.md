@@ -4102,6 +4102,39 @@ home or release artifact was used. Issuer-selection proof, second approval,
 browser/callback, credential lifecycle and the remaining tool/surface work
 remain unfinished; this is focused R&D evidence, not release qualification.
 
+### R&D progress — standard server compatibility (2026-09-08)
+
+Discovery now applies the fixed Authorization Code/S256 profile to the exact
+saved client registration and normalized server metadata. Missing PKCE support,
+an incompatible grant/response type, absent required issuer-response support,
+or an unsupported registered authentication method fails closed. RFC 8414's
+defaults are explicit: omitted grant types include authorization code; omitted
+authentication methods imply Basic only. An explicit resource bearer-method
+list without `header` stops after the first read. Incomplete remote scope
+advertisements neither expand nor shrink the local registration's default
+request. The companion cites the governing RFC rules and retains both distinct
+approvals and unchanged fixed public capability packages.
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.contract.authorization.test_issuer_candidates \
+  tests.integration.extensions.authorization.test_discovery_attempt
+
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_repository_architecture_policy \
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+```
+
+These passed 22 tests in 46.024 seconds and 26 architecture checks in 13.245
+seconds. The final real-coordinator incompatibility scenario passed separately
+in 19.734 seconds after test-only formatting cleanup. It retains successful
+read traces, issues no extra request for an incompatible resource, and leaves
+authorization absent with no credential operation. Ruff checking/formatting
+and whitespace checks pass. Inventory discovery records 8,950 tests in 951
+modules. Evidence is `/private/tmp/branespace-oauth-server-profile-*.log`.
+This is isolated R&D with fake TLS sockets and no external network or
+credentials, not a completed browser/credential ceremony or qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

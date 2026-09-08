@@ -98,6 +98,9 @@ read's successful trace. This makes the already required issuer ancestry
 replayable. Raw documents and unknown extensions remain outside the journal;
 the trace itself still contains no response data. Missing prototype evidence
 is rejected, never reconstructed from a mutable cache or a new network read.
+The standard-server clarification applies the fixed profile to RFC metadata
+defaults and explicit PKCE/client-authentication support. Advertised scope
+lists remain incomplete descriptions; the local registration governs requests.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

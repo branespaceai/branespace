@@ -702,6 +702,27 @@ must advertise
 `authorization_response_iss_parameter_supported=true`. Zero, multiple,
 redirected, stale, or conflicting authorization-server documents fail closed.
 
+The standard-server clarification on 2026-09-08 fixes compatibility with the
+existing profile: metadata must advertise response type `code`, PKCE method
+`S256`, and the selected registration's token-endpoint authentication method.
+If the authentication-method member is absent, RFC 8414's sole default is
+`client_secret_basic`; absence cannot prove public-client or POST-secret
+support. Grant types must include `authorization_code`; an absent grant-types
+member has RFC 8414's default `authorization_code` and `implicit`. Missing PKCE
+metadata supplies no PKCE support. No fallback method or downgrade is admitted.
+These rules follow [RFC 8414 section 2](https://www.rfc-editor.org/rfc/rfc8414.html#section-2)
+and the existing fixed S256 profile.
+
+The resource may omit its bearer-method advertisement. An explicit list that
+excludes `header` is incompatible with the fixed Bearer-header transport.
+Requested scopes remain exactly the registration's canonical default set,
+already constrained by its local allowed set. Neither resource nor server
+scope advertisements select, widen or silently narrow that request: both may
+omit supported scopes, as described by RFC 8414 section 2 and
+[RFC 9728 sections 2 and 7.2](https://www.rfc-editor.org/rfc/rfc9728.html#section-7.2).
+Compatibility validates the full normalized documents and exact registration;
+it supplies no browser consent, credential use or refresh grant.
+
 Only Core creates
 `connection.authorization.oauth.issuer_selection.v1`. Its closed proof binds
 the canonical resource and exact issuer; candidate-set and protected-resource-
@@ -3549,7 +3570,10 @@ registrations, and operations remain related and inspectable.
 
 The following names extend prefix `kernel.connection_authorization.oauth.`.
 All rows carry the base revision envelope above; listed fields are the complete
-additional payload. Record/digest fields reference validated closed metadata
+additional payload except that the authorization-server `effect.reserved`
+variant also carries `authorization_server_candidates_record` and
+`authorization_server_candidates_digest`, as closed above.
+Record/digest fields reference validated closed metadata
 records described in the contract rules, never unvalidated dictionaries.
 
 Replay-record clarification, 2026-09-08: an introducing event carries the full

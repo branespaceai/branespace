@@ -57,6 +57,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_e
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
     OAuthAuthorizationServerCandidates,
+    require_resource_header_method,
 )
 
 _COMMAND = "connection.authorization.oauth.connect"
@@ -422,12 +423,9 @@ class _DiscoveryAttempt:
                 self._resource_document = document
                 self._require_resource_document()
             else:
-                public = document.payload["public_document"]
-                if (
-                    public["issuer"] != self._review.options.inputs.registration.payload["issuer"]
-                    or public.get("authorization_response_iss_parameter_supported") is not True
-                ):
-                    raise OAuthDiscoveryUnavailable
+                self._candidates.require_server_document(
+                    registration=self._review.options.inputs.registration, document=document
+                )
             return document
         except Exception:
             self._reason = "discovery_failed"
@@ -471,6 +469,7 @@ class _DiscoveryAttempt:
     def _require_resource_document(self):
         if self._resource_document is None:
             raise OAuthDiscoveryUnavailable
+        require_resource_header_method(self._resource_document)
         public, r = (
             self._resource_document.payload["public_document"],
             self._review.options.inputs.registration.payload,
