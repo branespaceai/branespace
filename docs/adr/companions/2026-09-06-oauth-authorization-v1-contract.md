@@ -2825,6 +2825,224 @@ identities and public commitments, and has no live authority.
 }
 ```
 
+## Frozen metadata effect journal
+
+The effect-journal clarification on 2026-09-08 closes the metadata variant of
+the existing dedicated invocation, scope, seal and trace. These bounded records
+grant no authority by parsing. Admission joins the current consumed discovery
+review, exact operation revision and writer generation, trusted command origin,
+current parents, and the fixed activated provider/package through registry and
+kernel policy. The dedicated direct-operator policy has no plugin caller,
+generic grant, or low-risk fallback. The host supplies the fixed rule; request
+data cannot lower the registered risk or substitute a provider.
+
+The invocation schema is `connection.authorization.oauth.effect_invocation.v1`.
+Its metadata variant has exactly: `schema_id`, `schema_version`, `effect_id`,
+`operation_id`, `authorization_id`, `operation_revision`, `lease_generation`,
+`initiator`, `capability_name`, `provider_id`, `provider_plugin_id`,
+`activated_manifest_digest`, `runtime_artifact_revision`,
+`contract_steward_plugin_id`, `contract_id`, `contract_digest`, `risk_class`,
+`authority_scope_schema_id`, `authority_scope`, `authority_scope_digest`,
+`operation_seal_schema_id`, `operation_seal_digest`, `deadline_epoch_ms`, `nonce`.
+Schema version is integer 1. The initiator has exactly `schema_id` fixed to
+`connection.authorization.oauth.initiator.v1`, `actor_id=local.node.operator`
+and `origin=local.cli | local.http`; origin must equal the consumed review's
+presenter origin. Provider/package/risk coordinates equal the fixed metadata
+package above. UUIDs, signed-64-bit positive integers and digests retain the
+encodings above. Nonce is 64 lowercase hexadecimal characters. Record size is
+at most 16 KiB. The deadline is no later than its operation/review, and admission
+requires at most 60 seconds remaining. The request's operation id continues to
+identify its parent authorization operation; a fresh effect UUID distinguishes
+each individual read without changing the seven-field public package.
+
+The scope schema is `connection.authorization.oauth.metadata.scope.v1`. Its
+complete value has exactly `operation_id`, `authorization_id`, `lease_generation`,
+`approval_id`, `approval_record_digest`, `metadata_role`, `read_number`,
+`source_uri_digest`, `network_policy_id`, `network_policy_digest`,
+`discovery_rules_id`, `maximum_reads`. Roles are `protected_resource` at read 1
+and `authorization_server` at read 2; maximum reads is exactly integer 2.
+Rule/policy ids retain the first review's fixed ids. The source commitment is
+H(`connection.authorization.oauth.metadata_source.v1`,
+`{metadata_role, source_uri}`), using the exact canonical deterministic HTTPS
+candidate. It equals that role's candidate commitment in the consumed review.
+All shared coordinates equal that review and its immutable attempt. Scope
+digest uses the existing scoped-permission encoding, not H(protocol,value).
+
+The seal schema is `connection.authorization.oauth.metadata.operation_seal.v1`.
+Its digest is H(seal schema id, invocation with exactly `schema_id`,
+`schema_version`, `authority_scope`, `operation_seal_schema_id` and
+`operation_seal_digest` removed). Thus it includes the scope digest, exact
+provider/artifact/package, initiator, effect and operation identities, writer,
+deadline and nonce. The immutable invocation digest is H(invocation schema id,
+complete invocation). Its public request is deterministically reconstructed
+from version 1, parent operation id, `effect_kind=metadata`, scope/seal digests,
+deadline and nonce; a separate mutable request record is unnecessary.
+
+An `effect.reserved` event introduces the full invocation and digest before any
+I/O. Its subject is the effect UUID, revision 1/expected 0. An effect is a brane
+of the invocation schema, sourced by that event; it has exactly one
+`connection.authorization.oauth.effect.operation.v1` relation, identity
+UUIDv5(effect UUID, relation type), effect brane role `effect` at position 1 and
+operation brane role `operation` at position 2, schema 1/weight 1.
+The journal admits at most one reservation for each role of an operation,
+including failed or abandoned attempts. Read 2 additionally requires read 1's
+successful traced result and current host validation of the complete candidate
+set and registration-constrained issuer. A new nonce or effect UUID cannot
+retry either role. Repeated reservation inspection never resumes execution.
+
+`effect.dispatched` consumes only its exact reserved revision, becoming revision
+2, and commits the reconstructed request digest. A successful writer commit and
+exact readback must precede DNS, socket creation, or provider transport release.
+An uncertain acknowledgement permits no I/O and no repeated dispatch. The
+marker conservatively records possible dispatch; it does not assert bytes left.
+There is no transition back to reserved and no expiry-based replay.
+
+The terminal trace schema is `connection.authorization.oauth.effect_trace.v1`.
+It repeats the invocation's `effect_id`, `operation_id`, `authorization_id`,
+`lease_generation`, `initiator`, `capability_name`, `provider_id`,
+`provider_plugin_id`, `activated_manifest_digest`, `runtime_artifact_revision`,
+`contract_steward_plugin_id`, `contract_id`, `contract_digest`, `risk_class`,
+`authority_scope_schema_id`, `authority_scope_digest`, `operation_seal_schema_id`
+and `operation_seal_digest`. Its only other fields are `schema_id`,
+`schema_version=1`, `invocation_digest`, `dispatch_classification`,
+`terminal_state`, `private_result_commitment_digest`, `diagnostic_code`,
+`payload_persisted=false`, `response_data_persisted=false`.
+Dispatch classification is `not_dispatched` before the marker and
+`possibly_dispatched` after it. Terminal state is `succeeded | failed`.
+Success requires the dispatch marker, the independently checked private/public
+result commitment, and null diagnostic; failure has null result commitment and
+one fixed diagnostic: `metadata_transport_unavailable`, `metadata_provider_failed`,
+`parents_changed`, `expired` or `interrupted`. No raw response or protocol value
+enters the trace. Trace digest is H(trace schema id, complete trace), bounded
+to 16 KiB. `effect.traced` is terminal revision 2 from reserved, or 3 from
+dispatched. Exact duplicate trace publication returns historical metadata only;
+missing/uncertain trace commit never invokes a provider again.
+
+Replay validates complete records, repeated coordinates, exact predecessors,
+parent review, operation revision, role budget and dispatch evidence before
+repairing projections. Local pre-exchange cleanup may terminate untraced metadata
+reservations as `failed/interrupted`, retaining their actual dispatch class.
+Authorization `no_effect` here means no credential-changing exchange dispatch;
+it never erases metadata network attempts or browser navigation. Unsupported
+credential/custody facts still prevent a fabricated absence proof.
+
+The following inert fixture freezes inventories and example commitments:
+
+```json
+{
+  "invocation_fields": [
+    "activated_manifest_digest",
+    "authority_scope",
+    "authority_scope_digest",
+    "authority_scope_schema_id",
+    "authorization_id",
+    "capability_name",
+    "contract_digest",
+    "contract_id",
+    "contract_steward_plugin_id",
+    "deadline_epoch_ms",
+    "effect_id",
+    "initiator",
+    "lease_generation",
+    "nonce",
+    "operation_id",
+    "operation_revision",
+    "operation_seal_digest",
+    "operation_seal_schema_id",
+    "provider_id",
+    "provider_plugin_id",
+    "risk_class",
+    "runtime_artifact_revision",
+    "schema_id",
+    "schema_version"
+  ],
+  "scope_fields": [
+    "approval_id",
+    "approval_record_digest",
+    "authorization_id",
+    "discovery_rules_id",
+    "lease_generation",
+    "maximum_reads",
+    "metadata_role",
+    "network_policy_digest",
+    "network_policy_id",
+    "operation_id",
+    "read_number",
+    "source_uri_digest"
+  ],
+  "trace_fields": [
+    "activated_manifest_digest",
+    "authority_scope_digest",
+    "authority_scope_schema_id",
+    "authorization_id",
+    "capability_name",
+    "contract_digest",
+    "contract_id",
+    "contract_steward_plugin_id",
+    "diagnostic_code",
+    "dispatch_classification",
+    "effect_id",
+    "initiator",
+    "invocation_digest",
+    "lease_generation",
+    "operation_id",
+    "operation_seal_digest",
+    "operation_seal_schema_id",
+    "payload_persisted",
+    "private_result_commitment_digest",
+    "provider_id",
+    "provider_plugin_id",
+    "response_data_persisted",
+    "risk_class",
+    "runtime_artifact_revision",
+    "schema_id",
+    "schema_version",
+    "terminal_state"
+  ],
+  "event_fields": {
+    "kernel.connection_authorization.oauth.effect.reserved": [
+      "authorization_id",
+      "effect_id",
+      "expected_revision",
+      "invocation_digest",
+      "invocation_record",
+      "lease_generation",
+      "operation_id",
+      "revision",
+      "schema_version",
+      "subject_id"
+    ],
+    "kernel.connection_authorization.oauth.effect.dispatched": [
+      "authorization_id",
+      "effect_id",
+      "expected_revision",
+      "invocation_digest",
+      "lease_generation",
+      "operation_id",
+      "request_digest",
+      "revision",
+      "schema_version",
+      "subject_id"
+    ],
+    "kernel.connection_authorization.oauth.effect.traced": [
+      "authorization_id",
+      "effect_id",
+      "expected_revision",
+      "lease_generation",
+      "operation_id",
+      "revision",
+      "schema_version",
+      "subject_id",
+      "trace_record",
+      "trace_record_digest"
+    ]
+  },
+  "example_invocation_digest": "sha256:fe14f50f2d23eda03b5d7f2e2cbc36c4a1a5c05368756c32be3cf3cbfe24cdf4",
+  "example_seal_digest": "sha256:b890e8fe63b78b872d4cb3d35bc26b4face631899f88b929c3c6856b6ff763c6",
+  "example_scope_digest": "sha256:1b88fd5b2f1b528b454c9e824744700837bb2237fe97041712528eef0f41f36f"
+}
+```
+
 ## Frozen durable records, events, and replay
 
 Canonical source is `kernel.connection_authorizations.oauth`. Every metadata
@@ -2884,7 +3102,9 @@ credentials, credential derivatives, vault addresses, or secret references.
 | credential_use.reserved | authorization_id, operation_id, generation, bundle_revision, use_fence_digest, owner_digest | one exact protected operation; writer cannot advance pointer while held |
 | credential_use.released | authorization_id, operation_id, generation, bundle_revision, use_fence_digest, settlement_evidence_digest | exact holder and proven settlement or explicit local reconciliation; no guessed expiry release |
 | quarantine.recorded | authorization_id, operation_id, generation, bundle_kind, bundle_revision, diagnostic_code | retain every possibly written/ineligible/unsettled candidate across generations |
-| effect.traced | operation_id, authorization_id, trace_record, trace_record_digest | exact closed effect_trace record, payload_persisted=false and response_data_persisted=false; trace loss never repeats effect |
+| effect.reserved | effect_id, operation_id, authorization_id, lease_generation, invocation_record, invocation_digest | fresh effect UUID and full immutable invocation; one role/attempt; exact consumed review and live writer |
+| effect.dispatched | effect_id, operation_id, authorization_id, lease_generation, invocation_digest, request_digest | exact reserved revision only; acknowledged commit before any DNS or bytes; uncertain acknowledgement never retries |
+| effect.traced | effect_id, operation_id, authorization_id, lease_generation, trace_record, trace_record_digest | exact closed effect_trace record and predecessor, payload_persisted=false and response_data_persisted=false; trace loss never repeats effect |
 | operation.settled | operation_id, authorization_id, outcome, diagnostic_code, settlement_evidence_digest, lease_generation | known no-effect/success/action-required/unknown; unknown preserves unresolved lease and custody fences |
 | disconnect.proven | authorization_id, operation_id, custody_inventory_digest, deletion_evidence_digest, lease_generation | fenced use/writers and proved deletion of every inventory coordinate across every generation |
 

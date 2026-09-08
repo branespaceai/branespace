@@ -76,6 +76,11 @@ state graph; exclusive writer generations cannot be stolen on deadline. These
 mechanical records confer neither consent nor effect authority.
 The same-date public-metadata transport clarification fixes the bounded GET
 wire subset and rechecks, preserving prior dispatch admission and TLS identity.
+The same-date effect-journal clarification closes the metadata variant of the
+dedicated invocation, its reservation/dispatch CAS, and terminal causal trace.
+Each discovery role has one attempt per authorization operation, including
+failed or uncertain acknowledgements. This supplies the already required
+pre-I/O marker; no operation stage becomes reentrant effect authority.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

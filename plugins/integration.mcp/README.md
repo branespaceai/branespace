@@ -70,11 +70,15 @@ selection id. Selection does not grant authorization or make OAuth tools ready.
 
 This R&D checkpoint includes local registration and selection. Core also has
 an internal event-backed first-approval journal with exclusive attempt leases,
-restart inspection and proven pre-exchange cancellation. Its host participants
-still need the Connect presenter and effect coordinator. The callback receiver,
-authorized metadata dispatch, browser ceremony, token custody and OAuth tool
-readiness are still under implementation. The registration command itself does
+restart inspection and proven pre-exchange cancellation. Its dedicated metadata
+path joins the exact activated provider to direct-operator kernel policy, durable
+one-use dispatch and metadata-only terminal traces. The two-read budget survives
+restart and uncertain acknowledgements cannot replay an attempt. Its live parent
+participants still need the Connect presenter and discovery coordinator. The
+callback receiver, browser ceremony, token custody and OAuth tool readiness are
+still under implementation. The registration command itself does
 not start a receiver or contact the issuer.
 The sealed metadata HTTPS reader has been tested through the activated handler
-and separately with a disposable TLS server; it still requires the dedicated
-coordinator's live dispatch authority before it can perform a discovery read.
+and separately with a disposable TLS server. The registry/policy/journal/handler
+path has also passed a disposable integrated test with explicit parent fixtures;
+this does not make a configured OAuth source ready for use.

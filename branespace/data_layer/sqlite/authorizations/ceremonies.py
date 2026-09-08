@@ -13,6 +13,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from branespace.data_layer.sqlite.authorizations.ceremony_graph import AuthorizationCeremonyGraph
+from branespace.data_layer.sqlite.authorizations.metadata_effects import (
+    MetadataEffectReplay,
+    interrupt_metadata_effects,
+)
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.kernel.domain.external_authorizations.operations import (
@@ -31,6 +35,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
     OAuthMetadataDiscoveryApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+    EFFECT_EVENT_FIELDS,
+    OAuthMetadataEffectSnapshot,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
     OPERATION_EVENT_SOURCE,
@@ -90,6 +98,7 @@ class AuthorizationCeremonySnapshot:
     lease: ExternalAuthorizationLease
     operations: tuple[OAuthOperationSnapshot, ...]
     approvals: tuple[OAuthMetadataDiscoveryApproval, ...]
+    effects: tuple[OAuthMetadataEffectSnapshot, ...] = ()
 
 
 class SQLiteAuthorizationCeremonyStore:
@@ -237,7 +246,9 @@ class SQLiteAuthorizationCeremonyStore:
             ):
                 raise AuthorizationCeremonyConflict
             # This journal prefix contains no admitted credential effects. The
-            # reader rejects every unknown effect/custody fact, instead of inferring absence.
+            # reader rejects unknown effects/custody instead of inferring absence.
+            # Recognized public reads retain their actual dispatch class on cleanup.
+            interrupt_metadata_effects(self, current, current.lease.operation_id)
             approval = next(
                 a
                 for a in current.approvals
@@ -413,6 +424,7 @@ class SQLiteAuthorizationCeremonyStore:
             return None, ()
         operations, approvals, reservations, preparations, settlements = {}, {}, {}, {}, {}
         lifecycle, lease = ExternalAuthorizationState(), ExternalAuthorizationLease()
+        effects = MetadataEffectReplay(self._db, self._graph)
         authorization_event = None
         for index, event in enumerate(facts):
             previous = None if index == 0 else facts[index - 1]
@@ -476,6 +488,7 @@ class SQLiteAuthorizationCeremonyStore:
                     ):
                         raise AuthorizationCeremonyUnavailable
                 else:
+                    effects.require_settled(op_id)
                     a = next(
                         (a for a in approvals.values() if a.payload["operation_id"] == op_id), None
                     )
@@ -520,6 +533,16 @@ class SQLiteAuthorizationCeremonyStore:
                 elif op.state.stage != "discovery_approval":
                     raise AuthorizationCeremonyUnavailable
                 approvals[approval_id] = new
+            elif event.event_type in EFFECT_EVENT_FIELDS:
+                effects.apply(
+                    event,
+                    operations.get(op_id),
+                    next(
+                        (a for a in approvals.values() if a.payload["operation_id"] == op_id), None
+                    ),
+                    lease,
+                    lifecycle,
+                )
             elif event.event_type == _LIFECYCLE:
                 op = operations.get(op_id)
                 if value.get("to_state") == "authorizing":
@@ -582,6 +605,7 @@ class SQLiteAuthorizationCeremonyStore:
             lease,
             tuple(operations.values()),
             tuple(approvals.values()),
+            effects.finish(repair=repair),
         ), facts
 
     @staticmethod
