@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8678)
+        self.assertEqual(manifest.test_count, 8682)
         self.assertEqual(
             manifest.test_id_sha256,
-            "c2052618a6695c69bf8f03386c0e9ac6d4288437094e0a646b1cf67ed1dc1768",
+            "cfa403ff563da1d50cc210c2c17f2069fea0eeafff79b4b85d367a34892245ab",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -86,13 +86,13 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 ),
                 "fast": (3227, "3a5b7340a2751ecdbd546b0489ad1e422b523d7faeff83db1aa92256f92cfa0c"),
                 "integration": (
-                    4696,
-                    "90238b4d7321f1303b33d93841e885941ccc8ddd5e08ef36cc0a16e7fa5d30cd",
+                    4700,
+                    "13ee77d2d3ee31aba395f913a08f19e678d6e4d5bb3a246193d9ce6c8788896d",
                 ),
                 "system": (754, "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"),
                 "extended": (
-                    5450,
-                    "e9aee16443ceea51971a25eb03e40b0061c5c052f2e326625bef54abfcf5e7a4",
+                    5454,
+                    "e93d404628c197b54c1189d2c972efe247116f404e61397beef95d5dc35a00c7",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

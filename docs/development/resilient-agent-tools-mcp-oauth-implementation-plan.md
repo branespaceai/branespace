@@ -3136,6 +3136,49 @@ The actual Web scenario ends with one bound, running, zero-Move Run; worker
 launch, operation-presentation delivery and normal Shell submission are next.
 No shared daemon, saved credential, plugin pin or release artifact changed.
 
+### Web worker and exact tool-operation presentation — 2026-09-08
+
+R&D. A consumed Web launch now uses the same worker, function-tool callbacks,
+Move journal, termination and canonical conversation-publication owners as
+the CLI path. The entrypoints require their exact consent origin. Before the
+first managed model request, Core resolves the actual Web presenter's live
+chain and issues a distinct Job-only tool-decision session bounded by the Run
+deadline. The trusted application host receives that session and the existing
+bounded `FunctionToolOperationPresenter` for authenticated delivery; its
+notification cannot approve an operation. Exact signed tool proofs still
+gate each MCP invocation. Every cleanup path retires the child session.
+
+The mounted-runtime scenario performs public application turn submission,
+canonical context, signed initial approval, one real worker's model proposal,
+a signed decision from a separate synthetic browser thread, one loopback MCP
+call, final model response, terminal closure and canonical conversation
+publication. The initial presenter and tool presenter use different keys. The
+tool key appears in neither recorded model requests nor durable events, and
+host transcript custody is cleared after closure.
+
+Focused commands and results:
+
+- `.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_coordinator.FunctionToolWebCoordinatorTests.test_web_consent_worker_tool_approval_and_mcp_publish_one_canonical_turn`:
+  **1 passed, 84.183 s**; three completed Moves and one canonical output.
+- The three other `FunctionToolWebCoordinatorTests` methods, existing CLI
+  `FunctionToolCoordinatorTests.test_consumed_turn_runs_three_real_moves_and_releases_output_after_closure`
+  and `test_submission.FunctionToolPublicRunTests.test_public_session_submission_completes_a_real_model_tool_model_turn`:
+  **5 passed, 346.997 s**. Denial makes no MCP call; an uncertain MCP result
+  preserves the running prefix and stops model continuation; failed presenter
+  delivery retires its key with zero model requests/Moves and makes no false
+  terminal claim about the initialized Run.
+- `.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli`:
+  **2 passed, 12.246 s**. Ruff and whitespace checks passed. Discovery-only
+  inventory is **8,682 tests / 922 modules**.
+
+Logs: `/private/tmp/branespace-function-tool-web-worker-first.log`,
+`/private/tmp/branespace-function-tool-web-worker-regressions.log` and
+`/private/tmp/branespace-function-tool-web-worker-architecture.log`.
+This is application/worker conformance evidence with disposable providers,
+not a normal-browser workflow or release qualification. Hosted turn control,
+HTTP routes, Shell submission/approvals and the remaining full-plan scope
+continue next. No live account, shared daemon or release artifact changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -6,6 +6,7 @@ from threading import current_thread
 
 from branespace.app.services.agent_runs.function_tools.coordinator import (
     execute_function_tool_cli_launch,
+    execute_function_tool_web_launch,
 )
 from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
     FunctionToolInitialLaunchCustody,
@@ -24,6 +25,20 @@ def execute_function_tool_cli_turn(custody, *, activity_sink=None):
     Publication is attempted once. A lost acknowledgement is resolved only by
     durable readback; neither execution nor output publication is replayed.
     """
+    return _execute_turn(custody, execute_function_tool_cli_launch, activity_sink=activity_sink)
+
+
+def execute_function_tool_web_turn(custody, *, presenter_ready, activity_sink=None):
+    """Use the Web presenter while preserving the same canonical output boundary."""
+    return _execute_turn(
+        custody,
+        execute_function_tool_web_launch,
+        presenter_ready=presenter_ready,
+        activity_sink=activity_sink,
+    )
+
+
+def _execute_turn(custody, launch, **launch_options):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
@@ -34,7 +49,7 @@ def execute_function_tool_cli_turn(custody, *, activity_sink=None):
         raise RuntimeError("function_tool_turn_execution_unavailable")
     claimed, profile = custody._turn, custody._prepared.profile
     service = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
-    result = execute_function_tool_cli_launch(custody, activity_sink=activity_sink)
+    result = launch(custody, **launch_options)
     publication_unknown = False
     if result.state == "succeeded" and result.response is not None:
         try:

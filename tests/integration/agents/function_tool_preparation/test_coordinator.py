@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -26,13 +27,218 @@ from branespace.app.services.agent_sessions.commands import (
 )
 from branespace.app.services.agent_sessions.function_tool_execution import (
     execute_function_tool_cli_turn,
+    execute_function_tool_web_turn,
 )
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from tests.integration.agents.function_tool_approval import test_remote_review as approval_fixture
 from tests.integration.agents.function_tool_approval import test_remote_worker as worker_fixture
 from tests.integration.agents.function_tool_preparation import test_initial_authority as fixture
 from tests.integration.agents.function_tools import test_model_moves as model_fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tools.repository_paths import REPOSITORY_ROOT
+
+
+class FunctionToolWebCoordinatorTests(unittest.TestCase):
+    def setUp(self):
+        from tests.integration.agents.function_tool_preparation.test_initial_owner import (
+            FunctionToolWebInitialOwnerTests,
+        )
+
+        self.f = FunctionToolWebInitialOwnerTests()
+        self.addCleanup(self.f.doCleanups)
+        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
+            self.f.setUp()
+        self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
+        self.assertEqual(self.initialized.state.value, "initialized")
+        self.addCleanup(self.initialized.custody.close)
+        self.h = self.f.h
+        self.turn = self.initialized.custody._turn
+        tool = self.f.prepared.profile.record.document.function_tool_bindings.bindings[0]
+        self.responses = [
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": tool.definition.payload["tool_alias"],
+                    "arguments_json": '{"message":"disposable Web argument"}',
+                },
+            },
+            worker_fixture.FINAL,
+        ]
+        self.presenter = self.session = None
+        self.hosts = []
+
+    def execute(self, *, decision="approve", behavior=None):
+        attached = Event()
+        original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
+
+        def ready(*, presenter, session):
+            self.assertEqual(self.h.requests(), [])
+            self.assertNotEqual(session.presenter_session_id, self.f.session.presenter_session_id)
+            self.assertEqual(session.shell_origin, self.f.session.shell_origin)
+            self.presenter, self.session = presenter, session
+            attached.set()
+
+        def model(host, **values):
+            if host not in self.hosts:
+                self.hosts.append(host)
+            self.h.set_response(self.responses.pop(0))
+            return original(host, **values)
+
+        def browser():
+            try:
+                self.assertTrue(attached.wait(timeout=15))
+                selectors = dict(
+                    command_origin="local.http",
+                    job_id=self.turn.job_id,
+                    presenter_session_id=self.session.presenter_session_id,
+                    shell_origin=self.session.shell_origin,
+                )
+                snapshot = self.presenter.wait_for_approval(
+                    **selectors, after_revision=0, wait_ms=30_000
+                )
+                self.assertEqual(snapshot.state, "pending")
+                signer = approval_fixture.RemoteToolOperationReviewTests()
+                signer.session = self.session
+                approval = snapshot.review.approval.payload
+                self.assertEqual(approval["job_id"], self.turn.job_id)
+                self.assertEqual(approval["run_id"], self.turn.run_id)
+                receipt = self.presenter.submit_decision(
+                    **selectors,
+                    run_id=approval["run_id"],
+                    worker_generation=approval["worker_generation"],
+                    approval_id=snapshot.approval_id,
+                    approval_revision=snapshot.approval_revision,
+                    proof=signer.proof(snapshot.review, decision=decision),
+                    idempotency_key=str(uuid4()),
+                    wait_ms=30_000,
+                )
+                self.assertEqual(receipt.state, "approved" if decision == "approve" else "denied")
+                return receipt
+            except BaseException:
+                if self.presenter is not None:
+                    self.presenter.close()
+                raise
+
+        behavior = behavior or (
+            lambda body, _: reply(
+                body, {"content": [{"type": "text", "text": "disposable Web result"}]}
+            )
+        )
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
+            patch(
+                "branespace.app.services.agent_runs.function_tools.cli_presenter.open_local_computer_execution_controlling_terminal",
+                side_effect=AssertionError("Web Run attempted controlling-terminal approval"),
+            ) as terminal,
+            fault_server(self.f.f.f.http, behavior) as seen,
+        ):
+            response = pool.submit(browser)
+            try:
+                result = execute_function_tool_web_turn(
+                    self.initialized.custody, presenter_ready=ready
+                )
+            finally:
+                receipt = response.result(timeout=45)
+            terminal.assert_not_called()
+        return result, seen, receipt
+
+    def test_web_consent_worker_tool_approval_and_mcp_publish_one_canonical_turn(self):
+        terminal, seen, receipt = self.execute()
+        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(terminal.turn_id, self.turn.turn_id)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.h.requests()), 2)
+        service = AgentSessionService(
+            app_home=self.h.home, plugin_source_roots=self.f.prepared.profile.source_roots
+        )
+        self.assertEqual(
+            service._turn_view(terminal).output_text_blocks,
+            (worker_fixture.FINAL["assistant_text"],),
+        )
+        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        self.assertEqual(inspected["classification"], "completed")
+        self.assertEqual(inspected["record"]["move_count"], 3)
+        self.assertEqual(inspected["record"]["known_attempt_count"], 1)
+        self.assertIsNone(
+            self.f.registry.resolve_tool_operation_session(
+                job_id=terminal.job_id, presenter_session_id=self.session.presenter_session_id
+            )
+        )
+        self.assertTrue(self.presenter._closed)
+        self.assertIsNone(self.initialized.custody._prepared)
+        self.assertNotIn(self.session.presenter_session_key, repr(self.h.requests()))
+        self.assertNotIn(self.session.presenter_session_key, repr(self.h.events.list_events()))
+        self.assertEqual(len(self.hosts), 1)
+        self.assertIsNone(self.hosts[0]._original_input)
+        self.assertFalse(self.hosts[0]._callbacks._custody._results)
+        self.assertEqual(receipt.state, "approved")
+
+    def test_web_tool_denial_returns_to_the_model_without_an_mcp_effect(self):
+        terminal, seen, receipt = self.execute(decision="deny")
+        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(self.h.requests()), 2)
+        self.assertEqual(receipt.state, "denied")
+        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        self.assertEqual(inspected["classification"], "completed")
+        self.assertEqual(inspected["record"]["move_count"], 2)
+        self.assertEqual(inspected["record"]["known_unsuccessful_count"], 1)
+        self.assertTrue(inspected["record"]["completed_with_tool_limitations"])
+        self.assertTrue(self.presenter._closed)
+
+    def test_uncertain_web_mcp_effect_keeps_the_running_prefix_without_model_continuation(self):
+        terminal, seen, _ = self.execute(
+            behavior=lambda body, _: reply(body, {"isError": True, "content": []})
+        )
+        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertIsNone(terminal.output_message_id)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.h.requests()), 1)
+        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        self.assertEqual(inspected["classification"], "outcome_unknown")
+        self.assertEqual(inspected["record"]["move_count"], 2)
+        self.assertEqual(inspected["record"]["run_state"], "running")
+        self.assertIsNotNone(inspected["record"]["unresolved_tool_intent"])
+        self.assertEqual(inspected["record"]["known_attempt_count"], 0)
+        self.assertIsNone(
+            self.f.registry.resolve_tool_operation_session(
+                job_id=terminal.job_id, presenter_session_id=self.session.presenter_session_id
+            )
+        )
+        with self.assertRaises(RuntimeError):
+            execute_function_tool_web_turn(
+                self.initialized.custody, presenter_ready=lambda **_: None
+            )
+        self.assertEqual(len(self.h.requests()), 1)
+
+    def test_failed_web_presenter_delivery_retires_the_child_without_launching_work(self):
+        received = []
+
+        def unavailable(*, presenter, session):
+            received.append((presenter, session))
+            raise RuntimeError("fixture_presenter_delivery_unavailable")
+
+        terminal = execute_function_tool_web_turn(
+            self.initialized.custody, presenter_ready=unavailable
+        )
+        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(len(received), 1)
+        presenter, session = received[0]
+        self.assertTrue(presenter._closed)
+        self.assertIsNone(
+            self.f.registry.resolve_tool_operation_session(
+                job_id=terminal.job_id, presenter_session_id=session.presenter_session_id
+            )
+        )
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+        self.assertIsNone(self.initialized.custody._prepared)
+        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        self.assertEqual(inspected["record"]["move_count"], 0)
+        self.assertEqual(inspected["record"]["run_state"], "running")
+        self.assertIsNone(terminal.output_message_id)
 
 
 class FunctionToolCoordinatorTests(unittest.TestCase):

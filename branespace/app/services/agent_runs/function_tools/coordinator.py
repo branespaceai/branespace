@@ -1,4 +1,4 @@
-"""Managed CLI execution from one consumed function-tool launch custody.
+"""Managed CLI or Web execution from one consumed function-tool launch custody.
 
 The first composition retains disabled Memory and absent native/typed roles.
 It joins actual worker, grant, callback, ledger and termination owners; neither
@@ -81,6 +81,9 @@ from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
 from branespace.app.services.connections.remote_tool_execution import RemoteFunctionToolExecutor
+from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+    FunctionToolOperationPresenter,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
@@ -107,13 +110,36 @@ _UNAVAILABLE = "function_tool_coordinator_unavailable"
 
 def execute_function_tool_cli_launch(custody, *, activity_sink=None):
     """Execute once on the consent owner's thread; release output only after closure."""
+    return _execute_function_tool_launch(
+        custody, activity_sink=activity_sink, command_origin="local.cli", presenter_ready=None
+    )
+
+
+def execute_function_tool_web_launch(custody, *, presenter_ready, activity_sink=None):
+    """Attach the actual Web tool presenter before the first worker model request.
+
+    The trusted application host receives the Job-only session and bounded
+    presenter for delivery to its authenticated Shell. This notification is
+    not an approval callback; decisions still require exact signed proofs.
+    """
+    if not callable(presenter_ready):
+        raise RuntimeError(_UNAVAILABLE)
+    return _execute_function_tool_launch(
+        custody,
+        activity_sink=activity_sink,
+        command_origin="local.http",
+        presenter_ready=presenter_ready,
+    )
+
+
+def _execute_function_tool_launch(custody, *, activity_sink, command_origin, presenter_ready):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
         or custody._claimed
         or custody._closed
         or custody._turn is None
-        or custody._prepared.prepare_result.plan.payload["command_origin"] != "local.cli"
+        or custody._prepared.prepare_result.plan.payload["command_origin"] != command_origin
     ):
         raise RuntimeError(_UNAVAILABLE)
     activity = _require_sequential_agent_activity_sink(activity_sink)
@@ -158,7 +184,14 @@ def execute_function_tool_cli_launch(custody, *, activity_sink=None):
             if live._turn != turn:
                 raise RuntimeError(_UNAVAILABLE)
             callbacks, values = _callbacks(
-                resources, connection, transactions, prepared, claim, live, worker
+                resources,
+                connection,
+                transactions,
+                prepared,
+                claim,
+                live,
+                worker,
+                presenter_ready=presenter_ready,
             )
             host = FunctionToolWorkerHostSession(
                 currentness=live,
@@ -181,7 +214,9 @@ def execute_function_tool_cli_launch(custody, *, activity_sink=None):
         )
 
 
-def _callbacks(resources, connection, transactions, prepared, claim, live, worker):
+def _callbacks(
+    resources, connection, transactions, prepared, claim, live, worker, *, presenter_ready
+):
     profile = prepared.profile
     bindings, model_scope = (
         profile.record.document.function_tool_bindings,
@@ -235,12 +270,15 @@ def _callbacks(resources, connection, transactions, prepared, claim, live, worke
     resources.callback(journal.close)
     executor = RemoteFunctionToolExecutor(admission=admission, journal=journal, custody=values)
     resources.callback(executor.close)
-    approval = FunctionToolOperationApprovals.for_controlling_terminal(
-        admission=admission, journal=journal, custody=values
+    presenter = _operation_presenter(
+        resources=resources,
+        prepared=prepared,
+        claim=claim,
+        admission=admission,
+        journal=journal,
+        values=values,
+        presenter_ready=presenter_ready,
     )
-    resources.callback(approval.close)
-    presenter = FunctionToolCliOperationPresenter(approvals=approval)
-    resources.callback(presenter.close)
     bound = _BoundFunctionToolModel(
         home=profile.home,
         plugin_source_roots=profile.source_roots,
@@ -260,6 +298,53 @@ def _callbacks(resources, connection, transactions, prepared, claim, live, worke
     )
     resources.callback(callbacks.close)
     return callbacks, values
+
+
+def _operation_presenter(
+    *, resources, prepared, claim, admission, journal, values, presenter_ready
+):
+    web = prepared.computer._web_presenter_context_for_operation_approval()
+    if web is None:
+        if presenter_ready is not None:
+            raise RuntimeError(_UNAVAILABLE)
+        approval = FunctionToolOperationApprovals.for_controlling_terminal(
+            admission=admission, journal=journal, custody=values
+        )
+        resources.callback(approval.close)
+        presenter = FunctionToolCliOperationPresenter(approvals=approval)
+        resources.callback(presenter.close)
+        return presenter
+    if not callable(presenter_ready):
+        raise RuntimeError(_UNAVAILABLE)
+    deadline = claim.delegation.scope.expires_at
+    parent = web.registry.resolve_active_successor(
+        presenter_session_id=web.session.presenter_session_id,
+        shell_origin=web.shell_origin,
+        actor_id=web.session.actor_id,
+        authority_scope=web.session.authority_scope,
+        host_generation_id=web.session.host_generation_id,
+        minimum_expires_at=deadline,
+    )
+    session = web.registry.issue_tool_operation_session(
+        parent=parent, job_id=claim.job.id, expires_at=deadline
+    )
+    resources.callback(
+        web.registry.retire_tool_operation_session,
+        job_id=claim.job.id,
+        presenter_session_id=session.presenter_session_id,
+    )
+    approval = FunctionToolOperationApprovals(
+        admission=admission,
+        journal=journal,
+        custody=values,
+        presenters=web.registry,
+        presenter_session_id=session.presenter_session_id,
+    )
+    resources.callback(approval.close)
+    presenter = FunctionToolOperationPresenter(approvals=approval)
+    resources.callback(presenter.close)
+    presenter_ready(presenter=presenter, session=session)
+    return presenter
 
 
 def _identity(claim, profile, worker):
