@@ -14,6 +14,10 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     _current_contributions,
     validate_custom_remote_source_connection,
 )
+from branespace.app.services.authorizations.source_admission import (
+    current_oauth_profile,
+    validate_oauth_source_connection,
+)
 from branespace.app.services.connections.contract_resolution import (
     resolve_activated_connection_type,
 )
@@ -215,13 +219,16 @@ def custom_remote_source_metadata(source):
 class CustomRemoteSourceCommands:
     """Closed public source commands derive contract commitments in Core.
 
-    The supported none/static-bearer shape never reads secret values or selects
-    a gateway. OAuth source preparation requires its separate reviewed selectors.
+    Source creation never reads credentials or selects a gateway. OAuth metadata
+    requires the current fixed profile; registration and authorization remain separate.
     """
 
-    def __init__(self, *, home: Path | None, plugin_source_roots: tuple[Path, ...]):
+    def __init__(
+        self, *, home: Path | None, plugin_source_roots: tuple[Path, ...], mounted_runtime=None
+    ):
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
+        self._mounted = mounted_runtime
 
     def create(
         self,
@@ -308,7 +315,7 @@ class CustomRemoteSourceCommands:
                 validate_connection_id(payload["connection_id"])
                 bounded_text(payload["public_name"], 128, minimum=1)
                 bounded_text(payload["endpoint_setting_field"], 128, minimum=1)
-                if payload["authentication_class"] not in ("none", "static_bearer"):
+                if payload["authentication_class"] not in ("none", "static_bearer", "oauth_bearer"):
                     raise CustomRemoteSourceCommandError("remote_source_authentication_unavailable")
             command_scope = CommandIdempotencyScope(
                 command_name="kernel.agent_tools.remote_source." + action,
@@ -320,6 +327,15 @@ class CustomRemoteSourceCommands:
             previous = self._completed(command_scope, key, digest)
             if previous is not None:
                 return CustomRemoteSourceMutation(previous, True)
+            if payload.get("authentication_class") == "oauth_bearer":
+                if type(self._mounted) is not MountedPluginRuntime:
+                    raise CustomRemoteSourceCommandError("remote_source_authentication_unavailable")
+                with self._mounted.open_operation_scope() as runtime_scope:
+                    return runtime_scope._run_while_active(
+                        lambda: self._mutate(
+                            action, payload, command_scope, key, digest, oauth=True
+                        )
+                    )
             return self._mutate(action, payload, command_scope, key, digest)
 
     def _completed(self, command_scope, key, digest):
@@ -340,7 +356,7 @@ class CustomRemoteSourceCommands:
                 raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
             return source
 
-    def _mutate(self, action, payload, command_scope, key, digest):
+    def _mutate(self, action, payload, command_scope, key, digest, *, oauth=False):
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         identity = payload["source_brane_id"] or str(uuid.uuid4())
@@ -350,6 +366,17 @@ class CustomRemoteSourceCommands:
             store = SQLiteRemoteSourceStore(database, transactions=transactions)
             commands = SQLiteCommandIdempotencyRegistry(database)
             with transactions.transaction() as scope:
+                profile = (
+                    current_oauth_profile(
+                        runtime=self._mounted.loading_result_for_host(
+                            app_home=self._home, source_roots=self._roots
+                        ),
+                        home=self._home,
+                        plugin_source_roots=self._roots,
+                    )
+                    if oauth
+                    else None
+                )
                 reservation = commands.reserve(
                     scope=command_scope,
                     idempotency_key=key,
@@ -375,7 +402,9 @@ class CustomRemoteSourceCommands:
                     ):
                         raise CustomRemoteSourceConflict("remote_source_state_conflict")
                     if action in ("create", "update"):
-                        content, connection, declaration = self._content(database, payload)
+                        content, connection, declaration = self._content(
+                            database, payload, profile=profile
+                        )
                         source = CustomRemoteSource(
                             identity,
                             1 if current is None else current.revision + 1,
@@ -384,12 +413,20 @@ class CustomRemoteSourceCommands:
                             connection.connection_id,
                             store.connection_creation_event_id(connection.connection_id),
                         )
-                        validate_custom_remote_source_connection(
-                            content,
-                            connection=connection,
-                            declaration=declaration,
-                            binding=source.binding,
-                        )
+                        if profile is not None:
+                            validate_oauth_source_connection(
+                                source=source,
+                                connection=connection,
+                                declaration=declaration,
+                                profile=profile,
+                            )
+                        else:
+                            validate_custom_remote_source_connection(
+                                content,
+                                connection=connection,
+                                declaration=declaration,
+                                binding=source.binding,
+                            )
                     else:
                         source = replace(
                             current,
@@ -420,7 +457,7 @@ class CustomRemoteSourceCommands:
             ) from None
         return CustomRemoteSourceMutation(source, duplicate)
 
-    def _content(self, database, payload):
+    def _content(self, database, payload, *, profile=None):
         connection, _ = SQLiteConnectionStore(database).get_active_with_event_revision(
             payload["connection_id"]
         )
@@ -438,15 +475,13 @@ class CustomRemoteSourceCommands:
                 "endpoint_setting_field": payload["endpoint_setting_field"],
                 "authentication_class": payload["authentication_class"],
                 **REMOTE_PACKAGE_COORDINATES,
-                **dict.fromkeys(
-                    (
-                        "authorization_profile_id",
-                        "authorization_profile_digest",
-                        "registration_requirement_class",
-                        "client_registration_declaration_id",
-                        "client_registration_declaration_digest",
-                    )
-                ),
+                "authorization_profile_id": None
+                if profile is None
+                else profile.profile.payload["schema_id"],
+                "authorization_profile_digest": None if profile is None else profile.profile.digest,
+                "registration_requirement_class": None if profile is None else "local_operator",
+                "client_registration_declaration_id": None,
+                "client_registration_declaration_digest": None,
             }
         )
         return content, connection, declaration

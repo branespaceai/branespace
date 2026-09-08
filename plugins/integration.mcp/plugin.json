@@ -8,6 +8,19 @@
   "capabilities": {"provides": [], "requires": []},
   "connection_types": [
     {
+      "id": "ai.branespace.integration.mcp.oauth",
+      "display_name": "MCP with OAuth",
+      "aliases": [],
+      "settings_schema": {
+        "type": "object", "additionalProperties": false,
+        "required": ["endpoint"],
+        "properties": {"endpoint": {"type": "string", "minLength": 1, "maxLength": 2048}}
+      },
+      "secret_requirements": {},
+      "advertised_roles": ["agent.tool.remote_source"],
+      "default_recommended": false
+    },
+    {
       "id": "ai.branespace.integration.mcp.public",
       "display_name": "MCP without authentication",
       "aliases": [],

@@ -9,6 +9,7 @@ from branespace import __version__
 from branespace.app.cli.commands import (
     administration,
     agent_sessions,
+    agent_tools,
     agents,
     artifacts,
     capabilities,
@@ -68,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     register_backup_parsers(subcommands)
+
+    agent_tools.register_agent_tool_parsers(
+        subcommands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
 
     artifacts.register_artifact_parsers(
         subcommands,

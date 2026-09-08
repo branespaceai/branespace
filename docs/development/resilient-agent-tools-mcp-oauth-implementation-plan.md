@@ -3874,6 +3874,55 @@ Evidence is under `/private/tmp/branespace-oauth-profile-*`. Inventory now has
 8,814 tests in 938 modules; discovery is not a full-suite run. No network,
 browser authorization, vault, installed-home or release workflow ran.
 
+### R&D checkpoint — OAuth source setup and trusted CLI registration (2026-09-08)
+
+The shared custom-source command service now accepts OAuth setup under the exact
+mounted standard profile plus canonical current activation. The MCP integration
+adds a public-client OAuth connection type. Source creation persists its own
+independent profile/source/connection commitments and grants no tool or OAuth
+authority. An unchanged mounted snapshot cannot override canonical steward
+deactivation. The existing none/static source behavior remains covered.
+
+`agent-tools remote-sources` now exposes list/create/update/disable/delete
+through that service. `connections oauth-client-registrations register` accepts
+only bounded public fields and a named secret requirement, derives the fixed
+Core callback from its configured port, and reviews the complete immutable
+registration, exact source/connection revision and catalog predecessor on the
+verified controlling terminal. Publication rechecks both clocks and all captured
+parents under the runtime fence and SQLite writer before the atomic slot CAS.
+Denial, stale parents or a competing publication append no registration. Lost
+post-commit readback reports the registration id with an unknown outcome and
+performs no retry. `show` inspects the canonical historical record.
+
+The native disposable CLI rehearsal displayed and consumed its exact phrase
+through `/dev/tty`, committed one registration event, returned the same public
+record, and removed its temporary home. The first attempt correctly failed when
+the filesystem sandbox denied the fixed terminal open; the subsequent tool
+escalation was approved for this synthetic, DNS-prohibited rehearsal. Evidence
+is `/private/tmp/branespace-oauth-registration-tty-result.json` and its named
+script. No real credential, remote registration or OAuth authorization was used.
+
+Verification:
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.authorization.test_source_setup tests.integration.extensions.authorization.test_registration_journal tests.integration.extensions.catalogs.test_remote_source_commands tests.integration.extensions.authorization.test_metadata_provider tests.contract.authorization.test_client_registrations tests.contract.authorization.test_profile_publication tests.architecture.capabilities.test_accepted_agent_tools_adrs
+81 tests passed in 42.144s
+
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+1 test passed in 12.910s
+```
+
+Ruff check/format and whitespace checks pass. The inventory contains 8,828 tests
+in 939 modules; this is discovery, not an exhaustive run. The exact runtime
+package budget is 33 and CLI command budget 18 for the focused terminal and
+command modules. Logs are under `/private/tmp/branespace-oauth-registration-command-*`.
+
+This checkpoint completes local operator registration, not OAuth Connect.
+Plugin-declaration registration activation, explicit registration and adapter
+selections, both discovery/browser approvals, actual strict metadata transport,
+the callback receiver and credential lifecycle remain required. HTTP/Shell
+registration mutation is unavailable; no installed-home or release work ran.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

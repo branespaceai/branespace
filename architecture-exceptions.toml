@@ -99,9 +99,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/runtime"
-ceiling = 32
-owner = "ADR-126/ADR-129/ADR-162"
-reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules."
+ceiling = 33
+owner = "ADR-126/ADR-129/ADR-160/ADR-162"
+reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration review over existing controlling-terminal custody, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/cli/commands"
+ceiling = 18
+owner = "ADR-159/ADR-160"
+reason = "Keep shared Agent-tool source commands and trusted OAuth client-registration presentation in focused CLI modules with their existing application-service boundaries."
 review_by = 2026-10-31
 
 [[exceptions]]
