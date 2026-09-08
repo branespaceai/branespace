@@ -330,6 +330,10 @@ evidence and its successful first-read ancestry. The reservation preserves
 that closed record; raw documents remain private and replay grants no effects.
 The standard-server clarification applies RFC metadata defaults and the fixed
 PKCE/client-authentication profile while retaining local scope derivation.
+The proof-lifetime amendment assigns issuer-proof expiry to second-approval
+consumption. Consumed ceremony evidence and published generation lineage remain
+immutable; existing drift, credential, maintenance-grant and network checks
+continue to govern use. No recurring consent renewal or metadata retry follows.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

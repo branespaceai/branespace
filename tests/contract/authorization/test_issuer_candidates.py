@@ -24,7 +24,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_c
     CANDIDATES_FIELDS,
     CANDIDATES_MAX_BYTES,
     CANDIDATES_SCHEMA_ID,
+    ISSUER_SELECTION_FIELDS,
+    ISSUER_SELECTION_MAX_BYTES,
+    ISSUER_SELECTION_SCHEMA_ID,
     OAuthAuthorizationServerCandidates,
+    OAuthIssuerSelectionProof,
     metadata_document_result_digest,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
@@ -37,7 +41,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource
     oauth_protected_resource_digest,
     oauth_registration_issuer_digest,
 )
-from tests.contract.authorization.test_ceremony_records import OTHER, uid
+from tests.contract.authorization.test_ceremony_records import EPOCH, OTHER, uid
 from tests.contract.authorization.test_client_registrations import registration_payload
 from tests.contract.authorization.test_metadata_effect_records import (
     SOURCES,
@@ -166,7 +170,113 @@ def server_document(public):
     )
 
 
+def issuer_proof_fixture():
+    registration, candidates, public = compatible_server_fixture()
+    review = candidate_review()
+    review["parents"]["registration_record_digest"] = registration.digest
+    first_args, expected, server_effect = candidate_fixture(review=candidate_review(review))
+    assert expected == candidates
+    document = server_document(public)
+    trace = trace_record(
+        OAuthMetadataEffectSnapshot(
+            server_effect, ExternalEffectState("dispatched", 2), candidates=candidates
+        ),
+        result_commitment_digest=metadata_document_result_digest(
+            server_effect.request.digest, document
+        ),
+    )
+    args = dict(
+        operation=first_args["operation"],
+        approval=first_args["approval"],
+        registration=registration,
+        candidates=candidates,
+        server_effect=server_effect,
+        trace=trace,
+    )
+    return args, OAuthIssuerSelectionProof.from_parents(
+        **args, document=document, issued_at_epoch_ms=EPOCH + 1000
+    )
+
+
 class OAuthIssuerCandidateTests(unittest.TestCase):
+    def test_issuer_proof_fields_and_independent_golden_encoding(self):
+        args, proof = issuer_proof_fixture()
+        expected = frozen("Frozen issuer selection proof")
+        self.assertEqual(sorted(ISSUER_SELECTION_FIELDS), expected["proof_fields"])
+        self.assertEqual(ISSUER_SELECTION_MAX_BYTES, expected["proof_maximum_bytes"])
+        encoded = json.dumps(
+            {"protocol": ISSUER_SELECTION_SCHEMA_ID, "value": to_json_compatible(proof.payload)},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode()
+        self.assertEqual(proof.digest, "sha256:" + hashlib.sha256(encoded).hexdigest())
+        self.assertEqual(proof.digest, expected["example_proof_digest"])
+        self.assertEqual(
+            proof.payload["authorization_server_candidates_digest"], args["candidates"].digest
+        )
+        proof.require_parents(**args)
+
+    def test_issuer_proof_rejects_rehashed_server_document_or_substituted_ancestry(self):
+        args, proof = issuer_proof_fixture()
+        for field, value in (
+            ("metadata_effect_id", uid(99)),
+            ("metadata_trace_digest", OTHER),
+            ("authorization_server_candidates_digest", OTHER),
+            ("adapter_currentness_digest", OTHER),
+        ):
+            altered = OAuthIssuerSelectionProof(to_json_compatible(proof.payload) | {field: value})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                altered.require_parents(**args)
+        public = to_json_compatible(
+            proof.payload["authorization_server_metadata_record"]["public_document"]
+        )
+        public["authorization_endpoint"] = ISSUER + "/different-authorize"
+        document = server_document(public)
+        altered = OAuthIssuerSelectionProof(
+            to_json_compatible(proof.payload)
+            | {
+                "authorization_server_metadata_record": document.payload,
+                "authorization_server_metadata_digest": document.digest,
+                "metadata_result_commitment_digest": metadata_document_result_digest(
+                    args["server_effect"].request.digest, document
+                ),
+            }
+        )
+        with self.assertRaises(ValueError):
+            altered.require_parents(**args)
+
+    def test_proof_admission_expiry_never_rewrites_historical_evidence(self):
+        args, proof = issuer_proof_fixture()
+        issued, expires = proof.payload["issued_at_epoch_ms"], proof.payload["expires_at_epoch_ms"]
+        self.assertEqual(expires, args["operation"].record.payload["deadline_epoch_ms"])
+        for epoch in (issued, expires - 1):
+            proof.require_admission_window(epoch_ms=epoch)
+        for epoch in (True, issued - 1, expires, expires + 1):
+            with self.subTest(epoch=epoch), self.assertRaises(ValueError):
+                proof.require_admission_window(epoch_ms=epoch)
+        historical = OAuthIssuerSelectionProof(to_json_compatible(proof.payload))
+        self.assertEqual(historical, proof)
+        historical.require_parents(**args)  # Structural history does not read a wall clock.
+        document = OAuthPublicMetadataDocument(
+            proof.payload["authorization_server_metadata_record"]
+        )
+        for epoch in (True, EPOCH - 1, args["server_effect"].payload["deadline_epoch_ms"], expires):
+            with self.subTest(reissue=epoch), self.assertRaises(ValueError):
+                OAuthIssuerSelectionProof.from_parents(
+                    **args, document=document, issued_at_epoch_ms=epoch
+                )
+        for field, value in (
+            ("proof_revision", True),
+            ("issued_at_epoch_ms", True),
+            ("expires_at_epoch_ms", issued),
+            ("expires_at_epoch_ms", issued + 120001),
+            ("issuer_response_validation", "optional"),
+            ("raw_response", "forbidden"),
+        ):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                OAuthIssuerSelectionProof(to_json_compatible(proof.payload) | {field: value})
+
     def test_standard_server_defaults_do_not_invent_public_or_post_secret_support(self):
         for method in ("none", "client_secret_basic", "client_secret_post"):
             registration, candidates, public = compatible_server_fixture(method)

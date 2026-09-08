@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8950)
+        self.assertEqual(manifest.test_count, 8954)
         self.assertEqual(
             manifest.test_id_sha256,
-            "73b22575f80638210b6bf6d50d6c3c491f0b2486787894776c09894e81e1551f",
+            "06fb376dbb7e503f4619c66737a40d6a5ae866f73a6f8472c668d196f223b23f",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -77,22 +77,22 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             {
                 "unit": (2064, "bc763a66648aa8249556b1dbc6f9fb724aaea8a80c6292df76917eca2bf4ea2b"),
                 "contract": (
-                    830,
-                    "766e46f8bed552e6dcde1520af495fddb6a4db582c275a1ec55e519667182f61",
+                    833,
+                    "21d0e28fd2197eca3a6a48a91d80c897a20ff06268f9abe51c230cc36263b981",
                 ),
                 "architecture": (
                     442,
                     "4f70a9ada1678594cbe00dcd621bdd23e17e6417eef59290327914429010aac9",
                 ),
-                "fast": (3336, "e4b50b0dd3eed2ac47f31b5adca6f0f26aa391ee37be79d36f9041338bf0eb33"),
+                "fast": (3339, "0674ac07d86a9d8bf544e651a70a576bec040a8592e8e1c5f92f7b59eee3c935"),
                 "integration": (
-                    4859,
-                    "3edf4b199545a903aee8bb9bf63b313932f505045413b96f8ced5a20d3f7cc94",
+                    4860,
+                    "39564bf5a567e1fe59a2f02409e20d3eecc37e9de58bba80f246a926bd0f23dc",
                 ),
                 "system": (754, "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"),
                 "extended": (
-                    5613,
-                    "929027d809e85eda888acb6d2cc7526cf4132633af8df43b82559c80ded0451a",
+                    5614,
+                    "57f5db11365ee02a6796e65cca9f7e8ea49521e51a7bf69bdfd9b1cd793fbfc4",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

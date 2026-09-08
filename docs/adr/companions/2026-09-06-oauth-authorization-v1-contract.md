@@ -741,6 +741,27 @@ next, authorization-server observation and issuer-selection proof next, and
 network/authorization bindings last; no remote observation or selection digest
 enters a registration preimage.
 
+The proof-lifetime amendment on 2026-09-08 assigns the previously unspecified
+expiry consumer. The proof's admission window lasts at most 120 seconds from
+host validation and cannot exceed its original operation deadline. A prepared
+or approved second review cannot be consumed after that cutoff; rebuilding or
+reprinting the same proof cannot extend it. The live host also retains the
+original monotonic cutoff, so wall-clock rollback cannot renew the window.
+The proof is not consent: consumption still requires the exact trusted second
+decision and every current parent join.
+
+After that approval is consumed, its exact proof is historical evidence for
+the already admitted bounded ceremony, callback and credential publication.
+Those operations use their own narrower pending/effect deadlines and original
+parent fences. A published generation retains this immutable lineage for
+same-scope refresh and credential use; the proof's spent admission timestamp
+does not itself expire an established authorization. No proof field may be
+updated in place to manufacture freshness. Actual parent drift or a new
+issuer-proof record requires the existing new-generation rules. This resolves
+the old undelimited expiry wording consistently with durable consent and
+unchanged-generation maintenance; it adds no metadata revalidation request,
+automatic retry, approval renewal or authority from historical decoding.
+
 ### Host-Owned Browser Ceremony
 
 Only an explicit trusted local command starts authorization or
@@ -3196,6 +3217,92 @@ rebuilding the journal neither calls a normalizer nor repeats either read.
   "example_server_invocation_digest": "sha256:67a69cb31ef20a178527cd2d44b4c6b01e448c00b5716f72f63975a56faebd3f",
   "example_server_scope_digest": "sha256:af09a70f8335b7fd155838e83d13b13c97f8418bde3ae6a1a3a57b3d47125087",
   "example_server_seal_digest": "sha256:29a35a8ca9d1e25b699a160583142854f8bccbc6eaf9164169a8b037968567b5"
+}
+```
+
+## Frozen issuer selection proof
+
+The issuer proof uses `connection.authorization.oauth.issuer_selection.v1`
+and the complete field inventory below. Schema version and proof revision are
+exactly integer 1. The operation, authorization, writer, profile, registration,
+adapter, resource, policy and resource-binding parents equal the canonical
+candidate record. `issuer` equals its exact `registered_issuer` and its issuer
+commitment. The full proof digest is H(proof schema id, complete proof).
+`audience_mechanism` is `rfc8707_single_resource` and
+`issuer_response_validation` is `rfc9207_required`.
+
+The authorization-server metadata record is the full closed four-field public
+projection, preserving the source-document digest and all normalized supported
+fields. Its URI equals the deterministic candidate for that issuer. The
+metadata effect/invocation/request/trace/result fields refer to the successful
+second read, whose scope seals the complete canonical first-read candidate
+record. Both metadata digests retain their existing document encoding. The
+trace and private result commitment use the same formulas as candidate evidence,
+now with `metadata_role=authorization_server`. The exact selected registration
+and complete server document must pass the standard compatibility rules above.
+An unknown extension or raw response body cannot enter this proof.
+
+The host issues the proof only after successful canonical second-read trace
+and independent normalization, within the original discovery window. Its issue
+time is no earlier than the first review's issue time and strictly before the
+second invocation deadline. Expiry is exactly the lesser of issue time plus
+120,000 milliseconds and the immutable operation deadline. The live coordinator
+retains a monotonic cutoff captured before construction; slow construction
+spends that budget. Issuing another timestamp from old evidence cannot bypass
+the original discovery cutoff or the second review's one-use phase rules.
+
+The proof is bounded to 160 KiB, including the existing 128 KiB normalized
+document and bounded parents; the existing node/depth limits also apply.
+Historical construction and parent validation never read a clock or grant
+authority. The separate admission-window predicate rejects before issue time
+and at or after expiry; live second-approval consumption also requires the
+original monotonic window, actual local parents and the trusted decision.
+The prepared second approval must introduce this complete record and digest
+into canonical history. Until that introducing event is acknowledged, the
+coordinator holds only a private proposal; the metadata trace does not publish
+the proof or authorize a browser or credential operation.
+
+```json
+{
+  "proof_fields": [
+    "adapter_currentness_digest",
+    "adapter_selection_digest",
+    "audience_mechanism",
+    "authorization_id",
+    "authorization_profile_digest",
+    "authorization_profile_id",
+    "authorization_server_candidates_digest",
+    "authorization_server_metadata_digest",
+    "authorization_server_metadata_record",
+    "authorization_server_metadata_uri",
+    "discovery_rules_id",
+    "expires_at_epoch_ms",
+    "issued_at_epoch_ms",
+    "issuer",
+    "issuer_response_validation",
+    "lease_generation",
+    "metadata_effect_id",
+    "metadata_invocation_digest",
+    "metadata_request_digest",
+    "metadata_result_commitment_digest",
+    "metadata_trace_digest",
+    "network_policy_digest",
+    "network_policy_id",
+    "operation_id",
+    "proof_revision",
+    "protected_resource",
+    "protected_resource_digest",
+    "protected_resource_metadata_digest",
+    "registration_issuer_digest",
+    "registration_record_digest",
+    "registration_selection_digest",
+    "resource_endpoint_binding_digest",
+    "resource_indicator_digest",
+    "schema_id",
+    "schema_version"
+  ],
+  "proof_maximum_bytes": 163840,
+  "example_proof_digest": "sha256:ad081e47f3964d3f5eacbbfd8fdf4262c2b768c2f3c9ad4f3745ce1b52e368b2"
 }
 ```
 

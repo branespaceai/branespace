@@ -4135,6 +4135,49 @@ modules. Evidence is `/private/tmp/branespace-oauth-server-profile-*.log`.
 This is isolated R&D with fake TLS sockets and no external network or
 credentials, not a completed browser/credential ceremony or qualification.
 
+### R&D progress — bounded issuer proof (2026-09-08)
+
+The actual two-read coordinator now derives the complete issuer-selection
+proof from its canonical successful second trace, exact candidate record,
+registration and independently normalized server document. Substituted server
+documents, different trace ancestry and late reissuance fail the parent join.
+The proof remains a private proposal until the second approval introduces it
+into canonical history; this change does not implement that approval or make
+OAuth Connect usable.
+
+The bounded ADR-160 amendment assigns proof expiry to second-approval
+consumption. Its issue time is inside the original discovery window; its
+admission lifetime is at most 120 seconds and cannot exceed the original
+operation deadline. The coordinator retains the original monotonic cutoff.
+Historical proof decoding and parent checking do not renew a review window or
+read a clock. A future published generation retains immutable lineage under
+the existing credential, parent-drift and maintenance-grant rules; an old
+admission timestamp is not an automatic reconnect timer. The ADR's earlier
+mechanical clarifications were consolidated without changing their rules.
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.contract.authorization.test_issuer_candidates \
+  tests.integration.extensions.authorization.test_discovery_attempt
+
+.venv/bin/python -B -m unittest \
+  tests.contract.authorization.test_issuer_candidates \
+  tests.integration.extensions.authorization.test_metadata_effect_journal
+
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_repository_architecture_policy \
+  tests.architecture.capabilities.test_accepted_agent_tools_adrs
+```
+
+These passed 26 tests in 52.705 seconds, 25 tests in 21.741 seconds (including
+the final late-reissuance regression), and 26 architecture checks in 12.776
+seconds. Ruff checking/formatting and whitespace checks pass. Inventory
+discovery records 8,954 tests in 951 modules. Evidence is retained under
+`/private/tmp/branespace-oauth-issuer-proof-*.log`. No external network, real
+credentials, installed homes or release qualification were involved. The next
+slice is the second durable approval and its trusted review; browser/callback,
+token custody/refresh/recovery and the remaining tool surfaces still follow.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

@@ -155,6 +155,15 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
             )
             self.assertEqual(current.lease.operation_id, attempt.operation_id)
             candidates = current.effects[1].candidates
+            proof = attempt.issuer_selection_proof
+            self.assertEqual(
+                proof.payload["authorization_server_candidates_digest"], candidates.digest
+            )
+            self.assertEqual(proof.payload["authorization_server_metadata_record"], server.payload)
+            self.assertEqual(
+                proof.payload["metadata_result_commitment_digest"],
+                current.effects[1].trace["private_result_commitment_digest"],
+            )
             self.assertEqual(
                 tuple(candidates.payload["authorization_servers"]),
                 ("https://issuer.example", "https://other.example"),
@@ -241,6 +250,27 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
             self.assertTrue(all(e.trace["terminal_state"] == "succeeded" for e in observed))
             self.assertEqual(settled.lifecycle.state, "absent")
             self.assertIsNone(settled.lease.operation_id)
+
+    def test_issuer_proof_window_retains_its_monotonic_cutoff_after_wall_clock_rollback(self):
+        source, *_ = self.selected()
+        with self.presenter(), self.network(), self.open_attempt(source) as attempt:
+            attempt.read("protected_resource")
+            attempt.read("authorization_server")
+            proof = attempt.issuer_selection_proof
+            with (
+                patch.object(
+                    discovery.time, "monotonic", return_value=attempt._issuer_proof_monotonic_end
+                ),
+                patch.object(
+                    discovery.time,
+                    "time_ns",
+                    return_value=proof.payload["issued_at_epoch_ms"] * 1_000_000,
+                ),
+                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            ):
+                _ = attempt.issuer_selection_proof
+        self.assertEqual(len(self.sockets), 2)
+        self.assertEqual(self.inspect().lifecycle.state, "absent")
 
     def test_cancel_and_deny_do_no_dns_and_the_next_attempt_reuses_the_authorization_identity(self):
         source, *_ = self.selected()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
@@ -29,6 +30,8 @@ from ._values import (
 
 CANDIDATES_SCHEMA_ID = "connection.authorization.oauth.authorization_server_candidates.v1"
 ADAPTER_CURRENTNESS_SCHEMA_ID = "connection.authorization.oauth.adapter_currentness.v1"
+ISSUER_SELECTION_SCHEMA_ID = "connection.authorization.oauth.issuer_selection.v1"
+ISSUER_SELECTION_MAX_BYTES = 163840
 CANDIDATES_MAX_BYTES = 196608
 CANDIDATES_FIELDS = frozenset(
     (
@@ -80,10 +83,76 @@ _REVIEW_FIELDS = frozenset(
         "resource_endpoint_binding_digest",
     )
 )
+_PROOF_PARENT_FIELDS = frozenset(
+    (
+        "operation_id",
+        "authorization_id",
+        "lease_generation",
+        "protected_resource",
+        "protected_resource_digest",
+        "registration_issuer_digest",
+        "protected_resource_metadata_digest",
+        "authorization_profile_id",
+        "authorization_profile_digest",
+        "registration_selection_digest",
+        "registration_record_digest",
+        "adapter_selection_digest",
+        "adapter_currentness_digest",
+        "network_policy_id",
+        "network_policy_digest",
+        "discovery_rules_id",
+        "resource_indicator_digest",
+        "resource_endpoint_binding_digest",
+    )
+)
+ISSUER_SELECTION_FIELDS = _PROOF_PARENT_FIELDS | {
+    "schema_id",
+    "schema_version",
+    "proof_revision",
+    "issuer",
+    "authorization_server_candidates_digest",
+    "authorization_server_metadata_record",
+    "authorization_server_metadata_digest",
+    "authorization_server_metadata_uri",
+    "audience_mechanism",
+    "issuer_response_validation",
+    "metadata_effect_id",
+    "metadata_invocation_digest",
+    "metadata_request_digest",
+    "metadata_trace_digest",
+    "metadata_result_commitment_digest",
+    "issued_at_epoch_ms",
+    "expires_at_epoch_ms",
+}
 
 
 def _invalid():
     raise OAuthContractValidationError("oauth_issuer_candidates_invalid")
+
+
+def _invalid_proof():
+    raise OAuthContractValidationError("oauth_issuer_selection_invalid")
+
+
+def _indicator_digest(v):
+    return OAuthResourceIndicator(
+        {
+            "schema_id": INDICATOR_SCHEMA_ID,
+            "schema_version": 1,
+            "audience_mechanism": "rfc8707_single_resource",
+            **{
+                k: v[k]
+                for k in (
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                    "registration_selection_digest",
+                    "registration_record_digest",
+                    "protected_resource",
+                    "protected_resource_digest",
+                )
+            },
+        }
+    ).digest
 
 
 def adapter_currentness_digest(choice):
@@ -183,25 +252,7 @@ class OAuthAuthorizationServerCandidates:
             != metadata_document_result_digest(v["metadata_request_digest"], document)
         ):
             _invalid()
-        indicator = OAuthResourceIndicator(
-            {
-                "schema_id": INDICATOR_SCHEMA_ID,
-                "schema_version": 1,
-                "audience_mechanism": "rfc8707_single_resource",
-                **{
-                    k: v[k]
-                    for k in (
-                        "authorization_profile_id",
-                        "authorization_profile_digest",
-                        "registration_selection_digest",
-                        "registration_record_digest",
-                        "protected_resource",
-                        "protected_resource_digest",
-                    )
-                },
-            }
-        )
-        if indicator.digest != v["resource_indicator_digest"]:
+        if _indicator_digest(v) != v["resource_indicator_digest"]:
             _invalid()
         object.__setattr__(self, "payload", bounded_value(v, maximum_bytes=CANDIDATES_MAX_BYTES))
 
@@ -338,3 +389,156 @@ class OAuthAuthorizationServerCandidates:
             not in public.get("token_endpoint_auth_methods_supported", ("client_secret_basic",))
         ):
             _invalid()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OAuthIssuerSelectionProof:
+    """Validated ceremony evidence, never consent, freshness renewal or a use grant."""
+
+    payload: object
+
+    def __post_init__(self):
+        v = record(
+            bounded_value(self.payload, maximum_bytes=ISSUER_SELECTION_MAX_BYTES),
+            ISSUER_SELECTION_FIELDS,
+        )
+        if (
+            v["schema_id"] != ISSUER_SELECTION_SCHEMA_ID
+            or type(v["schema_version"]) is not int
+            or v["schema_version"] != 1
+            or type(v["proof_revision"]) is not int
+            or v["proof_revision"] != 1
+            or v["network_policy_id"] != "oauth_public_strict.v1"
+            or v["discovery_rules_id"] != "connection.authorization.oauth.standard_discovery.v1"
+            or v["audience_mechanism"] != "rfc8707_single_resource"
+            or v["issuer_response_validation"] != "rfc9207_required"
+        ):
+            _invalid_proof()
+        for k in ("operation_id", "authorization_id", "metadata_effect_id"):
+            identity(v[k])
+        for k in ("lease_generation", "issued_at_epoch_ms", "expires_at_epoch_ms"):
+            if type(v[k]) is not int or not 1 <= v[k] < 2**63:
+                _invalid_proof()
+        for k in ISSUER_SELECTION_FIELDS:
+            if k.endswith("_digest"):
+                digest(v[k])
+        document = OAuthPublicMetadataDocument(v["authorization_server_metadata_record"])
+        d = document.payload
+        if d["metadata_role"] != "authorization_server":
+            _invalid_proof()
+        if (
+            not 0 < v["expires_at_epoch_ms"] - v["issued_at_epoch_ms"] <= 120000
+            or _indicator_digest(v) != v["resource_indicator_digest"]
+            or v["registration_issuer_digest"] != oauth_registration_issuer_digest(v["issuer"])
+            or d["public_document"]["issuer"] != v["issuer"]
+            or v["authorization_server_metadata_uri"] != d["source_uri"]
+            or d["source_uri"]
+            != oauth_metadata_candidate_uri(v["issuer"], metadata_role="authorization_server")
+            or v["authorization_server_metadata_digest"] != document.digest
+            or v["metadata_result_commitment_digest"]
+            != metadata_document_result_digest(v["metadata_request_digest"], document)
+        ):
+            _invalid_proof()
+        object.__setattr__(
+            self, "payload", bounded_value(v, maximum_bytes=ISSUER_SELECTION_MAX_BYTES)
+        )
+
+    @property
+    def digest(self):
+        return value_digest(ISSUER_SELECTION_SCHEMA_ID, self.payload)
+
+    @classmethod
+    def from_parents(
+        cls,
+        *,
+        operation,
+        approval,
+        registration,
+        candidates,
+        server_effect,
+        trace,
+        document,
+        issued_at_epoch_ms,
+    ):
+        if (
+            type(operation) is not OAuthOperationSnapshot
+            or type(approval) is not OAuthMetadataDiscoveryApproval
+            or type(candidates) is not OAuthAuthorizationServerCandidates
+            or type(server_effect) is not OAuthMetadataEffect
+            or not isinstance(trace, Mapping)
+            or type(issued_at_epoch_ms) is not int
+            or not 1 <= issued_at_epoch_ms < 2**63
+        ):
+            _invalid_proof()
+        server_effect.require_parents(operation, approval)
+        if (
+            not approval.payload["issued_at_epoch_ms"]
+            <= issued_at_epoch_ms
+            < server_effect.payload["deadline_epoch_ms"]
+        ):
+            _invalid_proof()
+        candidates.require_invocation(server_effect)
+        candidates.require_server_document(registration=registration, document=document)
+        if (
+            trace.get("terminal_state") != "succeeded"
+            or trace.get("invocation_digest") != server_effect.digest
+            or trace.get("dispatch_classification") != "possibly_dispatched"
+            or trace.get("private_result_commitment_digest")
+            != metadata_document_result_digest(server_effect.request.digest, document)
+        ):
+            _invalid_proof()
+        # The writer/replay participant supplies the validated canonical second
+        # trace, whose invocation already binds the canonical first-read candidates.
+        return cls(
+            {
+                "schema_id": ISSUER_SELECTION_SCHEMA_ID,
+                "schema_version": 1,
+                "proof_revision": 1,
+                **{k: candidates.payload[k] for k in _PROOF_PARENT_FIELDS},
+                "issuer": candidates.payload["registered_issuer"],
+                "authorization_server_candidates_digest": candidates.digest,
+                "authorization_server_metadata_record": document.payload,
+                "authorization_server_metadata_digest": document.digest,
+                "authorization_server_metadata_uri": document.payload["source_uri"],
+                "audience_mechanism": "rfc8707_single_resource",
+                "issuer_response_validation": "rfc9207_required",
+                "metadata_effect_id": server_effect.payload["effect_id"],
+                "metadata_invocation_digest": server_effect.digest,
+                "metadata_request_digest": server_effect.request.digest,
+                "metadata_trace_digest": value_digest(
+                    "connection.authorization.oauth.effect_trace.v1", trace
+                ),
+                "metadata_result_commitment_digest": trace["private_result_commitment_digest"],
+                "issued_at_epoch_ms": issued_at_epoch_ms,
+                "expires_at_epoch_ms": min(
+                    operation.record.payload["deadline_epoch_ms"], issued_at_epoch_ms + 120000
+                ),
+            }
+        )
+
+    def require_parents(
+        self, *, operation, approval, registration, candidates, server_effect, trace
+    ):
+        if self != self.from_parents(
+            operation=operation,
+            approval=approval,
+            registration=registration,
+            candidates=candidates,
+            server_effect=server_effect,
+            trace=trace,
+            document=OAuthPublicMetadataDocument(
+                self.payload["authorization_server_metadata_record"]
+            ),
+            issued_at_epoch_ms=self.payload["issued_at_epoch_ms"],
+        ):
+            _invalid_proof()
+
+    def require_admission_window(self, *, epoch_ms):
+        """A pure time predicate. The host must also enforce its original monotonic cutoff."""
+        if (
+            type(epoch_ms) is not int
+            or not self.payload["issued_at_epoch_ms"]
+            <= epoch_ms
+            < self.payload["expires_at_epoch_ms"]
+        ):
+            _invalid_proof()

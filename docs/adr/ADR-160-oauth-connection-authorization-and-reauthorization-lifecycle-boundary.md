@@ -51,45 +51,28 @@ alone cannot reconstruct registration, approval, validation, binding, pointer,
 or trace metadata. This clarifies the existing event-backed ownership; private
 protocol material and raw remote documents remain outside the journal.
 
-The same-date metadata-projection clarification closes the already required
-standard public-document membrane and deterministic well-known candidates.
-Complete candidate preservation, independent host validation, and the exact
-private/public result pair remain prerequisites; parser success grants nothing.
-The same-date registration-field clarification closes the record/provenance
-encoding and monotone slot revision, including an emptied slot. Identical
-publication replay returns historical metadata without reviving currentness.
-The same-date profile-publication clarification fixes the sole inert profile
-payload and its separate activated owner. Publication grants no effect authority.
-The same-date selection-record clarification fixes the two existing consumer
-variants, presenter/snapshot provenance and immutable per-slot choice identity.
-It also closes the selection's registration relation and historical parent joins;
-repair and inspection never confer current selection or effect authority.
-The same-date adapter-descriptor clarification closes the existing pure
-membrane's schema and acyclic contribution commitments and atomic publication.
-Trusted runtime registration supplies no effect context; metadata admission and
-dispatch still require the first consumed approval.
-The same-date discovery-ceremony clarification retains the explicit adapter
-choice in its attempt's first approval and the complete immutable attempt in
-its reservation event. It closes initial authorization graph ownership and
-review revision encoding. The two existing approvals share one protocol-neutral
-state graph; exclusive writer generations cannot be stolen on deadline. These
-mechanical records confer neither consent nor effect authority.
-The same-date public-metadata transport clarification fixes the bounded GET
-wire subset and rechecks, preserving prior dispatch admission and TLS identity.
-The same-date effect-journal clarification closes the metadata variant of the
-dedicated invocation, its reservation/dispatch CAS, and terminal causal trace.
-Each discovery role has one attempt per authorization operation, including
-failed or uncertain acknowledgements. This supplies the already required
-pre-I/O marker; no operation stage becomes reentrant effect authority.
-Its concrete discovery-policy commitment includes the fixed public-address
-rules, DNS/read limits and TLS/wire restrictions; admission rechecks that
-commitment rather than accepting a caller's arbitrary policy digest.
-The discovery-input clarification fixes the existing resource-indicator and
-endpoint-binding commitment preimages. They remain deterministic projections
-of exact local ancestors; a matching digest grants no consent or credential use.
-The terminal-discovery clarification fixes host-issued adapter options, exact
-review rendering and initial attempt commitments. Only the controlling-terminal
-decision may consume that review; historical readback never restarts discovery.
+Same-date companion clarifications close the standard public membrane and
+deterministic candidates, preserving complete evidence, independent host
+validation and the exact private/public result pair. Registration/provenance
+and both selection variants retain monotone slots, immutable choice identity,
+presenter/snapshot provenance and exact historical relations. Empty slots,
+publication replay, inspection and repair never revive currentness or authority.
+
+The sole inert profile retains its separate activated owner. Pure adapter
+descriptors, acyclic runtime commitments and normalizers publish atomically;
+runtime registration supplies no effect context. Discovery still requires the first
+consumed approval, its explicit adapter choice and complete reserved attempt.
+Both approvals use one protocol-neutral state graph. Exclusive writer
+generations cannot be stolen on deadline; mechanical records supply no consent.
+
+Metadata invocation, reservation/dispatch CAS and terminal trace close one
+attempt per role, including failures and uncertain acknowledgements. The
+pre-I/O marker, bounded GET, TLS identity and exact public-address/DNS/read
+policy are rechecked before dispatch; neither a caller's arbitrary policy
+digest nor a reentrant operation stage grants an effect. Resource/endpoint
+commitments remain deterministic exact-ancestor projections. Host-issued
+terminal options, rendering and attempt commitments require the controlling
+terminal's decision; historical readback never restarts discovery.
 The issuer-evidence amendment on 2026-09-08 replaces the effect-journal's
 underspecified identical scopes for both reads: the second scope also seals
 the complete candidate record, protected-resource projection and exact issuer.
@@ -101,6 +84,15 @@ is rejected, never reconstructed from a mutable cache or a new network read.
 The standard-server clarification applies the fixed profile to RFC metadata
 defaults and explicit PKCE/client-authentication support. Advertised scope
 lists remain incomplete descriptions; the local registration governs requests.
+
+The proof-lifetime amendment on 2026-09-08 resolves the previously unassigned
+consumer of issuer-proof expiry: it bounds consumption of the second approval.
+That approval freezes the exact validated evidence for its bounded ceremony.
+Published generations retain the proof as historical lineage; its old admission
+timestamp is not a recurring reconnect timer. Existing local-parent drift,
+credential expiry, exact scopes, maintenance grants and network fences still
+govern readiness and refresh. This preserves the already chosen same-generation
+maintenance behavior without renewing consent or rediscovering metadata.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,
