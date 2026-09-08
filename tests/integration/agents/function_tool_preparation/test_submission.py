@@ -14,17 +14,34 @@ from branespace.app.services.agent_runs.function_tools.turn_facts import require
 from branespace.app.services.agent_sessions import submission
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionConflict,
+    AgentSessionError,
     AgentSessionOutcomeUnknown,
     AgentSessionService,
     AgentSessionUnavailable,
 )
 from branespace.app.services.agent_sessions.function_tool_context import (
+    FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
+    prepare_function_tool_web_turn,
 )
 from branespace.app.services.agent_sessions.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.submission import submit_function_tool_cli_turn
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    prepare_function_tool_cli_roles,
+    prepare_function_tool_web_roles,
+)
+from branespace.app.services.agent_sessions.submission import (
+    submit_function_tool_cli_turn,
+    submit_function_tool_web_turn,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
@@ -72,6 +89,162 @@ class FunctionToolSubmissionTests(unittest.TestCase):
                 | changes
             )
         )
+
+    def web_roles(self):
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{self.sessions.app_home}"
+        generation = self.f.profile.mounted_runtime.computer_resources.host_generation_id
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+        )
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            host_generation_id=generation,
+        )
+        self.web_session = session
+        roles = self.enterContext(
+            prepare_function_tool_web_roles(
+                **self.f.role_selectors(),
+                verified_authority_scope=scope,
+                shell_origin=origin,
+                presenter_registry=registry,
+                presenter_session_id=session.presenter_session_id,
+            )
+        )
+        return roles, registry
+
+    def submit_web(self, roles, **changes):
+        return submit_function_tool_web_turn(
+            **(
+                dict(
+                    service=self.sessions,
+                    roles=roles,
+                    session_id=self.session_id,
+                    text_blocks=("  Inspect the Web submission.\n", " "),
+                    generation_id=self.generation,
+                    idempotency_key=self.key,
+                )
+                | changes
+            )
+        )
+
+    def test_web_turn_acceptance_and_canonical_context_keep_the_actual_presenter(self):
+        roles, _ = self.web_roles()
+        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+        self.addCleanup(grants.close)
+        review = grants.inspect()
+        grants.authorize_all(
+            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+            expected_preset_revision=review.preset_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
+        )
+        result, claimed = self.submit_web(roles)
+        self.assertFalse(result.duplicate)
+        self.assertEqual(claimed.revision, 2)
+        self.assertEqual(claimed.command_origin, "local.http")
+        self.assertEqual(claimed.web_presenter_session_id, roles._surface.presenter_session_id)
+        self.assertIsNone(self.sessions.claim_next_turn(generation_id=str(uuid4())))
+        _, request, _ = consent_fixture.payloads(claimed.execution_profile)
+        prepared = prepare_function_tool_web_turn(
+            roles=roles, claimed=claimed, computer_predicates=request["computer_predicates"]
+        )
+        self.assertIsNotNone(capture_function_tool_initial_authority(prepared))
+        plan = prepared.prepare_result.plan.payload
+        self.assertEqual(plan["command_origin"], claimed.command_origin)
+        self.assertEqual(plan["presenter_session_id"], claimed.web_presenter_session_id)
+        self.assertEqual(
+            [block["text"] for block in plan["request"]["goal"]],
+            ["  Inspect the Web submission.\n", " "],
+        )
+        self.assertEqual(plan["computer_cwd"], str(prepared.operation_workspace.work))
+        before = self.f.harness.events.list_events()
+        duplicate, another_claim = self.submit_web(roles, generation_id=str(uuid4()))
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.turn.turn_id, claimed.turn_id)
+        self.assertIsNone(another_claim)
+        self.assertEqual(self.f.harness.events.list_events(), before)
+        self.assertEqual(self.f.harness.requests(), [])
+        self.assertFalse(self.f.harness.computer_calls.exists())
+
+    def test_web_presenter_loss_before_acceptance_or_after_claim_rolls_back_the_turn(self):
+        original_store = submission.store_text_blocks_content
+        original_claim = SQLiteAgentSessionTurnStore.mark_running
+        for stage in ("input", "claim"):
+            with self.subTest(stage=stage):
+                roles, registry = self.web_roles()
+
+                def store(*args, fault_stage=stage, presenter_registry=registry, **kwargs):
+                    stored = original_store(*args, **kwargs)
+                    if fault_stage == "input":
+                        presenter_registry.close()
+                    return stored
+
+                def claim(store, *, fault_stage=stage, presenter_registry=registry, **kwargs):
+                    claimed = original_claim(store, **kwargs)
+                    if fault_stage == "claim":
+                        presenter_registry.close()
+                    return claimed
+
+                before = self.f.harness.events.list_events()
+                with (
+                    patch.object(submission, "store_text_blocks_content", store),
+                    patch.object(SQLiteAgentSessionTurnStore, "mark_running", claim),
+                    self.assertRaises(AgentSessionError),
+                ):
+                    self.submit_web(roles)
+                self.assertEqual(self.f.harness.events.list_events(), before)
+                self.assertIsNone(self.sessions.claim_next_turn(generation_id=str(uuid4())))
+        # Proven rollback releases the exact idempotency reservation.
+        roles, _ = self.web_roles()
+        result, claimed = self.submit_web(roles)
+        self.assertFalse(result.duplicate)
+        self.assertEqual(claimed.revision, 2)
+        self.assertEqual(self.f.harness.requests(), [])
+
+    def test_foreign_or_cli_presenter_cannot_materialize_web_turn_context(self):
+        cli = self.enterContext(prepare_function_tool_cli_roles(**self.f.role_selectors()))
+        before = self.f.harness.events.list_events()
+        with self.assertRaises(AgentSessionConflict):
+            self.submit_web(cli)
+        self.assertEqual(self.f.harness.events.list_events(), before)
+        roles, registry = self.web_roles()
+        _, claimed = self.submit_web(roles)
+        foreign, _ = self.web_roles()
+        _, request, _ = consent_fixture.payloads(claimed.execution_profile)
+        predicates = request["computer_predicates"]
+        before = self.f.harness.events.list_events()
+        with patch.object(AgentSessionService, "read_submitted_text_blocks") as read:
+            for selected in (cli, foreign):
+                with (
+                    self.subTest(selected=selected),
+                    self.assertRaises(FunctionToolTurnContextUnavailable),
+                ):
+                    prepare_function_tool_web_turn(
+                        roles=selected, claimed=claimed, computer_predicates=predicates
+                    )
+            with self.assertRaises(FunctionToolTurnContextUnavailable):
+                prepare_function_tool_cli_turn(
+                    profile=roles.profile,
+                    computer=roles.computer,
+                    claimed=claimed,
+                    computer_predicates=predicates,
+                )
+            registry.close()
+            with self.assertRaises(FunctionToolTurnContextUnavailable):
+                prepare_function_tool_web_turn(
+                    roles=roles, claimed=claimed, computer_predicates=predicates
+                )
+            read.assert_not_called()
+        self.assertEqual(self.f.harness.events.list_events(), before)
+        self.assertFalse((self.sessions.app_home / "agent-session-workspaces").exists())
+        self.assertEqual(self.f.harness.requests(), [])
 
     def test_saved_profile_is_atomically_accepted_claimed_and_prepared_without_queue_race(self):
         with self.assertRaises(AgentSessionConflict):

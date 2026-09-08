@@ -3084,6 +3084,58 @@ Canonical Web turn submission, signed initial-decision consumption, execution
 and operation-approval routing remain the next implementation work. No model
 or external-service call, shared runtime restart, repin or release gate ran.
 
+### Canonical Web turns and signed initial consumption — 2026-09-08
+
+R&D. Web function-tool submission now accepts and claims the exact prepared
+Profile on its owning thread, with the actual presenter retained in canonical
+turn facts and command idempotency. Presenter/current-role checks run before
+acceptance and again after the claim within the same transaction. The Web
+context builder reads only the accepted text and canonical history after both
+exact model/context grants, seals the real workspace, and refuses a foreign,
+retired or CLI presenter before content materialization. The existing turn/Run
+binding correlates origin and presenter with the actual consent plan.
+
+The initial owner now admits a separate Web entrypoint. It shares the existing
+Web proof verification and bounded challenge CAS with the legacy owner, then
+uses the existing atomic initialization and strict consumed readback. Wrong
+packets, decisions and MACs cannot reach the CAS; a corrected proof can still
+decide that pending challenge. Denial creates no Run. Any unexpected exception
+after entering the decision CAS is conservatively unknown, closes custody and
+cannot retry. A consumed Web launch is refused by the CLI worker entrypoint.
+There is no new durable schema, migration, consent state or kernel abstraction.
+
+Focused evidence, using `.venv/bin/python -B -m unittest` with exact test
+selectors (no live account or external service):
+
+- The three new Web methods in
+  `tests.integration.agents.function_tool_preparation.test_submission.FunctionToolSubmissionTests`:
+  **3 passed, 126.075 s**, including both preacceptance and postclaim rollback.
+- `tests.integration.agents.function_tool_preparation.test_initial_owner.FunctionToolWebInitialOwnerTests.test_exact_signed_web_decision_consumes_once_and_never_enters_the_cli_worker`:
+  **1 passed, 56.481 s**. Two preceding failures were in adversarial test-packet
+  construction (immutable mapping, then the wrong constructor); both logs were
+  preserved before using the actual immutable packet type.
+- The other three new Web initial-owner tests plus the existing CLI
+  `test_terminal_consent_transfers_exact_custody_once_with_consumed_expiry`,
+  submission `test_saved_profile_is_atomically_accepted_claimed_and_prepared_without_queue_race`,
+  and legacy Web `test_web_proof_applies_only_exact_cas_and_replay_is_inert` /
+  `test_web_approval_uncertainty_fences_retry_and_start`:
+  **7 passed, 229.075 s**.
+- `tests.architecture.capabilities.test_accepted_agent_tools_adrs`,
+  `tests.architecture.repository.test_repository_architecture_policy` and
+  application `test_app_services_do_not_import_surfaces_server_or_cli`:
+  **22 passed, 13.769 s**. This is not a whole-repository architecture pass;
+  previously recorded Shell/layout inventory failures remain outstanding.
+- Ruff check/format and `git diff --check` passed. Discovery-only inventory is
+  **8,678 tests / 922 modules**.
+
+Logs remain in `/private/tmp/branespace-function-tool-web-turn-preparation.log`,
+`/private/tmp/branespace-function-tool-web-initial-consumption-packet-fixture.log`,
+`/private/tmp/branespace-function-tool-web-initial-regressions.log` and
+`/private/tmp/branespace-function-tool-web-run-architecture.log`.
+The actual Web scenario ends with one bound, running, zero-Move Run; worker
+launch, operation-presentation delivery and normal Shell submission are next.
+No shared daemon, saved credential, plugin pin or release artifact changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

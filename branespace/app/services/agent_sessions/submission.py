@@ -73,6 +73,51 @@ def submit_function_tool_cli_turn(
     A duplicate returns inspection only, with no claim for another execution.
     Initial consent, grants and Run admission remain separate prerequisites.
     """
+    return _submit_function_tool_turn(
+        service=service,
+        profile=profile,
+        session_id=session_id,
+        text_blocks=text_blocks,
+        generation_id=generation_id,
+        idempotency_key=idempotency_key,
+    )
+
+
+def submit_function_tool_web_turn(
+    *, service, roles, session_id, text_blocks, generation_id, idempotency_key
+) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
+    """Accept and claim using the presenter's exact host-owned live preparation."""
+    from branespace.app.services.agent_sessions.function_tool_preparation import (
+        FunctionToolRunRolesUnavailable,
+        PreparedFunctionToolRunRoles,
+    )
+
+    if (
+        type(roles) is not PreparedFunctionToolRunRoles
+        or roles._surface.command_origin != LOCAL_HTTP_COMMAND_ORIGIN
+        or roles._surface.presenter_session_id is None
+    ):
+        raise commands.AgentSessionConflict("function-tool Web turn preparation is invalid.")
+    try:
+        roles.require_current()
+        return _submit_function_tool_turn(
+            service=service,
+            profile=roles.profile,
+            session_id=session_id,
+            text_blocks=text_blocks,
+            generation_id=generation_id,
+            idempotency_key=idempotency_key,
+            web_roles=roles,
+        )
+    except FunctionToolRunRolesUnavailable:
+        raise commands.AgentSessionConflict(
+            "function-tool Web presenter or run profile changed before turn acceptance."
+        ) from None
+
+
+def _submit_function_tool_turn(
+    *, service, profile, session_id, text_blocks, generation_id, idempotency_key, web_roles=None
+):
     from branespace.app.services.agent_tools.function_tool_profile_preparation import (
         FunctionToolProfileUnavailable,
         PreparedFunctionToolProfile,
@@ -93,9 +138,17 @@ def submit_function_tool_cli_turn(
                     preset_revision=profile.record.revision,
                     model_id=None,
                     text_blocks=text_blocks,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    command_origin=(
+                        LOCAL_CLI_COMMAND_ORIGIN if web_roles is None else LOCAL_HTTP_COMMAND_ORIGIN
+                    ),
                     authority_scope=f"app_home:{service.app_home}",
                     idempotency_key=idempotency_key,
+                    web_presenter_session_id=(
+                        None if web_roles is None else web_roles._surface.presenter_session_id
+                    ),
+                    web_presenter_preacceptance=(
+                        None if web_roles is None else web_roles.require_current
+                    ),
                     _function_tool_profile=profile,
                     _function_tool_generation_id=generation_id,
                 )
@@ -134,13 +187,17 @@ def _submit_turn(
     function_tools = _function_tool_profile is not None
     if function_tools:
         if (
-            origin != LOCAL_CLI_COMMAND_ORIGIN
+            origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
             or _function_tool_profile.home != service.app_home
             or model_id is not None
             or sequential_preset_id is not None
             or sequential_preset_revision is not None
-            or web_presenter_session_id is not None
-            or web_presenter_preacceptance is not None
+            or (
+                origin == LOCAL_CLI_COMMAND_ORIGIN
+                and (
+                    web_presenter_session_id is not None or web_presenter_preacceptance is not None
+                )
+            )
             or attachments
             or attachment_egress_confirmed
             or actor_id != commands.AGENT_SESSION_ACTOR_ID
@@ -164,7 +221,9 @@ def _submit_turn(
     sequential_selected = sequential_preset_id is not None
     if sequential_selected != (sequential_preset_revision is not None):
         raise commands.AgentSessionConflict("sequential run profile selection is incomplete.")
-    presenter_binding_allowed = sequential_selected and origin == LOCAL_HTTP_COMMAND_ORIGIN
+    presenter_binding_allowed = (
+        sequential_selected or function_tools
+    ) and origin == LOCAL_HTTP_COMMAND_ORIGIN
     if web_presenter_session_id is None:
         if presenter_binding_allowed:
             raise commands.AgentSessionConflict(
@@ -518,6 +577,8 @@ def _submit_turn(
                         timestamp=timestamp,
                     )
                     _function_tool_profile.require_current()
+                    if web_presenter_preacceptance is not None:
+                        web_presenter_preacceptance()
     except commands.AgentSessionError:
         raise
     except TransactionOutcomeUnknownError as exc:

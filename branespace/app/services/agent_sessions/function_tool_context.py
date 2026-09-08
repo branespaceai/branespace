@@ -1,4 +1,4 @@
-"""Prepare and recheck canonical text context for the managed CLI tool Run."""
+"""Prepare and recheck canonical text context for a managed function-tool Run."""
 
 from __future__ import annotations
 
@@ -61,10 +61,31 @@ def prepare_function_tool_cli_turn(*, profile, computer, claimed, computer_predi
     its coordinator cannot yet execute. It creates no initial challenge or Run.
     A selected-context event or workspace is never silently reused on retry.
     """
+    return _prepare_function_tool_turn(profile, computer, claimed, computer_predicates)
+
+
+def prepare_function_tool_web_turn(*, roles, claimed, computer_predicates):
+    """Read canonical context only for the exact accepted Web presenter and roles."""
+    from branespace.app.services.agent_sessions.function_tool_preparation import (
+        PreparedFunctionToolRunRoles,
+    )
+
+    if type(roles) is not PreparedFunctionToolRunRoles:
+        raise FunctionToolTurnContextUnavailable()
+    return _prepare_function_tool_turn(
+        roles.profile, roles.computer, claimed, computer_predicates, web_roles=roles
+    )
+
+
+def _prepare_function_tool_turn(profile, computer, claimed, computer_predicates, *, web_roles=None):
     try:
+        if web_roles is not None:
+            web_roles.require_current()
         with profile.mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
-                lambda: _prepare(profile, computer, claimed, computer_predicates)
+                lambda: _prepare(
+                    profile, computer, claimed, computer_predicates, web_roles=web_roles
+                )
             )
     except TransactionOutcomeUnknownError:
         raise FunctionToolTurnContextOutcomeUnknown() from None
@@ -72,9 +93,10 @@ def prepare_function_tool_cli_turn(*, profile, computer, claimed, computer_predi
         raise FunctionToolTurnContextUnavailable() from None
 
 
-def _prepare(profile, computer, claimed, computer_predicates):
+def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
     from branespace.app.services.agent_runs.function_tools.initial_preparation import (
         prepare_function_tool_initial_consent,
+        prepare_function_tool_web_initial_consent,
     )
     from branespace.app.services.agent_sessions.function_tool_run_binding import (
         _require_submitted_input,
@@ -82,8 +104,14 @@ def _prepare(profile, computer, claimed, computer_predicates):
     )
 
     binding = profile.bind_memory_disabled(computer=computer)
+    presenter = computer._web_presenter_context_for_operation_approval()
+    origin = "local.cli" if web_roles is None else "local.http"
+    presenter_id = None if presenter is None else presenter.session.presenter_session_id
     if (
-        claimed.attachments
+        (presenter is not None) != (web_roles is not None)
+        or claimed.command_origin != origin
+        or claimed.web_presenter_session_id != presenter_id
+        or claimed.attachments
         or profile.record.document.memory_mode.value != "disabled"
         or profile.image_generation is not None
         or profile.web_search is not None
@@ -93,7 +121,7 @@ def _prepare(profile, computer, claimed, computer_predicates):
     with closing(connect_existing_database(database_path(profile.home))) as connection:
         transactions = SQLiteUnitOfWork(connection)
         with transactions.transaction():
-            _require_selection(connection, profile, binding, claimed)
+            _require_selection(connection, profile, binding, claimed, origin, presenter_id)
             if function_tool_turn_context_events(connection, turn_id=claimed.turn_id):
                 raise ValueError
             require_function_tool_context_authority(connection, profile=profile, binding=binding)
@@ -111,6 +139,8 @@ def _prepare(profile, computer, claimed, computer_predicates):
                 payload=_selection_payload(claimed, source, pairs),
             )
             profile.require_current()
+            if web_roles is not None:
+                web_roles.require_current()
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=()
     )
@@ -123,7 +153,12 @@ def _prepare(profile, computer, claimed, computer_predicates):
             "branespace.operation_workspace.v1": operation_workspace(workspace),
         },
     }
-    prepared = prepare_function_tool_initial_consent(
+    prepare_consent = (
+        prepare_function_tool_initial_consent
+        if web_roles is None
+        else prepare_function_tool_web_initial_consent
+    )
+    prepared = prepare_consent(
         profile=profile,
         computer=computer,
         request=request,
@@ -215,14 +250,15 @@ def require_function_tool_turn_context(connection, *, consent, rows):
         raise ValueError
 
 
-def _require_selection(connection, profile, binding, claimed):
+def _require_selection(connection, profile, binding, claimed, origin, presenter_id):
     rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
     if rows is None or require_function_tool_turn(rows) != claimed:
         raise ValueError
     selection, value = claimed.selection, binding.payload
     if (
         claimed.state is not AgentSessionTurnState.RUNNING
-        or claimed.command_origin != "local.cli"
+        or claimed.command_origin != origin
+        or claimed.web_presenter_session_id != presenter_id
         or len(rows.lifecycle) != 2
         or claimed.execution_profile != profile.record.document.execution_profile
         or (selection.preset_id, selection.preset_revision)

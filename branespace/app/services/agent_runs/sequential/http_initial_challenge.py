@@ -182,52 +182,15 @@ def apply_verified_web_local_http_sequential_run_decision(
             computer_limits=limits,
             expected_command_origin="local.http",
         )
-        if (
-            type(registry) is not InMemoryWebShellPresenterRegistry
-            or type(presenter_session) is not WebShellPresenterSessionBinding
-            or type(shell_origin) is not str
-            or type(decision) is not SequentialRunApprovalDecisionValue
-            or type(presenter_proof) is not WebShellPresenterProof
-        ):
-            raise ValueError("Web presenter decision context is unavailable.")
-        expected = initial.challenge
-        validate_sequential_run_challenge_prepare_result(
-            expected,
+        receipt = _apply_verified_web_initial_challenge_decision(
+            app_home=app_home,
+            expected=initial.challenge,
             prepare_result=prepare_result,
-        )
-        target = WebShellPresenterProofTarget(
-            presenter_session_id=presenter_session.presenter_session_id,
-            target_kind="run_plan",
-            target_id=expected.challenge_id,
-            decision=decision.value,
-            target_commitment=expected.payload["plan_commitment"],
-            fingerprint=expected.payload["fingerprint"],
-            actor_id=expected.payload["actor_id"],
-            authority_scope=expected.payload["authority_scope"],
+            registry=registry,
+            presenter_session=presenter_session,
             shell_origin=shell_origin,
-            presenter_nonce=expected.payload["presenter_nonce"],
-            issued_at=expected.payload["issued_at"],
-            expires_at=expected.payload["expires_at"],
-        )
-
-        def approval_cas() -> SequentialRunWebChallengeDecisionReceipt:
-            return apply_verified_web_sequential_run_challenge_decision_with_receipt(
-                app_home=app_home,
-                expected=expected,
-                prepare_result=prepare_result,
-                decision=decision,
-                transitioned_at=_current_utc_timestamp(),
-            )
-
-        receipt = registry.apply_verified_proof(
-            proof=presenter_proof,
-            target=target,
-            host_generation_id=presenter_session.host_generation_id,
-            approval_cas=approval_cas,
-        )
-        _require_same_immutable_challenge_snapshot(
-            receipt.challenge,
-            initial=expected,
+            decision=decision,
+            presenter_proof=presenter_proof,
         )
         return _result_from_web_receipt(receipt=receipt, decision=decision)
     except SequentialRunInitialChallengePersistenceOutcomeUnknownError:
@@ -241,6 +204,85 @@ def apply_verified_web_local_http_sequential_run_decision(
         return _result(challenge_id, SequentialRunApprovalDecisionResultState.UNAVAILABLE)
     except Exception:
         return _result(challenge_id, SequentialRunApprovalDecisionResultState.UNAVAILABLE)
+
+
+def _apply_verified_web_initial_challenge_decision(
+    *,
+    app_home,
+    expected,
+    prepare_result,
+    registry,
+    presenter_session,
+    shell_origin,
+    decision,
+    presenter_proof,
+):
+    """The two live initial owners share proof verification and the bounded CAS.
+
+    Callers retain exact packet, composition and currentness custody. This
+    helper never consumes a challenge, starts a Run or calls back into the
+    presenter registry from its approval transaction.
+    """
+    if (
+        type(registry) is not InMemoryWebShellPresenterRegistry
+        or type(presenter_session) is not WebShellPresenterSessionBinding
+        or type(shell_origin) is not str
+        or type(decision) is not SequentialRunApprovalDecisionValue
+        or type(presenter_proof) is not WebShellPresenterProof
+    ):
+        raise ValueError("Web presenter decision context is unavailable.")
+    validate_sequential_run_challenge_prepare_result(expected, prepare_result=prepare_result)
+    target = WebShellPresenterProofTarget(
+        presenter_session_id=presenter_session.presenter_session_id,
+        target_kind="run_plan",
+        target_id=expected.challenge_id,
+        decision=decision.value,
+        target_commitment=expected.payload["plan_commitment"],
+        fingerprint=expected.payload["fingerprint"],
+        actor_id=expected.payload["actor_id"],
+        authority_scope=expected.payload["authority_scope"],
+        shell_origin=shell_origin,
+        presenter_nonce=expected.payload["presenter_nonce"],
+        issued_at=expected.payload["issued_at"],
+        expires_at=expected.payload["expires_at"],
+    )
+
+    cas_entered = False
+
+    def approval_cas() -> SequentialRunWebChallengeDecisionReceipt:
+        nonlocal cas_entered
+        cas_entered = True
+        return apply_verified_web_sequential_run_challenge_decision_with_receipt(
+            app_home=app_home,
+            expected=expected,
+            prepare_result=prepare_result,
+            decision=decision,
+            transitioned_at=_current_utc_timestamp(),
+        )
+
+    try:
+        receipt = registry.apply_verified_proof(
+            proof=presenter_proof,
+            target=target,
+            host_generation_id=presenter_session.host_generation_id,
+            approval_cas=approval_cas,
+        )
+    except (
+        SequentialRunInitialChallengePersistenceUnavailableError,
+        SequentialRunInitialChallengePersistenceOutcomeUnknownError,
+    ):
+        raise
+    except Exception:
+        if cas_entered:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise
+    try:
+        if type(receipt) is not SequentialRunWebChallengeDecisionReceipt:
+            raise ValueError
+        _require_same_immutable_challenge_snapshot(receipt.challenge, initial=expected)
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    return receipt
 
 
 def classify_local_http_sequential_run_initial_approval(

@@ -1,4 +1,4 @@
-"""Managed controlling-terminal initial consent using the existing challenge CAS.
+"""Managed CLI and Web initial consent using the existing challenge CAS.
 
 No caller-supplied approval Boolean, packet reconstruction, fixture consumption
 or worker is admitted here. This owner retains the exact live preparation and
@@ -20,6 +20,10 @@ from branespace.app.services.agent_runs.function_tools.initial_launch_custody im
 )
 from branespace.app.services.agent_runs.function_tools.initial_preparation import (
     PreparedFunctionToolInitialConsent,
+)
+from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
+    _apply_verified_web_initial_challenge_decision,
+    _require_exact_packet,
 )
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengeState,
@@ -48,6 +52,10 @@ from branespace.app.services.computer_executions.live_challenge_owners import (
     release_live_computer_challenge_owner,
     revoke_live_computer_challenge_owner,
 )
+from branespace.app.services.local_access.web_shell_presenter import (
+    WebShellPresenterProofRejectedError,
+    WebShellPresenterValidationError,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,
@@ -74,6 +82,10 @@ class FunctionToolInitialOwnerUnavailable(RuntimeError):
 
 class FunctionToolInitialOwnerOutcomeUnknown(RuntimeError):
     """A durable initial write may have committed; this is never retry authority."""
+
+
+class FunctionToolInitialWebDecisionRejected(FunctionToolInitialOwnerUnavailable):
+    """The Web packet or proof was refused before any decision CAS."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -109,7 +121,7 @@ class FunctionToolInitialStartResult:
 
 
 class FunctionToolInitialRunOwner:
-    """One owning thread from preparation through the controlling terminal."""
+    """One owning thread from live preparation through exact initial consent."""
 
     def __init__(self, *, guard, prepared):
         if guard is not _GUARD or type(prepared) is not PreparedFunctionToolInitialConsent:
@@ -178,12 +190,33 @@ class FunctionToolInitialRunOwner:
 
     def present_and_consume(self):
         self._require_ready()
+        if self._prepared.prepare_result.plan.payload["command_origin"] != "local.cli":
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
         with self._lock:
             if self._presented:
                 raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
             self._presented = True
+        return self._start(self._present_and_consume)
+
+    def decide_web_and_consume(self, *, challenge_packet, decision, presenter_proof):
+        """Verify the exact Web packet/proof and transfer a consumed Run only once."""
+        self._require_ready()
+        if (
+            self._prepared.prepare_result.plan.payload["command_origin"] != "local.http"
+            or self._presented
+        ):
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        return self._start(
+            lambda: self._decide_web_and_consume(challenge_packet, decision, presenter_proof)
+        )
+
+    def _start(self, operation):
         try:
-            result = self._present_and_consume()
+            result = operation()
+        except FunctionToolInitialWebDecisionRejected:
+            # No CAS ran; a corrected proof may still decide the same live
+            # challenge. This never repeats an approval or consumption attempt.
+            raise
         except (
             SequentialRunInitialChallengePersistenceOutcomeUnknownError,
             FunctionToolInitialOwnerOutcomeUnknown,
@@ -222,6 +255,39 @@ class FunctionToolInitialRunOwner:
             ),
             transitioned_at=_now(),
         )
+        return self._consume_decision(receipt)
+
+    def _decide_web_and_consume(self, packet, decision, proof):
+        current = self._read_current()
+        if current != self._challenge or current.state is not _ChallengeState.PREPARED:
+            return _not_approved(current)
+        self._runtime_scope._run_while_active(self._prepared.require_current)
+        presenter = self._prepared.computer._web_presenter_context_for_operation_approval()
+        if presenter is None:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        try:
+            _require_exact_packet(packet, expected=self._prepared.prepare_result.challenge_packet)
+            receipt = _apply_verified_web_initial_challenge_decision(
+                app_home=self._key["app_home"],
+                expected=current,
+                prepare_result=self._prepared.prepare_result,
+                registry=presenter.registry,
+                presenter_session=presenter.session,
+                shell_origin=presenter.shell_origin,
+                decision=decision,
+                presenter_proof=proof,
+            )
+        except (
+            WebShellPresenterProofRejectedError,
+            WebShellPresenterValidationError,
+            ValueError,
+            TypeError,
+        ):
+            raise FunctionToolInitialWebDecisionRejected(_UNAVAILABLE) from None
+        self._presented = True
+        return self._consume_decision(receipt)
+
+    def _consume_decision(self, receipt):
         if not receipt.applied or receipt.challenge.state is not _ChallengeState.APPROVED:
             return _not_approved(receipt.challenge)
         transition = claim_live_computer_challenge_owner_transition(**self._identity)
@@ -237,7 +303,9 @@ class FunctionToolInitialRunOwner:
             return _not_approved(current)
         prepared = self._prepared
         sealed = capture_function_tool_initial_authority(prepared)
-        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        initiator = AgentRunInitiator.for_local_operator(
+            command_origin=prepared.prepare_result.plan.payload["command_origin"]
+        )
         authority = sequential_agent_run_authority_scope(
             initiator=initiator,
             binding=prepared.binding,
@@ -350,11 +418,20 @@ class FunctionToolInitialRunOwner:
 
 def prepare_function_tool_cli_initial_run(prepared):
     """Adopt the exact preparation; no reconstruction from a serialized plan."""
+    return _prepare_initial_run(prepared, command_origin="local.cli")
+
+
+def prepare_function_tool_web_initial_run(prepared):
+    """Retain the actual Web roles for the existing signed initial ceremony."""
+    return _prepare_initial_run(prepared, command_origin="local.http")
+
+
+def _prepare_initial_run(prepared, *, command_origin):
     owner = None
     try:
         if (
             type(prepared) is not PreparedFunctionToolInitialConsent
-            or prepared.prepare_result.plan.payload["command_origin"] != "local.cli"
+            or prepared.prepare_result.plan.payload["command_origin"] != command_origin
         ):
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
         owner = FunctionToolInitialRunOwner(guard=_GUARD, prepared=prepared)

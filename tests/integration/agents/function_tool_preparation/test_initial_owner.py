@@ -6,35 +6,199 @@ import copy
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.function_tools import initial_owner as owner_module
+from branespace.app.services.agent_runs.function_tools.coordinator import (
+    execute_function_tool_cli_launch,
+)
 from branespace.app.services.agent_runs.function_tools.initial_owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
     FunctionToolInitialOwnerUnavailable,
+    FunctionToolInitialWebDecisionRejected,
     prepare_function_tool_cli_initial_run,
+    prepare_function_tool_web_initial_run,
 )
 from branespace.app.services.agent_runs.function_tools.initial_preparation import (
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.sequential import http_initial_challenge as web_decision
 from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
     read_durable_sequential_run_challenge,
 )
+from branespace.app.services.agent_sessions.function_tool_context import (
+    prepare_function_tool_web_turn,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )
 from tests.integration.agents.function_tool_preparation import test_initial_authority as fixture
 from tests.integration.agents.function_tool_preparation import (
     test_profile_preparation as profile_fixture,
 )
+from tests.integration.agents.function_tool_preparation import test_submission as submission_fixture
+from tests.integration.agents.runs import test_sequential_agent_http_preparation as web_fixture
+from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
 
 _PRESENTER = (
     "branespace.app.services.agent_runs.function_tools.initial_owner."
     "LocalSequentialRunInitialChallengePresenter.present"
 )
+
+
+class FunctionToolWebInitialOwnerTests(unittest.TestCase):
+    def setUp(self):
+        self.f = submission_fixture.FunctionToolSubmissionTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.h = self.f.f.harness
+        self.roles, self.registry = self.f.web_roles()
+        self.session = self.f.web_session
+        grants = FunctionToolProfileAuthority(
+            profile=self.roles.profile, computer=self.roles.computer
+        )
+        self.addCleanup(grants.close)
+        review = grants.inspect()
+        grants.authorize_all(
+            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+            expected_preset_revision=review.preset_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
+        )
+        _, self.turn = self.f.submit_web(self.roles)
+        _, request, _ = consent_fixture.payloads(self.turn.execution_profile)
+        self.prepared = prepare_function_tool_web_turn(
+            roles=self.roles,
+            claimed=self.turn,
+            computer_predicates=request["computer_predicates"],
+        )
+        self.owner = prepare_function_tool_web_initial_run(self.prepared)
+        self.addCleanup(self.owner.close)
+        self.initial = self.read()
+        self.assertIs(self.initial.state, SequentialRunSupervisedChallengeState.PREPARED)
+
+    def read(self):
+        return read_durable_sequential_run_challenge(
+            app_home=self.h.home,
+            challenge_id=self.prepared.prepare_result.challenge_packet.challenge_id,
+        )
+
+    def inputs(self, *, decision=SequentialRunApprovalDecisionValue.APPROVE):
+        return dict(
+            challenge_packet=self.prepared.prepare_result.challenge_packet,
+            decision=decision,
+            presenter_proof=web_fixture._proof(
+                challenge=self.initial, session=self.session, decision=decision
+            ),
+        )
+
+    def test_exact_signed_web_decision_consumes_once_and_never_enters_the_cli_worker(self):
+        inputs = self.inputs()
+        invalid_inputs = (
+            {"challenge_packet": replace(inputs["challenge_packet"], challenge_id=str(uuid4()))},
+            {"decision": True},
+            {"decision": SequentialRunApprovalDecisionValue.DENY},
+            {"presenter_proof": replace(inputs["presenter_proof"], mac="hmac-sha256:" + "0" * 64)},
+        )
+        before = self.h.events.list_events()
+        with patch.object(
+            web_decision, "apply_verified_web_sequential_run_challenge_decision_with_receipt"
+        ) as cas:
+            for changed in invalid_inputs:
+                with (
+                    self.subTest(changed=tuple(changed)),
+                    self.assertRaises(FunctionToolInitialWebDecisionRejected),
+                ):
+                    self.owner.decide_web_and_consume(**(inputs | changed))
+            cas.assert_not_called()
+        self.assertEqual(self.read(), self.initial)
+        self.assertEqual(self.h.events.list_events(), before)
+        with patch(_PRESENTER) as terminal:
+            with self.assertRaises(FunctionToolInitialOwnerUnavailable):
+                self.owner.present_and_consume()
+            terminal.assert_not_called()
+        result = self.owner.decide_web_and_consume(**inputs)
+        self.assertEqual(result.state.value, "initialized")
+        self.addCleanup(result.custody.close)
+        self.assertEqual(self.read(), result.challenge)
+        self.assertIs(result.challenge.state, SequentialRunSupervisedChallengeState.CONSUMED)
+        with self.assertRaises(FunctionToolInitialOwnerUnavailable):
+            self.owner.decide_web_and_consume(**inputs)
+        with patch(
+            "branespace.app.services.agent_runs.function_tools.coordinator.launch_agent_run_sequential_worker"
+        ) as worker:
+            with self.assertRaises(RuntimeError):
+                execute_function_tool_cli_launch(result.custody)
+            worker.assert_not_called()
+        self.assertFalse(result.custody._claimed)
+        prepared, _, claim, _ = result.custody._claim_for_worker_launch()
+        self.assertIs(prepared, self.prepared)
+        self.assertEqual(claim.job.payload["initiator"]["command_origin"], "local.http")
+        self.assertEqual(result.custody._turn.turn_id, self.turn.turn_id)
+        self.assertEqual(
+            result.custody._turn.web_presenter_session_id, self.session.presenter_session_id
+        )
+        self.assertEqual(self.h.store.list_moves_for_run(claim.run.id), ())
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+
+    def test_signed_web_denial_releases_custody_without_creating_a_run(self):
+        before = self.h.store.list_jobs()
+        result = self.owner.decide_web_and_consume(
+            **self.inputs(decision=SequentialRunApprovalDecisionValue.DENY)
+        )
+        self.assertEqual(result.state.value, "denied")
+        self.assertEqual(result.challenge, self.read())
+        self.assertIsNone(result.custody)
+        self.assertIsNone(self.owner._prepared)
+        self.assertEqual(self.h.store.list_jobs(), before)
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+
+    def test_retired_web_presenter_refuses_consumption_before_the_decision_cas(self):
+        inputs = self.inputs()
+        before = self.h.store.list_jobs()
+        self.registry.close()
+        with patch.object(
+            web_decision, "apply_verified_web_sequential_run_challenge_decision_with_receipt"
+        ) as cas:
+            result = self.owner.decide_web_and_consume(**inputs)
+            cas.assert_not_called()
+        self.assertEqual(result.state.value, "unavailable")
+        self.assertIsNone(result.custody)
+        self.assertIsNone(self.owner._prepared)
+        self.assertEqual(self.read(), self.initial)
+        self.assertEqual(self.h.store.list_jobs(), before)
+        self.assertEqual(self.h.requests(), [])
+
+    def test_lost_web_decision_acknowledgement_fences_consumption_and_retry(self):
+        original = web_decision.apply_verified_web_sequential_run_challenge_decision_with_receipt
+        inputs, before = self.inputs(), self.h.store.list_jobs()
+
+        def lost(**kwargs):
+            original(**kwargs)
+            raise ValueError("fixture_lost_web_cas_acknowledgement")
+
+        with patch.object(
+            web_decision, "apply_verified_web_sequential_run_challenge_decision_with_receipt", lost
+        ):
+            result = self.owner.decide_web_and_consume(**inputs)
+        self.assertEqual(result.state.value, "outcome_unknown")
+        self.assertIsNone(result.custody)
+        self.assertIsNone(self.owner._prepared)
+        self.assertIs(self.read().state, SequentialRunSupervisedChallengeState.APPROVED)
+        self.assertEqual(self.h.store.list_jobs(), before)
+        with self.assertRaises(FunctionToolInitialOwnerUnavailable):
+            self.owner.decide_web_and_consume(**inputs)
+        self.assertEqual(self.h.requests(), [])
 
 
 class FunctionToolInitialOwnerTests(unittest.TestCase):

@@ -114,9 +114,8 @@ def read_bound_function_tool_turn(*, consent, challenge):
 
 
 def _turn_for_consent(connection, consent):
-    metadata = consent.prepare_result.plan.payload["request"]["metadata"][
-        "branespace.conversation_turn.v1"
-    ]
+    plan = consent.prepare_result.plan.payload
+    metadata = plan["request"]["metadata"]["branespace.conversation_turn.v1"]
     rows = function_tool_turn_by_id(connection, turn_id=metadata["turn_id"])
     if rows is None:
         raise ValueError
@@ -125,7 +124,8 @@ def _turn_for_consent(connection, consent):
     if (
         turn.state is not AgentSessionTurnState.RUNNING
         or turn.execution_profile != binding["execution_profile"]
-        or turn.command_origin != "local.cli"
+        or turn.command_origin != plan["command_origin"]
+        or turn.web_presenter_session_id != plan["presenter_session_id"]
         or turn.selection.preset_id != profile.preset_id
         or turn.selection.preset_revision != profile.revision
         or any(

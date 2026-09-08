@@ -113,6 +113,7 @@ def execute_function_tool_cli_launch(custody, *, activity_sink=None):
         or custody._claimed
         or custody._closed
         or custody._turn is None
+        or custody._prepared.prepare_result.plan.payload["command_origin"] != "local.cli"
     ):
         raise RuntimeError(_UNAVAILABLE)
     activity = _require_sequential_agent_activity_sink(activity_sink)
