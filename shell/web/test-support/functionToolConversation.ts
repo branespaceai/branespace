@@ -25,6 +25,9 @@ export function toolReview(
 
 export function functionToolOperations() {
   return {
+    getTurnReceipts: vi.fn<
+      FunctionToolConversationOperations["getTurnReceipts"]
+    >(({ signal }) => untilAborted(signal)),
     listFunctionToolProfiles: vi.fn<
       FunctionToolConversationOperations["listFunctionToolProfiles"]
     >(async () => ({

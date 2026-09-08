@@ -3308,6 +3308,89 @@ bootstrap verification, and the complete integrated rehearsal remain in scope.
 No live OpenAI key was read or used. The previously recorded broad Shell
 architecture baseline failures and exhaustive/release gates were not rerun.
 
+### R&D checkpoint — durable conversation tool receipts, 2026-09-08
+
+Conversation history now projects the accepted turn's existing execution
+profile through the application DTO, HTTP response and Shell parser. The
+field remains optional for historical responses and test adapters. Production
+reads obtain it directly from the canonical turn, so a refreshed view does
+not need the original approval owner or a currently available saved Profile
+to recognize function-tool history. This is a surface projection of ADR-159's
+existing receipt semantics, not a new architecture decision or durable object.
+
+The private bridge exposes one bounded read-only turn-receipt operation. It
+validates exact response fields, turn/session correlation, profile, identities,
+settlement timestamps, monotonic page sequences, counts and the orthogonal
+completed-with-limitations summary. It rejects raw arguments/results and
+invented uncertain settlements. Reads need current Shell authority but never
+the original Job presenter or its signing key. A new view can inspect a
+historical turn without gaining operation-approval custody.
+
+The conversation renders durable tool labels, settlement, effect certainty,
+safe reason and next-action metadata beside the response. A completed response
+with known failed attempts remains completed and displays its limitations.
+An uncertain outcome retains its own message and has no fabricated terminal
+receipt. Paging replaces a bounded 32-item window; at most two reads run at
+once and at most 100 displayed turns retain receipt state. Only active views
+poll running turns. Failed refreshes identify retained receipts as the last
+verified observation. Disposal aborts reads; refresh and paging never invoke
+or retry a tool. Disclosure and focus survive transcript rerendering.
+
+Background permission refresh now preserves the user's disclosure state.
+Explicit Profile/limit selection and manual refresh can still open details
+when permissions need attention. Existing large-file exceptions were reviewed
+and adjusted only for the canonical metadata plumbing, receipt composition and
+focus preservation; all receipt transport and rendering logic is separate.
+
+Verification:
+
+- TypeScript `tsc --noEmit` passed. The final eight-file Vitest selection
+  passed **165 tests in 7.45 seconds**, covering the existing Agentic and
+  trusted-session clients, consent ownership, strict receipts, old conversation
+  flows, paging, uncertainty, focus, stale reads and quiet refresh. Logs:
+  `/private/tmp/branespace-function-tool-receipts-final-types.log` and
+  `/private/tmp/branespace-function-tool-receipts-final-tests.log`.
+- The real HTTP worker scenario passed **1 test in 89.083 seconds**, then
+  retired its entire transient presenter registry and reread the canonical
+  completed turn plus successful content-free receipt through HTTP. The legacy
+  create/submit/list/reload path passed **1 test in 10.026 seconds**. Logs:
+  `/private/tmp/branespace-function-tool-receipts-http.log` and
+  `/private/tmp/branespace-function-tool-receipts-legacy-http.log`.
+- The memory-only Shell boundary, Accepted Agent-tools ADR checks and repository
+  architecture policy passed **23 tests in 13.059 seconds**. The production
+  Vite build passed in **869 ms**, retaining its existing large-chunk advisory.
+  Logs: `/private/tmp/branespace-function-tool-receipts-architecture.log` and
+  `/private/tmp/branespace-function-tool-receipts-build.log`. Ruff and whitespace
+  checks passed. No exhaustive suite or qualification gate ran.
+- An actual browser used the ordinary Agentic renderer/private bridge, the
+  production workspace geometry/theme, real Core routes and a deterministic
+  disposable model/MCP fixture. Two explicit approvals produced **2 model
+  calls, 1 loopback MCP call, no computer calls and 1 successful receipt**.
+  Reload retained the receipt and response, with no approval modal and no
+  additional effect. Evidence is in
+  `/private/tmp/branespace-function-tool-receipts-browser-evidence.json`; the
+  inspected screenshots, fixture files and console log are in
+  `/private/tmp/branespace-function-tool-receipts-browser-artifacts/`.
+  This fixture still bootstraps a synthetic parent key; normal installed Shell
+  bootstrap and the full integrated workflow remain separate gates. Its
+  optional spatial endpoint is absent, and the retired tool-approval observer
+  returns unavailable after completion; neither changes durable receipts.
+- Automatic approval review initially rejected the broad initial Run warning.
+  Read-only inspection verified the exact staged fixture worker and log-only
+  cancelled computer handler, then the retry was accepted. The first browser
+  attempt had already ended before any model/tool effect while that review was
+  resolved; its evidence was preserved. The fresh successful rehearsal used
+  the same verified fixture behavior and an actual loopback-only MCP connector.
+  No rejected action was bypassed, and no approval remains blocked.
+
+Both disposable servers and the dedicated browser session were stopped. No
+saved API credential, live home, shared daemon, dependency lock or release
+artifact changed. The remaining scope still includes explicit child-presenter
+retirement UX, typed role authority and first concrete tool, retained native
+roles, ordinary CLI orchestration, catalog renewal, static-bearer custody and
+reflection fences, OAuth lifecycle, remaining legacy guard alignment, and the
+complete disposable integrated rehearsal.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

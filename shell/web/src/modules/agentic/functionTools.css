@@ -67,3 +67,31 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.product-shell .agentic-tool-receipts {
+  margin-block: 0.6rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.agentic-tool-receipts summary {
+  cursor: pointer;
+}
+.agentic-tool-receipts li {
+  margin-block: 0.75rem;
+}
+.agentic-tool-receipts p {
+  margin-block: 0.35rem;
+}
+.agentic-tool-receipts time {
+  opacity: 0.75;
+}
+.agentic-tool-receipts__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.product-shell .agentic-tool-receipts [hidden] {
+  display: none;
+}

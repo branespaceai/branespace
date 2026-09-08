@@ -12,6 +12,33 @@ const mounted: FunctionToolProfileControls[] = [];
 afterEach(() => {
   mounted.splice(0).forEach((item) => item.dispose());
   document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+test("background permission refresh preserves collapsed details while explicit refresh reveals an error", async () => {
+  vi.useFakeTimers();
+  const operations = functionToolOperations();
+  const elements = buildWorkspace("quiet-permissions");
+  const controls = new FunctionToolProfileControls(
+    operations,
+    elements,
+    vi.fn(),
+  );
+  mounted.push(controls);
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  elements.runDetails.open = false;
+  operations.inspectFunctionToolGrants.mockRejectedValue(
+    new Error("catalog expired"),
+  );
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(2);
+  expect(controls.ready).toBe(false);
+  expect(elements.runDetails.open).toBe(false);
+  expect(elements.runDetailsSummary.textContent).toBe(
+    "Tool permissions unavailable",
+  );
+  await controls.refresh();
+  expect(elements.runDetails.open).toBe(true);
 });
 
 test("coalesces rapid limit changes and waits for the previous read to settle", async () => {

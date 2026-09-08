@@ -195,9 +195,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_sessions/commands.py"
-ceiling = 3472
-owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-163"
-reason = "Remaining durable-session lifecycle, archive deletion, contextual and generated artifacts, bounded default context, profile admission, provider-failure projection, cancellation, and recovery remain together. Submission and claim transactions have moved to agent_sessions/submission.py for the legacy worker and function-tool foreground owner."
+ceiling = 3473
+owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-163/ADR-159"
+reason = "Remaining durable-session lifecycle, archive deletion, contextual and generated artifacts, bounded default context, profile admission, provider-failure projection, cancellation, and recovery remain together. Submission and claim transactions have moved to agent_sessions/submission.py for the legacy worker and function-tool foreground owner. Expose the already accepted execution profile as read-only turn metadata."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -227,9 +227,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 5348
+ceiling = 5366
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159"
-reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction. Opt-in function-tool selection and canonical submission compose separate Profile and consent controls; no proof custody or new authority rules enter this controller."
+reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction. Opt-in function-tool selection and canonical submission compose separate Profile and consent controls; no proof custody or new authority rules enter this controller. Receipt lifecycle is delegated to a separate bounded read-only controller."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -571,9 +571,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/server/features/agent_sessions/composition.py"
-ceiling = 1446
-owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-163"
-reason = "Keep durable Agent Session dispatch, post-recovery profile reconciliation, activity, provider-failure projection, archive deletion, artifact publication, bounded context, and read composition in one server feature pending transport-neutral owner extraction."
+ceiling = 1447
+owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-163/ADR-159"
+reason = "Keep durable Agent Session dispatch, post-recovery profile reconciliation, activity, provider-failure projection, archive deletion, artifact publication, bounded context, and read composition in one server feature pending transport-neutral owner extraction. Project the canonical execution profile without consulting mutable Profile availability."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -724,9 +724,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/agentSessionClient.ts"
-ceiling = 1059
+ceiling = 1068
 owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-159"
-reason = "Keep the strict HTTP adapter for session lifecycle, archive deletion, activity streams, provider failures, attachment and artifact custody, and bounded turn projections in one versioned client boundary. Export the existing canonical acceptance parser for the separate function-tool client instead of duplicating turn validation."
+reason = "Keep the strict HTTP adapter for session lifecycle, archive deletion, activity streams, provider failures, attachment and artifact custody, and bounded turn projections in one versioned client boundary. Export the existing canonical acceptance parser for the separate function-tool client instead of duplicating turn validation. Admit the additive canonical execution-profile field while preserving historical responses."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -756,9 +756,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/rendering.ts"
-ceiling = 1815
-owner = "ADR-134/ADR-136/ADR-140/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155"
-reason = "Keep bounded transcript, Markdown, contextual-provider attachment failures, artifact and file preview, native-tool activity, output custody, context controls, exact ranked semantic-lineage item selection, and safe DOM rendering in one presentation module pending cohesive renderer extraction."
+ceiling = 1828
+owner = "ADR-134/ADR-136/ADR-140/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159"
+reason = "Keep bounded transcript, Markdown, contextual-provider attachment failures, artifact and file preview, native-tool activity, output custody, context controls, exact ranked semantic-lineage item selection, and safe DOM rendering in one presentation module pending cohesive renderer extraction. Receipt rendering stays in its own module; this renderer only places its DOM and preserves focus."
 review_by = 2026-10-31
 
 [[exceptions]]

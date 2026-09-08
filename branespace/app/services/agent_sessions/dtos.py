@@ -92,6 +92,7 @@ class AgentSessionTurnView:
     updated_at: str
     started_at: str | None
     terminal_at: str | None
+    execution_profile: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

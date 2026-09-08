@@ -228,6 +228,7 @@ class AgentSessionTurnResponse(BaseModel):
     updated_at: str
     started_at: str | None
     terminal_at: str | None
+    execution_profile: str | None = None
 
     @classmethod
     def from_projection(
@@ -268,6 +269,7 @@ class AgentSessionTurnResponse(BaseModel):
             updated_at=value.updated_at,
             started_at=value.started_at,
             terminal_at=value.terminal_at,
+            execution_profile=value.execution_profile,
         )
 
 

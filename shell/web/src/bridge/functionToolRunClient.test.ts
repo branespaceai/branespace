@@ -8,6 +8,7 @@ import {
   TOOL_SESSION_SCHEMA,
 } from "../presenter/functionToolProof";
 import { createTrustedShellSession } from "./trustedShellSession";
+import { receiptPageResponse } from "../../test-support/functionToolReceipts";
 
 const id = (n: number) =>
   `${String(n).padStart(8, "0")}-1111-4111-8111-111111111111`;
@@ -102,7 +103,9 @@ async function fixture() {
         job_id: JOB,
         run_id: RUN,
       };
-    } else if (url.pathname.endsWith("/presenter-session")) value = delivered;
+    } else if (url.pathname.endsWith("/tool-receipts"))
+      value = receiptPageResponse();
+    else if (url.pathname.endsWith("/presenter-session")) value = delivered;
     else if (method === "GET") value = operation;
     else {
       if (loseDecision) return new Response("unknown", { status: 503 });
@@ -192,6 +195,29 @@ async function fixture() {
 }
 
 describe("conversation-bound function-tool bridge", () => {
+  test("a fresh view reads durable receipts without owning the original approval session", async () => {
+    const f = await fixture();
+    const response = receiptPageResponse();
+    try {
+      const query = {
+        sessionId: response.session_id,
+        turnId: response.turn_id,
+      };
+      expect(
+        (await f.other.getTurnReceipts(query)).knownUnsuccessfulCount,
+      ).toBe(1);
+      expect(f.requests).toHaveLength(1);
+      expect(f.requests[0]?.method).toBe("GET");
+      expect(f.requests[0]?.url.pathname).toContain("/tool-receipts");
+      await expect(f.other.observeOperation(query)).rejects.toThrow();
+      expect(f.requests).toHaveLength(1);
+      f.other.clear();
+      await expect(f.other.getTurnReceipts(query)).rejects.toThrow();
+      expect(f.requests).toHaveLength(1);
+    } finally {
+      f.session.invalidate();
+    }
+  });
   test("signs the exact initial and tool decisions without exposing private material or crossing views", async () => {
     const f = await fixture();
     try {

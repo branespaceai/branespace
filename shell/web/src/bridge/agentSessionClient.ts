@@ -789,6 +789,11 @@ function parseTurn(value: unknown, expectedSessionId: string): AgentSessionTurn 
     "updated_at",
     "started_at",
     "terminal_at",
+    ...(value !== null &&
+    typeof value === "object" &&
+    Object.hasOwn(value, "execution_profile")
+      ? ["execution_profile"]
+      : []),
   ]);
   const sessionId = requireIdentity(record.session_id, "Turn session identity");
   if (sessionId !== expectedSessionId) {
@@ -815,6 +820,10 @@ function parseTurn(value: unknown, expectedSessionId: string): AgentSessionTurn 
     sessionId,
     state: parseTurnState(record.state),
     revision,
+    executionProfile:
+      record.execution_profile === undefined
+        ? null
+        : requireNullableIdentity(record.execution_profile, "Turn execution profile"),
     selection: parseSelection(record.selection),
     submittedMessageId: requireIdentity(
       record.submitted_message_id,

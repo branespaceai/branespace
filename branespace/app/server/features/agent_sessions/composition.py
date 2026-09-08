@@ -1382,6 +1382,7 @@ def _turn_projection(
         updated_at=value.updated_at,
         started_at=value.started_at,
         terminal_at=value.terminal_at,
+        execution_profile=value.execution_profile,
     )
 
 

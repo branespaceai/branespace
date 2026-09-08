@@ -1,0 +1,117 @@
+import { expect, test, vi } from "vitest";
+import {
+  receiptId,
+  receiptPage,
+  receiptPageResponse,
+  receiptTurn,
+} from "../../test-support/functionToolReceipts";
+import { createFunctionToolReceiptOperations } from "./functionToolReceiptClient";
+import type { TrustedRouteClient } from "./trustedRouteClient";
+
+function fixture() {
+  const get = vi
+    .fn<TrustedRouteClient["get"]>()
+    .mockResolvedValue(receiptPageResponse());
+  const mutation = vi.fn(() => {
+    throw new Error("A receipt read attempted a mutation");
+  });
+  const client: TrustedRouteClient = {
+    get,
+    post: mutation,
+    put: mutation,
+    delete: mutation,
+    postBinary: mutation,
+    postWithoutBody: mutation,
+  };
+  return {
+    get,
+    mutation,
+    operations: createFunctionToolReceiptOperations(client),
+  };
+}
+const query = { sessionId: receiptTurn.sessionId, turnId: receiptTurn.turnId };
+
+test("reads only metadata from the exact bounded turn route and distinguishes unknown from failed", async () => {
+  const f = fixture();
+  expect(await f.operations.getTurnReceipts(query)).toEqual(receiptPage);
+  expect(f.get).toHaveBeenCalledWith(
+    `/api/v1/agent-sessions/${query.sessionId}/turns/${query.turnId}/tool-receipts?after_sequence=0&page_limit=32`,
+    { signal: undefined, maxResponseBytes: 262_144 },
+  );
+  const unknown = {
+    ...receiptPageResponse(),
+    state: "outcome_unknown",
+    run_classification: "outcome_unknown",
+    items: [],
+    known_attempt_count: 0,
+    known_unsuccessful_count: 0,
+    completed_with_tool_limitations: false,
+  };
+  f.get.mockResolvedValueOnce(unknown);
+  const result = await f.operations.getTurnReceipts(query);
+  expect(result.runClassification).toBe("outcome_unknown");
+  expect(result.knownUnsuccessfulCount).toBe(0);
+  expect(result.items).toEqual([]);
+  const rejected = receiptPageResponse();
+  Object.assign(rejected.items[0]!, {
+    move_id: null,
+    settled_at: null,
+    rejected_at: rejected.items[0]!.observed_at,
+    stage: "proposal",
+  });
+  f.get.mockResolvedValueOnce(rejected);
+  expect(
+    (await f.operations.getTurnReceipts(query)).items[0]?.rejectedAt,
+  ).not.toBeNull();
+  expect(f.mutation).not.toHaveBeenCalled();
+});
+
+test("rejects foreign, unbounded, impossible and secret-bearing receipt projections", async () => {
+  const f = fixture();
+  const base = receiptPageResponse();
+  const row = base.items[0]!;
+  const invalid = [
+    { ...base, turn_id: receiptId(40) },
+    { ...base, session_id: receiptId(40) },
+    { ...base, raw_result: "private" },
+    { ...base, items: [{ ...row, arguments: "private" }] },
+    { ...base, items: [{ ...row, settlement: "outcome_unknown" }] },
+    { ...base, items: [{ ...row, settled_at: null }] },
+    { ...base, known_unsuccessful_count: 0 },
+    { ...base, completed_with_tool_limitations: false },
+    { ...base, items: [row, row] },
+    { ...base, next_after_sequence: 1 },
+    { ...base, execution_profile: "legacy.profile" },
+    { ...base, run_id: null },
+    { ...base, items: Array.from({ length: 33 }, () => row) },
+  ];
+  for (const value of invalid) {
+    f.get.mockResolvedValueOnce(value);
+    await expect(f.operations.getTurnReceipts(query)).rejects.toThrow();
+  }
+  await expect(
+    f.operations.getTurnReceipts({ ...query, afterSequence: 81 }),
+  ).rejects.toThrow();
+});
+
+test("invalid queries never dispatch and an unavailable read is never retried", async () => {
+  const f = fixture();
+  for (const invalid of [
+    { pageLimit: 65 },
+    { pageLimit: 0 },
+    { pageLimit: 1.5 },
+    { afterSequence: -1 },
+    { afterSequence: Number.MAX_SAFE_INTEGER + 1 },
+    { turnId: "../other" },
+  ]) {
+    await expect(
+      f.operations.getTurnReceipts({ ...query, ...invalid }),
+    ).rejects.toThrow();
+  }
+  expect(f.get).not.toHaveBeenCalled();
+  f.get.mockRejectedValueOnce(new Error("unavailable"));
+  await expect(f.operations.getTurnReceipts(query)).rejects.toThrow(
+    "unavailable",
+  );
+  expect(f.get).toHaveBeenCalledTimes(1);
+});

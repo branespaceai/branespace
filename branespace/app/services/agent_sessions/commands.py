@@ -2041,6 +2041,7 @@ class AgentSessionService:
             updated_at=record.updated_at,
             started_at=record.started_at,
             terminal_at=record.terminal_at,
+            execution_profile=record.execution_profile,
         )
 
     def _read_output_artifacts(

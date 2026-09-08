@@ -17,6 +17,7 @@ export class FunctionToolProfileControls {
   #request: AbortController | undefined;
   #refreshTask: Promise<void> | undefined;
   #refreshAgain = false;
+  #revealDetails = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #revision = 0;
   #readyUntil = 0;
@@ -111,8 +112,9 @@ export class FunctionToolProfileControls {
     await this.refresh();
   }
 
-  refresh(): Promise<void> {
+  refresh(revealDetails = true): Promise<void> {
     this.#readyUntil = 0;
+    this.#revealDetails ||= revealDetails;
     if (this.#refreshTask) {
       this.#refreshAgain = true;
       this.changed();
@@ -126,14 +128,16 @@ export class FunctionToolProfileControls {
     try {
       do {
         this.#refreshAgain = false;
-        await this.refreshOnce();
+        const revealDetails = this.#revealDetails;
+        this.#revealDetails = false;
+        await this.refreshOnce(revealDetails);
       } while (this.#refreshAgain && !this.#disposed);
     } finally {
       this.#refreshTask = undefined;
     }
   }
 
-  private async refreshOnce(): Promise<void> {
+  private async refreshOnce(revealDetails: boolean): Promise<void> {
     clearTimeout(this.#timer);
     this.#readyUntil = 0;
     const selection = this.selection;
@@ -193,14 +197,14 @@ export class FunctionToolProfileControls {
         this.elements.egress.textContent =
           "Data use: conversation, tool definitions and results go to the saved model; each tool’s destination is reviewed before execution.";
         this.#timer = setTimeout(
-          () => void this.refresh(),
+          () => void this.refresh(false),
           Math.max(1, expiry - performance.now() - 5000),
         );
       } else {
         this.#status.textContent = `${missing || "Some"} required permission${missing === 1 ? " needs" : "s need"} review in System → Profiles. Then refresh here.`;
         this.elements.runDetailsSummary.textContent =
           "Tool permissions need review";
-        this.elements.runDetails.open = true;
+        if (revealDetails) this.elements.runDetails.open = true;
       }
     } catch {
       if (revision === this.#revision && !this.#disposed) {
@@ -208,7 +212,7 @@ export class FunctionToolProfileControls {
           "Permissions could not be checked. Refresh, or review this Profile in System → Profiles.";
         this.elements.runDetailsSummary.textContent =
           "Tool permissions unavailable";
-        this.elements.runDetails.open = true;
+        if (revealDetails) this.elements.runDetails.open = true;
       }
     } finally {
       clearTimeout(deadline);

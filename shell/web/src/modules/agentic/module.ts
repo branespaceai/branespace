@@ -118,6 +118,8 @@ import {
 import "./agentic.css";
 import "./attachments.css";
 import "./functionTools.css";
+import { FunctionToolReceiptControls } from "./functionToolReceipts";
+import { isFunctionToolSessionTurn } from "../../contracts/functionToolReceipts";
 
 const QUERY_DEADLINE_MS = 8_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
@@ -416,6 +418,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   #functionToolProfiles: FunctionToolProfileControls | undefined;
   #functionToolRun: FunctionToolRunControls | undefined;
   #functionToolAttention = false;
+  #functionToolReceipts: FunctionToolReceiptControls | undefined;
   #selectedModelId: string | undefined;
   #authority: ModelOnlyRunAuthority | undefined;
   #authorityProfileRepairRequired = false;
@@ -551,6 +554,9 @@ class AgenticWorkspaceController implements FrontendViewController {
     const elements = buildWorkspace(this.context.view.id);
     this.#elements = elements;
     if (this.#operations?.functionTools) {
+      this.#functionToolReceipts = new FunctionToolReceiptControls(
+        this.#operations.functionTools,
+      );
       this.#functionToolProfiles = new FunctionToolProfileControls(
         this.#operations.functionTools, elements, () => this.updateCommandAvailability(),
       );
@@ -820,6 +826,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#active = true;
     this.#elements?.root.removeAttribute("aria-hidden");
     this.#functionToolRun?.setActive(true);
+    this.#functionToolReceipts?.setActive(true);
     if (this.#elements?.operationApproval.hidden === false) {
       queueMicrotask(() => {
         if (
@@ -844,6 +851,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   deactivate(): void {
     this.#active = false;
     this.#functionToolRun?.setActive(false);
+    this.#functionToolReceipts?.setActive(false);
     this.cancelConversationFollow();
     this.#conversationFollowScrollTop = undefined;
     this.clearSessionPoll();
@@ -868,6 +876,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   private unmount(): void {
     this.#functionToolProfiles?.dispose();
     this.#functionToolRun?.dispose();
+    this.#functionToolReceipts?.dispose();
+    this.#functionToolReceipts = undefined;
     this.#functionToolProfiles = undefined;
     this.#functionToolRun = undefined;
     this.cancelConversationFollow();
@@ -2482,6 +2492,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     view: AgentSessionView,
   ): void {
     this.#functionToolRun?.reconcile(view);
+    this.#functionToolReceipts?.reconcile(view);
     this.syncActivityDisclosureState(view);
     renderAgentSession(
       elements,
@@ -2492,6 +2503,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.eligibleArtifactVersionIds(view),
       this.#activityDisclosureByTurn,
       (turnId, open) => this.rememberActivityDisclosure(turnId, open),
+      (turn) => this.#functionToolReceipts?.elementFor(turn),
     );
     this.hydrateArtifactPreviews(elements);
     this.scheduleConversationFollow(elements);
@@ -3749,8 +3761,14 @@ class AgenticWorkspaceController implements FrontendViewController {
 
   private isFunctionToolTurn(turnId: string): boolean {
     if (this.#functionToolRun?.owns(turnId)) return true;
-    const presetId = this.#selectedSession?.turns.find((turn) => turn.turnId === turnId)?.selection.presetId;
-    return this.#profileChoices.some((choice) => choice.preset.presetId === presetId && choice.preset.family === FUNCTION_TOOL_FAMILY);
+    const turn = this.#selectedSession?.turns.find(
+      (turn) => turn.turnId === turnId,
+    );
+    if (turn?.executionProfile != null) return isFunctionToolSessionTurn(turn);
+    const presetId = turn?.selection.presetId;
+    return this.#profileChoices.some(
+      (choice) => choice.preset.presetId === presetId && choice.preset.family === FUNCTION_TOOL_FAMILY,
+    );
   }
 
   private selectedProfileMatches(expected: SelectableSequentialProfile): boolean {

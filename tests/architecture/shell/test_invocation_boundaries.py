@@ -118,6 +118,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "contracts/functionToolRuns.ts",
                 "modules/agentic/functionToolControls.ts",
                 "modules/agentic/functionToolProfiles.ts",
+                "contracts/functionToolReceipts.ts",
+                "modules/agentic/functionToolReceipts.ts",
             )
         )
         for forbidden in (
@@ -138,6 +140,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 shell_web_files_containing(sources, route),
                 ("bridge/functionToolRunClient.ts",),
             )
+        receipt_client = shell_web_required_source(sources, "bridge/functionToolReceiptClient.ts")
+        self.assertIn("/tool-receipts?after_sequence=", receipt_client)
+        for forbidden in ("client.post(", "client.delete(", "client.put(", "client.patch("):
+            self.assertNotIn(forbidden, receipt_client)
 
     def test_web_shell_capability_invocation_authorization_is_narrow(self) -> None:
         sources = shell_web_source_map()

@@ -381,6 +381,9 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         ):
             submitted = self.submit()
             turn = submitted.turn
+            self.assertEqual(
+                turn.execution_profile, self.f.roles.profile.record.document.execution_profile
+            )
             before = self.h.events.list_events()
             self.assertEqual(self.submit(), submitted)
             with self.assertRaises(FunctionToolWebEndpointConflict):
@@ -486,6 +489,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             self.assertEqual(current["state"], "finished")
         canonical = self.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
         self.assertEqual(canonical.state, "completed")
+        self.assertEqual(canonical.execution_profile, turn.execution_profile)
         self.assertEqual(
             canonical.output_text_blocks, (run_fixture.worker_fixture.FINAL["assistant_text"],)
         )

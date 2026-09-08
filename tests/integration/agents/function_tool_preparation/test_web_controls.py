@@ -10,6 +10,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.lifespan import AppServerLifespan
+from branespace.app.server.features.agent_runs.function_tool_inspection import (
+    AppFunctionToolInspectionEndpoint,
+)
+from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agent_sessions import function_tool_routes as routes
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
@@ -40,11 +44,43 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                         ),
                     ),
                     function_tool_web_endpoint=self.endpoint,
+                    function_tool_inspection_endpoint=AppFunctionToolInspectionEndpoint(
+                        app_home=self.h.home
+                    ),
+                    agent_session_endpoint=AppAgentSessionEndpoint(
+                        service=self.f.f.sessions, worker=None
+                    ),
                 )
             )
         )
         self.addCleanup(self.client.close)
         self.endpoint = _HttpControls(self, self.client)
+
+    def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
+        super().test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
+        # Retiring all transient approval custody does not retire durable history.
+        self.f.registry.close()
+        path = f"/api/v1/agent-sessions/{self.f.f.session_id}"
+        response = self.client.get(path, headers=AUTHORIZATION)
+        self.assertEqual(response.status_code, 200, response.text)
+        turn = response.json()["turns"][-1]
+        self.assertEqual(
+            turn["execution_profile"], self.f.roles.profile.record.document.execution_profile
+        )
+        receipts = self.client.get(
+            f"{path}/turns/{turn['turn_id']}/tool-receipts?page_limit=1",
+            headers=AUTHORIZATION,
+        )
+        self.assertEqual(receipts.status_code, 200, receipts.text)
+        self.assertEqual(receipts.headers.get("cache-control"), "no-store")
+        page = receipts.json()
+        self.assertEqual(page["execution_profile"], turn["execution_profile"])
+        self.assertEqual((page["state"], page["known_attempt_count"]), ("completed", 1))
+        self.assertEqual(page["known_unsuccessful_count"], 0)
+        self.assertEqual(page["items"][0]["settlement"], "succeeded")
+        self.assertEqual(page["items"][0]["effect_certainty"], "confirmed")
+        self.assertNotIn("hosted Web argument", receipts.text)
+        self.assertNotIn("hosted Web result", receipts.text)
 
 
 class _HttpControls:

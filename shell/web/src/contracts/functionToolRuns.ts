@@ -1,6 +1,7 @@
 import type { AgentSessionTurnSubmissionOutcome } from "./agentic";
 import type { FunctionToolGrantOperations } from "./functionToolGrants";
 import type { FunctionToolProfileOperations } from "./functionTools";
+import type { FunctionToolReceiptOperations } from "./functionToolReceipts";
 
 export interface FunctionToolRunSelection {
   readonly presetId: string;
@@ -75,7 +76,8 @@ type DecisionRequest = TurnRequest & {
 /** Conversation-bound controls; no proof, key, packet or generic invocation escapes. */
 export interface FunctionToolConversationOperations
   extends Pick<FunctionToolProfileOperations, "listFunctionToolProfiles">,
-    Pick<FunctionToolGrantOperations, "inspectFunctionToolGrants"> {
+    Pick<FunctionToolGrantOperations, "inspectFunctionToolGrants">,
+    FunctionToolReceiptOperations {
   submit(
     options: FunctionToolRunSelection & {
       readonly sessionId: string;

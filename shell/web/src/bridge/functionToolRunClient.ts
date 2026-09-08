@@ -34,6 +34,7 @@ import {
   type OperationConsentMaterial,
 } from "./functionToolRunProjections";
 import type { TrustedRouteClient } from "./trustedRouteClient";
+import { createFunctionToolReceiptOperations } from "./functionToolReceiptClient";
 
 /** Internal construction seam. None of these operations is exposed to a view. */
 export interface FunctionToolRunAuthority {
@@ -91,6 +92,7 @@ export function createFunctionToolConversationHost(
 ): FunctionToolConversationHost {
   const turns = new Map<string, OwnedTurn>();
   const profiles = createFunctionToolProfileOperations(client);
+  const receipts = createFunctionToolReceiptOperations(client);
   const grants = createFunctionToolGrantOperations(
     client,
     () => authority.current().metadata.presenterSessionId,
@@ -149,6 +151,12 @@ export function createFunctionToolConversationHost(
           throw unavailable();
       }
       const operations: FunctionToolConversationOperations = {
+        async getTurnReceipts(options) {
+          requireView();
+          const page = await receipts.getTurnReceipts(options);
+          requireView();
+          return page;
+        },
         listFunctionToolProfiles(options) {
           requireView();
           return profiles.listFunctionToolProfiles(options);

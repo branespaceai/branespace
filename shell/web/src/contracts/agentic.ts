@@ -358,6 +358,8 @@ export interface AgentSessionTurn {
   readonly sessionId: string;
   readonly state: AgentSessionTurnState;
   readonly revision: number;
+  /** Canonical accepted execution profile; absent on older Core projections. */
+  readonly executionProfile?: string | null;
   readonly selection: AgentSessionSelection;
   readonly submittedMessageId: string;
   readonly submittedTextBlocks: readonly string[];

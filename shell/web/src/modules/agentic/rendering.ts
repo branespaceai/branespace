@@ -791,8 +791,15 @@ export function renderAgentSession(
     AgentSessionActivityDisclosureState
   > = new Map(),
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
+  toolReceiptsForTurn?: (turn: AgentSessionTurn) => HTMLElement | undefined,
 ): void {
   const focusedActivityTurnId = focusedActivitySummaryTurnId(elements.history);
+  const focusedToolControl =
+    document.activeElement instanceof HTMLElement &&
+    elements.history.contains(document.activeElement) &&
+    document.activeElement.closest(".agentic-tool-receipts")
+      ? document.activeElement
+      : undefined;
   elements.resultSection.classList.remove("agentic-result-card--notice");
   elements.resultSection.hidden = true;
   clearNode(elements.result);
@@ -884,10 +891,14 @@ export function renderAgentSession(
         eligibleArtifactVersionIds,
         activityDisclosureByTurn.get(turn.turnId),
         onActivityDisclosureToggle,
+        toolReceiptsForTurn?.(turn),
       ),
     );
   }
   restoreActivitySummaryFocus(elements.history, focusedActivityTurnId);
+  if (focusedToolControl?.isConnected) {
+    focusedToolControl.focus({ preventScroll: true });
+  }
 }
 
 function turnAtFirstTurnArtifactVersionAppearances(
@@ -971,6 +982,7 @@ function renderSessionMessage(
   eligibleArtifactVersionIds: ReadonlySet<string> = new Set(),
   activityDisclosure?: AgentSessionActivityDisclosureState,
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
+  toolReceipts?: HTMLElement,
 ): HTMLElement {
   const isUser = role === "user";
   const card = element(
@@ -1042,6 +1054,7 @@ function renderSessionMessage(
   } else if (turnState !== undefined) {
     content.append(turnState);
   }
+  if (!isUser && toolReceipts !== undefined) content.append(toolReceipts);
   if (blocks.length > 0) {
     if (isUser) {
       for (const block of blocks) {
