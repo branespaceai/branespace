@@ -4,24 +4,17 @@ from __future__ import annotations
 
 import time
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
 from uuid import uuid4
 
 from branespace.app.runtime.oauth_registration_terminal import review_oauth_client_registration
 from branespace.app.services.authorizations.source_admission import (
-    current_oauth_profile,
-    validate_oauth_source_connection,
-)
-from branespace.app.services.connections.contract_resolution import (
-    resolve_activated_connection_type,
+    resolve_oauth_source_origin,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.authorizations.registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
-from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
@@ -33,7 +26,6 @@ from branespace.kernel.domain.governance.commands import (
     CommandDescriptor,
     CommandRequest,
 )
-from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
@@ -86,17 +78,6 @@ def oauth_callback_uri(core_port):
     if type(core_port) is not int or not 1 <= core_port <= 65535:
         raise ClientRegistrationUnavailable
     return f"http://127.0.0.1:{core_port}{OAUTH_CALLBACK_PATH}"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class _RegistrationOrigin:
-    source: object
-    profile: object
-    connection_id: str
-    connection_revision: int
-    connection_digest: str
-    endpoint: str
-    allowed_secret_names: frozenset
 
 
 class OAuthClientRegistrationCommands:
@@ -243,35 +224,15 @@ class OAuthClientRegistrationCommands:
                 return registration, store.get_slot(registration.payload["slot_digest"]), origin
 
     def _origin(self, database, source_id, revision):
-        source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
-            source_id
-        )
-        if source is None or source.state != "active" or source.revision != revision:
-            raise ClientRegistrationUnavailable
-        connection, connection_revision = SQLiteConnectionStore(
-            database
-        ).get_active_with_event_revision(source.connection_id)
-        declaration = resolve_activated_connection_type(
-            self._home, self._roots, connection.connection_type_id
-        )
-        profile = current_oauth_profile(
+        return resolve_oauth_source_origin(
+            database=database,
             runtime=self._mounted.loading_result_for_host(
                 app_home=self._home, source_roots=self._roots
             ),
             home=self._home,
             plugin_source_roots=self._roots,
-        )
-        projection = validate_oauth_source_connection(
-            source=source, connection=connection, declaration=declaration, profile=profile
-        )
-        return _RegistrationOrigin(
-            source,
-            profile,
-            connection.connection_id,
-            connection_revision,
-            connection_binding_digest(connection),
-            projection.payload["endpoint"],
-            declaration.allowed_secret_names,
+            source_id=source_id,
+            revision=revision,
         )
 
 

@@ -1508,6 +1508,106 @@ rebuild. Rebuild reconstructs only metadata from complete validated events and
 never reruns origin admission or changes registration eligibility. No credential
 or authorization state is seeded by the registration projection migration.
 
+## Frozen registration selections
+
+The selection-record clarification on 2026-09-08 fixes the existing downstream
+selection's closed metadata encoding. This value never authorizes an effect or
+proves currentness merely by construction. Its complete fields and the exact
+typed-parent branch are:
+
+```json
+{
+  "record_fields": [
+    "schema_id", "schema_version", "selection_id", "revision", "slot_digest",
+    "consumer_class", "consumer_binding", "connection_id", "connection_revision",
+    "connection_binding_digest", "connection_type_id", "connection_type_declaration_digest",
+    "authorization_profile_id", "authorization_profile_digest", "registration_id", "registration_record_digest",
+    "presenter_origin", "presenter_session_id", "options_snapshot_id", "options_snapshot_digest",
+    "option_id", "option_expires_at_epoch_ms", "nonce"
+  ],
+  "typed_parent_fields": [
+    "capability_name", "provider_id", "provider_plugin_id", "activated_manifest_digest", "runtime_artifact_revision",
+    "contract_steward_plugin_id", "contract_id", "contract_digest",
+    "typed_contract_policy_digest", "protected_resource_compatibility_facet_digest"
+  ]
+}
+```
+
+The schema id is `connection.authorization.oauth.client_registration_selection.v1`
+and schema version is integer 1. `selection_id`, `registration_id`,
+`options_snapshot_id` and `option_id` are canonical UUIDs. `revision`,
+`connection_revision` and `option_expires_at_epoch_ms` are positive signed-64
+integers. Hashes use the existing lowercase SHA-256 encoding. The profile is the
+sole v1 profile; current profile and registration compatibility are separate
+host checks. `nonce` is exactly 64 lowercase hexadecimal characters.
+
+For `remote_mcp`, `consumer_binding` contains exactly `remote_source_binding`
+and `remote_source_binding_digest`. The full binding uses the Accepted ADR-159
+normalized source contract, must be OAuth, and must match the outer type and
+profile coordinates; its independently computed digest must match. For
+`typed_capability`, only the ten named typed-parent fields are present, with
+exact bounded public identifiers and digests. The outer type, profile and
+connection binding apply to both variants. Mixed or unknown fields reject.
+
+`presenter_origin` is `local.cli` with a null `presenter_session_id`, or
+`local.http` with the trusted presenter's canonical session UUID. The snapshot
+digest commits the exact offered options; its id, chosen option, nonce and
+expiry are retained as selection provenance. Admission must verify the
+host-issued snapshot against the actual presenter and current parents, consume
+the exact choice once and check expiry before publication. Historical decoding
+does not reapply the snapshot's clock or turn it into runtime authority.
+
+The controlling-terminal custom-source command prepares and consumes its
+snapshot within one host operation. Its snapshot digest uses
+H(`connection.authorization.oauth.client_registration_options.v1`, complete
+snapshot). That snapshot contains the schema id/version, random `snapshot_id`,
+consumer and exact connection/type/profile coordinates above, the public
+`protected_resource_endpoint`, presenter origin/session, `expires_at_epoch_ms`,
+nonce, `expected_slot` (slot digest, monotone revision and exact current
+selection id/digest or null), and `options`. Each option binds a random
+`option_id`, the full `registration_record` and its independent
+`registration_record_digest`. For this single-slot operator origin the only
+compatible current record is offered; its absence is non-ready and its sole
+presence still requires an explicit choice. The snapshot is bounded to 65,536
+bytes and immutable. It is created from current host facts, not accepted from
+CLI flags or remote input. The resulting selection keeps only its commitment
+and chosen coordinates; the snapshot is not a second durable object or an
+approval for either OAuth effect phase.
+
+`slot_digest` is H(`connection.authorization.oauth.client_registration_selection.slot.v1`,
+`{consumer_class, connection_id, source_id}`) for a remote consumer, or the same
+domain with `{consumer_class, connection_id, provider_plugin_id, provider_id}`
+for a typed consumer. Revisions, artifacts, registrations and option coordinates
+are provenance, not slot keys. Each published selection is immutable with a
+fresh UUID and the next slot revision; a current-pointer change or clear never
+mutates or revives its predecessor. The record digest is H(schema id, complete
+payload). All record values are immutable snapshots bounded to 32,768 bytes.
+
+The host's selection journal uses the same neutral exact-predecessor slot rule
+as the client catalog. The slot's internal immutable-record coordinate is
+encoded here as `{selection_id, record_digest}`. A published event's subject is
+the new selection UUID with subject revision 1 and expected revision 0; the
+record's `revision` is instead the next monotone slot revision. Clearing targets
+the exact current selection with subject revision 2 and expected revision 1,
+increments the slot revision and retains its immutable record. Cleared or
+superseded UUIDs are never reused. The explicit `expected_slot_revision` prevents
+an emptied slot from accepting stale preparation. Publishing and clearing append
+one event atomically under the exact current slot and trusted command/option
+admission. Historical replay never reruns the presenter or grants authority.
+
+Each selection is a brane of its record schema type. Its publication creates
+one `connection.authorization.oauth.client_registration_selection.registration.v1`
+relation with ordered brane participants `selection` (position 1) and
+`registration` (position 2); the relation id is UUIDv5 of the selection UUID and
+that relation type, and its source event is the selection publication. The
+selected registration publication and the named canonical connection revision
+must precede selection publication and match its repeated coordinates. A custom
+source parent is checked against its canonical history at that publication.
+Reads retain these historical joins after current parents change. The current
+slot may be computed directly from canonical events; no separate pointer table
+is required. Graph repair rebuilds only from those events and never replaces
+an unrelated brane or relation sharing an identity.
+
 ## Frozen public metadata normalization
 
 The standard profile uses the RFC 9728 `oauth-protected-resource` and RFC 8414
@@ -2302,6 +2402,8 @@ credentials, credential derivatives, vault addresses, or secret references.
 | --- | --- | --- |
 | client_registration.published | registration_id, slot_digest, registration_record, record_digest, expected_catalog_current, supersedes_registration_id_and_digest | one publication replaces exact current slot in one event; null predecessor iff empty |
 | client_registration.retired | registration_id, slot_digest, record_digest | exact current slot only; no replacement and no cross-slot target |
+| client_registration_selection.published | selection_id, slot_digest, selection_record, record_digest, expected_slot_revision, supersedes_selection_id_and_digest | fresh immutable UUID; full closed record; exact predecessor and next slot revision; trusted presenter and current option/parents required at admission |
+| client_registration_selection.cleared | selection_id, slot_digest, record_digest, expected_slot_revision | exact current record only; preserves history and increments the slot revision even when emptied |
 | operation.reserved | operation_id, authorization_id, connection_id, operation_kind, predecessor_state, expected_connection_revision, expected_authorization_revision, lease_generation, owner_digest, request_commitment_digest, deadline_epoch_ms | kinds authorize, reauthorize, refresh, reconcile, disconnect; one writer lease, retain exact predecessor/quarantine |
 | operation.staged | operation_id, authorization_id, from_stage, to_stage, lease_generation, stage_commitment_digest | exact closed stage predecessor and matching lease |
 | approval.transitioned | approval_id, operation_id, authorization_id, phase, from_state, to_state, approval_record, record_digest, presenter_proof_digest | phases metadata_discovery or browser_ceremony; separate prepared/approved/consumed graph; CLI proof null only for validated controlling-terminal branch |

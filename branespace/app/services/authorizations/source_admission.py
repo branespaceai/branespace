@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from branespace.app.services.connections.contract_resolution import (
     ResolvedConnectionType,
+    resolve_activated_connection_type,
     validate_connection_settings_against_schema,
 )
 from branespace.app.services.plugin_management.activated_contracts.queries import (
@@ -16,9 +18,16 @@ from branespace.app.services.plugin_runtime.authorization_profiles import (
     AuthorizationProfileRuntimeFacet,
     require_current_authorization_profile,
 )
+from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
+from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
 from branespace.kernel.domain.remote_tools.sources import CustomRemoteSource
-from branespace.kernel.domain.substrate.connections import ConnectionRecord, ConnectionStatus
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionRecord,
+    ConnectionStatus,
+    connection_binding_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
@@ -30,6 +39,49 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 class OAuthSourceUnavailable(ValueError):
     def __init__(self):
         super().__init__("oauth_source_unavailable")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OAuthSourceOrigin:
+    source: CustomRemoteSource
+    profile: AuthorizationProfileRuntimeFacet
+    connection_id: str
+    connection_revision: int
+    connection_digest: str
+    endpoint: str
+    allowed_secret_names: frozenset[str]
+
+
+def resolve_oauth_source_origin(
+    *, database, home, plugin_source_roots, runtime, source_id, revision
+):
+    """Shared registration/selection admission; mutating callers hold the local writer."""
+    source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
+        source_id
+    )
+    if source is None or source.state != "active" or source.revision != revision:
+        raise OAuthSourceUnavailable
+    connection, connection_revision = SQLiteConnectionStore(
+        database
+    ).get_active_with_event_revision(source.connection_id)
+    declaration = resolve_activated_connection_type(
+        home, plugin_source_roots, connection.connection_type_id
+    )
+    profile = current_oauth_profile(
+        runtime=runtime, home=home, plugin_source_roots=plugin_source_roots
+    )
+    projection = validate_oauth_source_connection(
+        source=source, connection=connection, declaration=declaration, profile=profile
+    )
+    return OAuthSourceOrigin(
+        source,
+        profile,
+        connection.connection_id,
+        connection_revision,
+        connection_binding_digest(connection),
+        projection.payload["endpoint"],
+        declaration.allowed_secret_names,
+    )
 
 
 def current_oauth_profile(*, runtime, home, plugin_source_roots):

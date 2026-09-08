@@ -46,7 +46,22 @@ its confirmation phrase on `/dev/tty`. Source, connection, profile or catalog
 changes during review invalidate publication. An uncertain outcome reports the
 registration id for inspection.
 
-This R&D checkpoint ends at local registration. The callback receiver,
+Select that registration explicitly from a fresh controlling-terminal option:
+
+```text
+branespace connections oauth-client-selections select --source SOURCE_ID --expected-source-revision 1 --core-port 8765 --home HOME --plugin-source-root CATALOG
+branespace connections oauth-client-selections show SELECTION_ID --home HOME
+```
+
+The selection command presents the compatible current registration, exact
+source and connection, and any previous selection. Type the displayed
+`SELECT <option id>` phrase to choose it, or `CANCEL`. One available option is
+still an explicit choice. Options expire after 120 seconds; source, connection,
+registration or profile changes invalidate them. The saved selection remains
+inspectable after replacement or restart, and an uncertain result reports its
+selection id. Selection does not grant authorization or make OAuth tools ready.
+
+This R&D checkpoint includes local registration and selection. The callback receiver,
 metadata-discovery approval, browser ceremony, token custody and OAuth tool
 readiness are still under implementation. The registration command itself
 does not start a receiver or contact the issuer.

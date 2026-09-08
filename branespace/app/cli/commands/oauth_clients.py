@@ -14,6 +14,12 @@ from branespace.app.services.authorizations.client_registrations import (
     OAuthClientRegistrationCommands,
     inspect_oauth_client_registration,
 )
+from branespace.app.services.authorizations.registration_selections import (
+    ClientSelectionDeclined,
+    ClientSelectionOutcomeUnknown,
+    OAuthClientRegistrationSelectionCommands,
+    inspect_oauth_registration_selection,
+)
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -66,6 +72,25 @@ def register_oauth_client_parsers(
         help="Configured local Core listener port for its fixed OAuth callback.",
     )
     register.set_defaults(func=run_register)
+    selections = subcommands.add_parser(
+        "oauth-client-selections", help="Select a registered OAuth client for one exact source."
+    )
+    selection_actions = selections.add_subparsers(dest="oauth_selection_action", required=True)
+    select = selection_actions.add_parser(
+        "select", help="Choose from fresh options on the controlling terminal."
+    )
+    add_home_argument(select)
+    add_plugin_source_roots_argument(select)
+    select.add_argument("--source", required=True)
+    select.add_argument("--expected-source-revision", type=int, required=True)
+    select.add_argument("--core-port", type=int, default=DEFAULT_SERVER_PORT)
+    select.set_defaults(func=run_select)
+    selection_show = selection_actions.add_parser(
+        "show", help="Inspect one immutable client selection."
+    )
+    add_home_argument(selection_show)
+    selection_show.add_argument("selection_id")
+    selection_show.set_defaults(func=run_selection_show)
 
 
 def _render(registration):
@@ -139,5 +164,63 @@ def run_register(args):
                 asyncio.run(mounted.stop())
             except Exception, KeyboardInterrupt:
                 print("Client registration runtime shutdown failed.", file=sys.stderr)
+                exit_code = 1
+    return exit_code
+
+
+def _render_selection(selection):
+    print(
+        json.dumps(
+            {"selection": to_json_compatible(selection.payload), "record_digest": selection.digest},
+            sort_keys=True,
+            ensure_ascii=True,
+            allow_nan=False,
+        )
+    )
+
+
+def run_selection_show(args):
+    try:
+        selection = inspect_oauth_registration_selection(
+            home=args.home, selection_id=args.selection_id
+        )
+        if selection is None:
+            print("Client selection not found.", file=sys.stderr)
+            return 1
+        _render_selection(selection)
+        return 0
+    except Exception, KeyboardInterrupt:
+        print("Client selection inspection unavailable.", file=sys.stderr)
+        return 1
+
+
+def run_select(args):
+    mounted, exit_code = None, 1
+    try:
+        home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
+        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        asyncio.run(mounted.start())
+        selection = OAuthClientRegistrationSelectionCommands(
+            home=home, plugin_source_roots=roots, mounted_runtime=mounted, core_port=args.core_port
+        ).select_from_controlling_terminal(
+            source_id=args.source, expected_source_revision=args.expected_source_revision
+        )
+        _render_selection(selection)
+        exit_code = 0
+    except ClientSelectionDeclined:
+        print("Client selection cancelled.", file=sys.stderr)
+    except ClientSelectionOutcomeUnknown as exc:
+        print(
+            json.dumps({"outcome": "unknown", "selection_id": exc.selection_id}, ensure_ascii=True),
+            file=sys.stderr,
+        )
+    except Exception, KeyboardInterrupt:
+        print("Client selection unavailable; no authorization was granted.", file=sys.stderr)
+    finally:
+        if mounted is not None:
+            try:
+                asyncio.run(mounted.stop())
+            except Exception, KeyboardInterrupt:
+                print("Client selection runtime shutdown failed.", file=sys.stderr)
                 exit_code = 1
     return exit_code

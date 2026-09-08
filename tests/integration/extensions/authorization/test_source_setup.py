@@ -26,6 +26,13 @@ from branespace.app.services.authorizations.client_registrations import (
     OAuthClientRegistrationCommands,
     inspect_oauth_client_registration,
 )
+from branespace.app.services.authorizations.registration_selections import (
+    ClientSelectionDeclined,
+    ClientSelectionOutcomeUnknown,
+    ClientSelectionUnavailable,
+    OAuthClientRegistrationSelectionCommands,
+    inspect_oauth_registration_selection,
+)
 from branespace.app.services.connections import create_connection, update_connection
 from branespace.app.services.connections.contract_resolution import (
     resolve_activated_connection_type,
@@ -46,6 +53,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tools.repository_paths import REPOSITORY_ROOT
@@ -508,3 +516,247 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(disabled["source"]["state"], "disabled")
         deleted = cli("delete", identity, "--expected-source-revision", "3")
         self.assertEqual(deleted["source"]["state"], "deleted")
+
+    def selection_setup(self):
+        registration_commands, source, arguments = self.registration_command()
+        with self.review_patch(return_value=True):
+            registration = registration_commands.register_from_controlling_terminal(**arguments)
+        commands = OAuthClientRegistrationSelectionCommands(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8765,
+        )
+        return commands, source, registration, registration_commands, arguments
+
+    @staticmethod
+    def selection_patch(**kwargs):
+        return patch(
+            "branespace.app.services.authorizations.registration_selections.select_oauth_client_registration",
+            **kwargs,
+        )
+
+    def test_cli_selects_exact_fresh_option_and_inspects_durable_choice(self):
+        _, source, registration, _, _ = self.selection_setup()
+        before = last_event_sequence(self.home)
+        output, errors = io.StringIO(), io.StringIO()
+        with (
+            self.selection_patch(
+                side_effect=lambda *, snapshot: snapshot["options"][0]["option_id"]
+            ) as chooser,
+            redirect_stdout(output),
+            redirect_stderr(errors),
+            patch("socket.getaddrinfo", side_effect=AssertionError("selection did DNS")),
+        ):
+            code = main(
+                [
+                    "connections",
+                    "oauth-client-selections",
+                    "select",
+                    "--home",
+                    str(self.home),
+                    "--plugin-source-root",
+                    str(self.roots[0]),
+                    "--source",
+                    source.source_brane_id,
+                    "--expected-source-revision",
+                    "1",
+                ]
+            )
+        self.assertEqual(code, 0, errors.getvalue())
+        rendered = json.loads(output.getvalue())
+        selected = inspect_oauth_registration_selection(
+            home=self.home, selection_id=rendered["selection"]["selection_id"]
+        )
+        snapshot = chooser.call_args.kwargs["snapshot"]
+        self.assertEqual(
+            selected.payload["registration_id"], registration.payload["registration_id"]
+        )
+        self.assertEqual(selected.payload["registration_record_digest"], registration.digest)
+        self.assertEqual(
+            selected.payload["consumer_binding"]["remote_source_binding"], source.binding.payload
+        )
+        self.assertEqual(
+            selected.payload["options_snapshot_digest"],
+            value_digest("connection.authorization.oauth.client_registration_options.v1", snapshot),
+        )
+        self.assertEqual(selected.payload["option_id"], snapshot["options"][0]["option_id"])
+        self.assertEqual(len(snapshot["options"]), 1)
+        self.assertEqual(last_event_sequence(self.home), before + 1)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            code = main(
+                [
+                    "connections",
+                    "oauth-client-selections",
+                    "show",
+                    selected.payload["selection_id"],
+                    "--home",
+                    str(self.home),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output.getvalue()), rendered)
+
+    def test_selection_never_defaults_and_rejects_missing_registration_or_changed_callback(self):
+        commands, source, _, _, _ = self.selection_setup()
+        before = last_event_sequence(self.home)
+        for choice, error in (
+            (None, ClientSelectionDeclined),
+            (True, ClientSelectionUnavailable),
+            (str(uuid4()), ClientSelectionUnavailable),
+        ):
+            with (
+                self.subTest(choice=choice),
+                self.selection_patch(return_value=choice),
+                self.assertRaises(error),
+            ):
+                commands.select_from_controlling_terminal(
+                    source_id=source.source_brane_id, expected_source_revision=1
+                )
+        wrong_callback = OAuthClientRegistrationSelectionCommands(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8766,
+        )
+        with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
+            wrong_callback.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        chooser.assert_not_called()
+        self.assertEqual(last_event_sequence(self.home), before)
+        unregistered = self.commands.create(
+            **(self.body | {"idempotency_key": str(uuid4())})
+        ).source
+        before = last_event_sequence(self.home)
+        with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
+            commands.select_from_controlling_terminal(
+                source_id=unregistered.source_brane_id, expected_source_revision=1
+            )
+        chooser.assert_not_called()
+        self.assertEqual(last_event_sequence(self.home), before)
+
+    def test_source_change_during_selection_invalidates_fresh_option(self):
+        commands, source, _, _, _ = self.selection_setup()
+        before = last_event_sequence(self.home)
+
+        def choose(*, snapshot):
+            self.commands.update(
+                **(
+                    self.body
+                    | {
+                        "source_brane_id": source.source_brane_id,
+                        "expected_revision": 1,
+                        "idempotency_key": str(uuid4()),
+                        "public_name": "Changed during selection",
+                    }
+                )
+            )
+            return snapshot["options"][0]["option_id"]
+
+        with (
+            self.selection_patch(side_effect=choose),
+            self.assertRaises(ClientSelectionUnavailable),
+        ):
+            commands.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        self.assertEqual(last_event_sequence(self.home), before + 1)
+
+    def test_registration_replacement_during_selection_never_substitutes_a_record(self):
+        commands, source, _, registrar, arguments = self.selection_setup()
+        before = last_event_sequence(self.home)
+
+        def choose(*, snapshot):
+            with self.review_patch(return_value=True):
+                registrar.register_from_controlling_terminal(
+                    **(
+                        arguments
+                        | {"fields": arguments["fields"] | {"client_id": "changed-public-client"}}
+                    )
+                )
+            return snapshot["options"][0]["option_id"]
+
+        with (
+            self.selection_patch(side_effect=choose),
+            self.assertRaises(ClientSelectionUnavailable),
+        ):
+            commands.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        self.assertEqual(last_event_sequence(self.home), before + 1)
+
+    def test_selection_expiry_and_lost_readback_preserve_exact_outcomes(self):
+        commands, source, _, _, _ = self.selection_setup()
+        before = last_event_sequence(self.home)
+        clock = None
+
+        def choose_expired(*, snapshot):
+            nonlocal clock
+            clock = patch(
+                "branespace.app.services.authorizations.registration_selections.time.time_ns",
+                return_value=snapshot["expires_at_epoch_ms"] * 1_000_000,
+            )
+            clock.start()
+            return snapshot["options"][0]["option_id"]
+
+        try:
+            with (
+                self.selection_patch(side_effect=choose_expired),
+                self.assertRaises(ClientSelectionUnavailable),
+            ):
+                commands.select_from_controlling_terminal(
+                    source_id=source.source_brane_id, expected_source_revision=1
+                )
+        finally:
+            if clock is not None:
+                clock.stop()
+        self.assertEqual(last_event_sequence(self.home), before)
+        with (
+            self.selection_patch(
+                side_effect=lambda *, snapshot: snapshot["options"][0]["option_id"]
+            ),
+            patch(
+                "branespace.app.services.authorizations.registration_selections.inspect_oauth_registration_selection",
+                side_effect=RuntimeError("lost readback"),
+            ),
+            self.assertRaises(ClientSelectionOutcomeUnknown) as raised,
+        ):
+            commands.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        self.assertEqual(last_event_sequence(self.home), before + 1)
+        self.assertIsNotNone(
+            inspect_oauth_registration_selection(
+                home=self.home, selection_id=raised.exception.selection_id
+            )
+        )
+
+    def test_selection_requires_native_presenter_and_current_canonical_profile(self):
+        commands, source, _, _, _ = self.selection_setup()
+        before = last_event_sequence(self.home)
+        with (
+            patch(
+                "branespace.app.runtime.oauth_registration_terminal.open_local_computer_execution_controlling_terminal",
+                side_effect=RuntimeError("no native terminal"),
+            ),
+            self.assertRaises(ClientSelectionUnavailable),
+        ):
+            commands.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        self.assertEqual(last_event_sequence(self.home), before)
+        disable_plugin(
+            home=self.home,
+            plugin_id=OAUTH_STEWARD_PLUGIN_ID,
+            command_origin="local.cli",
+            plugin_source_roots=self.roots,
+        )
+        before = last_event_sequence(self.home)
+        with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
+            commands.select_from_controlling_terminal(
+                source_id=source.source_brane_id, expected_source_revision=1
+            )
+        chooser.assert_not_called()
+        self.assertEqual(last_event_sequence(self.home), before)

@@ -38,3 +38,28 @@ def review_oauth_client_registration(
         return terminal.present_and_confirm_prepared(
             display_bytes=display, expected_phrase=phrase.encode("ascii")
         )
+
+
+def select_oauth_client_registration(*, snapshot):
+    """Core supplies immutable options; even one option requires its exact visible phrase."""
+    options = snapshot["options"]
+    phrases = tuple(("SELECT " + option["option_id"]).encode("ascii") for option in options)
+    display = (
+        "Choose the OAuth client registration for this exact source.\n"
+        "This saves a choice. Connecting requires separate approvals.\n\n"
+        + json.dumps(
+            to_json_compatible(snapshot),
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n\nType one SELECT phrase shown below, or CANCEL:\n"
+        + "\n".join(phrase.decode("ascii") for phrase in phrases)
+        + "\nCANCEL\n"
+    ).encode("ascii")
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        selected = terminal.present_and_select_exact(
+            display_bytes=display, accepted_phrases=phrases + (b"CANCEL",)
+        )
+    return None if selected == len(options) else options[selected]["option_id"]

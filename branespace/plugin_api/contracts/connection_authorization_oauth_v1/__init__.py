@@ -37,6 +37,11 @@ from ._registration import (
     OAuthClientRegistration,
     OAuthClientRegistrationDeclaration,
 )
+from ._selections import (
+    OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
+    OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+    OAuthClientRegistrationSelection,
+)
 from ._values import OAuthContractValidationError
 
 __all__ = (
@@ -44,6 +49,8 @@ __all__ = (
     "OAUTH_BROWSER_LAUNCH",
     "OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID",
     "OAUTH_CLIENT_REGISTRATION_SCHEMA_ID",
+    "OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION",
+    "OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID",
     "OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION",
     "OAUTH_CODE_EXCHANGE",
     "OAUTH_METADATA_READ",
@@ -55,6 +62,7 @@ __all__ = (
     "OAuthBrowserLaunchResponse",
     "OAuthClientRegistration",
     "OAuthClientRegistrationDeclaration",
+    "OAuthClientRegistrationSelection",
     "OAuthCodeExchangeRequest",
     "OAuthCodeExchangeResponse",
     "OAuthContractValidationError",

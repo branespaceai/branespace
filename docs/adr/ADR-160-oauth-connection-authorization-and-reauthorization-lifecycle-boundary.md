@@ -60,6 +60,10 @@ encoding and monotone slot revision, including an emptied slot. Identical
 publication replay returns historical metadata without reviving currentness.
 The same-date profile-publication clarification fixes the sole inert profile
 payload and its separate activated owner. Publication grants no effect authority.
+The same-date selection-record clarification fixes the two existing consumer
+variants, presenter/snapshot provenance and immutable per-slot choice identity.
+It also closes the selection's registration relation and historical parent joins;
+repair and inspection never confer current selection or effect authority.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

@@ -3923,6 +3923,38 @@ selections, both discovery/browser approvals, actual strict metadata transport,
 the callback receiver and credential lifecycle remain required. HTTP/Shell
 registration mutation is unavailable; no installed-home or release work ran.
 
+### R&D progress — explicit durable client selection
+
+`connections oauth-client-selections select` now offers the exact compatible
+operator registration on the controlling terminal. Its immutable host-issued
+snapshot binds the current source, connection, profile, registration, expected
+selection slot, nonce and 120-second deadline. Even one option needs its visible
+`SELECT` phrase. Selection grants no discovery, browser, token or tool authority.
+`show` reads the saved historical choice after restart. The canonical selection
+journal atomically replaces or clears an exact predecessor, preserves empty-slot
+revisions, and reconstructs branes/relations without a new pointer table. Parent
+drift, declined/invalid choice and CAS loss append no selection; uncertain commit
+or readback remains inspectable by selection id without automatic retry.
+
+The disposable native-terminal rehearsal passed with one selection event and
+no network or credential access. Its synthetic home was removed; evidence is
+`/private/tmp/branespace-oauth-selection-tty-result.json` and its named script.
+
+```text
+.venv/bin/python -B -m unittest tests.integration.extensions.authorization.test_source_setup tests.integration.extensions.authorization.test_registration_journal tests.integration.extensions.authorization.test_selection_journal tests.integration.extensions.catalogs.test_remote_source_commands tests.integration.extensions.authorization.test_metadata_provider tests.contract.authorization.test_client_registrations tests.contract.authorization.test_registration_selections tests.contract.authorization.test_profile_publication tests.architecture.capabilities.test_accepted_agent_tools_adrs
+106 tests passed in 52.720s
+
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+1 test passed in 12.189s
+```
+
+Ruff and whitespace checks pass. Discovery counts 8,853 tests in 941 modules;
+the exhaustive suites were not run. Logs use `/private/tmp/branespace-oauth-selection-*`.
+This is focused R&D evidence. Adapter selection, approved metadata discovery,
+browser/callback/token lifecycle, plugin-origin registration and the remaining
+HTTP/Shell/typed-tool integration still require implementation. No installed
+home, provider dependency pin or release artifact was changed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
