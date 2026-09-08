@@ -18,6 +18,9 @@ from branespace.app.services.plugin_runtime.authorization_profiles import (
     AuthorizationProfileRuntimeFacet,
     require_current_authorization_profile,
 )
+from branespace.data_layer.sqlite.authorizations.registrations import (
+    SQLiteAuthorizationRegistrationStore,
+)
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -33,7 +36,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     canonical_oauth_endpoint,
+    oauth_resource_matches_endpoint,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
 
 
 class OAuthSourceUnavailable(ValueError):
@@ -48,8 +53,13 @@ class OAuthSourceOrigin:
     connection_id: str
     connection_revision: int
     connection_digest: str
-    endpoint: str
+    endpoint_projection: AgentToolRemoteEndpointProjection
+    connection_owner_plugin_id: str
     allowed_secret_names: frozenset[str]
+
+    @property
+    def endpoint(self):
+        return self.endpoint_projection.payload["endpoint"]
 
 
 def resolve_oauth_source_origin(
@@ -79,9 +89,76 @@ def resolve_oauth_source_origin(
         connection.connection_id,
         connection_revision,
         connection_binding_digest(connection),
-        projection.payload["endpoint"],
+        projection,
+        connection.declaring_plugin_id,
         declaration.allowed_secret_names,
     )
+
+
+def _inspection_only(*_args):
+    raise OAuthSourceUnavailable
+
+
+def resolve_oauth_source_registration(
+    *, database, home, plugin_source_roots, runtime, source_id, revision, callback_uri
+):
+    """Shared live registration ancestry for explicit selection and discovery.
+
+    No registration is chosen from remote evidence. Mutating callers retain the
+    writer and mounted-operation fence around this local read.
+    """
+    origin = resolve_oauth_source_origin(
+        database=database,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime=runtime,
+        source_id=source_id,
+        revision=revision,
+    )
+    registration = SQLiteAuthorizationRegistrationStore(
+        database,
+        transactions=SQLiteUnitOfWork(database),
+        require_origin_current=_inspection_only,
+    ).get_current(
+        value_digest(
+            "connection.authorization.oauth.client_registration.slot.v1",
+            {"origin_class": "local_operator", "remote_source_brane_id": source_id},
+        )
+    )
+    if registration is None:
+        raise OAuthSourceUnavailable
+    value, source = registration.payload, origin.source.content.payload
+    provenance = value["origin"]
+    if (
+        value["callback_uri"] != callback_uri
+        or provenance["origin_class"] != "local_operator"
+        or any(
+            provenance[name] != expected
+            for name, expected in (
+                ("remote_source_brane_id", source_id),
+                ("source_revision", revision),
+                ("source_content_digest", origin.source.content.digest),
+                ("source_relation_digest", origin.source.relation_digest),
+            )
+        )
+        or any(
+            value[name] != source[name]
+            for name in (
+                "connection_type_id",
+                "connection_type_declaration_digest",
+                "authorization_profile_id",
+                "authorization_profile_digest",
+                "endpoint_setting_field",
+            )
+        )
+    ):
+        raise OAuthSourceUnavailable
+    requirement = value["client_secret_requirement"]
+    if origin.allowed_secret_names != (
+        frozenset() if requirement is None else frozenset((requirement,))
+    ) or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint):
+        raise OAuthSourceUnavailable
+    return origin, registration
 
 
 def current_oauth_profile(*, runtime, home, plugin_source_roots):

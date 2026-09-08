@@ -10,14 +10,13 @@ from uuid import uuid4
 
 from branespace.app.runtime.oauth_registration_terminal import select_oauth_client_registration
 from branespace.app.services.authorizations.client_registrations import oauth_callback_uri
-from branespace.app.services.authorizations.source_admission import resolve_oauth_source_origin
+from branespace.app.services.authorizations.source_admission import (
+    resolve_oauth_source_registration,
+)
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.authorizations.registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
-)
-from branespace.data_layer.sqlite.authorizations.registrations import (
-    SQLiteAuthorizationRegistrationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -35,7 +34,6 @@ from branespace.kernel.services.commands import CommandPolicy
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
-    oauth_resource_matches_endpoint,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
     bounded_value,
@@ -251,7 +249,7 @@ class OAuthClientRegistrationSelectionCommands:
                 return origin, registration, expected, snapshot
 
     def _parents(self, database, source_id, revision):
-        origin = resolve_oauth_source_origin(
+        return resolve_oauth_source_registration(
             database=database,
             home=self._home,
             plugin_source_roots=self._roots,
@@ -260,51 +258,8 @@ class OAuthClientRegistrationSelectionCommands:
             ),
             source_id=source_id,
             revision=revision,
+            callback_uri=self._callback,
         )
-        registration = SQLiteAuthorizationRegistrationStore(
-            database,
-            transactions=SQLiteUnitOfWork(database),
-            require_origin_current=_inspection_only,
-        ).get_current(
-            value_digest(
-                "connection.authorization.oauth.client_registration.slot.v1",
-                {"origin_class": "local_operator", "remote_source_brane_id": source_id},
-            )
-        )
-        if registration is None:
-            raise ClientSelectionUnavailable
-        value, source = registration.payload, origin.source.content.payload
-        provenance = value["origin"]
-        if (
-            value["callback_uri"] != self._callback
-            or provenance["origin_class"] != "local_operator"
-            or any(
-                provenance[name] != expected
-                for name, expected in (
-                    ("remote_source_brane_id", source_id),
-                    ("source_revision", revision),
-                    ("source_content_digest", origin.source.content.digest),
-                    ("source_relation_digest", origin.source.relation_digest),
-                )
-            )
-            or any(
-                value[name] != source[name]
-                for name in (
-                    "connection_type_id",
-                    "connection_type_declaration_digest",
-                    "authorization_profile_id",
-                    "authorization_profile_digest",
-                    "endpoint_setting_field",
-                )
-            )
-        ):
-            raise ClientSelectionUnavailable
-        requirement = value["client_secret_requirement"]
-        if origin.allowed_secret_names != (
-            frozenset() if requirement is None else frozenset((requirement,))
-        ) or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint):
-            raise ClientSelectionUnavailable
-        return origin, registration
 
 
 def inspect_oauth_registration_selection(*, home, selection_id):
