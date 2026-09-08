@@ -88,20 +88,36 @@ class PreparedFunctionToolInitialConsent:
                 raise ValueError
             if self.computer_plan != _computer_plan(self.prepare_result):
                 raise ValueError
+            presenter = self.computer._web_presenter_context_for_operation_approval()
+            if plan["presenter_session_id"] != (
+                None if presenter is None else presenter.session.presenter_session_id
+            ):
+                raise ValueError
             _require_initial_composition(
                 authority_scope=f"app_home:{self.profile.home}",
                 prepare_result=self.prepare_result,
                 binding=self.binding,
                 computer_policy=self.computer.policy,
                 computer_limits=self.computer.limits,
-                expected_command_origin="local.cli",
+                expected_command_origin="local.cli" if presenter is None else "local.http",
             )
         except Exception:
             raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
 
 
-def prepare_function_tool_initial_consent(
+def prepare_function_tool_initial_consent(**inputs) -> PreparedFunctionToolInitialConsent:
+    """Prepare controlling-terminal consent; never substitute a Web presenter."""
+    return _prepare_initial_consent(require_web_presenter=False, **inputs)
+
+
+def prepare_function_tool_web_initial_consent(**inputs) -> PreparedFunctionToolInitialConsent:
+    """Prepare Web consent from the actual host-owned computer presenter custody."""
+    return _prepare_initial_consent(require_web_presenter=True, **inputs)
+
+
+def _prepare_initial_consent(
     *,
+    require_web_presenter: bool,
     profile: PreparedFunctionToolProfile,
     computer: SequentialRunComputerResourcePreparation,
     request: Mapping[str, Any],
@@ -110,12 +126,15 @@ def prepare_function_tool_initial_consent(
     now: datetime | None = None,
     operation_workspace: AgentSessionOperationWorkspace | None = None,
 ) -> PreparedFunctionToolInitialConsent:
-    """Prepare the first controlling-terminal variant from exact current roles."""
+    """The entrypoint selects a surface; actual computer custody must agree."""
     try:
         if (
             type(profile) is not PreparedFunctionToolProfile
             or type(computer) is not SequentialRunComputerResourcePreparation
         ):
+            raise ValueError
+        presenter = computer._web_presenter_context_for_operation_approval()
+        if (presenter is not None) != require_web_presenter:
             raise ValueError
         issued = _instant(now)
         binding = profile.bind_memory_disabled(computer=computer)
@@ -149,7 +168,9 @@ def prepare_function_tool_initial_consent(
                     for prefix in ("image_generation", "web_search")
                     for key in ("provider_id", "provider_plugin_id", "model_id")
                 },
-                "presenter_session_id": None,
+                "presenter_session_id": (
+                    None if presenter is None else presenter.session.presenter_session_id
+                ),
                 "resource_reference": value["computer_binding"]["resource_reference"],
                 "computer_cwd": computer_cwd,
                 "computer_predicates": computer_predicates,
@@ -211,7 +232,7 @@ def prepare_function_tool_initial_consent(
                 "challenge_id": packet.challenge_id,
                 "invocation_id": str(uuid4()),
                 "command_name": SEQUENTIAL_RUN_COMMAND_NAME,
-                "command_origin": "local.cli",
+                "command_origin": "local.http" if require_web_presenter else "local.cli",
                 "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
                 "authority_scope": f"app_home:{profile.home}",
                 "presenter_nonce": generate_sequential_run_presenter_nonce(),

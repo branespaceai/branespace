@@ -3051,6 +3051,39 @@ typed and retained-role authority, catalog renewal integration, bearer custody,
 OAuth, legacy architecture-check alignment and the complete disposable workflow
 remain. No saved API key, live external service or installed home was used.
 
+### Web initial-consent preparation — 2026-09-08
+
+R&D; this is a preparation slice, not Web Run activation or qualification.
+The new Web entrypoint uses the actual retained computer presenter custody to
+bind the existing function-tool challenge packet and plan to `local.http` and
+the live presenter session. The CLI and Web entrypoints reject custody prepared
+for the other surface. Currentness includes the exact presenter identity and
+its registry lifetime; retiring it invalidates preparation. The existing CLI
+initial-Run owner rejects Web packets before constructing an owner.
+
+The actual mounted-role regression checks packet/request correlations, no
+events or effects during preparation, cross-surface refusal and presenter
+retirement. Focused unittest evidence:
+
+- `tests.integration.agents.function_tool_preparation.test_initial_consent.`
+  `FunctionToolInitialConsentTests.test_web_packet_binds_actual_presenter_and_cannot_cross_the_cli_surface`
+  together with the existing packet-persistence check: **2 passed, 25.204 s**.
+- Web preparation together with the existing controlling-terminal consumption
+  scenario: **2 passed, 50.641 s**. Logs are retained under
+  `/private/tmp/branespace-function-tool-web-initial-{preparation,cli-isolation}.log`.
+- `.venv/bin/python -B -m unittest` selecting application package layout,
+  application surface-import boundaries and repository architecture policy:
+  **2 passed, 1 failed, 12.540 s**. The layout inventory omits the already
+  tracked `branespace/app/services/memory/management` directory; this slice
+  adds no modules. The failure is preserved in
+  `/private/tmp/branespace-function-tool-web-initial-architecture.log`.
+- Ruff check passed for changed Python sources; discovery-only test inventory
+  is **8,671 tests / 922 modules**. No product suite ran for inventory refresh.
+
+Canonical Web turn submission, signed initial-decision consumption, execution
+and operation-approval routing remain the next implementation work. No model
+or external-service call, shared runtime restart, repin or release gate ran.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

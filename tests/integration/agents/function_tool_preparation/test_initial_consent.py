@@ -7,10 +7,16 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
+from unittest.mock import patch
 
+from branespace.app.services.agent_runs.function_tools.initial_owner import (
+    FunctionToolInitialOwnerUnavailable,
+    prepare_function_tool_cli_initial_run,
+)
 from branespace.app.services.agent_runs.function_tools.initial_preparation import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
+    prepare_function_tool_web_initial_consent,
 )
 from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
@@ -20,8 +26,15 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_persistence
 from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
     render_sequential_run_initial_challenge,
 )
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    prepare_function_tool_web_roles,
+)
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
 )
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
@@ -61,6 +74,64 @@ class FunctionToolInitialConsentTests(unittest.TestCase):
             computer_predicates=request["computer_predicates"],
         )
         return support, h, inputs
+
+    def test_web_packet_binds_actual_presenter_and_cannot_cross_the_cli_surface(self):
+        support, h, cli_inputs = self.harness()
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{h.home}"
+        generation = h.mounted.computer_resources.host_generation_id
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+        )
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            host_generation_id=generation,
+        )
+        before = h.events.list_events()
+        with self.assertRaises(FunctionToolInitialConsentUnavailable):
+            prepare_function_tool_web_initial_consent(**cli_inputs)
+        with prepare_function_tool_web_roles(
+            **support.arguments(h),
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+            verified_authority_scope=scope,
+            shell_origin=origin,
+            presenter_registry=registry,
+            presenter_session_id=session.presenter_session_id,
+        ) as roles:
+            inputs = cli_inputs | {"profile": roles.profile, "computer": roles.computer}
+            with self.assertRaises(FunctionToolInitialConsentUnavailable):
+                prepare_function_tool_initial_consent(**inputs)
+            prepared = prepare_function_tool_web_initial_consent(**inputs)
+            prepared.require_current()
+            plan = prepared.prepare_result.plan.payload
+            request = prepared.prepare_result.challenge_packet.prepare_request.payload
+            self.assertEqual(plan["command_origin"], "local.http")
+            self.assertEqual(plan["presenter_session_id"], session.presenter_session_id)
+            self.assertEqual(request["presenter_session_id"], session.presenter_session_id)
+            self.assertEqual(plan["authority_scope"], scope)
+            self.assertEqual(plan["saved_profile_revision"], h.preset.revision)
+            self.assertEqual(h.events.list_events(), before)
+            with patch(
+                "branespace.app.services.agent_runs.function_tools.initial_owner."
+                "FunctionToolInitialRunOwner",
+                side_effect=AssertionError("Web custody reached the CLI owner"),
+            ) as owner:
+                with self.assertRaises(FunctionToolInitialOwnerUnavailable):
+                    prepare_function_tool_cli_initial_run(prepared)
+                owner.assert_not_called()
+            registry.close()
+            with self.assertRaises(FunctionToolInitialConsentUnavailable):
+                prepared.require_current()
+        self.assertEqual(h.events.list_events(), before)
+        self.assertFalse(h.computer_calls.exists())
 
     def test_actual_profile_packet_persists_and_decides_without_creating_a_run_or_effect(self):
         _, h, inputs = self.harness()

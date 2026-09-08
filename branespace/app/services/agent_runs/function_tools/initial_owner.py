@@ -352,6 +352,11 @@ def prepare_function_tool_cli_initial_run(prepared):
     """Adopt the exact preparation; no reconstruction from a serialized plan."""
     owner = None
     try:
+        if (
+            type(prepared) is not PreparedFunctionToolInitialConsent
+            or prepared.prepare_result.plan.payload["command_origin"] != "local.cli"
+        ):
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
         owner = FunctionToolInitialRunOwner(guard=_GUARD, prepared=prepared)
         owner._prepare()
         return owner
