@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -148,6 +149,10 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
                 [e.trace["terminal_state"] for e in current.effects], ["succeeded", "succeeded"]
             )
             self.assertEqual(current.lease.operation_id, attempt.operation_id)
+            self.assertEqual(
+                current.effects[0].record.payload["deadline_epoch_ms"],
+                current.effects[1].record.payload["deadline_epoch_ms"],
+            )
         settled = self.inspect()
         self.assertEqual(settled.lifecycle.state, "absent")
         self.assertIsNone(settled.lease.operation_id)
@@ -368,3 +373,24 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
 
     def test_lost_trace_commit_retains_the_result_without_repeating_the_read(self):
         self.assert_lost_commit("trace")
+
+    def test_discovery_cannot_restart_its_budget_for_the_second_read_after_clock_rollback(self):
+        source, *_ = self.selected()
+        with self.presenter(), self.network(), self.open_attempt(source) as attempt:
+            attempt.read("protected_resource")
+            first = self.inspect().effects[0].record
+            rolled_back_ms = first.payload["deadline_epoch_ms"] - 59999
+            later_monotonic = time.monotonic() + 61
+            second_denied = False
+            with (
+                patch.object(time, "time_ns", return_value=rolled_back_ms * 1_000_000),
+                patch.object(time, "monotonic", return_value=later_monotonic),
+            ):
+                try:
+                    attempt.read("authorization_server")
+                except discovery.OAuthDiscoveryUnavailable:
+                    second_denied = True
+        self.assertTrue(second_denied, "The second read restarted the expired discovery budget")
+        self.assertEqual(len(self.sockets), 1)
+        self.assertEqual(len(self.inspect().effects), 1)
+        self.assertIsNone(self.inspect().lease.operation_id)

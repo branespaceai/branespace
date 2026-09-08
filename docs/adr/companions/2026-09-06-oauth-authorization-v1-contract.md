@@ -2993,6 +2993,11 @@ The snapshot digest is H(options schema id, complete snapshot). Its single
 120-second wall-clock deadline and original monotonic cutoff cover selection,
 review and discovery. A reconstructed object or a clock rollback cannot extend
 them. The presenter branch is `local.cli` with null session and Web proof.
+Within that review lifetime, approval consumption starts the existing single
+60-second discovery budget. Both metadata requests retain that earlier UTC
+deadline and original monotonic cutoff; the second read cannot start another
+60-second window. Neither a narrower provider deadline nor a clock rollback
+extends the enclosing budget.
 
 The rendering contains the prepared review except `trusted_rendering_digest`,
 the source's public name, complete public registration, the three derived

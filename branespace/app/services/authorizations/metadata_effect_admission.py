@@ -78,11 +78,23 @@ class OAuthMetadataEffectAdmission:
             command_policy=_COMMANDS, active_capabilities=runtime.active_capabilities, rule=_RULE
         )
 
-    def prepare(self, *, operation, approval, metadata_role, source_uri):
+    def prepare(
+        self, *, operation, approval, metadata_role, source_uri, earlier_deadline_epoch_ms=None
+    ):
         """Fresh immutable proposal, never effect admission or a reusable grant."""
         self._route_current()
         o, a, p = operation.record.payload, approval.payload, approval.payload["parents"]
         self._require_network_policy(p)
+        deadline = min(
+            o["deadline_epoch_ms"], a["deadline_epoch_ms"], time.time_ns() // 1_000_000 + 60000
+        )
+        if earlier_deadline_epoch_ms is not None:
+            if (
+                type(earlier_deadline_epoch_ms) is not int
+                or not 0 < earlier_deadline_epoch_ms <= deadline
+            ):
+                raise OAuthMetadataEffectAdmissionUnavailable
+            deadline = earlier_deadline_epoch_ms
         scope = {
             **{f: o[f] for f in ("operation_id", "authorization_id", "lease_generation")},
             "approval_id": a["approval_id"],
@@ -124,9 +136,7 @@ class OAuthMetadataEffectAdmission:
             "authority_scope": scope,
             "authority_scope_digest": scoped_authority_scope_digest(scope),
             "operation_seal_schema_id": METADATA_SEAL_SCHEMA_ID,
-            "deadline_epoch_ms": min(
-                o["deadline_epoch_ms"], a["deadline_epoch_ms"], time.time_ns() // 1_000_000 + 60000
-            ),
+            "deadline_epoch_ms": deadline,
             "nonce": secrets.token_hex(32),
         }
         value["operation_seal_digest"] = metadata_operation_seal(value)

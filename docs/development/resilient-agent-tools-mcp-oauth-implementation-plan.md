@@ -4042,6 +4042,22 @@ after explicit cleanup. Its local result is
 denied `/dev/tty`; the approved terminal-access rehearsal passed. This evidence
 does not establish a complete OAuth journey or release qualification.
 
+### R&D correction — one discovery clock (2026-09-08)
+
+The two reads now share the existing 60-second discovery deadline from approval
+consumption and its original monotonic cutoff. Each effect carries that earlier
+deadline. Previously each read could start a fresh window within the 120-second
+review lifetime. A clock-rollback regression reproduced the extra second request
+against immutable coordinator source from `8ac6530b`; the corrected path refuses
+the request and leaves only the first effect in the journal.
+
+`python -B -m unittest tests.integration.extensions.authorization.test_discovery_attempt
+tests.integration.extensions.authorization.test_metadata_effect_journal` passed
+20 tests in 54.625 seconds. The repository-policy and Accepted ADR checks passed
+26 tests in 14.272 seconds. Ruff and diff checks pass. Inventory discovery now
+records 8,936 tests in 950 modules. The before/after evidence is retained under
+`/private/tmp/branespace-oauth-discovery-budget-*.log`; this remains focused R&D.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

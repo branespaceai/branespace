@@ -7,6 +7,7 @@ there is deliberately no public Connect command advertising OAuth readiness.
 
 from __future__ import annotations
 
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -109,6 +110,7 @@ class _DiscoveryAttempt:
         self._runtime_scope = self._runtime = self._route = self._review = None
         self._decision = self._consume_expected = self._invocation = self._effect = None
         self._validated_result = self._resource_document = None
+        self._discovery_deadline_ms = self._discovery_monotonic_end = None
         self._entered = self._reserved = self._uncertain = self._closed = False
         self._reason = "interrupted_before_exchange"
 
@@ -180,6 +182,10 @@ class _DiscoveryAttempt:
         self._consume_expected = next(
             a for a in decided.approvals if a.payload["operation_id"] == self.operation_id
         )
+        self._discovery_deadline_ms = min(
+            self._review.approval.payload["deadline_epoch_ms"], time.time_ns() // 1_000_000 + 60000
+        )
+        self._discovery_monotonic_end = min(options.monotonic_end, time.monotonic() + 60)
         self._writer(
             lambda store, effects, admission, scope, resolve: store.consume(
                 scope=scope, expected=self._consume_expected
@@ -234,6 +240,7 @@ class _DiscoveryAttempt:
 
                 def effect_current(invocation, operation, approval, lease, participant_scope):
                     parents(operation.record, approval, participant_scope)
+                    self._require_discovery_budget()
                     if invocation != self._invocation or lease.operation_id != self.operation_id:
                         raise OAuthDiscoveryUnavailable
                     if (
@@ -314,6 +321,7 @@ class _DiscoveryAttempt:
             or self._uncertain
         ):
             raise OAuthDiscoveryUnavailable
+        self._require_discovery_budget()
         if metadata_role == "authorization_server":
             self._require_resource_document()
         source_uri = self._review.source_uris[metadata_role]
@@ -326,6 +334,7 @@ class _DiscoveryAttempt:
                 approval=approval,
                 metadata_role=metadata_role,
                 source_uri=source_uri,
+                earlier_deadline_epoch_ms=self._discovery_deadline_ms,
             )
             return effects.reserve(scope=scope, invocation=self._invocation)
 
@@ -445,6 +454,15 @@ class _DiscoveryAttempt:
             public["resource"] != r["protected_resource"]
             or len(set(candidates)) != len(candidates)
             or candidates.count(r["issuer"]) != 1
+        ):
+            raise OAuthDiscoveryUnavailable
+
+    def _require_discovery_budget(self):
+        if (
+            self._discovery_deadline_ms is None
+            or self._discovery_monotonic_end is None
+            or time.monotonic() >= self._discovery_monotonic_end
+            or not 0 < self._discovery_deadline_ms - time.time_ns() // 1_000_000 <= 60000
         ):
             raise OAuthDiscoveryUnavailable
 
