@@ -36,6 +36,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
     "data_egress_class",
     "operation_approval_class",
     "revocation_scope",
+    "authentication_class",
   ]);
   const g = requireExactRecord(r.grant, [
     "caller_plugin_id",
@@ -84,6 +85,10 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         ? null
         : oneOf(r.operation_approval_class, ["per_operation"]),
     revocationScope: oneOf(r.revocation_scope, ["all_exact_grant_dependents"]),
+    authenticationClass:
+      r.authentication_class === null
+        ? null
+        : oneOf(r.authentication_class, ["none", "static_bearer"]),
   };
   if ((item.grantStatus === "missing") !== (item.grantRevision === null))
     invalid();
@@ -101,6 +106,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       !scopes.includes(scope) ||
       item.toolBindingId !== null ||
       item.operationApprovalClass !== null ||
+      item.authenticationClass !== null ||
       item.effectClass !== "model_inference"
     )
       invalid();
@@ -113,6 +119,7 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       item.grant.riskClass !== "critical" ||
       item.toolBindingId === null ||
       item.operationApprovalClass !== "per_operation" ||
+      item.authenticationClass === null ||
       item.effectClass !== "unclassified_external"
     )
       invalid();
@@ -166,6 +173,7 @@ export function parseFunctionToolGrantReview(
       leaf.role !== "leaf_effect" ||
       use.toolBindingId !== leaf.toolBindingId ||
       use.destination !== leaf.destination ||
+      use.authenticationClass !== leaf.authenticationClass ||
       use.dataEgressClass !== leaf.dataEgressClass
     )
       invalid();

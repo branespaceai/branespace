@@ -2,10 +2,18 @@ version = 1
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "branespace/app/services/connections"
+path = "tests/integration/agents/function_tools"
 ceiling = 17
+owner = "ADR-159/ADR-160"
+reason = "Keep authenticated MCP model/tool/model execution, exact static credential release, response admission and uncertain-effect failure coverage separate from the existing unauthenticated gateway and local typed-tool execution scenarios."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/connections"
+ceiling = 18
 owner = "ADR-074/ADR-159/ADR-160"
-reason = "Keep the exact static catalog credential release and atomic recipient-invalidation transaction separate from one-call provider context, catalog discovery, recipient review, and ordinary connection management. This is host-only custody composition, with no shared vault or plugin-facing resolver."
+reason = "Keep exact static catalog and tool credential release, and their distinct reflection transaction semantics, separate from one-call provider contexts, discovery, recipient review, and ordinary connection management. Catalog reflection permits rejection; a dispatched tool remains uncertain. These are host-only custody compositions, with no shared vault or plugin-facing resolver."
 review_by = 2026-10-31
 
 [[exceptions]]

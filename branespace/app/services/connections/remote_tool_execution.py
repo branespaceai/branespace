@@ -1,8 +1,8 @@
-"""Serial, unauthenticated MCP effects through exact Run authority and durable intent.
+"""Serial MCP effects through exact Run authority and durable intent.
 
 The gateway owns MCP and HTTPS. This host owns one-call context custody, strict
 destination admission, approval/journal joins, and result publication. It does
-not retry, access credentials, launch a worker, or close an uncertain Run.
+not retry, expose a vault, launch a worker, or close an uncertain Run.
 """
 
 from __future__ import annotations
@@ -29,6 +29,10 @@ from branespace.app.services.connections.remote_catalog_bindings import (
 from branespace.app.services.connections.remote_network_policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
+)
+from branespace.app.services.connections.remote_tool_credentials import (
+    MCP_NORMALIZED_TOOL_RESPONSE_LIMIT,
+    create_tool_bearer_custody,
 )
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
@@ -77,6 +81,9 @@ class _InvokeContext:
         "_acknowledged",
         "_poisoned",
         "_admission_failed",
+        "_provider_open",
+        "_bearer",
+        "_raw_admission",
     )
 
     def __init__(self, owner, prepared, scope, seal, pin, cutoff, commitment):
@@ -88,12 +95,15 @@ class _InvokeContext:
         self._commitment, self._thread = commitment, current_thread()
         self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
         self._admission_failed = False
+        self._provider_open, self._bearer, self._raw_admission = True, None, None
 
-    def _require_live(self):
+    def _require_live(self, *, provider=False):
         # Affinity precedes locks. No joined callback thread can borrow this call.
         if (
             current_thread() is not self._thread
             or not self._open
+            or provider
+            and not self._provider_open
             or self._poisoned
             or self._owner._closed.is_set()
             or self._owner._live is not self
@@ -108,16 +118,16 @@ class _InvokeContext:
 
     @property
     def endpoint_projection(self):
-        self._require_live()
+        self._require_live(provider=True)
         return self._pin.projection
 
     def require_arguments_schema(self):
-        self._require_live()
+        self._require_live(provider=True)
         return self._schema
 
     def mark_dispatch_started(self, request_commitment_digest):
         try:
-            self._require_live()
+            self._require_live(provider=True)
             if self._attempted:
                 raise ValueError
             self._attempted = True
@@ -136,20 +146,58 @@ class _InvokeContext:
             raise RemoteToolExecutionUnavailable("remote_tool_dispatch_unavailable") from None
 
     def require_secret(self, requirement_name):
-        return self._unavailable()
+        try:
+            self._require_live(provider=True)
+            if self._bearer is None:
+                self._bearer = create_tool_bearer_custody(self)
+            return self._bearer.release_static_bearer(requirement_name)
+        except Exception:
+            return self._unavailable()
 
     def require_oauth_access_token(self):
         return self._unavailable()
 
     def admit_bearer_response(self, bounded_response_bytes):
-        return self._unavailable()
+        try:
+            self._require_live(provider=True)
+            if self._bearer is None:
+                raise ValueError
+            self._raw_admission = self._bearer.admit_raw(bounded_response_bytes)
+            return self._raw_admission
+        except Exception:
+            return self._unavailable()
+
+    def _admit_normalized(self, payload):
+        self._require_live()
+        if (
+            self._prepared.binding.payload["authentication_class"] == "none"
+            or not self._acknowledged
+        ):
+            return None
+        if self._bearer is None:
+            return self._unavailable()
+        return self._bearer.admit_normalized(
+            canonical_json_bytes(
+                bounded_json_value(
+                    payload, maximum_bytes=MCP_NORMALIZED_TOOL_RESPONSE_LIMIT, maximum_depth=4
+                )
+            ),
+            raw_admission=self._raw_admission,
+        )
+
+    @property
+    def _reflection_blocked(self):
+        return self._bearer is not None and self._bearer.reflection_blocked
 
     def _unavailable(self):
         self._poisoned = True
         raise RemoteToolExecutionUnavailable("remote_tool_credential_unavailable")
 
     def _close(self):
-        self._open = False
+        self._open = self._provider_open = False
+        if self._bearer is not None:
+            self._bearer.close()
+        self._raw_admission = None
 
     def __repr__(self):
         return "<private remote tool operation context>"
@@ -284,9 +332,17 @@ class RemoteFunctionToolExecutor:
 
                     raw = scope._run_while_active(dispatch)
                     # Context access ends with the selected handler's synchronous call.
-                    context._close()
+                    context._provider_open = False
                     if context._poisoned:
                         raise ValueError
+                    admission = context._admit_normalized(
+                        raw.data
+                        if type(raw) is CapabilityInvocationResponseEnvelope
+                        else raw.payload
+                        if type(raw) is McpToolInvokeResponse
+                        else raw
+                    )
+                    context._close()
                     result = self._response(raw, envelope, request)
                     if result["dispatch_evidence"] == "proven_no_bytes_sent":
                         self._journal.require_not_dispatched(seal)
@@ -313,14 +369,25 @@ class RemoteFunctionToolExecutor:
                     if size > result_limit_bytes:
                         raise ValueError
                     observation = self._observation(model_call, binding, succeeded=True)
-                    return self._settle(seal, proposal, observation, frame, size)
+                    return self._settle(
+                        seal,
+                        proposal,
+                        observation,
+                        frame,
+                        size,
+                        response_admission_digest=admission,
+                    )
             except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
                 raise
             except BaseException:
                 try:
                     self._journal.require_not_dispatched(seal)
                 except Exception:
-                    self._unknown()
+                    self._unknown(
+                        "credential_reflection_blocked"
+                        if context is not None and context._reflection_blocked
+                        else "tool_invocation_outcome_unknown"
+                    )
                 if entered and not context._admission_failed:
                     self._close_custody()
                     raise RemoteToolExecutionUnavailable(
@@ -467,15 +534,21 @@ class RemoteFunctionToolExecutor:
         observation = self._observation(model_call, binding, succeeded=False, diagnostic=diagnostic)
         return self._settle(seal, proposal, observation, None, 0)
 
-    def _settle(self, seal, proposal, observation, frame, size):
+    def _settle(self, seal, proposal, observation, frame, size, *, response_admission_digest=None):
         try:
             move_id = self._journal.inspect(seal).reservation.payload["move_id"]
             staged = self._custody.prepare_known_result(
                 proposal,
                 source_move_id=move_id,
                 frame=frame if frame is not None else observation.to_model_frame(),
+                response_admission_digest=response_admission_digest,
             )
-            self._journal.settle(seal, observation=observation, result_bytes=size)
+            self._journal.settle(
+                seal,
+                observation=observation,
+                result_bytes=size,
+                response_admission_digest=response_admission_digest,
+            )
             result, transcript = self._custody.publish_known_result(staged)
             return ToolInvocationResult(observation, result, transcript)
         except BaseException:
@@ -487,9 +560,9 @@ class RemoteFunctionToolExecutor:
         self._custody.close()
         self._journal.close()
 
-    def _unknown(self):
+    def _unknown(self, diagnostic="tool_invocation_outcome_unknown"):
         self._close_custody()
-        raise ToolInvocationOutcomeUnknown("tool_invocation_outcome_unknown") from None
+        raise ToolInvocationOutcomeUnknown(diagnostic) from None
 
     def close(self):
         # Revokes future context access immediately, including during a provider call.

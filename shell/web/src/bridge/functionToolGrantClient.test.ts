@@ -42,6 +42,43 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test("admits static MCP disclosure metadata and rejects a credential claim on a model role", async () => {
+    const { client, operations } = bridge();
+    const review = {
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item) => ({
+        ...item,
+        authenticationClass:
+          item.toolBindingId === null ? null : "static_bearer",
+      })),
+    };
+    client.get.mockResolvedValue(wire(review));
+    await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(
+      review,
+    );
+    client.get.mockResolvedValue(
+      wire({
+        ...review,
+        requirements: review.requirements.map((item) => ({
+          ...item,
+          authenticationClass: "static_bearer",
+        })),
+      }),
+    );
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    client.get.mockResolvedValue(
+      wire({
+        ...review,
+        requirements: review.requirements.map((item) => ({
+          ...item,
+          authenticationClass:
+            item.role === "leaf_effect" ? "none" : item.authenticationClass,
+        })),
+      }),
+    );
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+  });
+
   test("reads and changes only fixed selectors with retained presenter authority", async () => {
     const { client, presenter, operations } = bridge();
     client.get.mockResolvedValue(wire(GRANT_REVIEW));

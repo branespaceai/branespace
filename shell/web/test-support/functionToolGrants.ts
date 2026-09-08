@@ -55,6 +55,7 @@ function requirement(
     dataEgressClass: model ? "none" : "external_provider",
     operationApprovalClass: model ? null : "per_operation",
     revocationScope: "all_exact_grant_dependents",
+    authenticationClass: model ? null : "none",
   };
 }
 export const GRANT_REVIEW: FunctionToolGrantReview = {

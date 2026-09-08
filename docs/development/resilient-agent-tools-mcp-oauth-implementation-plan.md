@@ -3663,6 +3663,68 @@ home was used. Authenticated Profile selection/invocation, OAuth, typed tools,
 remaining callbacks and the complete disposable workflow are still unfinished.
 This is focused R&D evidence, not release qualification.
 
+### R&D checkpoint — authenticated MCP conversation tools (2026-09-08)
+
+Saved Profiles, exact grant review, per-operation consent and the hosted worker
+now admit static-Bearer MCP bindings. Credential custody remains private to one
+acknowledged dispatch, reads only the exact connection reference, and checks
+current authority around access. The gateway's bounded raw response and Core's
+normalized response must both pass admission before any result is staged. The
+same admission digest joins the durable settlement and model-visible result.
+Recipient and Profile reviews disclose the exact credential destination, model
+disclosure, prompt-injection risk and the finite scans' confidentiality limits.
+
+Raw or normalized reflection fences the exact recipient and preserves an
+uncertain dispatched tool without releasing a result or retrying. Failed
+invalidation or readback closes custody. A reproduced race showed that a
+recipient could be invalidated after result staging but before settlement;
+settlement now rechecks currentness inside its write transaction. A late
+revocation cannot produce a known successful receipt or model result.
+
+Focused verification:
+
+- `tests.integration.agents.function_tools.test_static_remote_execution` was
+  exercised in focused groups: the first two success/reflection cases passed
+  in 67.072 seconds; eight custody/fault cases passed in 245.108 seconds; the
+  additional invalidation-readback and exact host-review cases passed in
+  59.098 seconds. No whole-suite result is claimed for those overlapping runs.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_static_remote_execution.StaticRemoteToolExecutionTests.test_recipient_invalidation_after_result_staging_blocks_the_settlement_transaction
+  tests.integration.agents.function_tools.test_invocation_journal` — 20 passed,
+  216.679 seconds, after preserving the initial failing race evidence.
+- `.venv/bin/python -B -m unittest
+  tests.integration.agents.function_tools.test_static_remote_execution.StaticHostedToolConversationTests`
+  — 1 passed, 108.238 seconds, through the actual HTTP endpoints, private signed
+  approvals, hosted worker, model/tool/model callbacks and canonical receipt.
+- The unauthenticated remote-execution module plus the exact hosted grant-review
+  ownership test passed: 10 tests, 213.412 seconds. The three affected Shell
+  bridge/permission/Profile interaction files passed: 20 tests, 1.48 seconds.
+  TypeScript and Vite build passed. Changed-file Ruff check/format, 24 Accepted
+  ADR checks, the repository architecture guard and `git diff --check` passed.
+- Test inventory is 8,755 tests in 930 modules. Only the measured connection
+  custody and function-tool test package budgets changed.
+
+The disposable Chrome rehearsal selected the static Profile, submitted a normal
+conversation, approved the initial Run and exact tool request, and displayed
+the completed response with `Echo · succeeded`. Reload retained the same
+receipt and response, with two model requests, one MCP request, two vault reads
+(catalog plus invocation) and no computer execution. The receipt contains a
+response-admission digest. The fixture used synthetic root bootstrap, model and
+vault, and a verified loopback socket; installed bootstrap and external TLS/MCP
+were not exercised. Earlier browser attempts preserved expired-catalog and
+uncertain dispatch evidence; one exposed a remaining unauthenticated-only
+worker gate, which the hosted regression now covers. The completed run's
+console recorded a retired approval poll and an unsupported fixture spatial
+query as 503s. Its final shutdown-only JSON export rejected a `mappingproxy`;
+the completed and reloaded evidence had already been saved through HTTP.
+
+Evidence and browser artifacts are under
+`/private/tmp/branespace-static-tool-*`. No real key, installed home, source
+plugin pin, release artifact or remote repository was changed. Catalog renewal
+and Profile rebind UX, OAuth, typed tools, remaining callbacks, ordinary CLI
+submission and the complete installed disposable workflow remain unfinished.
+This is focused R&D evidence, not release qualification.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

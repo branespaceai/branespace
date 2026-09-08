@@ -32,7 +32,9 @@ _DISCLOSURE = (
     "This exact recipient receives the connection's bearer credential. Accept only if you "
     "trust the recipient not to reflect or disclose it. Returned content remains untrusted "
     "and may contain prompt injection. Fixed response scans are defense in depth and do not "
-    "guarantee credential confidentiality. This acceptance also grants catalog access; "
+    "guarantee credential confidentiality. Admitted catalog entries may be shown in the Shell "
+    "and sent to the selected model. Admitted tool results may also be sent to that model. "
+    "This acceptance also grants catalog access; "
     "calling tools requires separate Profile, operation and model-disclosure authority."
 )
 

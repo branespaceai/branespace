@@ -20,6 +20,7 @@ class FunctionToolGrantRequirementProjection:
     data_egress_class: str
     operation_approval_class: str | None
     revocation_scope: str
+    authentication_class: str | None
 
 
 @dataclass(frozen=True, slots=True)

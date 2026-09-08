@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agent_tools.function_tool_options import FunctionToolOptionsCatalog
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
@@ -21,15 +22,21 @@ from branespace.app.services.connections.remote_catalog_bindings import (
     prepare_remote_function_tools,
 )
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as fixture
 from tests.integration.agents.function_tools.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.test_tool_options import QUERY
+from tests.integration.extensions.mcp_gateway import test_recipient_review as recipient_fixture
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,
     fault_server,
@@ -38,10 +45,14 @@ from tests.support.extensions.mcp_gateway import (
     stage_gateway,
     tool,
 )
+from tests.support.secrets.recording_vault import RecordingReadWriteVault
+
+STATIC_TOKEN = "synthetic-approved-tool-credential"
+STATIC_REFERENCE = "env:SYNTHETIC_MCP_NEVER_READ"
 
 
 class RemoteFunctionToolPreparationTests(unittest.TestCase):
-    def setUp(self, *, remote_only=False):
+    def setUp(self, *, remote_only=False, static_bearer=False):
         self.harness = harness = fixture.FunctionToolProfilePreparationTests.harness(self)
         stage_gateway(harness.directory, include_sources=True, include_catalog_caller=True)
         asyncio.run(harness.mounted.stop())
@@ -54,29 +65,54 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         harness.computer_reference = harness.mounted.computer_resources.inspection_records(
             durable_quarantined_physical_resource_lock_ids=()
         )[0].descriptor.resource_reference
+        self.presenters = None
+        if static_bearer:
+            self.generation = str(uuid4())
+            self.presenters = InMemoryWebShellPresenterRegistry(
+                host_generation_id=self.generation,
+                shell_origin=recipient_fixture.ORIGIN,
+                actor_id="local.node.operator",
+                authority_scope="app_home:" + str(harness.home),
+            )
+            self.addCleanup(self.presenters.close)
+            self.session = self.presenters.redeem(
+                bootstrap=WebShellPresenterBootstrap(self.presenters.handoff_code),
+                shell_origin=recipient_fixture.ORIGIN,
+                actor_id="local.node.operator",
+                authority_scope="app_home:" + str(harness.home),
+                host_generation_id=self.generation,
+            )
         self.authority = RemoteCatalogAuthority(
-            home=harness.home, plugin_source_roots=(harness.root,), mounted_runtime=harness.mounted
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
+            presenter_registry=self.presenters,
         )
         self.addCleanup(self.authority.close)
-        self.catalog = RemoteCatalogDiscovery(authority=self.authority)
+        self.vault = RecordingReadWriteVault() if static_bearer else None
+        if self.vault is not None:
+            self.vault.store_secret(SecretRef.parse(STATIC_REFERENCE), SecretValue(STATIC_TOKEN))
+        self.catalog = RemoteCatalogDiscovery(authority=self.authority, vault=self.vault)
         self.addCleanup(self.catalog.close)
         handler = next(
             item.handler
             for item in runtime.provider_handlers
             if item.capability_name == "mcp.catalog.read"
         )
-        self.http = handler.__wrapped__.__globals__["http"]
+        self.gateway = handler.__wrapped__.__globals__
+        self.http = self.gateway["http"]
+        source_kind = "static_bearer" if static_bearer else "public"
         connection = create_connection(
             home=harness.home,
             plugin_source_roots=(harness.root,),
-            connection_type_id="ai.branespace.integration.mcp.public",
+            connection_type_id="ai.branespace.integration.mcp." + source_kind,
             display_name="Remote Profile preparation",
             settings={"endpoint": "https://mcp.example/endpoint"},
-            secret_refs={},
+            secret_refs={"bearer_token": STATIC_REFERENCE} if static_bearer else {},
             **ORIGIN,
         )
         query = dict(
-            source_id="ai.branespace.integration.mcp.source.public",
+            source_id="ai.branespace.integration.mcp.source." + source_kind,
             connection_id=connection.connection_id,
         )
         options = self.authority.client_options(**query)
@@ -92,11 +128,22 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             # HTTP discovery requires its separate idempotent command owner.
             command_origin="local.cli",
         )
-        catalog_grant_command(
-            self.authority,
-            action="authorize",
-            authority_requirement_id=inspected.authority_requirement_id,
-        )
+        if static_bearer:
+            self.authority.authorize(
+                **query,
+                authority_requirement_id=inspected.authority_requirement_id,
+                expected_selection_revision=inspected.selection_revision,
+                expected_grant_revision=inspected.grant_revision,
+                idempotency_key=str(uuid4()),
+                command_origin="local.http",
+                presenter_proof=recipient_fixture.StaticRecipientReviewTests.proof(self, inspected),
+            )
+        else:
+            catalog_grant_command(
+                self.authority,
+                action="authorize",
+                authority_requirement_id=inspected.authority_requirement_id,
+            )
         with fault_server(
             self.http, lambda body, _: reply(body, {"tools": [tool("first"), tool("second")]})
         ):

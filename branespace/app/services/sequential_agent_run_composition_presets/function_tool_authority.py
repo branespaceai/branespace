@@ -1,4 +1,4 @@
-"""Exact pre-Run grants for an already prepared, unauthenticated MCP Profile.
+"""Exact pre-Run grants for an already prepared MCP Profile.
 
 The host supplies actual Profile and computer preparation custody. Public
 commands accept opaque selectors only. This owner neither creates a Run nor
@@ -97,6 +97,7 @@ class FunctionToolGrantRequirement:
     # Exact grants are shared authority, including with other saved Profiles.
     # This is deliberately not a claim that revocation affects only this row.
     revocation_scope: str = "all_exact_grant_dependents"
+    authentication_class: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,7 +413,17 @@ class FunctionToolProfileAuthority:
         requirements = []
 
         def append(
-            role, capability, risk, authority, binding_id, destination, effect, egress, approval
+            role,
+            capability,
+            risk,
+            authority,
+            binding_id,
+            destination,
+            effect,
+            egress,
+            approval,
+            *,
+            authentication=None,
         ):
             grant = ScopedPermissionGrant(
                 caller, capability, risk, authority.schema_id, authority.digest
@@ -430,6 +441,7 @@ class FunctionToolProfileAuthority:
                         effect,
                         egress,
                         approval,
+                        authentication_class=authentication,
                     ),
                     ScopedPermissionGrantRequest(grant, authority.payload),
                 )
@@ -484,6 +496,7 @@ class FunctionToolProfileAuthority:
                     policy["effect_floor"],
                     policy["data_egress_floor"],
                     policy["operation_approval_class"],
+                    authentication=tool["authentication_class"],
                 )
         return tuple(requirements)
 

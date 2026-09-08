@@ -59,6 +59,7 @@ class FunctionToolGrantRequirementResponse(BaseModel):
     data_egress_class: str = Field(min_length=1, max_length=128)
     operation_approval_class: Literal["per_operation"] | None
     revocation_scope: Literal["all_exact_grant_dependents"]
+    authentication_class: Literal["none", "static_bearer"] | None
 
     @model_validator(mode="after")
     def exact_role(self):
@@ -80,6 +81,7 @@ class FunctionToolGrantRequirementResponse(BaseModel):
                 or self.tool_binding_id is not None
                 or self.operation_approval_class is not None
                 or self.effect_class != "model_inference"
+                or self.authentication_class is not None
             ):
                 raise ValueError("Model grant role is inconsistent.")
         else:
@@ -91,6 +93,7 @@ class FunctionToolGrantRequirementResponse(BaseModel):
                 or self.tool_binding_id is None
                 or self.operation_approval_class != "per_operation"
                 or self.effect_class != "unclassified_external"
+                or self.authentication_class is None
             ):
                 raise ValueError("MCP grant role is inconsistent.")
         return self
@@ -139,6 +142,7 @@ class FunctionToolGrantReviewResponse(BaseModel):
             if (
                 use.role != "agent_use"
                 or leaf.role != "leaf_effect"
+                or use.authentication_class != leaf.authentication_class
                 or (use.tool_binding_id, use.destination, use.data_egress_class)
                 != (leaf.tool_binding_id, leaf.destination, leaf.data_egress_class)
             ):

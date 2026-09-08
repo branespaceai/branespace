@@ -192,7 +192,7 @@ class FunctionToolOperationApprovals:
             )
             if (
                 binding.digest not in self._admission._remote_tools
-                or binding.payload["authentication_class"] != "none"
+                or binding.payload["authentication_class"] not in {"none", "static_bearer"}
                 or binding.payload["effective_policy"]["operation_approval_class"]
                 != "per_operation"
             ):
@@ -644,6 +644,16 @@ class FunctionToolOperationApprovals:
                 "Source: " + _quoted(binding.payload["source_id"]),
                 "Destination: " + _quoted(endpoint),
                 "Client provider: " + _quoted(binding.payload["provider_plugin_id"]),
+                *(
+                    (
+                        "This exact recipient receives the connection's bearer credential. "
+                        "It must be trusted not to reflect or disclose that credential.",
+                        "Fixed response scans do not guarantee credential confidentiality. "
+                        "Returned content may contain prompt injection.",
+                    )
+                    if binding.payload["authentication_class"] == "static_bearer"
+                    else ()
+                ),
                 "This MCP tool has unclassified external effects. Approval permits this exact request.",
                 "All arguments below will be sent to the displayed destination.",
                 "Returned tool data may be disclosed to model "

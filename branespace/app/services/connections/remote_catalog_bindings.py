@@ -82,10 +82,8 @@ def remote_catalog_binding_choices(
             selection.client_binding.digest,
             selection.connection_binding_digest,
         )
-        if (
-            source_key in sources
-            or selection.endpoint_projection.payload["authentication_class"] != "none"
-        ):
+        authentication = selection.endpoint_projection.payload["authentication_class"]
+        if source_key in sources or authentication not in {"none", "static_bearer"}:
             raise ValueError
         sources.add(source_key)
         client = resolve_remote_tool_client(
@@ -159,7 +157,7 @@ def remote_catalog_binding_choices(
                         },
                         "effective_policy": effective,
                         "agent_tool_policy_digest": policy.digest,
-                        "authentication_class": "none",
+                        "authentication_class": authentication,
                         "remote_endpoint_projection_digest": selection.endpoint_projection.digest,
                         "endpoint_digest": selection.endpoint_projection.endpoint_digest,
                         "observed_catalog_digest": response["observed_catalog_digest"],
@@ -172,6 +170,13 @@ def remote_catalog_binding_choices(
                             CONNECTION_COMMITMENT_FIELDS - {"connection_binding_digest"}
                         ),
                         "connection_binding_digest": selection.connection_binding_digest,
+                        **{
+                            key: observation.requirement.authority.payload[key]
+                            for key in (
+                                "bearer_response_guard_digest",
+                                "recipient_confidentiality_acceptance_digest",
+                            )
+                        },
                         **dict.fromkeys(
                             (
                                 "projection_id",

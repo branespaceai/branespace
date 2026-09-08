@@ -419,6 +419,13 @@ class FunctionToolInvocationJournal:
         self._busy = True
         try:
             with self._transactions.transaction() as scope:
+                if (
+                    observation.payload["settlement"] == "succeeded"
+                    or observation.payload["effect_certainty"] != "no_effect"
+                ) and self._require_settlement_current(
+                    scope, record.reservation.approval
+                ) is not None:
+                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 self._runtime.transition_move_in_current_transaction(
                     scope=scope,
                     move_id=record.reservation.payload["move_id"],

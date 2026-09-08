@@ -88,6 +88,33 @@ const flush = async () => {
 };
 
 describe("Profile permission review", () => {
+  test("discloses the exact authenticated destination before authorizing its permissions", async () => {
+    const { host, operations } = fixture();
+    operations.inspectFunctionToolGrants.mockResolvedValue({
+      ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item) => ({
+        ...item,
+        authenticationClass:
+          item.toolBindingId === null ? null : "static_bearer",
+      })),
+    });
+    reviewButton(host).click();
+    await flush();
+    expect(host.textContent).toContain("https://mcp.example/tools");
+    expect(host.textContent).toContain(
+      "receives the connection's bearer credential",
+    );
+    expect(host.textContent).toContain(
+      "do not guarantee credential confidentiality",
+    );
+    expect(host.textContent).toContain("may contain prompt injection");
+    expect(host.textContent).toContain("this Profile's selected model");
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    authorizeButton(host).click();
+    await flush();
+    expect(operations.authorizeFunctionToolGrants).toHaveBeenCalledTimes(1);
+  });
+
   test("reviews explicitly, discloses shared effects, and submits only the captured set", async () => {
     const { host, operations, busy } = fixture();
     expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();

@@ -139,6 +139,20 @@ export function FunctionToolGrantPanel(props: {
                       </span>
                     </div>
                     <p>Destination: {requirement.destination}</p>
+                    <Show
+                      when={requirement.authenticationClass === "static_bearer"}
+                    >
+                      <p>
+                        This destination receives the connection's bearer
+                        credential. It must be trusted not to reflect or
+                        disclose it. Fixed response scans do not guarantee
+                        credential confidentiality. Returned content remains
+                        untrusted and may contain prompt injection. Admitted
+                        catalog entries may be shown in the Shell; catalog
+                        entries and tool results may be sent to this Profile's
+                        selected model.
+                      </p>
+                    </Show>
                     <p>
                       {requirement.grant.riskClass} risk ·{" "}
                       {requirement.dataEgressClass.replaceAll("_", " ")} ·{" "}

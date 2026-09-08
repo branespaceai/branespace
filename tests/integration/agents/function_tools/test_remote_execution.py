@@ -83,10 +83,17 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
 class RemoteFunctionToolExecutionTests(unittest.TestCase):
-    def setUp(self, *, remote_only=False, worker_initializer=None, session_initializer=None):
+    def setUp(
+        self,
+        *,
+        remote_only=False,
+        worker_initializer=None,
+        session_initializer=None,
+        static_bearer=False,
+    ):
         self.base = remote_fixture.RemoteFunctionToolPreparationTests()
         self.addCleanup(self.base.doCleanups)
-        self.base.setUp(remote_only=remote_only)
+        self.base.setUp(remote_only=remote_only, static_bearer=static_bearer)
         h = self.harness = self.base.harness
         prepared = prepare_function_tool_profile(**self.base.arguments())
         computer = profile_fixture.FunctionToolProfilePreparationTests.computer(self, h)
@@ -279,7 +286,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                 "authority_scope_digest": h.scope.digest,
             },
             source_class=binding.payload["source_class"],
-            authentication_class="none",
+            authentication_class=binding.payload["authentication_class"],
             **{key: binding.payload[key] for key in CONNECTION_COMMITMENT_FIELDS},
             endpoint_digest=binding.payload["endpoint_digest"],
             canonical_request_digest=binding.request_commitment(arguments),

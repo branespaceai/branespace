@@ -71,7 +71,7 @@ class FunctionToolWorkerCallbackUnavailable(RuntimeError):
 
 
 class FunctionToolWorkerCallbacks:
-    """One live callback owner for a finite, secretless remote-tool Run."""
+    """One live callback owner for a finite public or static-Bearer remote-tool Run."""
 
     def __init__(self, *, model_moves, remote_executor, presenter):
         if (
@@ -99,7 +99,7 @@ class FunctionToolWorkerCallbacks:
             or not custody._bindings.bindings
             or any(
                 binding.payload["source_class"] != "remote_mcp"
-                or binding.payload["authentication_class"] != "none"
+                or binding.payload["authentication_class"] not in {"none", "static_bearer"}
                 for binding in custody._bindings.bindings
             )
         ):

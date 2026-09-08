@@ -155,7 +155,12 @@ class FunctionToolRunAdmission:
             raise FunctionToolAdmissionError("tool_remote_preparation_required")
         self._remote_tools = {item.binding.digest: item for item in remote_tools}
         if any(
-            item.payload["authentication_class"] != "none"
+            item.payload["authentication_class"]
+            not in (
+                {"none", "static_bearer"}
+                if item.payload["source_class"] == "remote_mcp"
+                else {"none"}
+            )
             or (
                 item.payload["source_class"] == "typed_capability"
                 and item.payload["connection_binding_digest"] is not None

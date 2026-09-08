@@ -25,6 +25,7 @@ export interface FunctionToolGrantRequirement {
   readonly dataEgressClass: string;
   readonly operationApprovalClass: "per_operation" | null;
   readonly revocationScope: "all_exact_grant_dependents";
+  readonly authenticationClass: "none" | "static_bearer" | null;
 }
 
 export interface FunctionToolGrantReview {
