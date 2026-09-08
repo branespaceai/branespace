@@ -296,6 +296,8 @@ custody to the journal; no precedence or state transition changes.
 The same-date metadata-projection clarification fixes standard well-known
 candidates and bounded secretless adapter fields without changing discovery
 approval, issuer selection, or effect authority.
+The registration-field clarification fixes origin-exact records and monotone
+slot revisions, preserving history and preventing stale empty-slot replacement.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

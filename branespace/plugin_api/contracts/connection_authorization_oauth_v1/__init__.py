@@ -29,17 +29,29 @@ from ._metadata import (
     oauth_metadata_candidate_uri,
     validate_oauth_metadata_result,
 )
+from ._registration import (
+    OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
+    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+    OAuthClientRegistration,
+    OAuthClientRegistrationDeclaration,
+)
 from ._values import OAuthContractValidationError
 
 __all__ = (
     "OAUTH_AUTHORIZATION_PROFILE_ID",
     "OAUTH_BROWSER_LAUNCH",
+    "OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID",
+    "OAUTH_CLIENT_REGISTRATION_SCHEMA_ID",
+    "OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION",
     "OAUTH_CODE_EXCHANGE",
     "OAUTH_METADATA_READ",
     "OAUTH_STEWARD_PLUGIN_ID",
     "OAUTH_TOKEN_REFRESH",
     "OAuthBrowserLaunchRequest",
     "OAuthBrowserLaunchResponse",
+    "OAuthClientRegistration",
+    "OAuthClientRegistrationDeclaration",
     "OAuthCodeExchangeRequest",
     "OAuthCodeExchangeResponse",
     "OAuthContractValidationError",

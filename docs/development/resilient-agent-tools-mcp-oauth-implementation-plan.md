@@ -3804,6 +3804,46 @@ calls or release qualification were performed. Registration, its canonical
 journal, both approval phases, the real strict transport, and the remaining
 OAuth/tool/CLI/native callback workflow are still required.
 
+### R&D checkpoint — canonical OAuth registration journal (2026-09-08)
+
+Closed client-registration declarations and records now enforce exact origins,
+issuer/resource/callback grammar, client-auth methods and scope ceilings. A
+protocol-neutral kernel transition enforces one current record per stable slot,
+exact predecessor replacement and monotone revisions after retirement. The
+SQLite adapter commits the full canonical publication, registration brane,
+custom-source relation and rebuildable current pointer in one writer scope.
+Reads verify the projection against history; rebuilding emits no events and
+does not re-authorize or revive a record. Lost commit acknowledgement remains
+unknown until canonical inspection proves what committed.
+
+The publication boundary requires a trusted origin/currentness participant.
+These tests supply that participant and source admission as fixtures. There is
+no working registration command, activation ceremony or OAuth Connect flow in
+this checkpoint. The next slice must join current source/type/profile facts
+and the controlling terminal before accepting operator registration. Published
+metadata alone is not authorization eligibility.
+
+ADR-160 and its exact companion clarify the closed field encodings, stable slot
+preimages and separate slot/subject revisions. The SQLite package budget is
+measured at 30 children for the dedicated authorization adapter; other budgets
+are unchanged.
+
+Verification:
+
+```text
+.venv/bin/python -B -m unittest tests.contract.authorization.test_client_registrations tests.contract.authorization.test_registration_events tests.unit.kernel.domain.authorization.test_registration_slots tests.integration.extensions.authorization.test_registration_journal tests.integration.extensions.authorization.test_metadata_provider tests.architecture.capabilities.test_accepted_agent_tools_adrs
+64 tests passed in 19.927s
+
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+1 test passed in 11.774s
+```
+
+Ruff check/format and `git diff --check` passed. Test discovery records 8,808
+tests in 937 modules; the full suite was not run. Logs and the computed inventory
+are under `/private/tmp/branespace-oauth-registration-*`. No real network,
+browser authorization, credential read/write, installed-home migration or
+release qualification was performed.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

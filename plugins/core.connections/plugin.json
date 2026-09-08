@@ -455,9 +455,12 @@
     ],
     "requires": []
   },
-  "brane_types": [],
-  "relation_types": [],
-  "event_types": [],
+  "brane_types": ["connection.authorization.oauth.client_registration.v1"],
+  "relation_types": ["connection.authorization.oauth.client_registration.source.v1"],
+  "event_types": [
+    "kernel.connection_authorization.oauth.client_registration.published",
+    "kernel.connection_authorization.oauth.client_registration.retired"
+  ],
   "projections": [],
   "streams": [],
   "migrations": [],

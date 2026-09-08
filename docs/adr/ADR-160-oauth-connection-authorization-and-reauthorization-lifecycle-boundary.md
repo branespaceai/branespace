@@ -55,6 +55,9 @@ The same-date metadata-projection clarification closes the already required
 standard public-document membrane and deterministic well-known candidates.
 Complete candidate preservation, independent host validation, and the exact
 private/public result pair remain prerequisites; parser success grants nothing.
+The same-date registration-field clarification closes the record/provenance
+encoding and monotone slot revision, including an emptied slot. Identical
+publication replay returns historical metadata without reviving currentness.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

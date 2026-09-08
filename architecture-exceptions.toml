@@ -163,9 +163,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 29
-owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-161/ADR-162"
-reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, and event-backed browser-binding state as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
+ceiling = 30
+owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-160/ADR-161/ADR-162"
+reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, event-backed browser-binding state, and canonical external-authorization registration slots as explicit SQLite adapters rather than widening durable Agent Session or generic message stores."
 review_by = 2026-10-31
 
 [[exceptions]]

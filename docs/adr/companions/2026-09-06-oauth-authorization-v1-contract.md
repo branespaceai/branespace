@@ -1393,6 +1393,90 @@ automatic dynamic client registration, remote token revocation, background
 account sync, private-network endpoints, and same-Run continuation after
 reauthorization.
 
+## Frozen registration records and slot revisions
+
+The registration-field clarification on 2026-09-08 fixes the closed encoding of
+the already required immutable record and inert declaration. Both contain
+`schema_id`, exact integer `schema_version=1`, and these shared configuration
+fields. Record digests exclude no configuration or provenance field.
+
+```json
+[
+  "allowed_scopes", "audience_mechanism", "authorization_profile_digest",
+  "authorization_profile_id", "callback_uri", "client_class", "client_id",
+  "client_secret_requirement", "connection_type_declaration_digest",
+  "connection_type_id", "default_scopes", "endpoint_setting_field", "issuer",
+  "issuer_response_validation", "protected_resource", "scope_derivation_policy",
+  "token_endpoint_auth_method"
+]
+```
+
+The declaration additionally requires `declaration_id`, `declaring_plugin_id`,
+and `release_coordinate`. The host catalog record instead requires
+`registration_id`, `slot_digest`, and one `origin`. Unknown fields reject.
+The release coordinate is the exact declaring manifest's version string, bound
+downstream with that activated manifest's digest and the independently computed
+declaration digest. The declaration never includes its containing manifest
+digest or a downstream registration or observation coordinate.
+
+`plugin_declaration` origin contains exactly `origin_class`,
+`declaring_plugin_id`, `release_coordinate`, `activated_manifest_digest`,
+`declaration_id`, and `declaration_digest`. `local_operator` origin contains
+exactly `origin_class`, `remote_source_brane_id`, `source_revision`,
+`source_content_digest`, `source_relation_digest`, and `command_operation_id`.
+The latter relation digest is the source's existing connection relation, not
+the new registration/source relation. Its source parent must be a custom
+remote-source brane. The record's separate immutable relation uses roles
+`registration` and `source`, in that order, and UUIDv5(registration UUID,
+`connection.authorization.oauth.client_registration.source.v1`) as its id.
+Plugin-origin records have no such relation. Origin admission must independently
+validate the exact active owner declaration or controlling-terminal source
+ceremony before publication; constructing a structurally valid record does not
+perform that admission.
+
+The v1 resource constraint is one exact canonical `protected_resource` URI.
+There is no wildcard or remotely supplied resource list. The issuer is one
+exact canonical issuer. The callback is a canonical HTTP loopback URI using
+`127.0.0.1` or `[::1]`, an explicit canonical port, and a nonempty canonical
+path, with no userinfo, query or fragment. Host admission additionally requires
+its exact fixed callback; a structurally valid path is not a caller-selected
+route. Client id uses bounded printable ASCII. Endpoint field uses one bounded
+top-level identifier (`[A-Za-z_][A-Za-z0-9_]*`), checked against the exact source/
+connection-type declaration. Scope arrays are sorted, unique OAuth scope tokens,
+at most 64 of at most 128 ASCII bytes; empty sets are allowed. A public client
+requires method `none` and null secret requirement. A confidential client
+requires exactly basic or post authentication and a named requirement validated
+by the existing connection contract, never a secret reference or value.
+
+`slot_digest` is H(`connection.authorization.oauth.client_registration.slot.v1`,
+the closed slot object). Plugin slot fields are `origin_class`,
+`declaring_plugin_id`, `connection_type_id`, and `declaration_id`; operator slot
+fields are `origin_class` and `remote_source_brane_id`. Source/release revisions,
+activation digests, registration ids and downstream selections are not slot
+keys. A slot has a monotone revision starting at zero and a nullable current
+`{registration_id, record_digest}` coordinate. Each publication or retirement
+advances that slot revision once. An emptied slot retains its revision, so an
+old empty-slot expectation cannot win after publication and retirement.
+
+The event base subject field is `subject_id`, equal to `registration_id` for
+these two events. An immutable record's publication uses revision 1 with
+expected_revision 0; its sole retirement uses revision 2 with
+expected_revision 1. Publication's `expected_catalog_current` is exactly
+`{revision, current}` for the slot; `current` is null or the exact two-field
+registration coordinate above. The separate `supersedes_registration_id_and_digest`
+must equal it. One publication atomically updates currentness; retirement must
+name the exact current record. No publication identity can recur, including in
+another slot. An identical already committed publication may return historical
+metadata without another event, origin admission, or revival of currentness.
+Only the original full payload and actor match qualifies as identical.
+
+The slot table is rebuildable acceleration, checked against canonical replay on
+read. Publication, registration brane/source relation, and slot update share one
+scoped transaction. Reads reject missing or mismatched projections until explicit
+rebuild. Rebuild reconstructs only metadata from complete validated events and
+never reruns origin admission or changes registration eligibility. No credential
+or authorization state is seeded by the registration projection migration.
+
 ## Frozen public metadata normalization
 
 The standard profile uses the RFC 9728 `oauth-protected-resource` and RFC 8414
