@@ -147,9 +147,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/plugin_runtime"
-ceiling = 27
-owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-161"
-reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
+ceiling = 28
+owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-160/ADR-161"
+reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, fixed authorization profile publication, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
 review_by = 2026-10-31
 
 [[exceptions]]

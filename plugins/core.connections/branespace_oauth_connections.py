@@ -3,6 +3,7 @@
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthMetadataReadRequest,
     OAuthMetadataReadResponse,
     OAuthPublicMetadataDocument,
@@ -70,6 +71,7 @@ def normalize_public_metadata(request: OAuthPublicMetadataRequest) -> OAuthPubli
 
 
 def register(context):
+    context.declare_connection_authorization_profile(profile=STANDARD_OAUTH_AUTHORIZATION_PROFILE)
     package = OAUTH_METADATA_READ
     context.provide_capability(
         provider_id=package.provider_id,

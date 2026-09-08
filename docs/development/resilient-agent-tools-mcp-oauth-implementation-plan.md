@@ -3844,6 +3844,36 @@ are under `/private/tmp/branespace-oauth-registration-*`. No real network,
 browser authorization, credential read/write, installed-home migration or
 release qualification was performed.
 
+### R&D checkpoint — activated standard authorization profile (2026-09-08)
+
+The fixed connection steward now stages the sole accepted inert OAuth profile
+through ordinary runtime registration. Publication independently checks its
+owner, manifest, artifact and all four frozen packages; failed contributions
+publish no profile. Current-snapshot lookup also requires the exact loaded owner
+and activation coordinates. The imported profile value grants no authority, and
+the caller must retain a live runtime fence and revalidate canonical activation
+when using the snapshot. Source setup and client registration are not yet wired
+to that lookup in this checkpoint.
+
+The companion freezes the nine existing profile choices and their digest.
+Runtime profile publication has its own module, increasing the measured runtime
+package budget from 27 to 28. No kernel vocabulary or lifecycle state changes.
+
+The focused command below passed its 50 contract, staged-runtime and Accepted
+ADR tests. Its repository check initially failed because the registration module
+had reached 1,001 lines. Compacting an existing unchanged field declaration
+brought it below the limit; the separate repository check then passed in
+11.816 seconds. The original failure remains in the focused log.
+
+```text
+.venv/bin/python -B -m unittest tests.contract.authorization.test_oauth_contracts tests.contract.authorization.test_profile_publication tests.integration.extensions.authorization.test_metadata_provider tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.repository.test_repository_architecture_policy
+.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy
+```
+
+Evidence is under `/private/tmp/branespace-oauth-profile-*`. Inventory now has
+8,814 tests in 938 modules; discovery is not a full-suite run. No network,
+browser authorization, vault, installed-home or release workflow ran.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

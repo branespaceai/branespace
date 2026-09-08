@@ -40,6 +40,30 @@ def request(kind="metadata"):
 
 
 class OAuthContractTests(unittest.TestCase):
+    def test_standard_profile_freezes_the_exact_accepted_choices_without_activation(self):
+        expected = frozen("Frozen standard authorization profile")
+        profile = api.OAuthAuthorizationProfile(expected)
+        self.assertEqual(profile, api.STANDARD_OAUTH_AUTHORIZATION_PROFILE)
+        self.assertEqual(
+            profile.digest,
+            "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
+        )
+        for key, value in (
+            ("schema_version", True),
+            ("pkce_method", "plain"),
+            ("grant_type", "client_credentials"),
+            ("issuer_response_validation", "optional"),
+            ("audience_mechanism", "none"),
+            ("scope_derivation_policy", "remote"),
+            ("callback_uri", "https://arbitrary.example/callback"),
+        ):
+            with self.subTest(field=key), self.assertRaises(api.OAuthContractValidationError):
+                api.OAuthAuthorizationProfile(expected | {key: value})
+        expected["pkce_method"] = "plain"
+        self.assertEqual(profile.payload["pkce_method"], "S256")
+        with self.assertRaises(TypeError):
+            profile.payload["pkce_method"] = "plain"
+
     def test_four_public_packages_match_every_frozen_component_and_digest(self):
         packages = (
             api.OAUTH_METADATA_READ,

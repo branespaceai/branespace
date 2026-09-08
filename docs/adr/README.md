@@ -298,6 +298,8 @@ candidates and bounded secretless adapter fields without changing discovery
 approval, issuer selection, or effect authority.
 The registration-field clarification fixes origin-exact records and monotone
 slot revisions, preserving history and preventing stale empty-slot replacement.
+The profile-publication clarification freezes the sole inert profile and its
+separate exact activated owner; neither publication nor import grants effects.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

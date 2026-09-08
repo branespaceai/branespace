@@ -72,6 +72,7 @@ from .agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
     AgentToolRuntimeRegistration,
 )
+from .authorization_profiles import AuthorizationProfileRuntimeRegistration
 from .computer_facets import (
     ComputerResourceResolverReference,
 )
@@ -108,7 +109,11 @@ _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
 
 @relevance_runtime_registration_context
 @dataclass(frozen=True)
-class RuntimeRegistrationContext(AgentToolRuntimeRegistration, AgentRunRuntimeRegistration):
+class RuntimeRegistrationContext(
+    AuthorizationProfileRuntimeRegistration,
+    AgentToolRuntimeRegistration,
+    AgentRunRuntimeRegistration,
+):
     plugin_id: str
     _provider_descriptors: list[ActiveCapabilityProviderDescriptor] = field(
         default_factory=list, init=False
@@ -117,10 +122,7 @@ class RuntimeRegistrationContext(AgentToolRuntimeRegistration, AgentRunRuntimeRe
         default_factory=list,
         init=False,
     )
-    _provider_contract_claims: list[ProviderContractClaim] = field(
-        default_factory=list,
-        init=False,
-    )
+    _provider_contract_claims: list[ProviderContractClaim] = field(default_factory=list, init=False)
     _model_inference_authorities: list[ModelInferenceProviderAuthorityDescriptor] = field(
         default_factory=list,
         init=False,

@@ -31,6 +31,7 @@ from .agent_tool_facets import (
     typed_agent_tool_contributions_from_context,
     validate_agent_tool_runtime_facets,
 )
+from .authorization_profiles import materialize_authorization_profiles
 from .commands import (
     retained_computer_resource_resolver_with_runtime_import_scope,
     retained_handler_with_runtime_import_scope,
@@ -680,6 +681,13 @@ def materialize_runtime_contribution(
             activated.plugin_id, "agent tool runtime contribution is invalid."
         )
 
+    try:
+        authorization_profiles = materialize_authorization_profiles(activated, context=context)
+    except ValueError:
+        return _failed_runtime_contribution(
+            activated.plugin_id, "authorization profile runtime contribution is invalid."
+        )
+
     active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
         required_capabilities=activated.manifest.capabilities.requires,
@@ -711,6 +719,7 @@ def materialize_runtime_contribution(
             _model_provider_account_catalog_resolvers=(model_provider_account_catalog_resolvers),
             _agent_tool_authorities=agent_tool_authorities,
             _function_tool_contributions=function_tool_contributions,
+            _authorization_profiles=authorization_profiles,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
             _domain_record_external_authorities=domain_record_external_authorities,
             _relevance_provider_runtime_facets=relevance_provider_runtime_facets,

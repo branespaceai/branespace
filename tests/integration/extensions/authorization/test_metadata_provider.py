@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
 
@@ -20,11 +20,17 @@ from branespace.app.services.authorizations.oauth_metadata_custody import (
     OAuthMetadataCustodyUnavailable,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime.authorization_profiles import (
+    require_current_authorization_profile,
+)
+from branespace.app.services.plugin_runtime.dtos import PluginRuntimeLoadState
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_METADATA_READ,
+    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthMetadataReadRequest,
     OAuthPublicMetadataDocument,
 )
@@ -78,6 +84,52 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         )
         self.body = json.dumps(resource_document()).encode()
         self.calls = []
+
+    def test_real_staged_profile_requires_complete_current_runtime_owner(self):
+        def current(runtime):
+            return require_current_authorization_profile(
+                runtime,
+                profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                profile_digest=STANDARD_OAUTH_AUTHORIZATION_PROFILE.digest,
+            )
+
+        facet = current(self.runtime)
+        self.assertEqual(facet.profile, STANDARD_OAUTH_AUTHORIZATION_PROFILE)
+        for changes in (
+            {"authorization_profiles": ()},
+            {"authorization_profiles": (facet, facet)},
+            {"activated_manifest_digests": ()},
+            {"activated_manifest_digests": self.runtime.activated_manifest_digests * 2},
+            {"source_error_count": 1},
+            {"activation_error": "fixture_uncertain"},
+            {"plugin_results": ()},
+            {
+                "plugin_results": (
+                    replace(
+                        self.runtime.plugin_results[0],
+                        state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+                    ),
+                )
+            },
+            {
+                "plugin_results": (
+                    replace(self.runtime.plugin_results[0], _authorization_profiles=()),
+                )
+            },
+            {
+                "authorization_profiles": (
+                    replace(facet, runtime_artifact_revision="sha256:" + "2" * 64),
+                )
+            },
+        ):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
+                current(replace(self.runtime, **changes))
+        with self.assertRaises(ValueError):
+            require_current_authorization_profile(
+                self.runtime,
+                profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                profile_digest="sha256:" + "2" * 64,
+            )
 
     def custody(self, *, mark=None, current=None, read=None):
         def marked(commitment):

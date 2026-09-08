@@ -58,6 +58,8 @@ private/public result pair remain prerequisites; parser success grants nothing.
 The same-date registration-field clarification closes the record/provenance
 encoding and monotone slot revision, including an emptied slot. Identical
 publication replay returns historical metadata without reviving currentness.
+The same-date profile-publication clarification fixes the sole inert profile
+payload and its separate activated owner. Publication grants no effect authority.
 
 The kernel owns protocol-neutral identities, states, transition and CAS rules,
 lease reservations, custody metadata, and ports. It contains no OAuth, browser,

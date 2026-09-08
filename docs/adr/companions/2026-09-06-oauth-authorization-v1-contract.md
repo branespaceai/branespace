@@ -1393,6 +1393,37 @@ automatic dynamic client registration, remote token revocation, background
 account sync, private-network endpoints, and same-Run continuation after
 reauthorization.
 
+## Frozen standard authorization profile
+
+The profile-publication clarification on 2026-09-08 fixes the sole v1 profile's
+closed, inert payload:
+
+```json
+{
+  "schema_id": "connection.authorization.oauth.authorization_code_pkce.v1",
+  "schema_version": 1,
+  "steward_plugin_id": "ai.branespace.core.connections",
+  "grant_type": "authorization_code",
+  "response_type": "code",
+  "pkce_method": "S256",
+  "scope_derivation_policy": "default",
+  "audience_mechanism": "rfc8707_single_resource",
+  "issuer_response_validation": "rfc9207_required"
+}
+```
+
+Its digest is H(profile schema id, complete payload). The exact value is
+`sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253`.
+Only the fixed steward may stage one profile. Runtime publication verifies its
+exact activated manifest, runtime artifact and all four frozen public packages;
+a rejected contribution publishes no profile. The profile's digest excludes
+activation provenance. The separate host runtime facet retains that provenance,
+and every current-profile lookup requires the same complete active runtime
+owner. Importing the value, finding an inert manifest, or retaining a stale
+facet supplies no current profile or authority. This publication is metadata;
+effect readiness still separately requires each exact provider, package, policy
+and operation approval.
+
 ## Frozen registration records and slot revisions
 
 The registration-field clarification on 2026-09-08 fixes the closed encoding of

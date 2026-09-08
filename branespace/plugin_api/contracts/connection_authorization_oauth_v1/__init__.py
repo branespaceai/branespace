@@ -29,6 +29,7 @@ from ._metadata import (
     oauth_metadata_candidate_uri,
     validate_oauth_metadata_result,
 )
+from ._profile import STANDARD_OAUTH_AUTHORIZATION_PROFILE, OAuthAuthorizationProfile
 from ._registration import (
     OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
@@ -48,6 +49,8 @@ __all__ = (
     "OAUTH_METADATA_READ",
     "OAUTH_STEWARD_PLUGIN_ID",
     "OAUTH_TOKEN_REFRESH",
+    "STANDARD_OAUTH_AUTHORIZATION_PROFILE",
+    "OAuthAuthorizationProfile",
     "OAuthBrowserLaunchRequest",
     "OAuthBrowserLaunchResponse",
     "OAuthClientRegistration",
