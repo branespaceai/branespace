@@ -1992,6 +1992,74 @@ failed persistence/currentness prevents any release and cannot be healed by a
 successful provider result. Admission failure after possible tool dispatch is
 still tool-effect uncertainty, never no-effect evidence.
 
+## Frozen bearer guard commitment
+
+The `connection.bearer_response_guard.v1` digest is `sha256:` followed by the
+lowercase SHA-256 hex digest of ADR-117 canonical UTF-8 bytes of this exact
+preimage. The comparison-policy name denotes the complete finite algorithm
+and malformed-input rules above, with no configurable or provider-supplied
+variant. This value contains no credential or response derivative.
+
+```json
+{
+  "protocol": "connection.bearer_response_guard.v1",
+  "value": {
+    "schema_version": 1,
+    "comparison_policy": "exact_fixed_wrappers_independent_single_pass",
+    "private_comparison_limit_bytes": 8192,
+    "raw_mcp_limit_bytes": 1048576
+  }
+}
+```
+
+## Frozen static MCP bearer admission
+
+For static MCP only, the host computes
+`H(agent.tool.mcp_bearer_response_admission.v1, value)` using the existing
+ADR-159 domain-separated canonical encoding. `value` has exactly these fields:
+
+```json
+[
+  "operation_id",
+  "source_binding_digest",
+  "recipient_confidentiality_acceptance_digest",
+  "bearer_response_guard_digest",
+  "dispatch_fence_digest",
+  "credential_revision",
+  "raw_response_digest",
+  "normalized_response_digest"
+]
+```
+
+The operation UUID, source and current recipient acceptance come from the
+owning exact MCP context. The guard digest is the fixed host policy above.
+The dispatch digest commits that operation's durably acknowledged one-use
+marker. `credential_revision` is null: this static-secret path has no OAuth
+credential generation, release seal, or credential-use fence. Existing exact
+connection/ref binding and revocable operation lifetime remain mandatory.
+OAuth uses its separately governed nonnull revision and held credential fence;
+it cannot reuse this static admission shape.
+
+The two response digests are `sha256:` plus the lowercase SHA-256 hex digest
+of the exact admitted bytes. Each is computed only after its independent
+bounded scan succeeds. These host admission digests never hash rejected bytes
+or comparison material. The raw response handle is identity-only, nonserializable and bound
+to this single owner; a different handle, second raw response, repeated
+normalized admission, retained/cross-thread call, or currentness failure
+permanently closes the custody. Raw admission alone releases no result.
+The host consumes the raw handle once while scanning the normalized bytes,
+rechecks parent currentness, and clears private comparison and handle custody
+before returning the final digest. The owning operation still revalidates
+currentness and commits this digest atomically with its admitted catalog or
+known successful tool settlement before any result release.
+
+Reflection calls the exact durable recipient-invalidation path before the
+guard returns. A failed invalidation, currentness check or acknowledgement
+releases neither response nor admission digest and never permits a retry of
+that custody. Private comparison custody is cleared on all terminal paths;
+this does not revoke bytes already received by the trusted gateway or remote
+recipient and does not classify whether an external effect happened.
+
 ## Frozen durable records, events, and replay
 
 Canonical source is `kernel.connection_authorizations.oauth`. Every metadata

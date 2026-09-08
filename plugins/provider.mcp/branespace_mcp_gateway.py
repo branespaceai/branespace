@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 
 import branespace_mcp_http as http
 import branespace_mcp_wire as wire
@@ -54,7 +55,9 @@ class _Operation:
         self.endpoint = http.prepare_endpoint(self.projection.payload["endpoint"], self.budget)
         self.marker_attempted = False
         self.bearer = None
-        self.responses = []
+        # Capture bounded bytes even when the HTTP/MCP parser rejects them.
+        self.responses = bytearray()
+        self.admission_attempted = False
 
     def _before_connect(self):
         if not self.marker_attempted:
@@ -72,24 +75,39 @@ class _Operation:
         if self.context.endpoint_projection != self.projection:
             raise McpRequestUnavailable
         request_id, body, headers = wire.request_message(method, params)
-        with http.post(self.endpoint, body, headers, self.budget, self._before_connect) as response:
+        with http.post(
+            self.endpoint,
+            body,
+            headers,
+            self.budget,
+            self._before_connect,
+            observed_raw=self.responses,
+        ) as response:
             # A redirect is never followed; HTTP status is not no-effect proof.
             if response.status != 200:
                 raise McpOutcomeUnknown
-            result = wire.read_response(response.body(), response.content_type, request_id)
-            self.responses.append(bytes(response.raw))
-            return result
+            return wire.read_response(response.body(), response.content_type, request_id)
 
     def admit_response(self):
         self.budget.remaining()
         if self.context.endpoint_projection != self.projection:
             raise McpRequestUnavailable
         if self.projection.payload["authentication_class"] != "none":
+            if self.admission_attempted:
+                raise McpOutcomeUnknown
+            self.admission_attempted = True
             # Only the host retains this opaque handle and performs the later
             # normalized-response scan. It is never a public response field.
-            admitted = self.context.admit_bearer_response(b"".join(self.responses))
+            admitted = self.context.admit_bearer_response(bytes(self.responses))
             if admitted is None:
                 raise McpOutcomeUnknown
+
+    def admit_failed_response(self):
+        if self.responses and not self.admission_attempted:
+            # The host owns reflection fencing. A failed check cannot turn
+            # this already failed operation into success or a retry.
+            with suppress(Exception):
+                self.admit_response()
 
     def close(self):
         self.bearer = None
@@ -119,6 +137,8 @@ def read_catalog(request, context: RemoteConnectionContextV1):
             cursors.add(cursor)
         raise wire.WireInvalid
     except Exception:
+        if operation is not None:
+            operation.admit_failed_response()
         # The host still owns the catalog operation's actual dispatch state.
         return McpCatalogReadResponse(
             {"schema_version": 1, "status": "failed", "failure_code": "catalog_invalid"}
@@ -154,6 +174,8 @@ def invoke(request, context: RemoteConnectionContextV1):
         operation.admit_response()
         return wire.invocation_result(result, sent)
     except Exception:
+        if operation is not None:
+            operation.admit_failed_response()
         if operation is not None and operation.marker_attempted:
             raise McpOutcomeUnknown from None
         return McpToolInvokeResponse(

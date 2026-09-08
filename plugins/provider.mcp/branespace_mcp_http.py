@@ -260,9 +260,10 @@ def _open_connection(endpoint, budget):
 class Response:
     """Reads bounded HTTP/1.x framing while retaining the exact observed bytes."""
 
-    def __init__(self, connection, budget):
+    def __init__(self, connection, budget, *, observed_raw=None):
         self.connection, self.budget = connection, budget
-        self.pending, self.raw = bytearray(), bytearray()
+        self.pending = bytearray()
+        self.raw = bytearray() if observed_raw is None else observed_raw
         block = self._until(b"\r\n\r\n", MAX_HEADERS)
         lines = block[:-4].split(b"\r\n")
         if not re.fullmatch(rb"HTTP/1\.[01] [1-5][0-9]{2}(?: [\x20-\x7e]*)?", lines[0]):
@@ -355,7 +356,7 @@ class Response:
 
 
 @contextmanager
-def post(endpoint, body, headers, budget, before_connect):
+def post(endpoint, body, headers, budget, before_connect, *, observed_raw=None):
     """One POST. The callback fences dispatch and supplies at most one Bearer."""
     connection = None
     try:
@@ -401,7 +402,7 @@ def post(endpoint, body, headers, budget, before_connect):
         connection = _open_connection(endpoint, budget)
         connection.settimeout(budget.remaining())
         connection.sendall(wire)
-        yield Response(connection, budget)
+        yield Response(connection, budget, observed_raw=observed_raw)
     except Exception:
         raise TransportRejected from None
     finally:

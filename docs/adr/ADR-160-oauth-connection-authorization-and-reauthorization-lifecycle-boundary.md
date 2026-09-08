@@ -149,6 +149,12 @@ remote content. The companion fixes malformed-input handling and vectors;
 these checks grant no release authority and retain the same confidentiality
 limitations.
 
+Clarification on 2026-09-08: the companion fixes the existing guard-policy
+digest preimage and static-MCP host-only raw/normalized admission commitment.
+Neither digest is a credential derivative or independent release authority;
+the exact live context and recipient acceptance remain mandatory. OAuth's
+credential-use fence and revision joins are unchanged.
+
 The private raw-response handle and normalized result digest join in one
 host-only response-admission commitment before catalog/result custody,
 projection, ordinary caller release, presentation, or model egress. Reflection

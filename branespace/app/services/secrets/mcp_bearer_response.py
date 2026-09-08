@@ -1,0 +1,214 @@
+"""Private static-MCP bearer custody; neither a vault nor disclosure authority.
+
+The owning operation must supply exact currentness, an acknowledged dispatch
+fence, and durable recipient invalidation. This object never grants, dispatches,
+settles, or retries an operation. Its callbacks and private bytes stay in Core.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Callable
+from threading import current_thread
+
+from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id, require_digest
+from branespace.kernel.domain.governance.credential_response_policy import (
+    BEARER_RESPONSE_GUARD_DIGEST,
+    CredentialReflectionBlocked,
+    CredentialResponseUnavailable,
+    require_unreflected_credential_response,
+)
+from branespace.kernel.domain.substrate.secrets import SecretValue
+
+MCP_RAW_RESPONSE_LIMIT = 1_048_576
+MCP_BEARER_ADMISSION_PROTOCOL = "agent.tool.mcp_bearer_response_admission.v1"
+
+
+class _RawAdmission:
+    """Identity only. Returning this handle never releases normalized material."""
+
+    __slots__ = ()
+
+    def __repr__(self):
+        return "<private raw bearer response admission>"
+
+    def __copy__(self):
+        raise CredentialResponseUnavailable
+
+    def __deepcopy__(self, memo):
+        raise CredentialResponseUnavailable
+
+    def __reduce_ex__(self, protocol):
+        raise CredentialResponseUnavailable
+
+
+class McpBearerResponseCustody:
+    """One exact bearer release, one raw admission, one normalized admission.
+
+    `require_current` must fail until dispatch-marker readback is acknowledged
+    and whenever the operation, source, recipient acceptance or fence is stale.
+    `invalidate_recipient` must commit the exact reflection fence before it
+    returns. A callback failure still makes this custody permanently unusable.
+    """
+
+    def __init__(
+        self,
+        *,
+        operation_id: str,
+        source_binding_digest: str,
+        recipient_acceptance_digest: str,
+        dispatch_fence_digest: str,
+        normalized_limit: int,
+        require_current: Callable[[], None],
+        read_bearer: Callable[[], SecretValue],
+        invalidate_recipient: Callable[[], None],
+    ):
+        try:
+            require_correlation_id(operation_id)
+            for value in (
+                source_binding_digest,
+                recipient_acceptance_digest,
+                dispatch_fence_digest,
+            ):
+                require_digest(value)
+            if (
+                type(normalized_limit) is not int
+                or not 1 <= normalized_limit <= MCP_RAW_RESPONSE_LIMIT
+                or not all(
+                    callable(item) for item in (require_current, read_bearer, invalidate_recipient)
+                )
+            ):
+                raise ValueError
+        except Exception:
+            raise CredentialResponseUnavailable from None
+        self._join = {
+            "operation_id": operation_id,
+            "source_binding_digest": source_binding_digest,
+            "recipient_confidentiality_acceptance_digest": recipient_acceptance_digest,
+            "bearer_response_guard_digest": BEARER_RESPONSE_GUARD_DIGEST,
+            "dispatch_fence_digest": dispatch_fence_digest,
+            "credential_revision": None,
+        }
+        self._limit, self._thread = normalized_limit, current_thread()
+        self._current, self._read, self._invalidate = (
+            require_current,
+            read_bearer,
+            invalidate_recipient,
+        )
+        self._open, self._released, self._raw_attempted, self._finished = True, False, False, False
+        self._private, self._raw, self._raw_digest = None, None, None
+        self._reflection_blocked = False
+
+    @property
+    def reflection_blocked(self) -> bool:
+        return self._reflection_blocked
+
+    def release_static_bearer(self, requirement_name: str) -> str:
+        try:
+            self._require_live()
+            if (
+                type(requirement_name) is not str
+                or requirement_name != "bearer_token"
+                or self._released
+            ):
+                raise ValueError
+            self._released = True
+            secret = self._read()
+            if type(secret) is not SecretValue:
+                raise ValueError
+            value = secret.reveal()
+            if not 1 <= len(value) <= 8192 or re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value) is None:
+                raise ValueError
+            self._private = value.encode("ascii")
+            self._require_live()
+            return value
+        except Exception:
+            self.close()
+            raise CredentialResponseUnavailable from None
+
+    def admit_raw(self, response: bytes) -> object:
+        try:
+            self._require_live()
+            if self._raw_attempted or self._private is None:
+                raise ValueError
+            self._raw_attempted = True
+            self._scan(response, MCP_RAW_RESPONSE_LIMIT)
+            self._require_live()
+            self._raw_digest = _bytes_digest(response)
+            self._raw = _RawAdmission()
+            return self._raw
+        except CredentialReflectionBlocked:
+            raise
+        except Exception:
+            self.close()
+            raise CredentialResponseUnavailable from None
+
+    def admit_normalized(self, response: bytes, *, raw_admission: object) -> str:
+        try:
+            self._require_live()
+            if self._finished or self._raw is None or raw_admission is not self._raw:
+                raise ValueError
+            self._finished = True
+            self._raw = None
+            self._scan(response, self._limit)
+            self._require_live()
+            admitted = tool_value_digest(
+                MCP_BEARER_ADMISSION_PROTOCOL,
+                self._join
+                | {
+                    "raw_response_digest": self._raw_digest,
+                    "normalized_response_digest": _bytes_digest(response),
+                },
+            )
+            return admitted
+        except CredentialReflectionBlocked:
+            raise
+        except Exception:
+            raise CredentialResponseUnavailable from None
+        finally:
+            self.close()
+
+    def _scan(self, response, limit):
+        try:
+            require_unreflected_credential_response(
+                private_value=self._private, response=response, maximum_bytes=limit
+            )
+        except CredentialReflectionBlocked:
+            self._reflection_blocked = True
+            try:
+                if self._invalidate() is not None:
+                    raise ValueError
+            except Exception:
+                raise CredentialResponseUnavailable from None
+            finally:
+                self.close()
+            raise CredentialReflectionBlocked from None
+
+    def _require_live(self):
+        if not self._open or current_thread() is not self._thread:
+            raise CredentialResponseUnavailable
+        if self._current() is not None:
+            raise CredentialResponseUnavailable
+
+    def close(self):
+        self._open = False
+        self._private = self._raw = self._raw_digest = None
+        self._current = self._read = self._invalidate = None
+
+    def __repr__(self):
+        return "<private MCP bearer response custody>"
+
+    def __copy__(self):
+        raise CredentialResponseUnavailable
+
+    def __deepcopy__(self, memo):
+        raise CredentialResponseUnavailable
+
+    def __reduce_ex__(self, protocol):
+        raise CredentialResponseUnavailable
+
+
+def _bytes_digest(value: bytes) -> str:
+    return "sha256:" + hashlib.sha256(value).hexdigest()

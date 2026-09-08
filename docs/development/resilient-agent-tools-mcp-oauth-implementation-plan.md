@@ -3441,6 +3441,59 @@ This exposes existing Accepted retirement semantics and adds no new authority,
 durable state or retry path. The remaining full-plan work is unchanged apart
 from completion of the explicit child-retirement control.
 
+### R&D checkpoint — static MCP response custody, 2026-09-08
+
+The new private application-owned `McpBearerResponseCustody` binds one static
+credential read, one raw-response handle and one normalized-response admission
+to exact operation/source/recipient/dispatch commitments. The exact vault read
+is deferred until the owning context proves acknowledged dispatch and current
+authority. Wrong requirement, repeated access, cross-thread use, stale parent,
+foreign handle, duplicate response or failed invalidation closes custody.
+The helper clears its private comparison bytes and callbacks after admission
+or failure. It grants no source, invocation, credential or result authority.
+
+The staged gateway now retains the bounded observed raw bytes even if HTTP
+headers or MCP parsing fail. Such failures still submit those bytes to the
+host reflection check once; a safe raw admission never converts a rejected
+catalog or uncertain invocation into success. This closes a path that formerly
+skipped scanning malformed responses. No request is replayed. The host also
+rejects a reflecting normalized provider result after safe raw admission.
+
+ADR-160's bounded clarification and its exact companion freeze the existing
+guard-policy digest preimage and static-MCP host-only admission commitment;
+ADR-159 and the register carry reciprocal clarification. No public MCP package,
+OAuth credential fence, durable authority, or independently numbered ADR was
+added. The host helper uses application composition and the existing pure
+kernel guard, with no new kernel service or vault abstraction.
+
+Verification, all in R&D:
+
+- `.venv/bin/python -B -m unittest tests.unit.app.services.secrets.test_mcp_bearer_response tests.contract.tools.test_credential_response_policy tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adrs_have_valid_dates_core_sections_and_statuses tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound`
+  passed **45 tests in 12.560 seconds**. Log:
+  `/private/tmp/branespace-static-mcp-custody-architecture-final.log`.
+- `.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_bearer_custody tests.integration.extensions.mcp_gateway.test_gateway tests.integration.extensions.mcp_gateway.test_transport`
+  passed **28 tests in 29.670 seconds**. Log:
+  `/private/tmp/branespace-static-mcp-custody-gateway-verified.log`.
+  The real staged gateway used only synthetic vault values and a disposable
+  loopback transport seam. Cases include paged catalog discovery, exact bearer
+  headers, raw header/description/wrapper reflection, normalized substitution,
+  malformed JSON, duplicate HTTP headers, and unauthorized responses.
+- Initial failure evidence remains in
+  `/private/tmp/branespace-static-mcp-custody-{fast,gateway-final}.log`:
+  ADR-159 exceeded its line budget after clarification, and seven existing
+  malformed-catalog subcases expected raw scanning to be skipped. The ADR was
+  condensed within its existing limit and the assertions now require exactly
+  one raw check while preserving failed/no-catalog outcomes.
+- Ruff check/format and `git diff --check` passed for the changed source and
+  tests. Test discovery records **8,710 tests in 925 modules**. No exhaustive
+  suite, Shell rebuild, live model call, or release-qualification gate ran.
+
+Production authenticated-source eligibility remains closed. Durable recipient
+acceptance/invalidation, exact production vault/context wiring, catalog and
+Profile grants, and result/settlement joins are the next required slice. These
+tests do not establish production credential custody or a complete integrated
+rehearsal. The user's saved OpenAI credential remains untouched.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

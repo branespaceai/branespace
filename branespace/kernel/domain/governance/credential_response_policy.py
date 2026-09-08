@@ -9,12 +9,32 @@ transport, OAuth protocol, or private comparison material is exported here.
 from __future__ import annotations
 
 import base64
+import hashlib
 import re
+
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 _JSON_BYTE = re.compile(rb"\\u00([0-9a-fA-F]{2})")
 _PERCENT_BYTE = re.compile(rb"%([0-9a-fA-F]{2})")
 _HTML_SCALAR = re.compile(rb"&#([xX][0-9a-fA-F]+|[0-9]+);")
 MAX_PRIVATE_COMPARISON_BYTES = 8192
+BEARER_RESPONSE_GUARD_PROTOCOL = "connection.bearer_response_guard.v1"
+BEARER_RESPONSE_GUARD_DIGEST = (
+    "sha256:"
+    + hashlib.sha256(
+        canonical_json_bytes(
+            {
+                "protocol": BEARER_RESPONSE_GUARD_PROTOCOL,
+                "value": {
+                    "schema_version": 1,
+                    "comparison_policy": "exact_fixed_wrappers_independent_single_pass",
+                    "private_comparison_limit_bytes": MAX_PRIVATE_COMPARISON_BYTES,
+                    "raw_mcp_limit_bytes": 1_048_576,
+                },
+            }
+        )
+    ).hexdigest()
+)
 
 
 class CredentialResponseUnavailable(ValueError):

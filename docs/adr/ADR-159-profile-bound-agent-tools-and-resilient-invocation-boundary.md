@@ -10,9 +10,9 @@ Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1
 
 Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-116, ADR-117, ADR-118, ADR-123, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-147, ADR-148, ADR-163
 
-Amended by ADR-160 on 2026-09-06 for exact authorization-generation,
-registration-selection, resource/endpoint, credential-release, bearer-response
-admission, and distinct OAuth/MCP network-policy joins.
+Amended by ADR-160 on 2026-09-06 for authorization, registration, credential
+release, response admission and distinct OAuth/MCP policy joins; its 2026-09-08
+bearer-admission clarification fixes host-only static-MCP commitments.
 
 Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-146,
 ADR-162, and ADR-164.

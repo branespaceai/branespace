@@ -484,7 +484,10 @@ class McpGatewayTests(unittest.TestCase):
                 self.assertLessEqual(len(seen), 16)
                 self.assertEqual(context.calls.count("mark"), 1)
                 self.assertEqual(context.calls.count("secret"), 1)
-                self.assertNotIn("admit", context.calls)
+                # Rejected metadata still needs a raw reflection scan. This
+                # handle grants no normalized catalog custody or publication.
+                self.assertEqual(context.calls.count("admit"), 1)
+                self.assertEqual(len(context.responses), 1)
 
     def test_bearer_catalog_admits_all_page_bytes_once_and_keeps_annotations_inert(self):
         def behavior(body, _):

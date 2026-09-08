@@ -281,6 +281,10 @@ proactive single-flight refresh, and conservative local-only reconciliation.
 Its 2026-09-07 bearer-guard clarification fixes independent one-pass decoding,
 byte/Unicode-scalar handling and bounded failure vectors. It grants no release
 authority and adds no confidentiality guarantee.
+Its 2026-09-08 bearer-admission clarification freezes the guard-policy digest
+and static-MCP host-only raw/normalized commitment. These metadata joins never
+contain credential derivatives or substitute for live context and recipient
+authority; ADR-159's package shapes and OAuth credential fences are unchanged.
 Exact-instance typed/MCP contexts serialize credential use with mutation and
 require recipient-confidentiality acceptance plus raw/normalized bearer-response
 admission. Authorization never substitutes for capability, Profile, operation,

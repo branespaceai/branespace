@@ -45,6 +45,56 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_bearer_guard_and_static_response_commitments_match_the_exact_companion(self):
+        from branespace.app.services.secrets.mcp_bearer_response import (
+            MCP_BEARER_ADMISSION_PROTOCOL,
+            McpBearerResponseCustody,
+        )
+        from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+        from branespace.kernel.domain.governance.credential_response_policy import (
+            BEARER_RESPONSE_GUARD_DIGEST,
+        )
+        from branespace.kernel.domain.substrate.secrets import SecretValue
+
+        preimage = json_section(160, "Frozen bearer guard commitment")
+        self.assertEqual(
+            "sha256:" + hashlib.sha256(canonical_json_bytes(preimage)).hexdigest(),
+            BEARER_RESPONSE_GUARD_DIGEST,
+        )
+        digest = "sha256:" + "1" * 64
+        value = {
+            "operation_id": "7db2d3e4-aaaa-4abc-9def-123456789012",
+            "source_binding_digest": digest,
+            "recipient_confidentiality_acceptance_digest": digest,
+            "bearer_response_guard_digest": BEARER_RESPONSE_GUARD_DIGEST,
+            "dispatch_fence_digest": digest,
+            "credential_revision": None,
+            "raw_response_digest": "sha256:" + hashlib.sha256(b"raw").hexdigest(),
+            "normalized_response_digest": "sha256:" + hashlib.sha256(b"normalized").hexdigest(),
+        }
+        self.assertEqual(
+            sorted(value), sorted(json_section(160, "Frozen static MCP bearer admission"))
+        )
+        custody = McpBearerResponseCustody(
+            operation_id=value["operation_id"],
+            source_binding_digest=digest,
+            recipient_acceptance_digest=digest,
+            dispatch_fence_digest=digest,
+            normalized_limit=128,
+            require_current=lambda: None,
+            read_bearer=lambda: SecretValue("fictional-bounded-credential"),
+            invalidate_recipient=lambda: None,
+        )
+        self.addCleanup(custody.close)
+        custody.release_static_bearer("bearer_token")
+        raw = custody.admit_raw(b"raw")
+        self.assertEqual(
+            custody.admit_normalized(b"normalized", raw_admission=raw),
+            tool_value_digest(MCP_BEARER_ADMISSION_PROTOCOL, value),
+        )
+        self.assertIn(MCP_BEARER_ADMISSION_PROTOCOL, companion(160))
+        self.assertIn("bearer-admission clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_public_tool_presenter_descriptor_matches_the_exact_companion(self):
         from branespace.app.services.local_access.web_shell_presenter.tool_operation_sessions import (
             TOOL_OPERATION_SESSION_KEY_PROTOCOL,
