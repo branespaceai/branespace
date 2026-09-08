@@ -1,0 +1,660 @@
+"""One hosted Web turn keeps live consent and execution on its owning thread.
+
+HTTP/application threads exchange bounded snapshots and signed decisions with
+this owner. They never acquire Run launch custody or an unbound tool invoker.
+Transient progress is not durable truth; all acceptance, cancellation, Run and
+terminal records remain in the existing conversation and Agent state machines.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from concurrent.futures import Future, TimeoutError
+from contextlib import closing
+from dataclasses import dataclass, field
+from threading import Condition, Event, Thread, current_thread
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.function_tools.initial_owner import (
+    FunctionToolInitialOwnerOutcomeUnknown,
+    FunctionToolInitialWebDecisionRejected,
+    prepare_function_tool_web_initial_run,
+)
+from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
+from branespace.app.services.agent_sessions.commands import (
+    AgentSessionOutcomeUnknown,
+    AgentSessionService,
+)
+from branespace.app.services.agent_sessions.function_tool_context import (
+    FunctionToolTurnContextOutcomeUnknown,
+    prepare_function_tool_web_turn,
+)
+from branespace.app.services.agent_sessions.function_tool_execution import (
+    _inspect_bound_run,
+    execute_function_tool_web_turn,
+)
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    prepare_function_tool_web_roles,
+)
+from branespace.app.services.agent_sessions.submission import submit_function_tool_web_turn
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterProof,
+)
+from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+    function_tool_turn_by_id,
+)
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agents.composition_presets import (
+    validate_preset_id,
+    validate_preset_revision,
+)
+from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+    SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+    SequentialRunChallengePacket,
+)
+from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
+
+_UNAVAILABLE = "function_tool_web_turn_unavailable"
+_MAX_WAIT_MS = 30_000
+_MAX_WAITERS = 16
+_MAX_DECISIONS = 128
+_PREDICATES = (
+    {
+        "schema_id": "computer.execute.predicate.run_delegated.v1",
+        "schema_version": 1,
+        "predicate_ordinal": 1,
+        "approval_requirement": "per_operation",
+        "predicate_kind": "exact_executable",
+        "executable": "/usr/bin/env",
+    },
+)
+
+
+class FunctionToolWebTurnUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__(_UNAVAILABLE)
+
+
+class FunctionToolWebTurnOutcomeUnknown(RuntimeError):
+    def __init__(self):
+        super().__init__("function_tool_web_turn_outcome_unknown")
+
+
+class FunctionToolWebTurnDecisionConflict(RuntimeError):
+    def __init__(self):
+        super().__init__("function_tool_web_turn_decision_conflict")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolWebInitialSnapshot:
+    revision: int
+    state: str
+    turn_id: str | None
+    prepare_result: object | None = field(default=None, repr=False)
+    job_id: str | None = None
+    run_id: str | None = None
+    tool_presenter_ready: bool = False
+
+    def __repr__(self):
+        return f"<function-tool Web initial state={self.state}>"
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionToolWebInitialDecisionReceipt:
+    state: str
+    challenge_id: str
+    job_id: str | None = None
+    run_id: str | None = None
+
+
+@dataclass(slots=True, repr=False)
+class _InitialDecision:
+    packet: SequentialRunChallengePacket
+    decision: SequentialRunApprovalDecisionValue
+    proof: WebShellPresenterProof
+    reply: Future
+
+
+class FunctionToolWebTurn:
+    """One submitted turn, one owner thread and one queued initial decision.
+
+    Construction validates the bounded request but starts no thread or effect.
+    The composition host bounds the number of these owners. Repeated submit
+    reads this same owner's acknowledgement; it never starts another worker.
+    """
+
+    def __init__(
+        self,
+        *,
+        home,
+        plugin_source_roots,
+        mounted_runtime,
+        remote_catalog,
+        presenter_registry,
+        shell_origin,
+        authority_scope,
+        presenter_session_id,
+        session_id,
+        preset_id,
+        expected_revision,
+        text_blocks,
+        computer_allowance,
+        delegation_lifetime_seconds,
+        idempotency_key,
+        activity_hub=None,
+    ):
+        self._home = resolve_home(home)
+        self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
+        self._catalog, self._presenters = remote_catalog, presenter_registry
+        self._surface = dict(
+            authority_scope=authority_scope,
+            shell_origin=shell_origin,
+            presenter_session_id=presenter_session_id,
+        )
+        self._origin = shell_origin
+        self._condition, self._stop, self._finished = Condition(), Event(), Event()
+        self._thread = None
+        self._waiters = 0
+        self._submitted = Future()
+        self._pending = None
+        self._deciding = False
+        self._decisions = {}
+        self._initial_owner = self._custody = None
+        self._presenter = self._tool_session = None
+        self._turn = None
+        self._snapshot = FunctionToolWebInitialSnapshot(0, "preparing", None)
+        self._activity = activity_hub
+        try:
+            if (
+                type(mounted_runtime) is not MountedPluginRuntime
+                or type(presenter_registry) is not InMemoryWebShellPresenterRegistry
+                or (activity_hub is not None and type(activity_hub) is not AgentSessionActivityHub)
+            ):
+                raise ValueError
+            self._require_surface(**self._surface)
+            self._session_id = require_correlation_id(session_id)
+            self._idempotency_key = validate_idempotency_key(idempotency_key)
+            validate_preset_id(preset_id)
+            validate_preset_revision(expected_revision)
+            if (
+                any(
+                    type(value) is not int or not 1 <= value <= maximum
+                    for value, maximum in (
+                        (computer_allowance, 16),
+                        (delegation_lifetime_seconds, 3600),
+                    )
+                )
+                or type(text_blocks) not in (tuple, list)
+                or not 1 <= len(text_blocks) <= 32
+                or any(type(block) is not str for block in text_blocks)
+                or sum(len(block) for block in text_blocks)
+                > SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES
+                or len(canonical_json_bytes(list(text_blocks)))
+                > SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES
+            ):
+                raise ValueError
+            self._blocks = tuple(text_blocks)
+            self._selectors = dict(
+                preset_id=preset_id,
+                expected_revision=expected_revision,
+                predicate_count=1,
+                computer_allowance=computer_allowance,
+                delegation_lifetime_seconds=delegation_lifetime_seconds,
+            )
+        except Exception:
+            raise FunctionToolWebTurnUnavailable() from None
+
+    def submit(self, **surface):
+        """Start at most once; an acknowledgement timeout never authorizes replay."""
+        self._require_surface(**surface)
+        with self._condition:
+            if self._stop.is_set() or self._waiters >= _MAX_WAITERS:
+                raise FunctionToolWebTurnUnavailable()
+            self._waiters += 1
+            if self._thread is None:
+                self._thread = Thread(
+                    target=self._serve, name="branespace-function-tool-web-turn", daemon=True
+                )
+                try:
+                    self._thread.start()
+                except Exception:
+                    self._waiters -= 1
+                    self._thread = None
+                    self._stop.set()
+                    raise FunctionToolWebTurnUnavailable() from None
+        try:
+            return self._submitted.result(timeout=_MAX_WAIT_MS / 1000)
+        except TimeoutError:
+            raise FunctionToolWebTurnOutcomeUnknown() from None
+        finally:
+            with self._condition:
+                self._waiters -= 1
+
+    def wait_for_initial(self, *, after_revision=0, wait_ms=0, **surface):
+        self._require_surface(**surface)
+        cutoff = self._wait_deadline(wait_ms)
+        if type(after_revision) is not int or after_revision < 0:
+            raise FunctionToolWebTurnUnavailable()
+        with self._condition:
+            if after_revision > self._snapshot.revision or self._waiters >= _MAX_WAITERS:
+                raise FunctionToolWebTurnUnavailable()
+            self._waiters += 1
+            try:
+                while (
+                    self._snapshot.revision == after_revision
+                    and not self._finished.is_set()
+                    and time.monotonic() < cutoff
+                ):
+                    self._condition.wait(timeout=max(0, cutoff - time.monotonic()))
+                result = self._snapshot
+            finally:
+                self._waiters -= 1
+        self._require_surface(**surface)
+        return result
+
+    def decide_initial(
+        self,
+        *,
+        challenge_packet,
+        decision,
+        presenter_proof,
+        idempotency_key,
+        wait_ms=_MAX_WAIT_MS,
+        **surface,
+    ):
+        self._require_surface(**surface)
+        cutoff = self._wait_deadline(wait_ms)
+        try:
+            key = validate_idempotency_key(idempotency_key)
+            if (
+                type(challenge_packet) is not SequentialRunChallengePacket
+                or type(decision) is not SequentialRunApprovalDecisionValue
+                or type(presenter_proof) is not WebShellPresenterProof
+            ):
+                raise ValueError
+            digest = hashlib.sha256(
+                canonical_json_bytes(
+                    {
+                        "packet": challenge_packet.to_transport_payload(),
+                        "decision": decision.value,
+                        "proof": presenter_proof.to_payload(),
+                    }
+                )
+            ).hexdigest()
+        except Exception:
+            raise FunctionToolWebTurnUnavailable() from None
+        with self._condition:
+            if self._waiters >= _MAX_WAITERS:
+                raise FunctionToolWebTurnUnavailable()
+            previous = self._decisions.get(key)
+            if previous is not None:
+                if previous[0] != digest:
+                    raise FunctionToolWebTurnDecisionConflict()
+                reply = previous[1]
+            else:
+                if (
+                    self._snapshot.state != "prepared"
+                    or self._stop.is_set()
+                    or self._pending is not None
+                    or self._deciding
+                    or len(self._decisions) >= _MAX_DECISIONS
+                    or self._snapshot.prepare_result.challenge_packet.challenge_id
+                    != challenge_packet.challenge_id
+                ):
+                    raise FunctionToolWebTurnUnavailable()
+                reply = Future()
+                self._decisions[key] = (digest, reply)
+                self._pending = _InitialDecision(challenge_packet, decision, presenter_proof, reply)
+                self._condition.notify_all()
+            self._waiters += 1
+        try:
+            try:
+                return reply.result(timeout=max(0, cutoff - time.monotonic()))
+            except TimeoutError:
+                return FunctionToolWebInitialDecisionReceipt(
+                    "pending", challenge_packet.challenge_id
+                )
+        finally:
+            with self._condition:
+                self._waiters -= 1
+
+    def tool_presentation(self, *, job_id, **surface):
+        """Application-only delivery of the exact live Job key and bounded presenter."""
+        self._require_surface(**surface)
+        with self._condition:
+            if (
+                self._stop.is_set()
+                or self._finished.is_set()
+                or self._turn is None
+                or self._turn.job_id != job_id
+                or self._presenter is None
+                or self._tool_session is None
+            ):
+                raise FunctionToolWebTurnUnavailable()
+            presenter, session = self._presenter, self._tool_session
+        if (
+            self._presenters.resolve_tool_operation_session(
+                job_id=job_id, presenter_session_id=session.presenter_session_id
+            )
+            is None
+        ):
+            raise FunctionToolWebTurnUnavailable()
+        return presenter, session
+
+    def _serve(self):
+        service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
+        generation = str(uuid4())
+        started_execution = False
+        try:
+            with prepare_function_tool_web_roles(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                remote_catalog=self._catalog,
+                presenter_registry=self._presenters,
+                verified_authority_scope=self._surface["authority_scope"],
+                shell_origin=self._origin,
+                presenter_session_id=self._surface["presenter_session_id"],
+                **self._selectors,
+            ) as roles:
+                if self._stop.is_set():
+                    raise FunctionToolWebTurnUnavailable()
+                submitted, claimed = submit_function_tool_web_turn(
+                    service=service,
+                    roles=roles,
+                    session_id=self._session_id,
+                    text_blocks=self._blocks,
+                    generation_id=generation,
+                    idempotency_key=self._idempotency_key,
+                )
+                self._blocks = None
+                with self._condition:
+                    self._turn = claimed
+                self._publish("preparing", turn_id=submitted.turn.turn_id)
+                self._submitted.set_result(submitted)
+                if claimed is None:
+                    self._publish("finished", turn_id=submitted.turn.turn_id)
+                    return
+                prepared = prepare_function_tool_web_turn(
+                    roles=roles,
+                    claimed=claimed,
+                    computer_predicates=[dict(predicate) for predicate in _PREDICATES],
+                )
+                owner = prepare_function_tool_web_initial_run(prepared)
+                with self._condition:
+                    self._initial_owner = owner
+                try:
+                    self._publish("prepared", prepare_result=owner.prepare_result)
+                    initialized = self._await_initial(owner, service, claimed)
+                    if initialized is None:
+                        return
+                    if initialized.state.value != "initialized":
+                        self._fail_unpublished_turn(
+                            service, claimed, unknown=initialized.state.value == "outcome_unknown"
+                        )
+                        self._publish(
+                            "outcome_unknown"
+                            if initialized.state.value == "outcome_unknown"
+                            else "finished"
+                        )
+                        return
+                    custody = initialized.custody
+                    with self._condition:
+                        self._custody, self._turn = custody, custody._turn
+                    if self._stop.is_set():
+                        custody.close()
+                        self._fail_unpublished_turn(service, claimed, unknown=True)
+                        self._publish("outcome_unknown")
+                        return
+                    self._publish("running")
+                    started_execution = True
+                    activity = (
+                        None
+                        if self._activity is None
+                        else self._activity.sink_for(
+                            session_id=self._session_id,
+                            turn_id=claimed.turn_id,
+                            default_source_class="core",
+                        )
+                    )
+                    terminal = execute_function_tool_web_turn(
+                        custody, presenter_ready=self._presenter_ready, activity_sink=activity
+                    )
+                    self._publish(
+                        "outcome_unknown"
+                        if terminal.state is AgentSessionTurnState.OUTCOME_UNKNOWN
+                        else "finished"
+                    )
+                finally:
+                    owner.close()
+        except BaseException as error:
+            unknown = (
+                started_execution
+                or not isinstance(error, Exception)
+                or isinstance(
+                    error,
+                    (
+                        FunctionToolInitialOwnerOutcomeUnknown,
+                        FunctionToolTurnContextOutcomeUnknown,
+                        AgentSessionOutcomeUnknown,
+                        FunctionToolWebTurnOutcomeUnknown,
+                    ),
+                )
+            )
+            if not self._submitted.done():
+                self._submitted.set_exception(
+                    FunctionToolWebTurnOutcomeUnknown()
+                    if unknown
+                    else FunctionToolWebTurnUnavailable()
+                )
+            if self._turn is not None:
+                try:
+                    self._fail_unpublished_turn(service, self._turn, unknown=unknown)
+                except Exception:
+                    unknown = True
+            self._publish("outcome_unknown" if unknown else "unavailable")
+        finally:
+            for resource in (self._presenter, self._custody, self._initial_owner):
+                if resource is not None:
+                    try:
+                        resource.close()
+                    except Exception:
+                        self._publish("outcome_unknown")
+            with self._condition:
+                self._blocks = self._pending = self._tool_session = None
+                self._initial_owner = self._custody = self._presenter = None
+                for _, reply in self._decisions.values():
+                    if not reply.done():
+                        reply.set_exception(FunctionToolWebTurnOutcomeUnknown())
+                self._finished.set()
+                self._condition.notify_all()
+
+    def _await_initial(self, owner, service, claimed):
+        while not self._stop.is_set():
+            settled = service.settle_requested_cancellation(
+                claimed=claimed, generation_id=claimed.claimed_generation_id
+            )
+            if settled is not None:
+                self._publish("finished")
+                return None
+            with self._condition:
+                command, self._pending = self._pending, None
+                self._deciding = command is not None
+            if command is None:
+                owner._prepared.require_current()
+                with self._condition:
+                    if self._pending is None and not self._stop.is_set():
+                        self._condition.wait(timeout=1.0)
+                continue
+            try:
+                result = owner.decide_web_and_consume(
+                    challenge_packet=command.packet,
+                    decision=command.decision,
+                    presenter_proof=command.proof,
+                )
+            except FunctionToolInitialWebDecisionRejected:
+                with self._condition:
+                    self._deciding = False
+                command.reply.set_result(
+                    FunctionToolWebInitialDecisionReceipt("rejected", command.packet.challenge_id)
+                )
+                continue
+            challenge = result.challenge
+            command.reply.set_result(
+                FunctionToolWebInitialDecisionReceipt(
+                    result.state.value,
+                    command.packet.challenge_id,
+                    None if challenge is None else challenge.payload["job_id"],
+                    None if challenge is None else challenge.payload["run_id"],
+                )
+            )
+            return result
+        raise FunctionToolWebTurnUnavailable()
+
+    def _presenter_ready(self, *, presenter, session):
+        with self._condition:
+            if self._stop.is_set() or self._presenter is not None:
+                raise FunctionToolWebTurnUnavailable()
+            self._presenter, self._tool_session = presenter, session
+        self._publish("running")
+
+    def _fail_unpublished_turn(self, service, claimed, *, unknown):
+        with (
+            closing(connect_readonly_database(database_path(self._home))) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+            if rows is None:
+                raise FunctionToolWebTurnOutcomeUnknown()
+            current = require_function_tool_turn(rows)
+        if current.state not in (
+            AgentSessionTurnState.RUNNING,
+            AgentSessionTurnState.CANCELLATION_REQUESTED,
+        ):
+            return
+        # Initial consumption can leave a zero-Move Run; shutdown or an
+        # interrupted publisher can also leave a worker prefix. Preserve any
+        # proven tail without retrying execution or asserting Run closure.
+        inspected = None if current.run_id is None else _inspect_bound_run(self._home, current)
+        moves = () if inspected is None else inspected["record"]["moves"]["items"]
+        service.fail_turn(
+            claimed=claimed,
+            generation_id=claimed.claimed_generation_id,
+            outcome_unknown=unknown or current.run_id is not None,
+            reason_code="function_tool_turn_outcome_unknown"
+            if unknown or current.run_id
+            else "function_tool_initial_unavailable",
+            reason=(
+                "The Run outcome could not be proven. Inspect the turn before submitting another request."
+                if unknown or current.run_id is not None
+                else "The function-tool Run could not start. Review its Profile and permissions."
+            ),
+            agent_run_invocation_id=current.agent_run_invocation_id,
+            job_id=current.job_id,
+            run_id=current.run_id,
+            move_id=None if not moves else moves[-1]["move_id"],
+        )
+
+    def _publish(self, state, *, prepare_result=None, turn_id=None):
+        with self._condition:
+            turn = self._turn
+            self._snapshot = FunctionToolWebInitialSnapshot(
+                self._snapshot.revision + 1,
+                state,
+                turn_id if turn is None else turn.turn_id,
+                prepare_result,
+                None if turn is None else turn.job_id,
+                None if turn is None else turn.run_id,
+                state == "running" and self._tool_session is not None,
+            )
+            self._condition.notify_all()
+
+    def _require_surface(self, *, authority_scope, shell_origin, presenter_session_id):
+        try:
+            if (
+                authority_scope != f"app_home:{self._home}"
+                or dict(
+                    authority_scope=authority_scope,
+                    shell_origin=shell_origin,
+                    presenter_session_id=presenter_session_id,
+                )
+                != self._surface
+            ):
+                raise ValueError
+            current = self._presenters.resolve_active_successor(
+                presenter_session_id=presenter_session_id,
+                shell_origin=shell_origin,
+                actor_id="local.node.operator",
+                authority_scope=authority_scope,
+                host_generation_id=self._mounted.computer_resources.host_generation_id,
+            )
+            if current is None:
+                raise ValueError
+        except Exception:
+            raise FunctionToolWebTurnUnavailable() from None
+
+    @staticmethod
+    def _wait_deadline(wait_ms):
+        if type(wait_ms) is not int or not 0 <= wait_ms <= _MAX_WAIT_MS:
+            raise FunctionToolWebTurnUnavailable()
+        return time.monotonic() + wait_ms / 1000
+
+    def control_identity(self):
+        """Content-free application coordinates for the bounded composition host."""
+        with self._condition:
+            return (
+                self._session_id,
+                self._snapshot.turn_id,
+                self._snapshot.job_id,
+                self._finished.is_set(),
+            )
+
+    def begin_shutdown(self):
+        self._stop.set()
+        with self._condition:
+            custody, presenter = self._custody, self._presenter
+            if self._thread is None:
+                self._blocks = None
+                self._finished.set()
+            self._condition.notify_all()
+        # This revokes local custody; it does not assert cancellation or undo
+        # an already-dispatched external effect. The worker records its result.
+        if presenter is not None:
+            presenter.close()
+        if custody is not None:
+            custody.close()
+
+    def close(self, *, wait_seconds=5.0):
+        if type(wait_seconds) is not float or not 0.0 <= wait_seconds <= 5.0:
+            raise FunctionToolWebTurnUnavailable()
+        self.begin_shutdown()
+        with self._condition:
+            thread = self._thread
+        if thread is not None and thread is not current_thread():
+            thread.join(timeout=wait_seconds)
+            if thread.is_alive():
+                raise FunctionToolWebTurnUnavailable()
+
+    def __repr__(self):
+        return "<private hosted function-tool Web turn>"
+
+    def __copy__(self):
+        raise TypeError(_UNAVAILABLE)
+
+    def __deepcopy__(self, memo):
+        raise TypeError(_UNAVAILABLE)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError(_UNAVAILABLE)

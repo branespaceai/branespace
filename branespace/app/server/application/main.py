@@ -579,6 +579,7 @@ def create_server_app(
         mounted_runtime,
         presenter_registry=web_shell_presenter_registry,
         shell_origin=trusted_shell_origin,
+        activity_hub=agent_session_activity_hub,
     )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
@@ -596,6 +597,7 @@ def create_server_app(
         sequential_http_execution_lanes=sequential_http_execution_lanes,
         runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
         function_tool_presets_close=agent_run_endpoints["function_tool_preset_endpoint"].close,
+        function_tool_runs_close=agent_run_endpoints["function_tool_web_endpoint"].close,
     )
     services = HttpServices(
         status_service=local_status_service(

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import base64
+import hmac
+import shutil
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
 from branespace.app.services.agent_runs.function_tools.initial_authority import (
     capture_function_tool_initial_authority,
 )
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.agent_runs.sequential import http_initial_challenge as web_decision
+from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+    read_durable_sequential_run_challenge,
+)
 from branespace.app.services.agent_sessions import submission
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionConflict,
@@ -26,18 +35,28 @@ from branespace.app.services.agent_sessions.function_tool_context import (
 )
 from branespace.app.services.agent_sessions.function_tool_execution import (
     execute_function_tool_cli_turn,
+    execute_function_tool_web_turn,
 )
 from branespace.app.services.agent_sessions.function_tool_preparation import (
     prepare_function_tool_cli_roles,
     prepare_function_tool_web_roles,
 )
+from branespace.app.services.agent_sessions.function_tool_web import (
+    FunctionToolWebTurn,
+    FunctionToolWebTurnDecisionConflict,
+    FunctionToolWebTurnUnavailable,
+)
 from branespace.app.services.agent_sessions.submission import (
     submit_function_tool_cli_turn,
     submit_function_tool_web_turn,
 )
+from branespace.app.services.agent_tools.function_tool_operation_approval import (
+    FunctionToolOperationReview,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
+    WebShellPresenterSession,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
@@ -48,14 +67,437 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns impo
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions import unit_of_work as transactions
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+)
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnValidationError
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
+    FunctionToolWebEndpointUnavailable,
+)
 from tests.integration.agents.function_tool_preparation import test_coordinator as run_fixture
 from tests.integration.agents.function_tool_preparation import (
     test_profile_preparation as profile_fixture,
 )
 from tests.integration.agents.function_tool_preparation import test_remote_authority as fixture
+from tests.integration.agents.runs import test_sequential_agent_http_preparation as web_fixture
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
 from tools.repository_paths import REPOSITORY_ROOT
+
+
+class FunctionToolHostedWebTurnTests(unittest.TestCase):
+    def setUp(self):
+        self.f = FunctionToolSubmissionTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        # The hosted service uses the same supplied source catalog for both
+        # Agent roles and canonical conversation contracts.
+        for plugin in ("core.conversations", "core.artifacts"):
+            target = self.f.f.harness.root / plugin
+            if not target.exists():
+                shutil.copytree(REPOSITORY_ROOT / "plugins" / plugin, target)
+        self.roles, self.registry = self.f.web_roles()
+        self.h, self.session = self.f.f.harness, self.f.web_session
+        self.before_jobs = self.h.store.list_jobs()
+        grants = FunctionToolProfileAuthority(
+            profile=self.roles.profile, computer=self.roles.computer
+        )
+        self.addCleanup(grants.close)
+        review = grants.inspect()
+        grants.authorize_all(
+            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+            expected_preset_revision=review.preset_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.http",
+        )
+        self.surface = dict(
+            authority_scope=self.session.authority_scope,
+            shell_origin=self.session.shell_origin,
+            presenter_session_id=self.session.presenter_session_id,
+        )
+        selectors = self.f.f.role_selectors()
+        selectors.pop("predicate_count")
+        self.hosted = FunctionToolWebTurn(
+            **selectors,
+            presenter_registry=self.registry,
+            **self.surface,
+            session_id=self.f.session_id,
+            text_blocks=("Hosted submission",),
+            idempotency_key=self.f.key,
+        )
+        self.addCleanup(self.hosted.close)
+
+    def prepared(self):
+        accepted = self.hosted.submit(**self.surface)
+        self.assertFalse(accepted.duplicate)
+        self.assertEqual(accepted.turn.state, "running")
+        initial = self.hosted.wait_for_initial(wait_ms=30_000, **self.surface)
+        while initial.state == "preparing":
+            updated = self.hosted.wait_for_initial(
+                after_revision=initial.revision, wait_ms=30_000, **self.surface
+            )
+            self.assertGreater(updated.revision, initial.revision)
+            initial = updated
+        self.assertEqual(initial.state, "prepared")
+        self.assertEqual(initial.turn_id, accepted.turn.turn_id)
+        return accepted.turn, initial
+
+    def inputs(self, initial, *, decision=SequentialRunApprovalDecisionValue.DENY):
+        packet = initial.prepare_result.challenge_packet
+        challenge = read_durable_sequential_run_challenge(
+            app_home=self.h.home, challenge_id=packet.challenge_id
+        )
+        return dict(
+            **self.surface,
+            challenge_packet=packet,
+            decision=decision,
+            presenter_proof=web_fixture._proof(
+                challenge=challenge, session=self.session, decision=decision
+            ),
+            idempotency_key=str(uuid4()),
+        )
+
+    def terminal(self, initial):
+        current = initial
+        while current.state in ("preparing", "prepared", "running"):
+            next_snapshot = self.hosted.wait_for_initial(
+                after_revision=current.revision, wait_ms=30_000, **self.surface
+            )
+            self.assertGreater(next_snapshot.revision, current.revision)
+            current = next_snapshot
+        return current
+
+    def test_signed_denial_finishes_canonical_turn_without_a_run_or_effect(self):
+        before = self.h.events.list_events()
+        with self.assertRaises(FunctionToolWebTurnUnavailable):
+            self.hosted.submit(**(self.surface | {"shell_origin": "https://foreign.invalid"}))
+        self.assertIsNone(self.hosted._thread)
+        self.assertEqual(self.h.events.list_events(), before)
+        turn, initial = self.prepared()
+        inputs = self.inputs(initial)
+        invalid = inputs | {
+            "presenter_proof": replace(inputs["presenter_proof"], mac="hmac-sha256:" + "0" * 64)
+        }
+        self.assertEqual(self.hosted.decide_initial(**invalid).state, "rejected")
+        with self.assertRaises(FunctionToolWebTurnDecisionConflict):
+            self.hosted.decide_initial(**inputs)
+        inputs["idempotency_key"] = str(uuid4())
+        receipt = self.hosted.decide_initial(**inputs)
+        self.assertEqual(receipt.state, "denied")
+        terminal = self.terminal(initial)
+        self.assertEqual(terminal.state, "finished")
+        self.assertIsNone(terminal.prepare_result)
+        self.assertFalse(terminal.tool_presenter_ready)
+        current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
+        self.assertEqual(current.state, "failed")
+        self.assertIsNone(current.job_id)
+        self.assertIsNone(current.run_id)
+        self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+        before = self.h.events.list_events()
+        self.assertEqual(self.hosted.decide_initial(**inputs), receipt)
+        self.assertEqual(self.h.events.list_events(), before)
+        self.hosted.close()
+        self.assertFalse(self.hosted._thread.is_alive())
+
+    def test_shutdown_at_worker_handoff_preserves_an_unknown_zero_move_run(self):
+        turn, initial = self.prepared()
+
+        def close_before_execution(custody, **options):
+            self.hosted.begin_shutdown()
+            return execute_function_tool_web_turn(custody, **options)
+
+        with patch(
+            "branespace.app.services.agent_sessions.function_tool_web.execute_function_tool_web_turn",
+            side_effect=close_before_execution,
+        ):
+            receipt = self.hosted.decide_initial(
+                **self.inputs(initial, decision=SequentialRunApprovalDecisionValue.APPROVE)
+            )
+            self.assertEqual(receipt.state, "initialized")
+            self.assertEqual(self.terminal(initial).state, "outcome_unknown")
+            self.hosted.close()
+        current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
+        self.assertEqual(current.state, "outcome_unknown")
+        self.assertEqual(current.job_id, receipt.job_id)
+        self.assertEqual(current.run_id, receipt.run_id)
+        self.assertEqual(self.h.store.list_moves_for_run(current.run_id), ())
+        self.assertEqual(self.h.requests(), [])
+        self.assertFalse(self.h.computer_calls.exists())
+
+    def test_pending_cancellation_settles_the_turn_without_consuming_initial_consent(self):
+        turn, initial = self.prepared()
+        before = self.h.events.list_events()
+        self.assertEqual(self.hosted.submit(**self.surface).turn.turn_id, turn.turn_id)
+        self.assertEqual(self.h.events.list_events(), before)
+        self.f.sessions.cancel_turn(
+            session_id=self.f.session_id,
+            turn_id=turn.turn_id,
+            command_origin="local.http",
+            authority_scope=self.surface["authority_scope"],
+            idempotency_key=str(uuid4()),
+        )
+        self.assertEqual(self.terminal(initial).state, "finished")
+        current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
+        self.assertEqual(current.state, "cancelled")
+        self.assertIsNone(current.job_id)
+        challenge = read_durable_sequential_run_challenge(
+            app_home=self.h.home,
+            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
+        )
+        self.assertEqual(challenge.state.value, "prepared")
+        self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
+        self.assertEqual(self.h.requests(), [])
+
+    def test_host_close_releases_pending_custody_and_never_approves_the_request(self):
+        turn, initial = self.prepared()
+        self.hosted.close()
+        self.assertFalse(self.hosted._thread.is_alive())
+        current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
+        self.assertEqual(current.state, "failed")
+        self.assertIsNone(current.job_id)
+        self.assertIsNone(self.hosted._initial_owner)
+        self.assertIsNone(self.hosted._blocks)
+        challenge = read_durable_sequential_run_challenge(
+            app_home=self.h.home,
+            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
+        )
+        self.assertEqual(challenge.state.value, "prepared")
+        self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
+        self.assertEqual(self.h.requests(), [])
+
+    def test_lost_initial_decision_acknowledgement_preserves_uncertainty_without_retry(self):
+        turn, initial = self.prepared()
+        inputs = self.inputs(initial, decision=SequentialRunApprovalDecisionValue.APPROVE)
+        original = web_decision.apply_verified_web_sequential_run_challenge_decision_with_receipt
+
+        def lost(**kwargs):
+            original(**kwargs)
+            raise ValueError("fixture_lost_web_cas_acknowledgement")
+
+        with patch.object(
+            web_decision, "apply_verified_web_sequential_run_challenge_decision_with_receipt", lost
+        ):
+            receipt = self.hosted.decide_initial(**inputs)
+        self.assertEqual(receipt.state, "outcome_unknown")
+        self.assertEqual(self.terminal(initial).state, "outcome_unknown")
+        current = self.f.sessions.get_turn(session_id=self.f.session_id, turn_id=turn.turn_id)
+        self.assertEqual(current.state, "outcome_unknown")
+        self.assertIsNone(current.job_id)
+        challenge = read_durable_sequential_run_challenge(
+            app_home=self.h.home,
+            challenge_id=initial.prepare_result.challenge_packet.challenge_id,
+        )
+        self.assertEqual(challenge.state.value, "approved")
+        before = self.h.events.list_events()
+        self.assertEqual(self.hosted.decide_initial(**inputs), receipt)
+        self.assertEqual(self.h.events.list_events(), before)
+        self.assertEqual(self.h.store.list_jobs(), self.before_jobs)
+        self.assertEqual(self.h.requests(), [])
+
+
+class FunctionToolHostedWebEndpointTests(unittest.TestCase):
+    def setUp(self):
+        self.f = FunctionToolHostedWebTurnTests()
+        self.addCleanup(self.f.doCleanups)
+        with patch.object(
+            run_fixture.model_fixture, "WORKER_SOURCE", run_fixture.worker_fixture.WORKER_SOURCE
+        ):
+            self.f.setUp()
+        self.h, self.surface = self.f.h, self.f.surface
+        self.endpoint = AppFunctionToolWebEndpoint(
+            app_home=self.h.home,
+            plugin_source_roots=self.f.roles.profile.source_roots,
+            mounted_runtime=self.f.roles.profile.mounted_runtime,
+            remote_catalog=self.f.f.f.catalog,
+            presenter_registry=self.f.registry,
+            shell_origin=self.surface["shell_origin"],
+        )
+        self.addCleanup(self.endpoint.close)
+
+    def submit(self, **changes):
+        return self.endpoint.submit(
+            **(
+                dict(
+                    **self.surface,
+                    session_id=self.f.f.session_id,
+                    preset_id=self.f.roles.profile.record.preset_id,
+                    expected_revision=self.f.roles.profile.record.revision,
+                    text_blocks=("Use the selected tool, then answer.",),
+                    computer_allowance=1,
+                    delegation_lifetime_seconds=600,
+                    idempotency_key=self.f.f.key,
+                )
+                | changes
+            )
+        )
+
+    def initial(self, turn, revision=0):
+        return self.endpoint.initial(
+            **self.surface,
+            session_id=turn.session_id,
+            turn_id=turn.turn_id,
+            after_revision=revision,
+            wait_ms=30_000,
+        )
+
+    def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
+        alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
+            0
+        ].definition.payload["tool_alias"]
+        responses = [
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": alias,
+                    "arguments_json": '{"message":"hosted Web argument"}',
+                },
+            },
+            run_fixture.worker_fixture.FINAL,
+        ]
+        original = run_fixture.FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
+
+        def model(host, **values):
+            self.h.set_response(responses.pop(0))
+            return original(host, **values)
+
+        with (
+            patch.object(
+                run_fixture.FunctionToolWorkerHostSession,
+                "invoke_bound_tool_model_inference",
+                model,
+            ),
+            run_fixture.fault_server(
+                self.f.f.f.http,
+                lambda body, _: run_fixture.reply(
+                    body, {"content": [{"type": "text", "text": "hosted Web result"}]}
+                ),
+            ) as seen,
+        ):
+            submitted = self.submit()
+            turn = submitted.turn
+            before = self.h.events.list_events()
+            self.assertEqual(self.submit(), submitted)
+            with self.assertRaises(FunctionToolWebEndpointConflict):
+                self.submit(text_blocks=("A different request",))
+            self.assertEqual(self.h.events.list_events(), before)
+            initial = self.initial(turn)
+            while initial["state"] == "preparing":
+                updated = self.initial(turn, initial["revision"])
+                self.assertGreater(updated["revision"], initial["revision"])
+                initial = updated
+            self.assertEqual(initial["state"], "prepared")
+            packet = initial["prepare_result"]["challenge_packet"]
+            challenge = read_durable_sequential_run_challenge(
+                app_home=self.h.home, challenge_id=packet["challenge_id"]
+            )
+            decision = SequentialRunApprovalDecisionValue.APPROVE
+            receipt = self.endpoint.decide_initial(
+                **self.surface,
+                session_id=turn.session_id,
+                turn_id=turn.turn_id,
+                challenge_id=packet["challenge_id"],
+                challenge_packet=packet,
+                decision=decision.value,
+                presenter_proof=web_fixture._proof(
+                    challenge=challenge, session=self.f.session, decision=decision
+                ).to_payload(),
+                idempotency_key=str(uuid4()),
+                wait_ms=30_000,
+            )
+            self.assertEqual(receipt["state"], "initialized")
+            current = self.initial(turn, initial["revision"])
+            while current["state"] == "running" and not current["tool_presenter_ready"]:
+                updated = self.initial(turn, current["revision"])
+                self.assertGreater(updated["revision"], current["revision"])
+                current = updated
+            self.assertTrue(current["tool_presenter_ready"])
+            job_id = current["job_id"]
+            with self.assertRaises(FunctionToolWebEndpointUnavailable):
+                self.endpoint.tool_session(
+                    **(self.surface | {"shell_origin": "http://127.0.0.1:1"}), job_id=job_id
+                )
+            delivered = self.endpoint.tool_session(**self.surface, job_id=job_id)
+            metadata = delivered["session"]
+            self.assertNotIn("presenter_session_key", metadata)
+            self.assertEqual(metadata["job_id"], job_id)
+            self.assertEqual(
+                metadata["parent_presenter_session_id"], self.f.session.presenter_session_id
+            )
+            # Independently implement the public browser derivation, using only
+            # its retained parent key and the HTTP descriptor.
+            parent_key = base64.urlsafe_b64decode(self.f.session.presenter_session_key + "=")
+            derived = hmac.digest(
+                parent_key,
+                b"agent.run.web_shell_tool_operation_session_key.v1\0"
+                + canonical_json_bytes(metadata)
+                + b"\x01",
+                "sha256",
+            )
+            session = WebShellPresenterSession(
+                presenter_session_key=base64.urlsafe_b64encode(derived)
+                .rstrip(b"=")
+                .decode("ascii"),
+                **{
+                    name: metadata[name]
+                    for name in (
+                        "presenter_session_id",
+                        "shell_origin",
+                        "actor_id",
+                        "authority_scope",
+                        "issued_at",
+                        "expires_at",
+                    )
+                },
+            )
+            tool_surface = dict(
+                **self.surface,
+                job_id=job_id,
+                tool_presenter_session_id=session.presenter_session_id,
+            )
+            pending = self.endpoint.tool_approval(**tool_surface, after_revision=0, wait_ms=30_000)
+            self.assertEqual(pending["state"], "pending")
+            review = FunctionToolOperationReview(
+                ToolOperationApproval(pending["approval"]), pending["rendering"]
+            )
+            signer = run_fixture.approval_fixture.RemoteToolOperationReviewTests()
+            signer.session = session
+            approved = self.endpoint.decide_tool(
+                **tool_surface,
+                run_id=review.approval.payload["run_id"],
+                worker_generation=review.approval.payload["worker_generation"],
+                approval_id=pending["approval_id"],
+                approval_revision=pending["approval_revision"],
+                decision="approve",
+                presenter_proof=to_json_compatible(signer.proof(review).payload),
+                idempotency_key=str(uuid4()),
+                wait_ms=30_000,
+            )
+            self.assertEqual(approved["state"], "approved")
+            while current["state"] == "running":
+                updated = self.initial(turn, current["revision"])
+                self.assertGreater(updated["revision"], current["revision"])
+                current = updated
+            self.assertEqual(current["state"], "finished")
+        canonical = self.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
+        self.assertEqual(canonical.state, "completed")
+        self.assertEqual(
+            canonical.output_text_blocks, (run_fixture.worker_fixture.FINAL["assistant_text"],)
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.h.requests()), 2)
+        self.assertIsNone(
+            self.f.registry.resolve_tool_operation_session(
+                job_id=job_id, presenter_session_id=session.presenter_session_id
+            )
+        )
+        self.assertNotIn(session.presenter_session_key, repr(self.h.events.list_events()))
+        self.assertNotIn(session.presenter_session_key, repr(self.h.requests()))
 
 
 class FunctionToolSubmissionTests(unittest.TestCase):

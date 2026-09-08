@@ -4470,3 +4470,54 @@ invalid for this contract. Unknown-effect cases must never settle or replay.
   ]
 }
 ```
+
+## Frozen tool presenter session derivation
+
+The 2026-09-08 clarification closes delivery of the existing Job-specific
+memory-only child key. The HTTP session response carries this exact public
+descriptor, never a key. Its fields are:
+
+```json
+[
+  "actor_id",
+  "authority_scope",
+  "expires_at",
+  "host_generation_id",
+  "issued_at",
+  "job_id",
+  "parent_presenter_session_id",
+  "presenter_session_id",
+  "schema_id",
+  "schema_version",
+  "shell_origin"
+]
+```
+
+`schema_id` is `agent.run.web_shell_tool_operation_session.v1`; version is
+exact integer 1. Job, generation, parent presenter, and child presenter ids are
+canonical UUIDs. Actor, home authority,
+exact Shell Origin, Core generation, and parent id equal the live parent
+binding. Child id is newly allocated by Core. Issuance and expiry use the
+existing whole-second UTC format, and expiry never exceeds parent or Run expiry.
+The descriptor is at most 16,384 canonical JSON bytes.
+
+Core and the trusted Shell derive 32 bytes using HKDF-Expand-SHA-256 from
+[RFC 5869 section 2.3](https://www.rfc-editor.org/rfc/rfc5869#section-2.3).
+The already uniform, random 32-byte private parent presenter key is the PRK;
+no extract step is needed. The exact `info` is UTF-8 bytes of
+`agent.run.web_shell_tool_operation_session_key.v1`, followed by one zero byte
+and the complete canonical JSON descriptor. For this single output block:
+
+```text
+child_key = HMAC-SHA-256(parent_key, info || 0x01)
+```
+
+Only this child key signs `agent.run.web_shell_tool_operation_presenter_proof.v1`.
+The parent HMAC key never leaves its existing private closure. The Shell imports
+the derived bytes as a non-extractable, memory-only HMAC key and clears retained
+key references on parent invalidation or terminalization. Core retains its
+existing bounded child record and one-use nonces. Derivability never replaces
+live registry checks: child retirement, parent replacement or expiry, Run loss,
+and exact-binding drift still reject proofs. Reading or repeating public
+metadata grants no approval, retry, rotation, or reattachment authority.
+No new durable state, provider API, or generic signer is introduced.

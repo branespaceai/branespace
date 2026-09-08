@@ -43,14 +43,14 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
 
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 922)
+        self.assertEqual(len(structure.assignments), 923)
         self.assertEqual(
             Counter(structure.assignments.values()),
-            {"architecture": 52, "contract": 74, "integration": 499, "system": 86, "unit": 211},
+            {"architecture": 52, "contract": 74, "integration": 500, "system": 86, "unit": 211},
         )
         self.assertEqual(
             module_map_digest(structure.assignments),
-            "d5459142b157bbf669cc0e0eb18443584436fcd1fd32eb2c7914ddc84771cafc",
+            "e623bf7c9a8e6cb00f459a64a9a2bd4407e3e48ccb59b29b291722717ce128e6",
         )
         self.assertEqual(
             structure.fast_support,
@@ -59,10 +59,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 8682)
+        self.assertEqual(manifest.test_count, 8694)
         self.assertEqual(
             manifest.test_id_sha256,
-            "cfa403ff563da1d50cc210c2c17f2069fea0eeafff79b4b85d367a34892245ab",
+            "068e3156077ec40a6146c15c67d19ff0abb067d7e835adfd75a49f8e37cee946",
         )
         self.assertEqual(
             manifest.live_test_id,
@@ -81,18 +81,18 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                     "b9f577a53e15e2406ec00701bc2389863107f7c89cbd0f227d50b44251d1588c",
                 ),
                 "architecture": (
-                    437,
-                    "b49616e2edc41fa733d1b6cff29863caa55ae016e262625a0f09001b78294353",
+                    438,
+                    "c13c412f8eeba43ac560444a251cbd345a63ce8180ddc9047b1115ee3a258bcd",
                 ),
-                "fast": (3227, "3a5b7340a2751ecdbd546b0489ad1e422b523d7faeff83db1aa92256f92cfa0c"),
+                "fast": (3228, "9cc155f42ef3967b221012294769cd757509a2dc59fad41de807d5134425bf4d"),
                 "integration": (
-                    4700,
-                    "13ee77d2d3ee31aba395f913a08f19e678d6e4d5bb3a246193d9ce6c8788896d",
+                    4711,
+                    "f0e6f8bc5d7799b70817cc3e63f3eb34d6e2c2991a35516c6785fb8f1aaeda37",
                 ),
                 "system": (754, "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"),
                 "extended": (
-                    5454,
-                    "e93d404628c197b54c1189d2c972efe247116f404e61397beef95d5dc35a00c7",
+                    5465,
+                    "ece4aef0882aeff067161f16f880624ba2a27b9ee12b45c5e2df82b2e1adf53a",
                 ),
                 "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
             },

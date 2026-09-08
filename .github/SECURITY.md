@@ -40,6 +40,9 @@ Branespace is currently a local-first, same-user, trusted-host system:
   grants, live provider/connection authority, and informed argument approval.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
   unconfirmed tool effect remains `outcome_unknown` and is never replayed.
+  Job-specific tool-signing keys derive from the private parent presenter key;
+  HTTP returns only public derivation metadata. A command bearer cannot fetch
+  that signing key or substitute for argument consent.
 - Bearer-authenticated MCP and OAuth typed resources join the credential-
   confidentiality TCB: the user and host policy must accept the exact recipient
   as trusted not to reflect the credential. Its returned content remains

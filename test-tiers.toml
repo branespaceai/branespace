@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 8682
-test_id_sha256 = "cfa403ff563da1d50cc210c2c17f2069fea0eeafff79b4b85d367a34892245ab"
+test_count = 8694
+test_id_sha256 = "068e3156077ec40a6146c15c67d19ff0abb067d7e835adfd75a49f8e37cee946"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -12,24 +12,24 @@ test_count = 751
 test_id_sha256 = "b9f577a53e15e2406ec00701bc2389863107f7c89cbd0f227d50b44251d1588c"
 
 [lanes.architecture]
-test_count = 437
-test_id_sha256 = "b49616e2edc41fa733d1b6cff29863caa55ae016e262625a0f09001b78294353"
+test_count = 438
+test_id_sha256 = "c13c412f8eeba43ac560444a251cbd345a63ce8180ddc9047b1115ee3a258bcd"
 
 [lanes.fast]
-test_count = 3227
-test_id_sha256 = "3a5b7340a2751ecdbd546b0489ad1e422b523d7faeff83db1aa92256f92cfa0c"
+test_count = 3228
+test_id_sha256 = "9cc155f42ef3967b221012294769cd757509a2dc59fad41de807d5134425bf4d"
 
 [lanes.integration]
-test_count = 4700
-test_id_sha256 = "13ee77d2d3ee31aba395f913a08f19e678d6e4d5bb3a246193d9ce6c8788896d"
+test_count = 4711
+test_id_sha256 = "f0e6f8bc5d7799b70817cc3e63f3eb34d6e2c2991a35516c6785fb8f1aaeda37"
 
 [lanes.system]
 test_count = 754
 test_id_sha256 = "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"
 
 [lanes.extended]
-test_count = 5454
-test_id_sha256 = "e93d404628c197b54c1189d2c972efe247116f404e61397beef95d5dc35a00c7"
+test_count = 5465
+test_id_sha256 = "ece4aef0882aeff067161f16f880624ba2a27b9ee12b45c5e2df82b2e1adf53a"
 
 [lanes.live]
 test_count = 1
@@ -195,6 +195,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tool_preparation.test_turn_binding" = "integration"
 "tests.integration.agents.function_tool_preparation.test_turn_context" = "integration"
 "tests.integration.agents.function_tool_preparation.test_turn_input" = "integration"
+"tests.integration.agents.function_tool_preparation.test_web_controls" = "integration"
 "tests.integration.agents.function_tools.test_cli_presets" = "integration"
 "tests.integration.agents.function_tools.test_http_presets" = "integration"
 "tests.integration.agents.function_tools.test_invocation_journal" = "integration"

@@ -225,6 +225,12 @@ intent, and invocation seal commit atomically. Denial, stale authority,
 independently proven presenter loss, expiry, or noninteractive use dispatches
 nothing and disables only that tool. Transport loss is not a decision.
 
+Clarification on 2026-09-08: the Job-specific tool presenter derives its key
+from the existing private parent presenter key and exact public session
+metadata. HTTP transports metadata only; bearer authority cannot retrieve a
+signing key. The companion fixes domain-separated derivation, preserving the
+existing parent lifetime and one-use operation proof without new authority.
+
 ### Settlement and result custody
 
 Pre-Move rejection creates safe evidence linked to the completed model Move.

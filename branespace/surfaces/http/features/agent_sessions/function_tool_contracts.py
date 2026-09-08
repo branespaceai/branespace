@@ -1,0 +1,39 @@
+"""Fixed Web controls for one hosted, canonical function-tool conversation turn."""
+
+from collections.abc import Mapping
+from typing import Any, Protocol
+
+from .contracts import AgentSessionTurnSubmissionProjection
+
+
+class FunctionToolWebEndpointUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("function_tool_web_control_unavailable")
+
+
+class FunctionToolWebEndpointOutcomeUnknown(RuntimeError):
+    def __init__(self):
+        super().__init__("function_tool_web_control_outcome_unknown")
+
+
+class FunctionToolWebEndpointConflict(RuntimeError):
+    def __init__(self):
+        super().__init__("function_tool_web_control_conflict")
+
+
+class FunctionToolWebEndpoint(Protocol):
+    def require_surface(self, **surface) -> Mapping[str, str]: ...
+
+    def submit(self, **command) -> AgentSessionTurnSubmissionProjection: ...
+
+    def initial(self, **query) -> Mapping[str, Any]: ...
+
+    def decide_initial(self, **command) -> Mapping[str, Any]: ...
+
+    def tool_session(self, **command) -> Mapping[str, Any]: ...
+
+    def retire_tool_session(self, **command) -> Mapping[str, Any]: ...
+
+    def tool_approval(self, **query) -> Mapping[str, Any]: ...
+
+    def decide_tool(self, **command) -> Mapping[str, Any]: ...

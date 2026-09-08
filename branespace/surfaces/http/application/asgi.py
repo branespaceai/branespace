@@ -28,6 +28,9 @@ from branespace.surfaces.http.features.agent_runs.model_only_routes import (
 from branespace.surfaces.http.features.agent_runs.sequential_routes import (
     router as sequential_agent_runs_router,
 )
+from branespace.surfaces.http.features.agent_sessions.function_tool_routes import (
+    router as function_tool_web_router,
+)
 from branespace.surfaces.http.features.agent_sessions.routes import (
     router as agent_sessions_router,
 )
@@ -183,6 +186,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_runs_router)
     app.include_router(agent_sessions_router)
     app.include_router(function_tool_inspection_router)
+    app.include_router(function_tool_web_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
     app.include_router(browser_binding_router)

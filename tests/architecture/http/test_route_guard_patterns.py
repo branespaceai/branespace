@@ -34,6 +34,7 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         self.assertEqual(
             registered_http_route_path_methods(write_temporary_source(source)), frozenset()
         )
+        self.assertEqual(nonstandard_route_receiver_lines(source), ())
         for source in (
             "@unknown.get(PATH)\ndef handler():\n    pass\n",
             "unknown.get(PATH)(handler)\n",
@@ -44,6 +45,8 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         ):
             with self.subTest(source=source), self.assertRaises(ValueError):
                 registered_http_route_path_methods(write_temporary_source(source))
+            if "router = APIRouter" not in source:
+                self.assertTrue(nonstandard_route_receiver_lines(source))
 
     def test_registered_route_paths_containing_matches_positional_and_path_keyword_routes(
         self,

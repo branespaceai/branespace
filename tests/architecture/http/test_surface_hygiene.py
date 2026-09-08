@@ -454,6 +454,59 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ): 1,
             }
         )
+        allowed_routes.update(
+            {
+                ("features/agent_sessions/function_tool_routes.py", path, method): 1
+                for path, method in (
+                    ("/api/v1/agent-sessions/{session_id}/function-tool-turns", "post"),
+                    (
+                        "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent/{challenge_id}/{decision}",
+                        "post",
+                    ),
+                    (
+                        "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session",
+                        "post",
+                    ),
+                    (
+                        "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session/{tool_presenter_session_id}",
+                        "delete",
+                    ),
+                    (
+                        "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/{approval_id}/{decision}",
+                        "post",
+                    ),
+                )
+            }
+        )
+        allowed_routes.update(
+            {
+                ("features/connections/remote_tool_routes.py", path, method): 1
+                for path, method in (
+                    ("", "post"),
+                    ("/{source_id}", "put"),
+                    ("/{source_id}/disable", "post"),
+                    ("/{source_id}", "delete"),
+                    ("/{source_id}/remote-client-binding", "put"),
+                    ("/{source_id}/remote-client-binding", "delete"),
+                    ("/{source_id}/catalog-authority", "put"),
+                    ("/{source_id}/catalog-authority", "delete"),
+                    ("/{source_id}/catalog-operations", "post"),
+                )
+            }
+        )
+        allowed_routes.update(
+            {
+                (
+                    "features/sequential_agent_run_composition_presets/function_tool_grant_routes.py",
+                    path,
+                    "post",
+                ): 1
+                for path in (
+                    "/{preset_id}/grant-requirements/authorize-all",
+                    "/{preset_id}/grant-requirements/{requirement_id}/revoke",
+                )
+            }
+        )
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []
@@ -499,7 +552,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            174,
+            205,
         )
         self.assertEqual(
             tuple(

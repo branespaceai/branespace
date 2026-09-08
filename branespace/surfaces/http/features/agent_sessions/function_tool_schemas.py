@@ -1,0 +1,232 @@
+"""Closed controls for the Accepted function-tool initial and operation variants."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import Any, Literal
+
+from pydantic import Field, model_validator
+
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_CHALLENGE_SCHEMAS
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    parse_sequential_run_challenge_packet,
+    parse_sequential_run_prepare_result,
+)
+from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
+    AuthorityScope,
+    CanonicalFingerprint,
+    CanonicalHmac,
+    CanonicalSha256,
+    CanonicalTimestamp,
+    CanonicalUuid,
+    ExactOne,
+    Identifier,
+    NonnegativeSigned64,
+    PositiveSigned64,
+    ShellOrigin,
+    StrictSchema,
+    WebShellPresenterProofSchema,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_schemas import (
+    PresetId,
+    PresetRevision,
+)
+
+from .schemas import AgentSessionTextBlockRequest
+
+
+class FunctionToolTurnSubmitRequest(StrictSchema):
+    preset_id: PresetId
+    expected_revision: PresetRevision
+    goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
+    computer_allowance: int = Field(ge=1, le=16)
+    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+
+
+class FunctionToolInitialQuery(StrictSchema):
+    after_revision: NonnegativeSigned64 = 0
+    wait_ms: int = Field(default=0, ge=0, le=30_000)
+
+
+class FunctionToolInitialDecisionRequest(StrictSchema):
+    challenge_packet: dict[str, Any]
+    presenter_proof: WebShellPresenterProofSchema
+    wait_ms: int = Field(default=30_000, ge=0, le=30_000)
+
+    @model_validator(mode="after")
+    def exact_function_tool_packet(self):
+        packet = parse_sequential_run_challenge_packet(self.challenge_packet)
+        proof = self.presenter_proof
+        if (
+            self.challenge_packet["schema_id"]
+            != FUNCTION_TOOL_CHALLENGE_SCHEMAS["challenge_packet"]
+            or proof.target_kind != "run_plan"
+            or proof.target_id != packet.challenge_id
+        ):
+            raise ValueError("Function-tool initial decision is invalid.")
+        return self
+
+
+class FunctionToolInitialResponse(StrictSchema):
+    revision: PositiveSigned64
+    state: Literal["preparing", "prepared", "running", "finished", "unavailable", "outcome_unknown"]
+    session_id: CanonicalUuid
+    turn_id: CanonicalUuid
+    job_id: CanonicalUuid | None
+    run_id: CanonicalUuid | None
+    tool_presenter_ready: bool
+    prepare_result: dict[str, Any] | None
+    rendering: str | None = Field(max_length=8_388_608)
+
+    @model_validator(mode="after")
+    def exact_initial_projection(self):
+        if (
+            (self.state == "prepared") != (self.prepare_result is not None)
+            or (self.prepare_result is None) != (self.rendering is None)
+            or (self.job_id is None) != (self.run_id is None)
+            or self.tool_presenter_ready
+            and (self.state != "running" or self.job_id is None)
+        ):
+            raise ValueError("Function-tool initial projection is inconsistent.")
+        if self.prepare_result is not None:
+            prepared = parse_sequential_run_prepare_result(self.prepare_result)
+            plan = prepared.plan.payload
+            if (
+                self.prepare_result["schema_id"]
+                != FUNCTION_TOOL_CHALLENGE_SCHEMAS["prepare_result"]
+                or plan["command_origin"] != "local.http"
+                or plan["request"]["metadata"]["branespace.conversation_turn.v1"]["turn_id"]
+                != self.turn_id
+                or not self.rendering.isascii()
+                or "challenge_token" in self.rendering
+            ):
+                raise ValueError("Function-tool initial projection is invalid.")
+        return self
+
+
+class FunctionToolInitialDecisionResponse(StrictSchema):
+    state: Literal[
+        "pending",
+        "rejected",
+        "initialized",
+        "denied",
+        "expired",
+        "already_decided",
+        "unavailable",
+        "outcome_unknown",
+    ]
+    challenge_id: CanonicalUuid
+    job_id: CanonicalUuid | None
+    run_id: CanonicalUuid | None
+
+
+class FunctionToolPresenterSession(StrictSchema):
+    schema_id: Literal["agent.run.web_shell_tool_operation_session.v1"]
+    schema_version: ExactOne
+    job_id: CanonicalUuid
+    parent_presenter_session_id: CanonicalUuid
+    host_generation_id: CanonicalUuid
+    presenter_session_id: CanonicalUuid
+    shell_origin: ShellOrigin
+    actor_id: Literal["local.node.operator"]
+    authority_scope: AuthorityScope
+    issued_at: CanonicalTimestamp
+    expires_at: CanonicalTimestamp
+
+
+class FunctionToolPresenterResponse(StrictSchema):
+    job_id: CanonicalUuid
+    session: FunctionToolPresenterSession
+
+
+class FunctionToolPresenterRetirementResponse(StrictSchema):
+    job_id: CanonicalUuid
+    presenter_session_id: CanonicalUuid
+    retired: bool
+
+
+class FunctionToolApprovalQuery(FunctionToolInitialQuery):
+    tool_presenter_session_id: CanonicalUuid
+
+
+class FunctionToolApprovalResponse(StrictSchema):
+    job_id: CanonicalUuid
+    presenter_session_id: CanonicalUuid
+    state: Literal[
+        "idle",
+        "pending",
+        "approved",
+        "denied",
+        "expired",
+        "invalidated",
+        "unavailable",
+        "outcome_unknown",
+        "closed",
+    ]
+    approval_revision: NonnegativeSigned64
+    approval_id: CanonicalUuid | None
+    approval: dict[str, Any] | None
+    rendering: str | None = Field(max_length=393_216)
+
+    @model_validator(mode="after")
+    def exact_operation_review(self):
+        if (self.state == "pending") != (self.approval is not None) or (self.approval is None) != (
+            self.rendering is None
+        ):
+            raise ValueError("Function-tool operation review is inconsistent.")
+        if self.approval is not None:
+            approval = ToolOperationApproval(self.approval).payload
+            digest = "sha256:" + hashlib.sha256(self.rendering.encode("utf-8")).hexdigest()
+            if (
+                approval["approval_id"] != self.approval_id
+                or approval["job_id"] != self.job_id
+                or approval["presenter_session_id"] != self.presenter_session_id
+                or approval["trusted_rendering_digest"] != digest
+            ):
+                raise ValueError("Function-tool operation review does not match its approval.")
+        return self
+
+
+class FunctionToolOperationProof(StrictSchema):
+    schema_id: Literal["agent.run.web_shell_tool_operation_presenter_proof.v1"]
+    schema_version: ExactOne
+    presenter_session_id: CanonicalUuid
+    target_kind: Literal["tool_operation"]
+    approval_id: CanonicalUuid
+    challenge_id: CanonicalUuid
+    decision: Literal["approve", "deny"]
+    canonical_request_digest: CanonicalSha256
+    trusted_rendering_digest: CanonicalSha256
+    fingerprint: CanonicalFingerprint
+    actor_id: Identifier
+    authority_scope: AuthorityScope
+    shell_origin: ShellOrigin
+    issued_at: CanonicalTimestamp
+    expires_at: CanonicalTimestamp
+    presenter_nonce: CanonicalUuid
+    mac: CanonicalHmac
+
+
+class FunctionToolOperationDecisionRequest(StrictSchema):
+    tool_presenter_session_id: CanonicalUuid
+    run_id: CanonicalUuid
+    worker_generation: CanonicalUuid
+    approval_revision: PositiveSigned64
+    presenter_proof: FunctionToolOperationProof
+    wait_ms: int = Field(default=30_000, ge=0, le=30_000)
+
+
+class FunctionToolOperationDecisionResponse(StrictSchema):
+    approval_id: CanonicalUuid
+    state: Literal[
+        "pending",
+        "approved",
+        "denied",
+        "expired",
+        "invalidated",
+        "rejected",
+        "unavailable",
+        "outcome_unknown",
+    ]
+    approval_revision: PositiveSigned64

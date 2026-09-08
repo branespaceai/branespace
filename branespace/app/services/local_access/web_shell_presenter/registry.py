@@ -631,6 +631,12 @@ class InMemoryWebShellPresenterRegistry:
             job_id=job_id, binding=binding, operation=operation
         )
 
+    def describe_tool_operation_session(self, *, job_id: str, presenter_session_id: str):
+        """Public derivation metadata only; reading it cannot supply a signing key."""
+        return self._tool_presenters.public_metadata(
+            job_id=job_id, presenter_session_id=presenter_session_id
+        )
+
     def apply_verified_tool_operation_proof[T](
         self,
         *,

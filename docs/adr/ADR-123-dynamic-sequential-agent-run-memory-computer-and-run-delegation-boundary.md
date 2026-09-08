@@ -185,6 +185,7 @@ invariants. Mechanical schemas, matrices, and vectors remain only in the
 single named companion.
 
 Amended by ADR-159 on 2026-09-06: only the additive function-tool profiles use binding/context/worker v2, finite callbacks and approval-before-Move consumption; known tool failure completes a Move with separate settlement, while uncertain effects leave the running lifecycle unclosed.
+Its 2026-09-08 presenter-key clarification binds each tool-only child key to the existing private parent and exact public Job-session metadata, retaining parent expiry, retirement, and one-use proof semantics.
 
 ## Context
 

@@ -271,6 +271,9 @@ one-use dispatch prefix before observed/rejected outcomes. Replay never creates
 new context or retry authority; catalog definitions remain expiring custody.
 Its catalog-revision clarification names the canonical observation event
 sequence as saved evidence, distinct from the operation's state-machine revision.
+Its 2026-09-08 presenter-key clarification derives each Job's signing key from
+the private parent key and exact public metadata. HTTP returns no tool key;
+bearer authority still cannot supply argument consent or revive a retired child.
 
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,

@@ -10,6 +10,8 @@ from __future__ import annotations
 import hmac
 from dataclasses import dataclass, field
 
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
 from .dtos import (
     WebShellPresenterSession,
     WebShellPresenterSessionBinding,
@@ -22,6 +24,8 @@ from .tool_operation_proof import MAX_TOOL_OPERATION_PRESENTER_DECISIONS
 
 MAX_TOOL_OPERATION_PRESENTER_SESSIONS = 32
 MAX_ISSUED_TOOL_OPERATION_PRESENTER_SESSIONS = 4096
+TOOL_OPERATION_SESSION_SCHEMA_ID = "agent.run.web_shell_tool_operation_session.v1"
+TOOL_OPERATION_SESSION_KEY_PROTOCOL = "agent.run.web_shell_tool_operation_session_key.v1"
 
 
 @dataclass(slots=True, repr=False)
@@ -76,7 +80,7 @@ class _ToolOperationPresenterSessions:
             expiry = min(requested_expiry, _timestamp("expires_at", parent.expires_at))
             if expiry <= now:
                 raise _unavailable()
-            identity, key, issued_at, _ = owner._allocate_session_material(now)
+            identity, _, issued_at, _ = owner._allocate_session_material(now)
             deadline = monotonic + (expiry - now).total_seconds()
             binding = WebShellPresenterSessionBinding(
                 presenter_session_id=identity,
@@ -88,6 +92,15 @@ class _ToolOperationPresenterSessions:
                 expires_at=_format_timestamp(expiry),
                 browser_binding_id=parent.browser_binding_id,
                 page_instance_id=parent.page_instance_id,
+            )
+            metadata = _public_metadata(job_id, parent, binding)
+            info = (TOOL_OPERATION_SESSION_KEY_PROTOCOL + "\0").encode(
+                "ascii"
+            ) + canonical_json_bytes(metadata)
+            # One block of HKDF-Expand with the existing uniform parent key.
+            # The public descriptor alone is never a credential.
+            key = hmac.digest(
+                bytes(owner._sessions[parent.presenter_session_id].key), info + b"\x01", "sha256"
             )
             session = WebShellPresenterSession(
                 presenter_session_id=identity,
@@ -113,6 +126,15 @@ class _ToolOperationPresenterSessions:
         with self._owner._lock:
             record = self._active_locked(identity, job_id, self._owner._utc_snapshot())
             return None if record is None else record.binding
+
+    def public_metadata(self, *, job_id, presenter_session_id):
+        job_id = _uuid("job_id", job_id)
+        identity = _uuid("presenter_session_id", presenter_session_id)
+        with self._owner._lock:
+            record = self._active_locked(identity, job_id, self._owner._utc_snapshot())
+            return (
+                None if record is None else _public_metadata(job_id, record.parent, record.binding)
+            )
 
     def retire(self, *, job_id, presenter_session_id):
         job_id = _uuid("job_id", job_id)
@@ -199,6 +221,30 @@ class _ToolOperationPresenterSessions:
             record.wipe()
         self._records.clear()
         self._issued.clear()
+
+
+def _public_metadata(job_id, parent, binding):
+    value = {
+        "schema_id": TOOL_OPERATION_SESSION_SCHEMA_ID,
+        "schema_version": 1,
+        "job_id": job_id,
+        "parent_presenter_session_id": parent.presenter_session_id,
+        **{
+            name: getattr(binding, name)
+            for name in (
+                "presenter_session_id",
+                "shell_origin",
+                "actor_id",
+                "authority_scope",
+                "host_generation_id",
+                "issued_at",
+                "expires_at",
+            )
+        },
+    }
+    if len(canonical_json_bytes(value)) > 16_384:
+        raise _unavailable()
+    return value
 
 
 def _unavailable():

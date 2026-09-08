@@ -45,6 +45,26 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_public_tool_presenter_descriptor_matches_the_exact_companion(self):
+        from branespace.app.services.local_access.web_shell_presenter.tool_operation_sessions import (
+            TOOL_OPERATION_SESSION_KEY_PROTOCOL,
+            TOOL_OPERATION_SESSION_SCHEMA_ID,
+        )
+        from branespace.surfaces.http.features.agent_sessions.function_tool_schemas import (
+            FunctionToolPresenterSession,
+        )
+
+        self.assertEqual(
+            sorted(FunctionToolPresenterSession.model_fields),
+            json_section(159, "Frozen tool presenter session derivation"),
+        )
+        self.assertNotIn("presenter_session_key", FunctionToolPresenterSession.model_fields)
+        text = companion(159)
+        self.assertIn(TOOL_OPERATION_SESSION_SCHEMA_ID, text)
+        self.assertIn(TOOL_OPERATION_SESSION_KEY_PROTOCOL, text)
+        self.assertIn("child_key = HMAC-SHA-256(parent_key, info || 0x01)", text)
+        self.assertIn("presenter-key clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_saved_gateway_choice_matches_its_exact_companion_and_preserves_source_identity(self):
         from branespace.kernel.domain.remote_tools.client_selections import (
             REMOTE_CLIENT_SELECTION_EVENTS,

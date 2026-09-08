@@ -1,0 +1,344 @@
+"""Bound hosted Run admission and project only its authenticated Web controls."""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import asdict
+from threading import RLock
+
+from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+    render_sequential_run_initial_challenge,
+)
+from branespace.app.services.agent_sessions.function_tool_web import (
+    FunctionToolWebTurn,
+    FunctionToolWebTurnDecisionConflict,
+    FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnUnavailable,
+)
+from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterProof
+from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
+    FunctionToolPresenterUnavailable,
+)
+from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+    ToolOperationPresenterProof,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+    parse_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
+    FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointUnavailable,
+)
+
+from .composition import _submission_projection
+
+_MAX_HOSTED_TURNS = 16
+
+
+class AppFunctionToolWebEndpoint:
+    """At most sixteen retained owners; completed owners may be evicted.
+
+    A new owner after eviction still uses canonical submission idempotency and
+    cannot claim a duplicate turn. No HTTP request receives live launch custody.
+    """
+
+    def __init__(
+        self,
+        *,
+        app_home,
+        plugin_source_roots,
+        mounted_runtime,
+        remote_catalog,
+        presenter_registry,
+        shell_origin,
+        activity_hub=None,
+    ):
+        self._home = resolve_home(app_home)
+        self._mounted, self._presenters = mounted_runtime, presenter_registry
+        self._origin = shell_origin
+        self._configuration = dict(
+            home=self._home,
+            plugin_source_roots=tuple(plugin_source_roots),
+            mounted_runtime=mounted_runtime,
+            remote_catalog=remote_catalog,
+            presenter_registry=presenter_registry,
+            activity_hub=activity_hub,
+        )
+        self._lock, self._closed = RLock(), False
+        self._owners = OrderedDict()
+
+    def require_surface(self, *, authority_scope, shell_origin, presenter_session_id):
+        """Check real presenter authority before a route reads a command body."""
+        with _errors():
+            # Same-Origin GET requests may omit Origin. Mutations require it
+            # at the inbound surface before this configured-origin resolution.
+            origin = self._origin if shell_origin is None else shell_origin
+            with self._lock:
+                if self._closed:
+                    raise FunctionToolWebEndpointUnavailable()
+            if (
+                origin is None
+                or origin != self._origin
+                or authority_scope != f"app_home:{self._home}"
+                or self._presenters is None
+                or self._mounted is None
+                or self._presenters.resolve_active_successor(
+                    presenter_session_id=presenter_session_id,
+                    shell_origin=origin,
+                    actor_id="local.node.operator",
+                    authority_scope=authority_scope,
+                    host_generation_id=self._mounted.computer_resources.host_generation_id,
+                )
+                is None
+            ):
+                raise FunctionToolWebEndpointUnavailable()
+            return dict(
+                authority_scope=authority_scope,
+                shell_origin=origin,
+                presenter_session_id=presenter_session_id,
+            )
+
+    def submit(
+        self,
+        *,
+        session_id,
+        preset_id,
+        expected_revision,
+        text_blocks,
+        computer_allowance,
+        delegation_lifetime_seconds,
+        idempotency_key,
+        **surface,
+    ):
+        with _errors():
+            surface = self.require_surface(**surface)
+            key = validate_idempotency_key(idempotency_key)
+            command = dict(
+                session_id=require_correlation_id(session_id),
+                preset_id=preset_id,
+                expected_revision=expected_revision,
+                text_blocks=list(text_blocks),
+                computer_allowance=computer_allowance,
+                delegation_lifetime_seconds=delegation_lifetime_seconds,
+                idempotency_key=key,
+                **surface,
+            )
+            digest = hashlib.sha256(canonical_json_bytes(command)).digest()
+            with self._lock:
+                if self._closed:
+                    raise FunctionToolWebEndpointUnavailable()
+                previous = self._owners.get(key)
+                if previous is not None:
+                    if previous[0] != digest:
+                        raise FunctionToolWebEndpointConflict()
+                    owner = previous[1]
+                else:
+                    if len(self._owners) >= _MAX_HOSTED_TURNS:
+                        for old_key, (_, old_owner) in tuple(self._owners.items()):
+                            if old_owner.control_identity()[3]:
+                                del self._owners[old_key]
+                                break
+                    if len(self._owners) >= _MAX_HOSTED_TURNS:
+                        raise FunctionToolWebEndpointUnavailable()
+                    owner = FunctionToolWebTurn(**self._configuration, **command)
+                    self._owners[key] = (digest, owner)
+            return _submission_projection(owner.submit(**surface))
+
+    def initial(self, *, session_id, turn_id, after_revision, wait_ms, **surface):
+        with _errors():
+            surface = self.require_surface(**surface)
+            owner = self._owner(session_id=session_id, turn_id=turn_id)
+            snapshot = owner.wait_for_initial(
+                after_revision=after_revision, wait_ms=wait_ms, **surface
+            )
+            prepared = snapshot.prepare_result
+            return {
+                "revision": snapshot.revision,
+                "state": snapshot.state,
+                "session_id": session_id,
+                "turn_id": snapshot.turn_id,
+                "job_id": snapshot.job_id,
+                "run_id": snapshot.run_id,
+                "tool_presenter_ready": snapshot.tool_presenter_ready,
+                "prepare_result": None
+                if prepared is None
+                else to_json_compatible(prepared.to_transport_payload()),
+                "rendering": None
+                if prepared is None
+                else render_sequential_run_initial_challenge(prepared)[0].decode("ascii"),
+            }
+
+    def decide_initial(
+        self,
+        *,
+        session_id,
+        turn_id,
+        challenge_id,
+        challenge_packet,
+        decision,
+        presenter_proof,
+        idempotency_key,
+        wait_ms,
+        **surface,
+    ):
+        with _errors():
+            surface = self.require_surface(**surface)
+            packet = parse_sequential_run_challenge_packet(challenge_packet)
+            if packet.challenge_id != require_correlation_id(challenge_id):
+                raise FunctionToolWebEndpointUnavailable()
+            receipt = self._owner(session_id=session_id, turn_id=turn_id).decide_initial(
+                challenge_packet=packet,
+                decision=SequentialRunApprovalDecisionValue(decision),
+                presenter_proof=WebShellPresenterProof.from_payload(presenter_proof),
+                idempotency_key=idempotency_key,
+                wait_ms=wait_ms,
+                **surface,
+            )
+            return asdict(receipt)
+
+    def tool_session(self, *, job_id, **surface):
+        with _errors():
+            surface = self.require_surface(**surface)
+            _, session = self._owner(job_id=job_id).tool_presentation(job_id=job_id, **surface)
+            metadata = self._presenters.describe_tool_operation_session(
+                job_id=job_id, presenter_session_id=session.presenter_session_id
+            )
+            if metadata is None:
+                raise FunctionToolWebEndpointUnavailable()
+            return dict(job_id=job_id, session=metadata)
+
+    def retire_tool_session(self, *, job_id, tool_presenter_session_id, **surface):
+        with _errors():
+            surface = self.require_surface(**surface)
+            _, session = self._owner(job_id=job_id).tool_presentation(job_id=job_id, **surface)
+            if session.presenter_session_id != tool_presenter_session_id:
+                raise FunctionToolWebEndpointUnavailable()
+            retired = self._presenters.retire_tool_operation_session(
+                job_id=job_id, presenter_session_id=tool_presenter_session_id
+            )
+            return dict(
+                job_id=job_id, presenter_session_id=tool_presenter_session_id, retired=retired
+            )
+
+    def tool_approval(
+        self, *, job_id, tool_presenter_session_id, after_revision, wait_ms, **surface
+    ):
+        with _errors():
+            surface = self.require_surface(**surface)
+            presenter = self._tool_presenter(job_id, tool_presenter_session_id, surface)
+            snapshot = presenter.wait_for_approval(
+                job_id=job_id,
+                presenter_session_id=tool_presenter_session_id,
+                shell_origin=surface["shell_origin"],
+                after_revision=after_revision,
+                wait_ms=wait_ms,
+                command_origin="local.http",
+            )
+            review = snapshot.review
+            return dict(
+                job_id=job_id,
+                presenter_session_id=tool_presenter_session_id,
+                state=snapshot.state,
+                approval_revision=snapshot.approval_revision,
+                approval_id=snapshot.approval_id,
+                approval=None if review is None else to_json_compatible(review.approval.payload),
+                rendering=None if review is None else review.rendering,
+            )
+
+    def decide_tool(
+        self,
+        *,
+        job_id,
+        tool_presenter_session_id,
+        approval_id,
+        decision,
+        presenter_proof,
+        **command,
+    ):
+        with _errors():
+            surface = self.require_surface(
+                **{
+                    name: command.pop(name)
+                    for name in ("authority_scope", "shell_origin", "presenter_session_id")
+                }
+            )
+            presenter = self._tool_presenter(job_id, tool_presenter_session_id, surface)
+            proof = ToolOperationPresenterProof(presenter_proof)
+            if proof.payload["decision"] != decision or proof.payload["approval_id"] != approval_id:
+                raise FunctionToolWebEndpointUnavailable()
+            return asdict(
+                presenter.submit_decision(
+                    job_id=job_id,
+                    presenter_session_id=tool_presenter_session_id,
+                    shell_origin=surface["shell_origin"],
+                    approval_id=approval_id,
+                    proof=proof,
+                    command_origin="local.http",
+                    **command,
+                )
+            )
+
+    def _tool_presenter(self, job_id, session_id, surface):
+        presenter, session = self._owner(job_id=job_id).tool_presentation(job_id=job_id, **surface)
+        if session.presenter_session_id != session_id:
+            raise FunctionToolWebEndpointUnavailable()
+        return presenter
+
+    def _owner(self, *, session_id=None, turn_id=None, job_id=None):
+        for identity in (session_id, turn_id, job_id):
+            if identity is not None:
+                require_correlation_id(identity)
+        with self._lock:
+            if self._closed:
+                raise FunctionToolWebEndpointUnavailable()
+            for _, owner in self._owners.values():
+                session, turn, job, _ = owner.control_identity()
+                if (
+                    job_id is not None
+                    and job_id == job
+                    or job_id is None
+                    and session_id == session
+                    and turn_id == turn
+                ):
+                    return owner
+        raise FunctionToolWebEndpointUnavailable()
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            owners = tuple(owner for _, owner in self._owners.values())
+        for owner in owners:
+            owner.begin_shutdown()
+        deadline = time.monotonic() + 5
+        incomplete = False
+        for owner in owners:
+            try:
+                owner.close(wait_seconds=max(0.0, deadline - time.monotonic()))
+            except Exception:
+                incomplete = True
+        if incomplete:
+            raise FunctionToolWebEndpointUnavailable()
+        with self._lock:
+            self._owners.clear()
+
+
+@contextmanager
+def _errors():
+    try:
+        yield
+    except FunctionToolWebTurnOutcomeUnknown:
+        raise FunctionToolWebEndpointOutcomeUnknown() from None
+    except FunctionToolWebTurnDecisionConflict:
+        raise FunctionToolWebEndpointConflict() from None
+    except FunctionToolWebTurnUnavailable, FunctionToolPresenterUnavailable, ValueError, TypeError:
+        raise FunctionToolWebEndpointUnavailable() from None

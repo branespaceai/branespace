@@ -3179,6 +3179,63 @@ not a normal-browser workflow or release qualification. Hosted turn control,
 HTTP routes, Shell submission/approvals and the remaining full-plan scope
 continue next. No live account, shared daemon or release artifact changed.
 
+### R&D checkpoint — hosted Web turns and public presenter metadata, 2026-09-08
+
+The application now hosts each accepted function-tool turn on one owning
+thread, keeping initial consent and worker launch custody on that thread.
+HTTP threads exchange bounded snapshots and exact signed decisions. The
+composition retains at most sixteen turn owners, uses canonical submission
+idempotency after eviction, and closes Run owners before catalog and runtime
+custody during shutdown. The ordinary server composes seven dedicated routes
+for submission, initial consent, public tool-session metadata, retirement and
+per-operation consent. Admission checks precede input parsing; no generic tool
+invoker or Boolean approval endpoint is exposed.
+
+Before UI wiring, review caught a flaw in draft key delivery: bearer authority
+could retrieve the child signing key. The bounded ADR-159 clarification and its
+exact companion now require derivation from the private parent key. HTTP carries
+only public Job/session metadata. Registry and HTTP worker tests independently
+derive the child key, reject altered metadata, prove exact signed consumption,
+and verify that model requests and durable events contain no signing key.
+
+A shutdown fault at the initialized-worker handoff reproduced a transient
+unknown result with a still-running canonical turn. The host now settles an
+unpublished turn conservatively, preserving the Run and any proven Move tail.
+Long-poll observers wait for that settlement instead of spinning on the stopped
+host. The regression proves a canonical unknown turn with its zero-Move Run,
+no model call and no computer effect. No external-effect replay is introduced.
+
+Focused verification (all disposable R&D):
+
+- `.venv/bin/python -B -m unittest tests.integration.agents.function_tools.test_operation_presenter.JobToolOperationPresenterTests tests.integration.agents.function_tool_preparation.test_web_controls.FunctionToolWebHttpWorkerTests`:
+  **11 passed, 183.336 s**. The actual HTTP path completes one worker's
+  model/tool/model flow with exact initial and operation consent.
+- `.venv/bin/python -B -m unittest tests.integration.agents.function_tool_preparation.test_submission.FunctionToolHostedWebTurnTests.test_shutdown_at_worker_handoff_preserves_an_unknown_zero_move_run tests.integration.agents.function_tool_preparation.test_submission.FunctionToolHostedWebTurnTests.test_signed_denial_finishes_canonical_turn_without_a_run_or_effect tests.integration.agents.function_tool_preparation.test_web_controls.FunctionToolWebHttpBoundaryTests tests.integration.agents.function_tool_preparation.test_web_controls.FunctionToolWebShutdownTests`:
+  **5 passed, 105.277 s**, after the shutdown correction.
+- `.venv/bin/python -B -m unittest tests.architecture.http.test_surface_hygiene tests.architecture.http.test_route_guard_patterns`:
+  **22 passed, 3.182 s**. The explicit inventory now includes the earlier MCP
+  source and Profile grant routes plus these seven routes. Both route scanners
+  distinguish ordinary dictionary reads from dynamic registration while
+  retaining rejection of unknown decorators and nonliteral registered paths.
+- `.venv/bin/python -B -m unittest tests.architecture.repository.test_repository_architecture_policy tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.application.test_service_and_cli_layout_boundaries.ArchitectureBoundaryTests.test_app_services_do_not_import_surfaces_server_or_cli`:
+  **23 passed, 13.506 s**. Discovery-only inventory: **8,694 tests / 923 modules**.
+
+Ruff and whitespace checks pass. Earlier focused tests also exercised pending
+turn cancellation, owner close before initial approval and a lost initial CAS
+acknowledgement. Failure evidence remains in
+`/private/tmp/branespace-function-tool-web-shutdown-handoff-first.log` and
+`/private/tmp/branespace-function-tool-web-shutdown-handoff-settled.log`;
+the passing logs are `branespace-function-tool-web-http-derived-key.log`,
+`branespace-function-tool-web-shutdown-and-boundaries.log`,
+`branespace-function-tool-web-route-inventory.log` and
+`branespace-function-tool-web-hosted-final-architecture.log` in `/private/tmp`.
+
+This checkpoint is backend conformance evidence. Conversation UI integration,
+the full ordinary-browser workflow, typed integrations, retained native
+callbacks, CLI wiring, credential custody and OAuth remain in the authorized
+implementation scope. No paid model call, live account, shared daemon,
+dependent-repository repin or release qualification ran.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved
@@ -5677,10 +5734,14 @@ approval Boolean, and old challenge variants remain byte- and behavior-exact.
 
 Operation approval is a separate live-run presenter protocol, never a durable
 grant or generic invoke route. After Shell bearer and exact-Origin admission,
-the presenter-session POST creates or explicitly rotates one Job/tab-affine
-memory-only session and returns its opaque id, expiry, and MAC key exactly once
-under `no-store`; neither value enters durable storage, logs, activity, Web
-Storage, or a plugin/model boundary. DELETE explicitly invalidates the matching
+the presenter-session POST returns only the exact public descriptor of the
+host-created Job/tab-affine session under `no-store`. Core and the trusted Shell
+derive its private MAC key from the existing private parent key using the exact
+ADR-159 companion algorithm. Repeating metadata delivery grants no signing,
+rotation, or reattachment authority. Keys remain memory-only and never enter
+durable storage, logs, activity, Web Storage, or a plugin/model boundary; the
+content-free session id remains part of the canonical approval binding.
+DELETE explicitly invalidates the matching
 session after an acknowledged dismissal/tab shutdown; unacknowledged transport
 loss alone is not revocation. Expiry, rotation, authority loss, Origin change,
 or Run termination invalidates the session and every unused nonce. The GET is a host-owned bounded long-poll over a

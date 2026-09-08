@@ -1,0 +1,350 @@
+"""Authenticated conversation submission and exact signed Run/tool consent."""
+
+from __future__ import annotations
+
+import re
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.features.agent_runs.sequential_routes import (
+    NO_STORE_HEADERS,
+    raise_http_error,
+    require_authority,
+)
+from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import StrictSchema
+from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
+from branespace.surfaces.http.transport.trusted_shell_headers import (
+    require_exact_presenter_session_id,
+    require_shell_origin,
+)
+
+from .function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
+    FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointUnavailable,
+)
+from .function_tool_schemas import (
+    FunctionToolApprovalQuery,
+    FunctionToolApprovalResponse,
+    FunctionToolInitialDecisionRequest,
+    FunctionToolInitialDecisionResponse,
+    FunctionToolInitialQuery,
+    FunctionToolInitialResponse,
+    FunctionToolOperationDecisionRequest,
+    FunctionToolOperationDecisionResponse,
+    FunctionToolPresenterResponse,
+    FunctionToolPresenterRetirementResponse,
+    FunctionToolTurnSubmitRequest,
+)
+from .routes import require_exact_idempotency_key
+from .schemas import AgentSessionTurnSubmissionResponse
+
+router = APIRouter(tags=["agent-tools"])
+
+
+async def _controls(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    origin: Annotated[list[str] | None, Header(alias="Origin")] = None,
+    presenter: Annotated[list[str] | None, Header(alias="Branespace-Presenter-Session-Id")] = None,
+):
+    authority = require_authority(services, authorization)
+    shell_origin = require_shell_origin(origin, required=request.method != "GET")
+    presenter_id = require_exact_presenter_session_id(presenter)
+    endpoint = services.function_tool_web_endpoint
+    if endpoint is None:
+        raise_http_error(503, "Function-tool Web controls are unavailable.")
+    surface = await _call(
+        endpoint.require_surface,
+        authority_scope=authority,
+        shell_origin=shell_origin,
+        presenter_session_id=presenter_id,
+    )
+    return services, endpoint, surface
+
+
+type Controls = Annotated[tuple, Depends(_controls)]
+
+
+@router.post(
+    "/api/v1/agent-sessions/{session_id}/function-tool-turns",
+    response_model=AgentSessionTurnSubmissionResponse,
+)
+async def submit_function_tool_turn(session_id: str, request: Request, controls: Controls):
+    services, endpoint, surface = controls
+    _id(session_id)
+    key = _key(request, services)
+    body = await _body(request, FunctionToolTurnSubmitRequest, maximum=2_000_000)
+    projection = await _call(
+        endpoint.submit,
+        **surface,
+        session_id=session_id,
+        preset_id=body.preset_id,
+        expected_revision=body.expected_revision,
+        text_blocks=tuple(block.text for block in body.goal),
+        computer_allowance=body.computer_allowance,
+        delegation_lifetime_seconds=body.delegation_lifetime_seconds,
+        idempotency_key=key,
+    )
+    try:
+        response = AgentSessionTurnSubmissionResponse.from_projection(projection)
+        if response.turn.session_id != session_id:
+            raise ValueError
+    except Exception:
+        _response_unavailable()
+    return _json(response, status=202)
+
+
+@router.get(
+    "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent",
+    response_model=FunctionToolInitialResponse,
+)
+async def initial_function_tool_consent(
+    session_id: str, turn_id: str, request: Request, controls: Controls
+):
+    _, endpoint, surface = controls
+    _id(session_id)
+    _id(turn_id)
+    await _no_body(request)
+    query = _query(request, FunctionToolInitialQuery)
+    projection = await _call(
+        endpoint.initial, **surface, session_id=session_id, turn_id=turn_id, **query.model_dump()
+    )
+    response = _response(FunctionToolInitialResponse, projection)
+    if response.session_id != session_id or response.turn_id != turn_id:
+        _response_unavailable()
+    return _json(response)
+
+
+@router.post(
+    "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent/{challenge_id}/{decision}",
+    response_model=FunctionToolInitialDecisionResponse,
+)
+async def decide_initial_function_tool_consent(
+    session_id: str,
+    turn_id: str,
+    challenge_id: str,
+    decision: str,
+    request: Request,
+    controls: Controls,
+):
+    services, endpoint, surface = controls
+    for identity in (session_id, turn_id, challenge_id):
+        _id(identity)
+    _decision(decision)
+    key = _key(request, services)
+    body = await _body(request, FunctionToolInitialDecisionRequest, maximum=4_194_304)
+    if body.presenter_proof.decision != decision or body.presenter_proof.target_id != challenge_id:
+        raise_http_error(422, "The initial proof does not match the requested decision.")
+    projection = await _call(
+        endpoint.decide_initial,
+        **surface,
+        session_id=session_id,
+        turn_id=turn_id,
+        challenge_id=challenge_id,
+        decision=decision,
+        idempotency_key=key,
+        **body.model_dump(mode="json"),
+    )
+    response = _response(FunctionToolInitialDecisionResponse, projection)
+    if response.challenge_id != challenge_id:
+        _response_unavailable()
+    return _json(response)
+
+
+@router.post(
+    "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session",
+    response_model=FunctionToolPresenterResponse,
+)
+async def function_tool_presenter_session(job_id: str, request: Request, controls: Controls):
+    _, endpoint, surface = controls
+    _id(job_id)
+    await _body(request, StrictSchema, maximum=1024)
+    projection = await _call(endpoint.tool_session, **surface, job_id=job_id)
+    response = _response(FunctionToolPresenterResponse, projection)
+    if (
+        response.job_id != job_id
+        or response.session.job_id != job_id
+        or response.session.shell_origin != surface["shell_origin"]
+        or response.session.authority_scope != surface["authority_scope"]
+    ):
+        _response_unavailable()
+    return _json(response)
+
+
+@router.delete(
+    "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/presenter-session/{tool_presenter_session_id}",
+    response_model=FunctionToolPresenterRetirementResponse,
+)
+async def retire_function_tool_presenter_session(
+    job_id: str, tool_presenter_session_id: str, request: Request, controls: Controls
+):
+    _, endpoint, surface = controls
+    _id(job_id)
+    _id(tool_presenter_session_id)
+    _no_query(request)
+    await _no_body(request)
+    projection = await _call(
+        endpoint.retire_tool_session,
+        **surface,
+        job_id=job_id,
+        tool_presenter_session_id=tool_presenter_session_id,
+    )
+    response = _response(FunctionToolPresenterRetirementResponse, projection)
+    if response.job_id != job_id or response.presenter_session_id != tool_presenter_session_id:
+        _response_unavailable()
+    return _json(response)
+
+
+@router.get(
+    "/api/v1/agent-runs/{job_id}/function-tool-operation-approval",
+    response_model=FunctionToolApprovalResponse,
+)
+async def function_tool_operation_approval(job_id: str, request: Request, controls: Controls):
+    _, endpoint, surface = controls
+    _id(job_id)
+    await _no_body(request)
+    query = _query(request, FunctionToolApprovalQuery)
+    projection = await _call(endpoint.tool_approval, **surface, job_id=job_id, **query.model_dump())
+    response = _response(FunctionToolApprovalResponse, projection)
+    if (
+        response.job_id != job_id
+        or response.presenter_session_id != query.tool_presenter_session_id
+    ):
+        _response_unavailable()
+    return _json(response)
+
+
+@router.post(
+    "/api/v1/agent-runs/{job_id}/function-tool-operation-approval/{approval_id}/{decision}",
+    response_model=FunctionToolOperationDecisionResponse,
+)
+async def decide_function_tool_operation(
+    job_id: str, approval_id: str, decision: str, request: Request, controls: Controls
+):
+    services, endpoint, surface = controls
+    _id(job_id)
+    _id(approval_id)
+    _decision(decision)
+    key = _key(request, services)
+    body = await _body(request, FunctionToolOperationDecisionRequest, maximum=16_384)
+    if body.presenter_proof.decision != decision or body.presenter_proof.approval_id != approval_id:
+        raise_http_error(422, "The operation proof does not match the requested decision.")
+    projection = await _call(
+        endpoint.decide_tool,
+        **surface,
+        job_id=job_id,
+        approval_id=approval_id,
+        decision=decision,
+        idempotency_key=key,
+        **body.model_dump(mode="json"),
+    )
+    response = _response(FunctionToolOperationDecisionResponse, projection)
+    if response.approval_id != approval_id:
+        _response_unavailable()
+    return _json(response)
+
+
+async def _call(operation, **inputs):
+    try:
+        return await run_in_threadpool(operation, **inputs)
+    except FunctionToolWebEndpointConflict:
+        raise_http_error(
+            409, "The function-tool control request conflicts with its earlier request."
+        )
+    except FunctionToolWebEndpointOutcomeUnknown:
+        raise_http_error(
+            503, "The function-tool outcome is unknown. Inspect the turn before another command."
+        )
+    except FunctionToolWebEndpointUnavailable:
+        raise_http_error(503, "Function-tool Web controls are unavailable for this request.")
+    except Exception:
+        _response_unavailable()
+
+
+async def _body(request, schema, *, maximum):
+    _no_query(request)
+    value = await parse_bounded_json_body(
+        request, maximum_bytes=maximum, reject_duplicate_keys=True, headers=NO_STORE_HEADERS
+    )
+    try:
+        return schema.model_validate(value)
+    except Exception:
+        raise_http_error(422, "The function-tool control request is invalid.")
+
+
+def _query(request, schema):
+    pairs = list(request.query_params.multi_items())
+    if len(pairs) != len(dict(pairs)):
+        raise_http_error(422, "Duplicate function-tool query parameter.")
+    values = dict(pairs)
+    for key in ("after_revision", "wait_ms"):
+        if key in values:
+            if re.fullmatch(r"0|[1-9][0-9]{0,18}", values[key]) is None:
+                raise_http_error(422, "The function-tool wait query is invalid.")
+            values[key] = int(values[key])
+    try:
+        return schema.model_validate(values)
+    except ValidationError:
+        raise_http_error(422, "The function-tool wait query is invalid.")
+
+
+async def _no_body(request):
+    async for chunk in request.stream():
+        if chunk:
+            raise_http_error(422, "This function-tool query accepts no request body.")
+
+
+def _no_query(request):
+    if request.query_params:
+        raise_http_error(422, "This function-tool command accepts no query parameters.")
+
+
+def _key(request, services):
+    return require_exact_idempotency_key(
+        services, request.headers.getlist("Idempotency-Key") or None
+    )
+
+
+def _id(value):
+    try:
+        require_correlation_id(value)
+    except ValueError:
+        raise_http_error(422, "The function-tool control identity is invalid.")
+
+
+def _decision(value):
+    if value not in ("approve", "deny"):
+        raise_http_error(422, "The function-tool decision is invalid.")
+
+
+def _response(schema, value):
+    try:
+        return schema.model_validate(value)
+    except Exception:
+        _response_unavailable()
+
+
+def _json(value, *, status=200):
+    try:
+        payload = value.model_dump(mode="json")
+        if len(canonical_json_bytes(payload)) > 8_388_608:
+            raise ValueError
+        return JSONResponse(payload, status_code=status, headers=NO_STORE_HEADERS)
+    except Exception:
+        _response_unavailable()
+
+
+def _response_unavailable():
+    raise_http_error(
+        503, "The function-tool response is unavailable. Inspect the turn before another command."
+    )

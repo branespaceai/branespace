@@ -10,6 +10,7 @@ from branespace.app.server.features.agent_run_composition_presets.composition im
 from branespace.app.server.features.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
+from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
 from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
     compose_preset_endpoints,
 )
@@ -62,7 +63,13 @@ LOCAL_OPERATOR_ACTOR_ID = "local.node.operator"
 
 
 def compose_agent_run_metadata_endpoints(
-    app_home, plugin_source_roots, mounted_runtime, *, presenter_registry=None, shell_origin=None
+    app_home,
+    plugin_source_roots,
+    mounted_runtime,
+    *,
+    presenter_registry=None,
+    shell_origin=None,
+    activity_hub=None,
 ):
     """Assemble Profile, model-authority and durable inspection endpoints together."""
     presets, tool_presets = compose_preset_endpoints(
@@ -87,6 +94,17 @@ def compose_agent_run_metadata_endpoints(
         "function_tool_preset_endpoint": tool_presets,
         "remote_tool_endpoint": tool_presets.remote_tools,
         "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(app_home=app_home),
+        "function_tool_web_endpoint": AppFunctionToolWebEndpoint(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            remote_catalog=None
+            if tool_presets.remote_tools is None
+            else tool_presets.remote_tools.catalog,
+            presenter_registry=presenter_registry,
+            shell_origin=shell_origin,
+            activity_hub=activity_hub,
+        ),
     }
 
 

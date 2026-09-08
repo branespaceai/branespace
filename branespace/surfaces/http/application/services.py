@@ -19,6 +19,9 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialAgentRunsHttpEndpoint,
 )
 from branespace.surfaces.http.features.agent_sessions.contracts import AgentSessionEndpoint
+from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpoint,
+)
 from branespace.surfaces.http.features.artifacts.contracts import ArtifactImportEndpoint
 from branespace.surfaces.http.features.capabilities.contracts import (
     CapabilityCatalogReader,
@@ -132,6 +135,7 @@ class HttpServices:
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
+    function_tool_web_endpoint: FunctionToolWebEndpoint | None = None
     function_tool_inspection_endpoint: FunctionToolInspectionEndpoint | None = None
     artifact_import_endpoint: ArtifactImportEndpoint | None = None
     brane_registry_reader: BraneRegistryReader | None = None

@@ -268,6 +268,58 @@ class JobToolOperationPresenterTests(unittest.TestCase):
     def setUp(self):
         ToolOperationPresenterTests.setUp(self, tool_session=True)
 
+    def test_public_descriptor_derives_only_the_exact_live_child_key(self):
+        descriptor = self.registry.describe_tool_operation_session(
+            job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
+        )
+        self.assertNotIn("presenter_session_key", descriptor)
+        self.assertEqual(descriptor["job_id"], self.job_id)
+        self.assertEqual(
+            descriptor["parent_presenter_session_id"], self.parent.presenter_session_id
+        )
+        self.assertEqual(descriptor["host_generation_id"], self.parent.host_generation_id)
+
+        def derive(value):
+            return hmac.digest(
+                KEY,
+                b"agent.run.web_shell_tool_operation_session_key.v1\0"
+                + canonical_json_bytes(value)
+                + b"\x01",
+                "sha256",
+            )
+
+        self.assertEqual(derive(descriptor), self.key)
+        self.assertNotEqual(self.key, KEY)
+        valid = self.proof()
+        callback = Mock()
+        for name, value in descriptor.items():
+            with self.subTest(field=name):
+                changed = descriptor | {name: 2 if type(value) is int else value + "x"}
+                altered_key = derive(changed)
+                self.assertNotEqual(altered_key, self.key)
+                wrong = ToolOperationPresenterProof(
+                    valid.payload
+                    | {
+                        "mac": "hmac-sha256:"
+                        + hmac.digest(altered_key, valid.mac_preimage(), "sha256").hex()
+                    }
+                )
+                with self.assertRaises(WebShellPresenterProofRejectedError):
+                    self.apply(wrong, callback=callback)
+        callback.assert_not_called()
+        self.assertEqual(self.apply(valid).payload["state"], "approved")
+        self.registry.retire_tool_operation_session(
+            job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
+        )
+        self.assertIsNone(
+            self.registry.describe_tool_operation_session(
+                job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
+            )
+        )
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.apply(valid, callback=callback)
+        callback.assert_not_called()
+
     def resolve(self, *, job_id=None, session=None):
         return self.registry.resolve_tool_operation_session(
             job_id=self.job_id if job_id is None else job_id,

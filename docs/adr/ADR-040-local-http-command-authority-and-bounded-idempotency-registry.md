@@ -109,6 +109,7 @@ control, lifecycle retry, or activation rollback; an unsupervised development
 Core continues to require an honestly reported manual restart.
 
 Amended by ADR-159 on 2026-09-06: dedicated tools/source/catalog/Profile commands and exact tool-operation approval gain bounded idempotency and live CLI/Web presenter proofs; HTTP bearer authority and raw Booleans never supply argument consent.
+Its 2026-09-08 presenter-key clarification returns only public Job-session metadata; deriving the tool-signing key requires the existing private parent presenter key.
 
 Amended by ADR-160 on 2026-09-06: typed OAuth commands use separate metadata-discovery and browser-ceremony approvals, option snapshots, authenticated phase-specific presenter proofs and bounded idempotency; neither phase nor HTTP bearer substitutes for the other.
 
