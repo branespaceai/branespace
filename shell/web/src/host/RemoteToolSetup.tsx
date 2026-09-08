@@ -12,6 +12,10 @@ interface RemoteToolSetupProps {
   readonly connections: readonly ConnectionRecord[];
   readonly operations: RemoteToolOperations | undefined;
   readonly refreshRevision: number;
+  readonly fixedConnectionId?: string;
+  readonly disabled?: boolean;
+  readonly onBusyChange?: (busy: boolean) => void;
+  readonly onCatalogChange?: (operation: RemoteCatalogOperation | null | undefined) => void;
 }
 
 export function RemoteToolSetup(props: RemoteToolSetupProps) {
@@ -36,7 +40,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
 
   const candidates = createMemo(() => props.connections.filter((connection) =>
     connection.connectionTypeId === props.source.connectionTypeId && connection.status === "active"));
-  const selectedConnectionId = createMemo(() => props.source.connectionId ?? connectionId());
+  const selectedConnectionId = createMemo(() => props.source.connectionId ?? props.fixedConnectionId ?? connectionId());
   const connection = createMemo(() => candidates().find((item) => item.connectionId === selectedConnectionId()));
   const target = createMemo(() => selectedConnectionId() === "" ? undefined : {
     sourceId: props.source.sourceId, connectionId: selectedConnectionId(),
@@ -47,10 +51,16 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     const current = operation();
     return current !== undefined && current !== null && ["reserved", "dispatch_started", "unavailable"].includes(current.status);
   });
-  const locked = createMemo(() => !enabled() || busy() || loading() || unknownAttempt() !== undefined);
+  const locked = createMemo(() => props.disabled === true || !enabled() || busy() || loading() || unknownAttempt() !== undefined);
   const freshOptions = createMemo(() => options() !== undefined && now() < optionsDeadline());
   const freshAccess = createMemo(() => access() !== undefined && now() < accessDeadline());
   const savedGatewayName = createMemo(() => options()?.options.find((item) => item.clientId === selection()?.clientId)?.publicName ?? "Saved gateway unavailable");
+  createEffect(() => props.onBusyChange?.(busy()));
+
+  function showCatalog(value: RemoteCatalogOperation | null | undefined) {
+    setOperation(value);
+    props.onCatalogChange?.(value);
+  }
 
   createEffect(() => {
     props.refreshRevision;
@@ -79,10 +89,11 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     readController?.abort();
     commandController?.abort();
     window.clearInterval(clock);
+    props.onBusyChange?.(false);
   });
 
   async function refresh(operations = props.operations, scope = target()) {
-    if (operations === undefined || scope === undefined || busy()) return;
+    if (operations === undefined || scope === undefined || busy() || props.disabled) return;
     const expected = generation;
     readController?.abort();
     const controller = new AbortController();
@@ -100,7 +111,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       ]);
       if (expected !== generation || controller !== readController) return;
       setSelection(chosen.status === "fulfilled" ? chosen.value : undefined);
-      setOperation(latest.status === "fulfilled" ? latest.value.operation : undefined);
+      showCatalog(latest.status === "fulfilled" ? latest.value.operation : undefined);
       if (available.status === "fulfilled") {
         setOptions(available.value);
         setOptionsDeadline(Date.now() + available.value.expiresInSeconds * 1_000);
@@ -150,7 +161,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   }
 
   async function attempt(action: (signal: AbortSignal) => Promise<{ message: string | undefined; apply: () => void }>) {
-    if (busy()) return;
+    if (busy() || props.disabled) return;
     const expected = generation;
     const controller = new AbortController();
     commandController = controller;
@@ -218,7 +229,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     void attempt(async (signal) => {
       if (action === "discover") {
         const result = await operations.discoverRemoteCatalog({ ...request, expectedGrantRevision: reviewed.grantRevision!, signal });
-        return { message: undefined, apply: () => setOperation(result) };
+        return { message: undefined, apply: () => showCatalog(result) };
       }
       const result = action === "authorize" ? await operations.authorizeRemoteCatalog({ ...request, recipientReview: reviewed.recipientReview, signal }) : await operations.revokeRemoteCatalog({ ...request, signal });
       return { message: result.action === "authorize" ? "Access request recorded. Review current access before discovery." : "Revocation recorded. Review current access to confirm its state.",
@@ -229,7 +240,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   return (
     <section class="remote-tool-setup" aria-label={`MCP setup for ${props.source.publicName}`}>
       <header><h3>{props.source.publicName}</h3><p>Choose how Branespace connects, then review catalog access.</p></header>
-      <Show when={props.source.connectionId === null} fallback={<p>Connection: {connection()?.displayName ?? "Saved connection unavailable"}</p>}>
+      <Show when={props.source.connectionId === null && props.fixedConnectionId === undefined} fallback={<p>Connection: {connection()?.displayName ?? "Saved connection unavailable"}</p>}>
         <label>Connection
           <select class="system-agenda__select" aria-label="MCP connection" value={connectionId()} disabled={busy()}
             onChange={(event) => setConnectionId(event.currentTarget.value)}>

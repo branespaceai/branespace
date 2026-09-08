@@ -3725,6 +3725,31 @@ and Profile rebind UX, OAuth, typed tools, remaining callbacks, ordinary CLI
 submission and the complete installed disposable workflow remain unfinished.
 This is focused R&D evidence, not release qualification.
 
+### R&D checkpoint — catalog renewal inside Profile editing (2026-09-08)
+
+The Profile editor now reuses the existing MCP setup owner for its explicitly
+selected source and connection. Users can inspect access and discover a fresh
+catalog without leaving the owning dialog. Including a newer observation is a
+separate explicit action. The old selected tool definitions remain visible but
+unavailable until removed and replaced with explicitly reviewed current choices.
+No discovery, tool selection, Profile save or permission grant is automatic.
+
+Discovery reports busy state to the Profile dialog, blocks conflicting edits
+and cancellation, and invalidates captured tool options before its mutation.
+The embedded setup cannot choose a different connection. Authority loss aborts
+its request and discards late results without including or saving them.
+
+`node node_modules/vitest/vitest.mjs run --environment jsdom
+src/host/FunctionToolProfileEditor.interaction.test.tsx
+src/host/SystemRemoteToolsPanel.interaction.test.tsx
+src/host/FunctionToolProfilesPanel.interaction.test.tsx` passed 29 tests in
+2.19 seconds. The renewal test first reproduced the missing in-dialog action;
+the authority-loss test also verified exact connection selection and no late
+Profile write. TypeScript, Vite build and `git diff --check` passed. Evidence
+is under `/private/tmp/branespace-catalog-renewal-*`. This is focused component
+R&D, not an installed bootstrap or live-provider rehearsal. OAuth and the
+other remaining full-workflow items in the preceding checkpoint remain open.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

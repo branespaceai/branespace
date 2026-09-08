@@ -93,6 +93,45 @@ function fixture(preset?: FunctionToolProfile) {
         duplicate: false,
       },
     }),
+    inspectRemoteClientSelection: vi.fn().mockResolvedValue({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      selectionId: UUID("a"),
+      state: "selected",
+      revision: 1,
+      clientId: "fixture.gateway",
+      providerPluginId: "fixture.provider",
+    }),
+    listRemoteClientOptions: vi.fn().mockResolvedValue({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      snapshotId: UUID("b"),
+      sourcePublicName: "Fixture MCP",
+      authenticationClass: "none",
+      options: [],
+      selectionRevision: 1,
+      expiresInSeconds: 60,
+    }),
+    reviewRemoteCatalogAccess: vi.fn().mockResolvedValue({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      requirementId: UUID("c"),
+      clientId: "fixture.gateway",
+      endpoint: "https://mcp.example/tools",
+      authenticationClass: "none",
+      selectionRevision: 1,
+      grantRevision: 1,
+      grantStatus: "active",
+      callerPluginId: "ai.branespace.core.remote_tool_catalog_caller",
+      capabilityName: "mcp.catalog.read",
+      riskClass: "high",
+      authorityScopeDigest: `sha256:${"a".repeat(64)}`,
+      providerId: "fixture.catalog",
+      providerPluginId: "fixture.provider",
+      networkPolicyClass: "remote_mcp_strict",
+      dataEgressClass: "external_provider",
+      expiresInSeconds: 60,
+    }),
     discoverRemoteCatalog: vi.fn(),
     authorizeRemoteCatalog: vi.fn(),
     saveRemoteClientSelection: vi.fn(),
@@ -118,7 +157,8 @@ function fixture(preset?: FunctionToolProfile) {
     FunctionToolProfileServices | undefined
   >(initial);
   const saved = vi.fn(),
-    inspect = vi.fn();
+    inspect = vi.fn(),
+    busy = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
   disposers.push(
@@ -130,6 +170,7 @@ function fixture(preset?: FunctionToolProfile) {
           providers={undefined}
           onSaved={saved}
           onInspectSaved={inspect}
+          onBusyChange={busy}
           onCancel={vi.fn()}
         />
       ),
@@ -142,6 +183,7 @@ function fixture(preset?: FunctionToolProfile) {
     remote,
     saved,
     inspect,
+    busy,
     setServices,
     services: initial,
   };
@@ -197,6 +239,169 @@ async function loadTools(host: HTMLElement) {
 }
 
 describe("function-tool Profile editor", () => {
+  test("keeps inline discovery on the explicitly selected connection and discards a late response after authority loss", async () => {
+    const { host, remote, profiles, setServices, busy } = fixture();
+    const page = await remote.listRemoteSources.mock.results[0]!.value;
+    remote.listRemoteSources.mockResolvedValue({
+      ...page,
+      sources: page.sources.map((item: object) => ({
+        ...item,
+        originClass: "plugin_facet",
+        state: "declared",
+        connectionId: null,
+        revision: null,
+      })),
+    });
+    await vi.waitFor(() =>
+      expect(select(host, "MCP catalog source").options.length).toBe(2),
+    );
+    button(host, "Refresh sources").click();
+    await vi.waitFor(() => {
+      expect(remote.listRemoteSources).toHaveBeenCalledTimes(2);
+      expect(button(host, "Refresh sources").disabled).toBe(false);
+    });
+    change(select(host, "MCP catalog source"), SOURCE);
+    expect(button(host, "Review or renew catalog").disabled).toBe(true);
+    change(select(host, "MCP catalog connection"), CONNECTION);
+    button(host, "Review or renew catalog").click();
+    await vi.waitFor(() =>
+      expect(button(host, "Review catalog access").disabled).toBe(false),
+    );
+    expect(select(host, "MCP connection")).toBeNull();
+    expect(host.textContent).toContain("Connection: Fixture connection");
+    button(host, "Review catalog access").click();
+    await vi.waitFor(() =>
+      expect(button(host, "Discover tools").disabled).toBe(false),
+    );
+    let resolve!: (value: unknown) => void;
+    remote.discoverRemoteCatalog.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    button(host, "Discover tools").click();
+    const request = remote.discoverRemoteCatalog.mock.calls[0]![0];
+    expect(request).toEqual(
+      expect.objectContaining({ sourceId: SOURCE, connectionId: CONNECTION }),
+    );
+    setServices(undefined);
+    expect(request.signal.aborted).toBe(true);
+    resolve({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      operationId: UUID("d"),
+      status: "observed",
+      dispatchStatus: "started",
+      diagnosticCode: null,
+      expiresAtEpochMs: Date.now() + 300_000,
+      catalogAvailable: true,
+      duplicate: false,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(button(host, "Include catalog").disabled).toBe(true);
+    expect(host.querySelector(".remote-tool-setup")).toBeNull();
+    expect(busy).toHaveBeenLastCalledWith(false);
+    expect(remote.discoverRemoteCatalog).toHaveBeenCalledOnce();
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
+  test("renews an expired included catalog in place and requires explicit updated definitions", async () => {
+    vi.useFakeTimers();
+    const { host, profiles, remote, busy } = fixture();
+    await chooseComposition(host);
+    await vi.waitFor(() =>
+      expect(select(host, "MCP catalog source").options.length).toBe(2),
+    );
+    change(select(host, "MCP catalog source"), SOURCE);
+    button(host, "Inspect saved catalog").click();
+    await vi.waitFor(() =>
+      expect(button(host, "Include catalog").disabled).toBe(false),
+    );
+    button(host, "Include catalog").click();
+    await loadTools(host);
+    input(host, "Select tool Remote lookup").click();
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(button(host, "Create profile").disabled).toBe(true);
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+
+    let resolve!: (value: unknown) => void;
+    remote.discoverRemoteCatalog.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    button(host, "Review or renew catalog").click();
+    await vi.waitFor(() =>
+      expect(button(host, "Review catalog access").disabled).toBe(false),
+    );
+    expect(remote.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
+    button(host, "Review catalog access").click();
+    await vi.waitFor(() =>
+      expect(button(host, "Discover tools").disabled).toBe(false),
+    );
+    expect(host.textContent).toContain("https://mcp.example/tools");
+    button(host, "Discover tools").click();
+    expect(busy).toHaveBeenLastCalledWith(true);
+    expect(button(host, "Cancel").disabled).toBe(true);
+    expect(select(host, "MCP catalog source").disabled).toBe(true);
+    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(1);
+    resolve({
+      sourceId: SOURCE,
+      connectionId: CONNECTION,
+      operationId: UUID("d"),
+      status: "observed",
+      dispatchStatus: "started",
+      diagnosticCode: null,
+      expiresAtEpochMs: Date.now() + 300_000,
+      catalogAvailable: true,
+      duplicate: false,
+    });
+    await vi.waitFor(() =>
+      expect(button(host, "Update included catalog").disabled).toBe(false),
+    );
+    expect(busy).toHaveBeenLastCalledWith(false);
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(profiles.listFunctionToolOptions).toHaveBeenCalledTimes(1);
+    button(host, "Update included catalog").click();
+    profiles.listFunctionToolOptions.mockResolvedValueOnce({
+      ...OPTIONS,
+      snapshotId: UUID("e"),
+      options: [
+        TOOL_OPTIONS[0],
+        {
+          ...TOOL_OPTIONS[1],
+          catalogOperationId: UUID("d"),
+          bindingId: UUID("f"),
+        },
+      ],
+    });
+    await loadTools(host);
+    expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ remoteCatalogOperationIds: [UUID("d")] }),
+    );
+    expect(input(host, "Select tool Remote lookup").checked).toBe(false);
+    expect(host.textContent).toContain("Saved selection needs review");
+    expect(button(host, "Create profile").disabled).toBe(true);
+    button(host, "Remove tool Remote lookup").click();
+    input(host, "Select tool Remote lookup").click();
+    button(host, "Create profile").click();
+    await vi.waitFor(() =>
+      expect(profiles.createFunctionToolProfile).toHaveBeenCalledOnce(),
+    );
+    expect(profiles.createFunctionToolProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        snapshotId: UUID("e"),
+        bindingIds: [UUID("f")],
+      }),
+    );
+    expect(remote.discoverRemoteCatalog).toHaveBeenCalledOnce();
+  });
+
   test("requires explicit composition, catalog inclusion and ordered tool selection before a mixed save", async () => {
     const { host, profiles, remote, saved } = fixture();
     expect(select(host, "Function-tool input support").value).toBe("");

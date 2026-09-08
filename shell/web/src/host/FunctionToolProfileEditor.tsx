@@ -82,6 +82,7 @@ export function FunctionToolProfileEditor(props: {
   const [choicesLoading, setChoicesLoading] = createSignal(false);
   const [toolsLoading, setToolsLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
+  const [catalogBusy, setCatalogBusy] = createSignal(false);
   const [uncertain, setUncertain] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [expires, setExpires] = createSignal(0);
@@ -132,6 +133,7 @@ export function FunctionToolProfileEditor(props: {
   const canSave = createMemo(
     () =>
       !disabled() &&
+      !catalogBusy() &&
       !choicesLoading() &&
       !toolsLoading() &&
       name().trim().length > 0 &&
@@ -144,7 +146,18 @@ export function FunctionToolProfileEditor(props: {
       fresh() &&
       selected().every((item) => item.current),
   );
-  createEffect(() => props.onBusyChange?.(busy()));
+  createEffect(() => props.onBusyChange?.(busy() || catalogBusy()));
+  createEffect(() => {
+    if (!catalogBusy()) return;
+    toolsRead?.abort();
+    toolsRead = undefined;
+    setToolsLoading(false);
+    setOptions(undefined);
+    setExpires(0);
+    setSelected((previous) =>
+      previous.map((item) => ({ ...item, current: false })),
+    );
+  });
 
   createEffect(() => {
     const operations = props.services?.profiles;
@@ -228,7 +241,14 @@ export function FunctionToolProfileEditor(props: {
     const operations = props.services?.profiles,
       currentModel = model(),
       kind = profile();
-    if (!operations || !currentModel || !kind || disabled() || toolsLoading())
+    if (
+      !operations ||
+      !currentModel ||
+      !kind ||
+      disabled() ||
+      catalogBusy() ||
+      toolsLoading()
+    )
       return;
     const expected = generation;
     toolsRead?.abort();
@@ -375,7 +395,10 @@ export function FunctionToolProfileEditor(props: {
           Profile management is unavailable. Reconnect to Core before saving.
         </UiAlert>
       </Show>
-      <fieldset class="profile-editor-fields" disabled={disabled()}>
+      <fieldset
+        class="profile-editor-fields"
+        disabled={disabled() || catalogBusy()}
+      >
         <label class="profile-editor-fields__wide">
           <span>Profile name</span>
           <input
@@ -503,14 +526,17 @@ export function FunctionToolProfileEditor(props: {
       <button
         type="button"
         class="system-action system-action--quiet"
-        disabled={disabled() || !profile() || choicesLoading()}
+        disabled={disabled() || catalogBusy() || !profile() || choicesLoading()}
         onClick={() => void loadChoices()}
       >
         {choicesLoading()
           ? "Loading compatible choices…"
           : "Refresh compatible choices"}
       </button>
-      <fieldset class="profile-editor-fields" disabled={disabled()}>
+      <fieldset
+        class="profile-editor-fields"
+        disabled={disabled() || catalogBusy()}
+      >
         <legend>Memory (optional)</legend>
         <label>
           <span>Memory</span>
@@ -570,13 +596,14 @@ export function FunctionToolProfileEditor(props: {
         selected={catalogs()}
         disabled={disabled()}
         onChange={setCatalogs}
+        onBusyChange={setCatalogBusy}
       />
       <FunctionToolSelectionFields
         options={options()}
         catalogs={catalogs()}
         selected={selected()}
         fresh={fresh()}
-        disabled={disabled()}
+        disabled={disabled() || catalogBusy()}
         canLoad={model() !== undefined}
         loading={toolsLoading()}
         onLoad={() => void loadTools()}
@@ -596,7 +623,7 @@ export function FunctionToolProfileEditor(props: {
           <button
             type="button"
             class="system-action system-action--quiet"
-            disabled={busy() || uncertain()}
+            disabled={busy() || catalogBusy() || uncertain()}
             onClick={props.onChangeFamily}
           >
             Change profile family
@@ -605,7 +632,7 @@ export function FunctionToolProfileEditor(props: {
         <button
           type="button"
           class="system-action system-action--quiet"
-          disabled={busy()}
+          disabled={busy() || catalogBusy()}
           onClick={props.onCancel}
         >
           Cancel

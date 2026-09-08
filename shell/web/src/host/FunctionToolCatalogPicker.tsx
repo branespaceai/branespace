@@ -13,6 +13,7 @@ import type {
   RemoteSource,
 } from "../contracts/remoteTools";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
+import { RemoteToolSetup } from "./RemoteToolSetup";
 import { UiAlert } from "./UiPrimitives";
 
 export interface SelectedFunctionCatalog {
@@ -27,6 +28,7 @@ export function FunctionToolCatalogPicker(props: {
   readonly selected: readonly SelectedFunctionCatalog[];
   readonly disabled: boolean;
   readonly onChange: (selected: readonly SelectedFunctionCatalog[]) => void;
+  readonly onBusyChange?: (busy: boolean) => void;
 }) {
   const [sources, setSources] = createSignal<readonly RemoteSource[]>([]);
   const [connections, setConnections] = createSignal<
@@ -38,6 +40,8 @@ export function FunctionToolCatalogPicker(props: {
   const [operation, setOperation] =
     createSignal<RemoteCatalogOperation | null>();
   const [loading, setLoading] = createSignal(false);
+  const [setupOpen, setSetupOpen] = createSignal(false);
+  const [setupBusy, setSetupBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [now, setNow] = createSignal(Date.now());
   let read: AbortController | undefined;
@@ -60,12 +64,14 @@ export function FunctionToolCatalogPicker(props: {
     ),
   );
   const selectedPair = createMemo(() =>
-    props.selected.some(
+    props.selected.find(
       (item) =>
         item.sourceId === sourceId() &&
         item.connectionId === connection()?.connectionId,
     ),
   );
+  const locked = createMemo(() => props.disabled || setupBusy());
+  createEffect(() => props.onBusyChange?.(setupBusy()));
   const available = createMemo(
     () =>
       operation()?.catalogAvailable === true &&
@@ -82,6 +88,7 @@ export function FunctionToolCatalogPicker(props: {
     setConnections([]);
     setAfter(null);
     setSourceId("");
+    setSetupOpen(false);
     setConnectionId("");
     setOperation(undefined);
     setLoading(false);
@@ -92,12 +99,13 @@ export function FunctionToolCatalogPicker(props: {
     generation += 1;
     read?.abort();
     window.clearInterval(clock);
+    props.onBusyChange?.(false);
   });
 
   async function refreshSources(append = false) {
     const remote = props.services?.remoteTools,
       local = props.services?.connections;
-    if (!remote || !local || props.disabled) return;
+    if (!remote || !local || locked()) return;
     const expected = ++generation;
     read?.abort();
     const active = (read = new AbortController());
@@ -150,7 +158,7 @@ export function FunctionToolCatalogPicker(props: {
       !remote ||
       !selectedSource ||
       !selectedConnection ||
-      props.disabled ||
+      locked() ||
       loading()
     )
       return;
@@ -167,7 +175,7 @@ export function FunctionToolCatalogPicker(props: {
         signal: active.signal,
       });
       if (expected === generation && !active.signal.aborted)
-        setOperation(result.operation);
+        showCatalog(result.operation);
     } catch {
       if (expected === generation)
         setError(
@@ -183,11 +191,13 @@ export function FunctionToolCatalogPicker(props: {
   }
 
   function changeSource(value: string) {
+    if (locked()) return;
     generation += 1;
     read?.abort();
     read = undefined;
     setLoading(false);
     setSourceId(value);
+    setSetupOpen(false);
     setConnectionId("");
     setOperation(undefined);
     setError(undefined);
@@ -201,19 +211,42 @@ export function FunctionToolCatalogPicker(props: {
       !result ||
       !current ||
       !selectedConnection ||
-      selectedPair() ||
-      props.selected.length >= 16
+      locked() ||
+      selectedPair()?.operationId === result.operationId ||
+      (!selectedPair() && props.selected.length >= 16)
     )
       return;
-    props.onChange([
-      ...props.selected,
-      {
-        operationId: result.operationId,
-        sourceId: current.sourceId,
-        connectionId: selectedConnection.connectionId,
-        label: `${current.publicName} · ${selectedConnection.displayName}`,
-      },
-    ]);
+    const included = {
+      operationId: result.operationId,
+      sourceId: current.sourceId,
+      connectionId: selectedConnection.connectionId,
+      label: `${current.publicName} · ${selectedConnection.displayName}`,
+    };
+    props.onChange(
+      selectedPair()
+        ? props.selected.map((item) =>
+            item === selectedPair() ? included : item,
+          )
+        : [...props.selected, included],
+    );
+  }
+
+  function showCatalog(value: RemoteCatalogOperation | null | undefined) {
+    if (
+      value &&
+      (value.sourceId !== sourceId() ||
+        value.connectionId !== connection()?.connectionId)
+    )
+      return;
+    setOperation(value);
+    const included = selectedPair();
+    if (
+      included &&
+      (included.operationId !== value?.operationId ||
+        !value?.catalogAvailable ||
+        (value.expiresAtEpochMs ?? 0) <= Date.now())
+    )
+      props.onChange([...props.selected]);
   }
 
   return (
@@ -224,8 +257,8 @@ export function FunctionToolCatalogPicker(props: {
     >
       <legend>MCP catalogs (optional)</legend>
       <p class="system-muted">
-        Choose catalogs already discovered in Connections. Including a catalog
-        makes its tools available for selection below.
+        Inspect a saved catalog or review access and discover it here. Include
+        the catalog, then select its current tool definitions below.
       </p>
       <Show when={error()}>
         {(message) => <UiAlert severity="warning">{message()}</UiAlert>}
@@ -236,7 +269,7 @@ export function FunctionToolCatalogPicker(props: {
           <select
             aria-label="MCP catalog source"
             value={sourceId()}
-            disabled={loading()}
+            disabled={loading() || locked()}
             onChange={(event) => changeSource(event.currentTarget.value)}
           >
             <option value="">Choose a source</option>
@@ -256,10 +289,13 @@ export function FunctionToolCatalogPicker(props: {
             <span>Connection</span>
             <select
               aria-label="MCP catalog connection"
-              disabled={loading() || source()?.connectionId !== null}
+              disabled={
+                loading() || locked() || source()?.connectionId !== null
+              }
               value={source()?.connectionId ?? connectionId()}
               onChange={(event) => {
                 setConnectionId(event.currentTarget.value);
+                setSetupOpen(false);
                 setOperation(undefined);
               }}
             >
@@ -277,7 +313,7 @@ export function FunctionToolCatalogPicker(props: {
         <button
           type="button"
           class="system-action system-action--quiet"
-          disabled={loading() || !props.services?.remoteTools}
+          disabled={loading() || locked() || !props.services?.remoteTools}
           onClick={() => void refreshSources()}
         >
           Refresh sources
@@ -286,7 +322,7 @@ export function FunctionToolCatalogPicker(props: {
           <button
             type="button"
             class="system-action system-action--quiet"
-            disabled={loading()}
+            disabled={loading() || locked()}
             onClick={() => void refreshSources(true)}
           >
             More sources
@@ -295,7 +331,7 @@ export function FunctionToolCatalogPicker(props: {
         <button
           type="button"
           class="system-action"
-          disabled={loading() || !connection()}
+          disabled={loading() || locked() || !connection()}
           onClick={() => void inspectCatalog()}
         >
           Inspect saved catalog
@@ -305,20 +341,46 @@ export function FunctionToolCatalogPicker(props: {
           class="system-action"
           disabled={
             loading() ||
+            locked() ||
+            !connection() ||
+            !props.services?.remoteTools
+          }
+          onClick={() => setSetupOpen((previous) => !previous)}
+        >
+          {setupOpen() ? "Close catalog setup" : "Review or renew catalog"}
+        </button>
+        <button
+          type="button"
+          class="system-action"
+          disabled={
+            loading() ||
+            locked() ||
             !available() ||
-            selectedPair() ||
-            props.selected.length >= 16
+            selectedPair()?.operationId === operation()?.operationId ||
+            (!selectedPair() && props.selected.length >= 16)
           }
           onClick={include}
         >
-          Include catalog
+          {selectedPair() ? "Update included catalog" : "Include catalog"}
         </button>
       </div>
       <Show when={operation() !== undefined && !available()}>
         <p class="system-callout">
-          No current catalog is available. Open Connections to discover its
-          tools.
+          No current catalog is available. Review or renew this catalog, then
+          include it and review the current tool definitions before saving.
         </p>
+      </Show>
+      <Show when={setupOpen() && source() && connection()}>
+        <RemoteToolSetup
+          source={source()!}
+          connections={connections()}
+          fixedConnectionId={connection()!.connectionId}
+          operations={props.services?.remoteTools}
+          refreshRevision={0}
+          disabled={props.disabled}
+          onBusyChange={setSetupBusy}
+          onCatalogChange={showCatalog}
+        />
       </Show>
       <For each={props.selected}>
         {(item) => (
@@ -328,6 +390,7 @@ export function FunctionToolCatalogPicker(props: {
               type="button"
               class="system-action system-action--quiet"
               aria-label={`Remove catalog ${item.label}`}
+              disabled={locked()}
               onClick={() =>
                 props.onChange(
                   props.selected.filter(
