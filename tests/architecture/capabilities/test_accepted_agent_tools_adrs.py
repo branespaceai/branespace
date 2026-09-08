@@ -45,6 +45,34 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_static_recipient_acceptance_and_fence_match_the_exact_companion(self):
+        from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+            RECIPIENT_ACCEPTANCE_EVENTS,
+            RECIPIENT_ACCEPTANCE_RELATION,
+            STATIC_MCP_RECIPIENT_SCHEMA_ID,
+            recipient_invalidated_event,
+        )
+        from tests.contract.tools.test_recipient_acceptance import accepted, recipient_record
+
+        record = recipient_record()
+        text = companion(159)
+        self.assertEqual(
+            sorted(record.payload),
+            sorted(json_section(159, "Frozen static MCP recipient acceptance")),
+        )
+        for kind, payload in zip(
+            RECIPIENT_ACCEPTANCE_EVENTS,
+            (accepted(None, record), recipient_invalidated_event(record)),
+            strict=True,
+        ):
+            row = next(line for line in text.splitlines() if line.startswith(f"| {kind} |"))
+            for name in set(payload) - {"schema_version", "revision"}:
+                self.assertIn(name, row)
+        self.assertIn(STATIC_MCP_RECIPIENT_SCHEMA_ID, text)
+        self.assertIn(RECIPIENT_ACCEPTANCE_RELATION, text)
+        self.assertIn("proof creation and catalog scope derivation have no circular preimage", text)
+        self.assertIn("static-recipient clarification", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_bearer_guard_and_static_response_commitments_match_the_exact_companion(self):
         from branespace.app.services.secrets.mcp_bearer_response import (
             MCP_BEARER_ADMISSION_PROTOCOL,

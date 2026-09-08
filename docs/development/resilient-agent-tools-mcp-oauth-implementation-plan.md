@@ -3494,6 +3494,68 @@ Profile grants, and result/settlement joins are the next required slice. These
 tests do not establish production credential custody or a complete integrated
 rehearsal. The user's saved OpenAI credential remains untouched.
 
+### R&D checkpoint — durable static MCP recipient acceptance, 2026-09-08
+
+The static-MCP recipient acceptance is now a closed, deterministic kernel
+metadata record and an event-backed brane in the existing SQLite substrate.
+Its accepted/invalidated state and exact revisions commit source, independently
+selected gateway, connection snapshot, endpoint projection, guard and trusted
+rendering. The decision proof is downstream of the record digest; its accepted
+event names the exact canonical catalog-grant event that commits the record.
+This prevents a circular grant/proof/acceptance preimage. The pure kernel state
+machine exists because canonical trust metadata and replay are host rules;
+vault access, actual proof verification and source/provider selection remain
+application composition, with concrete effects in plugins.
+
+The metadata store requires an active exact catalog grant before accepting,
+checks canonical connection and grant ancestry, and commits its event, brane
+and typed connection-event relation transactionally. Invalidation is an exact
+CAS with a content-free diagnostic. It can share a transaction with catalog
+rejection; either both commit or both roll back. Repeating the exact already
+invalidated state writes nothing. A stale response cannot invalidate a later
+explicit repair. Replay and projection rebuild reconstruct metadata only.
+
+Static-bearer catalog reservation, dispatch, observation and reuse now require
+the exact current acceptance and matching source/client/connection/guard joins.
+Invalidation quarantines an already observed catalog without erasing its
+canonical history. Regranting an old scope cannot restore recipient readiness;
+a fresh accepted revision changes the dependent scope commitments. OAuth
+cannot use this static-only metadata or fence.
+
+ADR-159's bounded clarification freezes the record, accepted/invalidation
+events, proof and causal-grant joins in its sole companion. ADR-160 and the
+register carry reciprocal metadata. No new numbered ADR, projection table,
+migration, runtime context or generic kernel service was introduced.
+
+Verification:
+
+- `.venv/bin/python -B -m unittest tests.contract.tools.test_recipient_acceptance tests.architecture.capabilities.test_accepted_agent_tools_adrs tests.architecture.repository.test_repository_architecture_policy tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adrs_have_valid_dates_core_sections_and_statuses tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_adr_references_resolve tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound`
+  passed **35 tests in 12.594 seconds**; log:
+  `/private/tmp/branespace-static-mcp-recipient-architecture-final.log`.
+  The six contract tests were rerun after tightening invalid-predecessor input
+  diagnostics; `/private/tmp/branespace-static-mcp-recipient-contract-final.log`.
+- `.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_recipient_acceptance tests.integration.extensions.mcp_gateway.test_catalog_operations`
+  passed **22 tests in 25.118 seconds**. Log:
+  `/private/tmp/branespace-static-mcp-recipient-persistence-final.log`.
+- `.venv/bin/python -B -m unittest tests.integration.extensions.mcp_gateway.test_catalog_authority.RemoteCatalogAuthorityTests.test_bearer_source_cannot_gain_grant_without_recipient_acceptance_or_resolve_a_secret`
+  passed **1 test in 9.745 seconds**, confirming that public authenticated-source
+  eligibility is still closed without the actual ceremony. Log:
+  `/private/tmp/branespace-static-mcp-recipient-public-gate-final.log`.
+- Ruff and whitespace checks passed. Test discovery records **8,728 tests in
+  927 modules**. Initial fixture errors are preserved in the `persistence-first`,
+  `persistence-second` and `focused` logs under the same `/private/tmp` prefix:
+  an attempted update correctly hit the append-only event trigger, a fixture
+  used the wrong dispatch property, and another supplied an unwrapped catalog
+  dictionary. Corrected fixtures retain append-only enforcement and strict
+  production value types. No exhaustive or release gate ran.
+
+This checkpoint proves durable metadata and catalog currentness, not the full
+authenticated source workflow. Actual trusted-presenter proof verification,
+HTTP/Shell/CLI ceremony, exact vault/context composition, Profile bindings and
+tool result settlement remain required before production bearer eligibility.
+All credentials and presenter/provider coordinates here were synthetic;
+the user's saved OpenAI key, installed home and shared daemon were untouched.
+
 ## Outcome
 
 The smallest complete outcome is an ordinary durable conversation whose saved

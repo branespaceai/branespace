@@ -4205,6 +4205,95 @@ The settlement event and completed Move atomically form the receipt projection;
 no raw result is persisted. Unknown dispatch retains a running Move and no
 settlement, and cannot be consumed or replayed again.
 
+## Frozen static MCP recipient acceptance
+
+The static-Bearer MCP catalog and invocation consumers share one current
+`agent.tool.recipient_acceptance.static_mcp.v1` brane per exact source and
+connection. This is the existing recipient-confidentiality acceptance, not a
+new capability grant. Its closed record has exactly these fields:
+
+```json
+[
+  "schema_id",
+  "schema_version",
+  "acceptance_id",
+  "revision",
+  "state",
+  "source_id",
+  "source_binding_digest",
+  "client_binding_digest",
+  "connection_id",
+  "connection_revision",
+  "connection_event_id",
+  "connection_binding_digest",
+  "endpoint_projection_digest",
+  "bearer_response_guard_digest",
+  "trusted_rendering_digest"
+]
+```
+
+Schema id is exactly the identity above; schema version is integer 1. The
+record is at most 4,096 canonical UTF-8 bytes, with no unknown fields. State
+is exactly `accepted | invalidated`; revision and connection revision are
+positive signed-64 integers. Source id is the normalized plugin-facet
+identifier or canonical custom-source UUID. Connection id is the existing
+ADR-074 `conn_` identity. Acceptance id is the canonical UUIDv5 using the
+connection's 32-hex suffix as UUID namespace and
+`agent.tool.recipient_acceptance.static_mcp.v1/` plus exact source id as name.
+It remains stable across replacement and invalidation; it is never reused for
+another source or connection. All digest fields use existing SHA-256 syntax.
+Record digest uses `H(agent.tool.recipient_acceptance.static_mcp.v1, record)`.
+
+The connection event UUID and revision identify the unique latest canonical
+connection create/update snapshot, with its exact connection binding digest.
+That digest already commits the declared `bearer_token` reference binding
+under ADR-074; this record stores no reference, token derivative or secret
+version. It does not invent an OAuth credential-use fence for static secrets.
+Source, separately selected gateway, endpoint and guard policy must be freshly
+revalidated by the host. Accepted metadata alone never makes them current.
+The rendering digest commits the trusted recipient disclosure, including the
+exact endpoint and the non-reflection limitation. Rendering bytes never enter
+the acceptance event. The decision proof is downstream of the record digest,
+so proof creation and catalog scope derivation have no circular preimage.
+
+`kernel.agent_tool.recipient_acceptance.accepted` appends the full record and
+record digest with the trusted-presenter origin (`cli_tty | web_shell`) and
+verified presenter-decision-proof digest and exact `catalog_grant_event_id`.
+That causal UUID identifies the earlier canonical granted event whose closed
+catalog authority commits this acceptance digest, source, gateway, connection
+binding and guard. The host verifies the actual proof
+and exact policy before the metadata store is called. A digest supplied by a
+caller, raw Boolean, inspection, HTTP bearer, replay or provider response is
+not proof. Acceptance and its exact catalog grant commit in one transaction;
+neither can be published partially. The first event also creates the brane and
+one `agent.tool.recipient_acceptance.connection.v1` relation from `acceptance`
+(brane, ordinal 1) to `connection` (event, ordinal 2). Replacement moves that
+relation to the exact newly admitted connection event in the same transaction.
+
+`kernel.agent_tool.recipient_acceptance.invalidated` requires the exact current
+accepted predecessor and its digest. Only state and revision change, and the
+only diagnostic is `credential_reflection_blocked`. Its relation retains the
+last accepted connection event. Already-invalidated exact replay changes
+nothing; a stale predecessor cannot invalidate a later explicit acceptance.
+Initial acceptance has revision 1/expected revision 0; every transition has
+revision = expected + 1. A new explicit acceptance may follow either state,
+but must revalidate the full binding, disclosure, proof and host policy. An
+invalidated acceptance can never be made current by rereading its old record,
+rewriting a projection, regranting an old scope, retrying a catalog operation,
+or replaying an earlier successful command.
+
+These events use the existing `kernel.agent_tools` source and bounded envelope.
+Replay validates the whole predecessor chain and causal connection events;
+projections are disposable and reconstruct only metadata, with no presenter,
+grant, secret read, credential custody or live response admission. Every live
+catalog/tool/definition/result readiness check conjunctively requires the
+exact current accepted revision/digest and current binding. Invalidation is
+atomic with the corresponding guarded rejection where a rejection fact exists;
+an uncertain invocation gains no fabricated settlement. A repaired revision
+changes dependent scope commitments, requiring explicit Profile rebind/regrant.
+OAuth acceptance and its full fresh-generation repair remain governed by
+ADR-160 and cannot use this static-only record or ceremony.
+
 ## Frozen durable event and CAS rules
 
 Every event uses the existing substrate envelope and one closed metadata payload.
@@ -4233,7 +4322,8 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest, dispatched_at | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth |
 | kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest, result_bytes, settled_at | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
-| kernel.agent_tool.recipient_acceptance.invalidated | source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
+| kernel.agent_tool.recipient_acceptance.accepted | acceptance_id, source_binding_digest, acceptance_digest, expected_revision, record, presenter_origin, presenter_decision_proof_digest, catalog_grant_event_id | exact null-or-current predecessor; verified disclosure/proof/policy; atomic exact catalog grant and brane/connection-event relation |
+| kernel.agent_tool.recipient_acceptance.invalidated | acceptance_id, source_binding_digest, acceptance_digest, expected_revision, diagnostic_code | exact current acceptance; only credential_reflection_blocked; atomic dependent readiness fence |
 
 A catalog reservation `record` is the closed `agent.tool.catalog_operation.v1`
 object with exactly `schema_id`, integer `schema_version=1`, `operation_id`,

@@ -17,12 +17,8 @@ bearer-admission clarification fixes host-only static-MCP commitments.
 Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-146,
 ADR-162, and ADR-164.
 
-Accepted jointly with ADR-160 after the owner requested implementation of the
-reviewed MCP/tools plan. Both decisions, companions, reciprocal metadata,
-spine, security disclosure, and executable invariants form one governance
-change. Architecture acceptance does not constitute release qualification.
-The complexity review extracted mechanical detail from the review copies;
-this durable decision remains below 300 lines.
+Accepted jointly with ADR-160 on the owner's reviewed MCP/tools instruction.
+Architecture acceptance is distinct from implementation and release qualification.
 
 ## Context
 
@@ -155,6 +151,10 @@ credential access, durable one-use dispatch marker, and conditional raw bearer-
 response admission. No shared connection resolver, arbitrary setting, vault,
 network client, or cross-plugin runtime import is exposed. ADR-160 governs the
 exact-instance OAuth and bearer-response joins.
+
+Clarification on 2026-09-08: static-MCP recipient acceptance is event-backed,
+with accepted/invalidated revisions and proof joins coupled to exact catalog grants.
+Replay restores metadata only; repair requires fresh explicit rebind/regrant.
 
 Clarification on 2026-09-07: the existing dispatch-marker acknowledgement
 returns the host's exact operation cutoff on the shared process monotonic

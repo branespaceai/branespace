@@ -165,6 +165,10 @@ acceptance. OAuth repair requires full two-stage reauthorization and a new
 generation followed by rebind/regrant; static MCP requires explicit fresh
 recipient acceptance over the revalidated credential binding.
 
+ADR-159's 2026-09-08 static-recipient clarification fixes that existing MCP
+acceptance as an event-backed brane and closes its revision/proof metadata.
+It introduces no OAuth same-generation repair or replacement acceptance path.
+
 ### Durable credentials, concurrency, and recovery
 
 States are exactly `absent`, `authorizing`, `ready`, `refreshing`,

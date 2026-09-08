@@ -8,6 +8,10 @@ from dataclasses import asdict
 from itertools import permutations
 
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+    RecipientAcceptancePersistenceError,
+    SQLiteRecipientAcceptanceStore,
+)
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
@@ -33,6 +37,9 @@ from branespace.kernel.domain.remote_tools.operations import (
     catalog_rejected_fact,
     catalog_reservation_fact,
     replay_catalog_event,
+)
+from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+    static_mcp_recipient_acceptance_id,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
@@ -177,6 +184,7 @@ class SQLiteCatalogOperationStore:
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
             value = expected.record.payload
+            self._require_recipient(expected.record)
             if self.get(value["operation_id"]) != expected:
                 raise ValueError
             own = self._connection.execute(
@@ -325,6 +333,7 @@ class SQLiteCatalogOperationStore:
 
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]
+        self._require_recipient(record)
         connection, connection_revision = SQLiteConnectionStore(
             self._connection
         ).get_active_with_event_revision(value["connection_id"])
@@ -354,6 +363,37 @@ class SQLiteCatalogOperationStore:
             or source.binding.digest != authority["remote_source_binding_digest"]
         ):
             raise CatalogPersistenceUnavailable("catalog_operation_source_stale")
+
+    def _require_recipient(self, record):
+        authority = record.payload["authority_scope"]
+        if authority["bearer_response_guard_digest"] is None:
+            return
+        # OAuth's distinct generation/fence joins are not admitted by this
+        # static recipient record, even if all public digests happen to match.
+        if authority["authorization_binding_digest"] is not None:
+            raise CatalogPersistenceUnavailable("catalog_recipient_unavailable")
+        store = SQLiteRecipientAcceptanceStore(self._connection, transactions=self._transactions)
+        identity = static_mcp_recipient_acceptance_id(
+            source_id=authority["remote_source_id"], connection_id=record.payload["connection_id"]
+        )
+        try:
+            acceptance = store.get(identity)
+            expected = {
+                "source_binding_digest": authority["remote_source_binding_digest"],
+                "client_binding_digest": authority["remote_client_binding_digest"],
+                "connection_binding_digest": authority["connection_binding_digest"],
+                "bearer_response_guard_digest": authority["bearer_response_guard_digest"],
+                "connection_revision": record.payload["connection_revision"],
+            }
+            if (
+                acceptance is None
+                or acceptance.digest != authority["recipient_confidentiality_acceptance_digest"]
+                or any(acceptance.payload[name] != item for name, item in expected.items())
+            ):
+                raise CatalogPersistenceUnavailable("catalog_recipient_unavailable")
+            store.require_current(acceptance)
+        except RecipientAcceptancePersistenceError:
+            raise CatalogPersistenceUnavailable("catalog_recipient_unavailable") from None
 
     def _participants(self, record, first):
         value = record.payload
