@@ -7,13 +7,19 @@ together; a separately installed release needs its own update.
 
 ## Set up a tool Profile
 
-1. Open **System → Connections**, choose an MCP source and connection, and explicitly
-   select its compatible MCP client. Review catalog access before refreshing it.
-2. For an OAuth connection, review the metadata request and then the exact
+1. Open **System → Settings → Connections**. **Add MCP server** creates an
+   anonymous or Bearer-token source. For OAuth, choose **MCP with OAuth** in
+   **Plugin connections**, then **Add connection**. Give it a name and endpoint
+   settings such as `{"endpoint":"https://your-service.example/mcp"}`.
+   Choose the source's compatible MCP client explicitly and review catalog
+   access before refreshing it.
+2. For an OAuth connection, use its authorization controls to review the
+   metadata request and then the exact
    service, client, permissions, and optional refresh access before signing in.
    Static bearer connections use a saved secret reference and a separate
    recipient review. Credentials are never Profile settings or prompt text.
-3. In **Profiles**, load the compatible model and tool options. Choose the exact
+3. In **Profiles → Create profile → Agent with tools**, choose the input support
+   and load compatible model and tool options. Choose the exact
    typed tools and MCP tools for the Profile and save it. Refresh an expired
    catalog and explicitly review any changed selection before saving again.
 4. Review the Profile's required permissions. Select that Profile in a

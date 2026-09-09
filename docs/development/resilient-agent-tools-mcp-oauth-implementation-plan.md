@@ -68,6 +68,32 @@ entries match an unchanged source manifest. This is R&D recovery material,
 not a qualified backup artifact. Paid model calls, dependent compatibility
 pins, release builds, and canonical qualification are outside this closeout.
 
+### Development activation and handoff — 2026-09-09
+
+The task is integrated into the normal Core, Engine, OpenAI, and Ollama `main`
+checkouts. Core implementation is `5c2ff3d6`; the final compatible development
+providers are Engine `0.3.20` (`15eb743`), OpenAI `0.1.27` (`bc0c0c4`), and
+Ollama `0.1.13` (`9533f93`). Activation rejected changed runtime contents under
+the previous versions, so these three source versions were incremented through
+ordinary local lifecycle replacement. Seven focused manifest/registration
+checks and Ruff pass; no frozen compatibility or qualification file was repinned.
+
+The stopped `~/.branespace-testing` home was migrated from 42 to 53 migrations.
+Its verified private backup is
+`~/.branespace-testing.backup-before-mcp-20260909`. The existing development
+home was not migrated. The testing home now loads ten runtimes with 27 active
+providers, zero runtime-loading failures, and a healthy Core status. This
+includes MCP Connections, MCP Gateway, Core OAuth authorization, the installed
+public-text filter, and the existing model, Memory, spatial, and Mac providers.
+
+Core runs on `127.0.0.1:8774`, the Vite Shell on `127.0.0.1:5173`, and the local
+development Registry on `127.0.0.1:5179`. The existing Mac provider catalog is
+also an explicit source root. Browser inspection confirms active command
+authority, preserved existing Profiles, MCP setup, OAuth connection creation,
+and the Agent-with-tools editor. No sample remote connection or OAuth account
+was created. Real-service authorization and tool behavior remain the owner's
+manual R&D testing; the automated OAuth/effect scenarios use disposable fixtures.
+
 ## R&D Progress — 2026-09-06
 
 Work is isolated on `codex/mcp-tools` from Core `8552351a`, leaving the current
