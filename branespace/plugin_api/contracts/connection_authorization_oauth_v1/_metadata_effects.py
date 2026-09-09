@@ -112,46 +112,67 @@ def metadata_operation_seal(value):
     )
 
 
+def validate_effect_identity(value, *, package, scope_schema_id, seal_schema_id, fields):
+    """Common fixed package/provider identity; caller-specific authority is checked separately."""
+    v = record(bounded_value(value, maximum_bytes=16384), fields)
+    fixed = {
+        "schema_id": INVOCATION_SCHEMA_ID,
+        "schema_version": 1,
+        "capability_name": package.capability_name,
+        "provider_id": package.provider_id,
+        "provider_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
+        "contract_steward_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
+        "contract_id": package.contract_id,
+        "contract_digest": package.contract_digest,
+        "risk_class": package.risk_class,
+        "authority_scope_schema_id": scope_schema_id,
+        "operation_seal_schema_id": seal_schema_id,
+    }
+    if type(v["schema_version"]) is not int or any(v[k] != x for k, x in fixed.items()):
+        _invalid()
+    for field in ("effect_id", "operation_id", "authorization_id"):
+        identity(v[field])
+    for field in ("operation_revision", "lease_generation", "deadline_epoch_ms"):
+        _positive(v[field])
+    for field in (
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "authority_scope_digest",
+        "operation_seal_digest",
+    ):
+        digest(v[field])
+    return v
+
+
+def validate_operator_effect(value, *, package, scope_schema_id, seal_schema_id):
+    v = validate_effect_identity(
+        value,
+        package=package,
+        scope_schema_id=scope_schema_id,
+        seal_schema_id=seal_schema_id,
+        fields=INVOCATION_FIELDS,
+    )
+    initiator = record(v["initiator"], INITIATOR_FIELDS)
+    if (
+        initiator["schema_id"] != "connection.authorization.oauth.initiator.v1"
+        or initiator["actor_id"] != "local.node.operator"
+        or initiator["origin"] not in ("local.cli", "local.http")
+    ):
+        _invalid()
+    return v
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class OAuthMetadataEffect:
     payload: object
 
     def __post_init__(self):
-        v = record(bounded_value(self.payload, maximum_bytes=16384), INVOCATION_FIELDS)
-        package = OAUTH_METADATA_READ
-        fixed = {
-            "schema_id": INVOCATION_SCHEMA_ID,
-            "schema_version": 1,
-            "capability_name": package.capability_name,
-            "provider_id": package.provider_id,
-            "provider_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
-            "contract_steward_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
-            "contract_id": package.contract_id,
-            "contract_digest": package.contract_digest,
-            "risk_class": package.risk_class,
-            "authority_scope_schema_id": METADATA_SCOPE_SCHEMA_ID,
-            "operation_seal_schema_id": METADATA_SEAL_SCHEMA_ID,
-        }
-        if type(v["schema_version"]) is not int or any(v[k] != x for k, x in fixed.items()):
-            _invalid()
-        for field in ("effect_id", "operation_id", "authorization_id"):
-            identity(v[field])
-        for field in ("operation_revision", "lease_generation", "deadline_epoch_ms"):
-            _positive(v[field])
-        for field in (
-            "activated_manifest_digest",
-            "runtime_artifact_revision",
-            "authority_scope_digest",
-            "operation_seal_digest",
-        ):
-            digest(v[field])
-        initiator = record(v["initiator"], INITIATOR_FIELDS)
-        if (
-            initiator["schema_id"] != "connection.authorization.oauth.initiator.v1"
-            or initiator["actor_id"] != "local.node.operator"
-            or initiator["origin"] not in ("local.cli", "local.http")
-        ):
-            _invalid()
+        v = validate_operator_effect(
+            self.payload,
+            package=OAUTH_METADATA_READ,
+            scope_schema_id=METADATA_SCOPE_SCHEMA_ID,
+            seal_schema_id=METADATA_SEAL_SCHEMA_ID,
+        )
         if not isinstance(v["authority_scope"], Mapping):
             _invalid()
         fields = (

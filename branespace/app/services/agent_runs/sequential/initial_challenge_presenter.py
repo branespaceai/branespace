@@ -11,7 +11,7 @@ from branespace.app.services.computer_executions.trusted_presenter_rendering imp
     render_trusted_presenter_field,
 )
 from branespace.kernel.domain.agent_tools.initial_consent import (
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+    is_function_tool_variant,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareResult,
@@ -90,8 +90,13 @@ def render_sequential_run_initial_challenge(
         TRUSTED_SEQUENTIAL_RUN_WARNING.encode("ascii"),
         f"Memory: {memory_mode}".encode("ascii"),
     ]
-    if plan["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID:
+    if is_function_tool_variant(plan, "plan"):
         lines.append(TRUSTED_FUNCTION_TOOL_WARNING.encode("ascii"))
+        if "response_construction" in plan:
+            lines.append(
+                b"Selected response filters receive the final text after model and Memory processing. "
+                b"Only gated output is saved to the conversation; filter failure withholds output without replay."
+            )
     lines.extend(_render_scalar_tree("plan", plan))
     lines.extend(_render_scalar_tree("safe_computer_descriptor", descriptor))
     lines.extend(

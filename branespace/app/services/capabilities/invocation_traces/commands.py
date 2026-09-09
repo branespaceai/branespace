@@ -223,6 +223,40 @@ def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
     with closing(connect_existing_database(database_path(result.app_home))) as connection:
+        from branespace.data_layer.sqlite.authorizations.direct_invocations import (
+            SQLiteDirectResourceInvocationStore,
+        )
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        direct = SQLiteDirectResourceInvocationStore(
+            connection,
+            transactions=SQLiteUnitOfWork(connection),
+        ).get_if_direct(_optional_attribute(result.request_envelope, "invocation_id"))
+        if direct is not None:
+            if (
+                direct.settlement is None
+                or any(
+                    direct.trace[key] != getattr(result, key)
+                    for key in (
+                        "caller_plugin_id",
+                        "capability_name",
+                        "command_name",
+                        "command_origin",
+                        "invocation_state",
+                    )
+                )
+                or any(
+                    direct.trace[key] != getattr(result.request_envelope, key)
+                    for key in (
+                        "selected_provider_id",
+                        "selected_provider_plugin_id",
+                        "selected_capability_name",
+                        "selected_risk_class",
+                    )
+                )
+            ):
+                raise ValueError("protected-resource settlement does not match invocation.")
+            return direct.events[-1]
         return SQLiteEventStore(connection).append(
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             actor_id=result.caller_plugin_id,

@@ -210,6 +210,7 @@ class SQLiteToolInvocationStore:
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
             exact = ToolInvocationReservation(reservation.payload)
+            self._require_oauth_fence(exact)
             if self._read(exact.payload["invocation_id"]) is not None:
                 raise ToolInvocationPersistenceError("tool_invocation_identity_reused")
             approved = exact.approval
@@ -218,6 +219,12 @@ class SQLiteToolInvocationStore:
             self._require_live(exact)
             self._require_new_move_prefix(exact)
             self._require_budget(exact)
+            if approved.delegated:
+                self._approvals._delegations.require_available(
+                    approved, now=exact.payload["issued_at"]
+                )
+            if approved.remembered:
+                self._approvals._remembered.require_operation(approved, current=True)
             event = self._events.append(
                 event_type=TOOL_INVOCATION_RESERVED_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -250,14 +257,24 @@ class SQLiteToolInvocationStore:
             return result
 
     def mark_dispatch_started(
-        self, *, scope: TransactionScope, expected: ToolInvocationRecord, dispatched_at: str
+        self,
+        *,
+        scope: TransactionScope,
+        expected: ToolInvocationRecord,
+        dispatched_at: str,
+        protected_resource_dispatch: Mapping[str, Any] | None = None,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
             current = self._require_current(expected)
             if current.revision != 1:
                 raise ToolInvocationPersistenceError("tool_dispatch_already_consumed")
             self._require_live(current.reservation)
-            fact = tool_invocation_dispatch_fact(current.reservation, dispatched_at=dispatched_at)
+            self._require_oauth_fence(current.reservation)
+            fact = tool_invocation_dispatch_fact(
+                current.reservation,
+                dispatched_at=dispatched_at,
+                protected_resource_dispatch=protected_resource_dispatch,
+            )
             self._events.append(
                 event_type=TOOL_INVOCATION_DISPATCH_EVENT,
                 source=TOOL_INVOCATION_EVENT_SOURCE,
@@ -268,6 +285,16 @@ class SQLiteToolInvocationStore:
             if result is None or result.dispatch != fact:
                 raise ToolInvocationPersistenceError("tool_dispatch_readback_uncertain")
             return result
+
+    def _require_oauth_fence(self, reservation):
+        if reservation.approval.payload["authentication_class"] == "oauth_bearer":
+            from branespace.data_layer.sqlite.authorizations.resource_use import (
+                require_resource_reservation,
+            )
+
+            require_resource_reservation(
+                self._connection, self._transactions, reservation, kind="tool"
+            )
 
     def record_settlement(
         self,

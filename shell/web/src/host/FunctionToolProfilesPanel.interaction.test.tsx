@@ -96,6 +96,8 @@ function fixture(initial: readonly FunctionToolProfile[] = []) {
       .mockResolvedValue({ ...OPTIONS, options: [] }),
   } satisfies FunctionToolProfileOperations;
   const grants = {
+    listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
+    revokeRememberedToolConsent: vi.fn(),
     inspectFunctionToolGrants: vi.fn().mockResolvedValue(GRANT_REVIEW),
     authorizeFunctionToolGrants: vi.fn(),
     revokeFunctionToolGrant: vi.fn(),

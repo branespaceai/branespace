@@ -3,7 +3,11 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.bindings import (
+    CONNECTION_COMMITMENT_FIELDS,
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from branespace.kernel.domain.agent_tools.operations import (
     RunToolLimits,
     ToolInvocationReservation,
@@ -25,9 +29,13 @@ from tests.contract.tools.test_binding_authority import (
 from tests.contract.tools.test_run_approvals import DEADLINE, DIGEST, ISSUED, NOW, approval_payload
 
 
-def reservation_payload(*, remote=False, authentication="none"):
+def reservation_payload(*, remote=False, authentication="none", binding_payload=None):
     binding = SavedToolBinding(
-        remote_binding_payload(authentication) if remote else typed_binding_payload()
+        binding_payload
+        if binding_payload is not None
+        else remote_binding_payload(authentication)
+        if remote
+        else typed_binding_payload()
     )
     bindings = SavedToolBindingSet((binding,))
     approved = ToolOperationApproval(approval_payload(bindings)).transition(
@@ -75,6 +83,112 @@ def observation(reservation, *, success=False, confirmed=False, stage="response"
 
 
 class ToolInvocationRecordContractTests(unittest.TestCase):
+    def test_empty_binding_limits_admit_no_tool_reservation(self):
+        empty = SavedToolBindingSet(())
+        limits = RunToolLimits.from_bindings(empty, issued_at=ISSUED, deadline=DEADLINE)
+        limits.require_bindings(empty)
+        self.assertEqual(len(limits.payload["per_tool"]), 0)
+        with self.assertRaises(AgentToolContractValidationError):
+            ToolInvocationReservation(reservation_payload() | {"limits": limits.payload})
+
+    def test_known_typed_oauth_failure_requires_admission_of_the_returned_response(self):
+        binding = typed_binding_payload() | {
+            "authentication_class": "oauth_bearer",
+            **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
+        }
+        reserved = ToolInvocationReservation(
+            reservation_payload(
+                authentication="oauth_bearer",
+                binding_payload=binding,
+            )
+        )
+        values = dict(
+            observation=observation(reserved), result_bytes=0, settled_at=NOW, dispatched=True
+        )
+        with self.assertRaises(AgentToolContractValidationError):
+            tool_invocation_settlement_fact(reserved, **values, response_admission_digest=None)
+        fact = tool_invocation_settlement_fact(reserved, **values, response_admission_digest=DIGEST)
+        self.assertEqual(fact["settlement"], "failed")
+        self.assertEqual(fact["response_admission_digest"], DIGEST)
+        pre_dispatch = values | {
+            "observation": observation(reserved, stage="binding"),
+            "dispatched": False,
+        }
+        self.assertIsNone(
+            tool_invocation_settlement_fact(
+                reserved, **pre_dispatch, response_admission_digest=None
+            )["response_admission_digest"]
+        )
+        with self.assertRaises(AgentToolContractValidationError):
+            tool_invocation_settlement_fact(
+                reserved, **pre_dispatch, response_admission_digest=DIGEST
+            )
+
+    def test_typed_oauth_dispatch_requires_exact_closed_resource_metadata(self):
+        binding = typed_binding_payload() | {
+            "authentication_class": "oauth_bearer",
+            **dict.fromkeys(CONNECTION_COMMITMENT_FIELDS, DIGEST),
+        }
+        reserved = ToolInvocationReservation(
+            reservation_payload(
+                authentication="oauth_bearer",
+                binding_payload=binding,
+            )
+        )
+        resource = {
+            "schema_id": "connection.authorization.oauth.protected_resource_dispatch.v1",
+            "schema_version": 1,
+            **dict.fromkeys(
+                (
+                    "target_digest",
+                    "request_commitment_digest",
+                    "approved_address_binding_digest",
+                    "compatibility_digest",
+                    "network_policy_digest",
+                    "bearer_response_guard_digest",
+                    "recipient_confidentiality_acceptance_digest",
+                ),
+                DIGEST,
+            ),
+        }
+        fact = tool_invocation_dispatch_fact(
+            reserved,
+            dispatched_at=NOW,
+            protected_resource_dispatch=resource,
+        )
+        self.assertEqual(fact["protected_resource_dispatch"], resource)
+        validate_tool_invocation_dispatch_fact(reserved, fact)
+        for changed in (
+            None,
+            resource | {"schema_version": True},
+            resource | {"token": "synthetic"},
+            resource | {"network_policy_digest": "sha256:" + "f" * 64},
+            resource | {"compatibility_digest": "sha256:" + "f" * 64},
+            resource | {"target_digest": None},
+        ):
+            with (
+                self.subTest(changed=changed is None),
+                self.assertRaises(AgentToolContractValidationError),
+            ):
+                tool_invocation_dispatch_fact(
+                    reserved, dispatched_at=NOW, protected_resource_dispatch=changed
+                )
+        with self.assertRaises(AgentToolContractValidationError):
+            validate_tool_invocation_dispatch_fact(
+                reserved,
+                fact
+                | {
+                    "protected_resource_dispatch": resource
+                    | {"target_digest": "sha256:" + "f" * 64},
+                },
+            )
+        with self.assertRaises(AgentToolContractValidationError):
+            tool_invocation_dispatch_fact(
+                ToolInvocationReservation(reservation_payload()),
+                dispatched_at=NOW,
+                protected_resource_dispatch=resource,
+            )
+
     def test_rejection_fact_excludes_payloads_uncertainty_and_invalid_ordinal_revisions(self):
         value = {
             "schema_version": 1,

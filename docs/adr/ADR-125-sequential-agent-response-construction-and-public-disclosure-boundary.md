@@ -12,6 +12,12 @@ Normative companion: docs/adr/companions/2026-08-15-sequential-agent-response-co
 
 Amends: ADR-040, ADR-123
 
+Amended by ADR-159 on 2026-09-09 for explicitly selected function-tool
+conversation construction. That additive operation reuses the public-text
+operator package with distinct initial consent and source/sink identities;
+its gated conversation output may be durable. The original CLI/HTTP v2
+operation, host-role revisions, and no-persistence disclosure remain unchanged.
+
 Builds on ADR-097, ADR-117, ADR-118, and ADR-124.
 
 Acceptance establishes the v2 contract boundary only. Providers and adapters

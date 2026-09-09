@@ -159,7 +159,18 @@ def function_tool_run_turn_summary(rows, *, root, tail, classification):
                 for event in rows.lifecycle
             )
         )
-        if turn.state in known and classification != known[turn.state] and not late_cancellation:
+        withheld_response = (
+            turn.state is AgentSessionTurnState.FAILED
+            and turn.reason_code == "function_tool_response_withheld"
+            and classification == "completed"
+            and rows.challenge is not None
+            and rows.challenge.state.value == "consumed"
+        )
+        if (
+            turn.state in known
+            and classification != known[turn.state]
+            and not (late_cancellation or withheld_response)
+        ):
             raise ValueError("function_tool_turn_terminal_state_mismatch")
         if turn.state is AgentSessionTurnState.OUTCOME_UNKNOWN and classification == "running":
             classification = "outcome_unknown"

@@ -130,6 +130,7 @@ class CapabilityInvocationTraceProjection:
     response_error: str | None
     payload_persisted: bool
     response_data_persisted: bool
+    protected_resource_invocation: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

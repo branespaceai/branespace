@@ -50,6 +50,7 @@ import {
 import { ApiClientError } from "../../bridge/apiClient";
 import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations, toolReview } from "../../../test-support/functionToolConversation";
+import { CONTEXTUAL_FUNCTION_TOOLS } from "../../contracts/functionTools";
 import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../test-support/functionToolGrants";
 
 const AGENT_PROVIDER = "ai.branespace.core.agentic_engine.agent_run";
@@ -77,6 +78,44 @@ describe("Agentic workspace interaction boundary", () => {
     }
     pdfPreviewMocks.openLocalPdfPreview.mockReset();
     document.body.replaceChildren();
+  });
+
+  test("imports and sends an attachment with its selected contextual tool Profile", async () => {
+    const tools = functionToolOperations();
+    const profile = { ...CONVERSATION_TOOL_PROFILE, executionProfile: CONTEXTUAL_FUNCTION_TOOLS } as const;
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [profile], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockResolvedValue({
+      ...ACTIVE_GRANT_REVIEW,
+      requirements: ACTIVE_GRANT_REVIEW.requirements.map((item, index) => index !== 0 ? item : {
+        ...item, grant: { ...item.grant, authorityScopeSchemaId: "model.infer.contextual_tools.authority_scope.v1" },
+      }),
+    });
+    tools.submit.mockRejectedValue(new Error("Synthetic stop after inspecting the submitted request"));
+    const file = new File(["Synthetic context"], "context.txt", { type: "text/plain" });
+    const imported = completedArtifactImport(file);
+    const importLocalArtifact = vi.fn(async () => imported);
+    const { host } = await renderAgentic({ functionTools: tools, importLocalArtifact });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = profile.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => host.textContent?.includes("Exact permissions are active"));
+    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    goal.value = "Read the attached context.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    expect(send.disabled).toBe(true);
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.disabled).toBe(false);
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => importLocalArtifact.mock.calls.length === 1 && !send.disabled);
+    send.click();
+    await waitFor(() => tools.submit.mock.calls.length === 1);
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: profile.presetId, presetRevision: profile.revision,
+      goalTextBlocks: ["Read the attached context."],
+      attachments: [imported.artifact], attachmentEgressConfirmed: true,
+    }));
   });
 
   test("selects an opt-in tool Profile and submits its fixed model through canonical turn approval", async () => {

@@ -297,6 +297,7 @@ def capability_invocation_trace_projection_from_entry(
         response_error=entry.response_error,
         payload_persisted=entry.payload_persisted,
         response_data_persisted=entry.response_data_persisted,
+        protected_resource_invocation=entry.protected_resource_invocation,
     )
 
 

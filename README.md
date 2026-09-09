@@ -372,6 +372,9 @@ Memory content, raw computer output, or live handoff tokens in reports.
 - [Plugin-authored construction operators](docs/development/plugin-construction-operators.md)
   — the SDK and trusted local CLI for construction history / Linear Operators
   Stack participation.
+- [Agent tools, MCP, and OAuth](docs/development/agent-tools-and-mcp.md)
+  — source-development setup, remembered approvals, finite read allowances,
+  CLI commands, and recovery behavior.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
 - [Web Shell development](shell/web/README.md) — the separate local frontend

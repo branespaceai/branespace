@@ -10,7 +10,7 @@ import sqlite3
 import time
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -563,6 +563,41 @@ class ToolInvocationJournalTests(unittest.TestCase):
             self.journal.reserve(approval=approved, arguments=ARGUMENTS)
         create_move.assert_not_called()
         self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+
+    def test_unacknowledged_and_consumed_approvals_cannot_admit_maintenance(self):
+        approved = self.approve()
+        substituted = ToolOperationApproval(dict(approved.payload, nonce=str(uuid4())))
+        for candidate in (self.prepared, substituted):
+            with self.assertRaisesRegex(ToolInvocationJournalError, "preparation_unavailable"):
+                self.journal.preparation_deadline(candidate)
+        self.currentness.assert_not_called()
+        self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        with self.assertRaisesRegex(ToolInvocationJournalError, "preparation_unavailable"):
+            self.journal.preparation_deadline(approved)
+
+    def test_maintenance_time_and_wall_clock_rollback_do_not_extend_the_original_budget(self):
+        approved = self.approve()
+        self.journal._utc_now = lambda: datetime.fromisoformat(NOW) + timedelta(seconds=20)
+        deadline = self.journal.preparation_deadline(approved)
+        self.monotonic_now += 20
+        self.journal._utc_now = lambda: datetime.fromisoformat(NOW) + timedelta(seconds=10)
+        self.assertEqual(self.journal.preparation_deadline(approved), deadline)
+        seal = self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertLessEqual(
+            self.journal.operation_deadline_ns(seal), time.monotonic_ns() + 40_000_000_000
+        )
+        self.monotonic_now += 41
+        with self.assertRaises(ToolInvocationJournalError):
+            self.journal.operation_deadline_ns(seal)
+
+    def test_expired_maintenance_cannot_create_a_tool_move(self):
+        approved = self.approve()
+        self.journal.preparation_deadline(approved)
+        self.monotonic_now += 61
+        before = self.events.list_events()
+        with self.assertRaisesRegex(ToolInvocationJournalError, "tool_journal_approval_expired"):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(self.events.list_events(), before)
 
     def test_wall_clock_rollback_cannot_extend_an_invocation_deadline(self):
         seal = self.reserve()

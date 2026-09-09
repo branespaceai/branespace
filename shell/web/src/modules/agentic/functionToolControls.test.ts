@@ -31,7 +31,7 @@ function render() {
   mounted.push(controls);
   const button = (text: string) =>
     [...controls.root.querySelectorAll("button")].find(
-      (item) => item.textContent === text,
+      (item) => item.textContent === text || text === "Approve" && item.textContent === "Allow once",
     )!;
   return { operations, controls, attention, button };
 }
@@ -62,6 +62,24 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+test.each([
+  ["Allow once", undefined],
+  ["Allow for this conversation", "conversation"],
+  ["Remember for this Profile", "profile"],
+] as const)("%s sends only the explicitly selected consent scope", async (label, scope) => {
+  const { operations, controls, button } = render();
+  operations.observeInitial.mockResolvedValueOnce(running());
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: { ...toolReview("tool-review"), rememberScopes: ["conversation", "profile"] } });
+  controls.start("turn");
+  await vi.waitFor(() => expect(button(label).hidden).toBe(false));
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+  button(label).click(); button(label).click();
+  expect(operations.decideOperation).toHaveBeenCalledTimes(1);
+  const request = operations.decideOperation.mock.calls[0][0];
+  expect(request.decision).toBe("approve");
+  expect(request.rememberScope).toBe(scope);
+});
 
 test("renders each complete Core request as text and sends exactly one explicit decision", async () => {
   const { operations, controls, button } = render();

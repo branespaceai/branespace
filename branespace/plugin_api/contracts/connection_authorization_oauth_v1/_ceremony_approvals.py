@@ -1,0 +1,230 @@
+"""Second-phase consent and its deterministic, public endpoint binding.
+
+The canonical journal supplies the actual discovery parents. Decoding a review
+or constructing its endpoint projection never grants an effect.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from branespace.kernel.domain.external_authorizations.approvals import ExternalApprovalState
+from branespace.kernel.domain.governance.credential_response_policy import (
+    BEARER_RESPONSE_GUARD_DIGEST,
+)
+
+from ._approvals import (
+    APPROVAL_FIELDS,
+    DISCOVERY_PARENT_FIELDS,
+    OAuthMetadataDiscoveryApproval,
+    _parents,
+    transition_approval,
+    validate_approval_header,
+)
+from ._issuer_candidates import OAuthIssuerSelectionProof
+from ._metadata import oauth_metadata_candidate_uri
+from ._registration import OAuthClientRegistration
+from ._values import OAuthContractValidationError, bounded_value, digest, record, value_digest
+
+CEREMONY_APPROVAL_SCHEMA_ID = "connection.authorization.oauth.ceremony_approval.v1"
+NETWORK_BINDING_SCHEMA_ID = "connection.authorization.oauth.network_binding.v1"
+CEREMONY_MAX_BYTES = 262144
+CEREMONY_PARENT_FIELDS = DISCOVERY_PARENT_FIELDS | {
+    "discovery_approval_digest",
+    "registration_record",
+    "issuer_selection_record",
+    "issuer_selection_digest",
+    "network_binding",
+    "network_binding_digest",
+    "requested_scopes",
+    "allow_refresh",
+    "bearer_response_guard_digest",
+}
+
+
+def _invalid():
+    raise OAuthContractValidationError("oauth_ceremony_approval_invalid")
+
+
+def network_binding(*, proof, registration, resource_source_digest, token_policy_digest):
+    """All endpoints derive from the reviewed registration and exact discovery evidence."""
+    if (
+        type(proof) is not OAuthIssuerSelectionProof
+        or type(registration) is not OAuthClientRegistration
+    ):
+        _invalid()
+    digest(resource_source_digest)
+    digest(token_policy_digest)
+    p, r = proof.payload, registration.payload
+    if registration.digest != p["registration_record_digest"]:
+        _invalid()
+    document = p["authorization_server_metadata_record"]
+    urls = {
+        "protected_resource": p["protected_resource"],
+        "protected_resource_metadata": oauth_metadata_candidate_uri(
+            p["protected_resource"], metadata_role="protected_resource"
+        ),
+        "authorization_server_metadata": document["source_uri"],
+        "authorization_endpoint": document["public_document"]["authorization_endpoint"],
+        "token_endpoint": document["public_document"]["token_endpoint"],
+        "callback": r["callback_uri"],
+    }
+    endpoints = {}
+    for role, uri in urls.items():
+        parsed = urlsplit(uri)
+        endpoints[role] = {
+            "uri": uri,
+            "scheme": parsed.scheme,
+            "origin": parsed.scheme + "://" + parsed.netloc,
+            "host": parsed.hostname,
+            "port": parsed.port or 443,
+            "path": parsed.path,
+        }
+    return bounded_value(
+        {
+            "schema_id": NETWORK_BINDING_SCHEMA_ID,
+            "schema_version": 1,
+            **{
+                k: p[k]
+                for k in (
+                    "operation_id",
+                    "authorization_id",
+                    "lease_generation",
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                    "protected_resource",
+                    "protected_resource_digest",
+                    "issuer",
+                    "authorization_server_candidates_digest",
+                    "protected_resource_metadata_digest",
+                    "authorization_server_metadata_digest",
+                    "registration_selection_digest",
+                    "registration_record_digest",
+                    "adapter_selection_digest",
+                    "adapter_currentness_digest",
+                    "resource_indicator_digest",
+                    "resource_endpoint_binding_digest",
+                    "audience_mechanism",
+                    "issuer_response_validation",
+                    "network_policy_id",
+                )
+            },
+            "issuer_selection_digest": proof.digest,
+            "protected_resource_source_digest": resource_source_digest,
+            "authorization_server_source_digest": document["source_document_digest"],
+            "metadata_policy_digest": p["network_policy_digest"],
+            "token_policy_digest": token_policy_digest,
+            "endpoints": endpoints,
+            "redirect_policy": "host_requests_no_redirects",
+            "tls_policy": "native_ca_exact_hostname_tls12_minimum",
+            "data_egress_class": "oauth_control_plane",
+        },
+        maximum_bytes=32768,
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OAuthCeremonyApproval:
+    payload: object
+
+    def __post_init__(self):
+        v = record(bounded_value(self.payload, maximum_bytes=CEREMONY_MAX_BYTES), APPROVAL_FIELDS)
+        validate_approval_header(v, schema_id=CEREMONY_APPROVAL_SCHEMA_ID, phase="browser_ceremony")
+        p = record(v["parents"], CEREMONY_PARENT_FIELDS)
+        _parents({k: p[k] for k in DISCOVERY_PARENT_FIELDS})
+        for k in CEREMONY_PARENT_FIELDS:
+            if k.endswith("_digest"):
+                digest(p[k])
+        registration = OAuthClientRegistration(p["registration_record"])
+        proof = OAuthIssuerSelectionProof(p["issuer_selection_record"])
+        n = p["network_binding"]
+        if (
+            not isinstance(n, Mapping)
+            or not {"protected_resource_source_digest", "token_policy_digest"} <= n.keys()
+        ):
+            _invalid()
+        if (
+            registration.digest != p["registration_record_digest"]
+            or proof.digest != p["issuer_selection_digest"]
+            or any(proof.payload[k] != v[k] for k in ("operation_id", "authorization_id"))
+            or any(
+                proof.payload[k] != p[k]
+                for k in (
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                    "registration_selection_digest",
+                    "registration_record_digest",
+                    "registration_issuer_digest",
+                    "adapter_selection_digest",
+                    "network_policy_id",
+                    "network_policy_digest",
+                    "protected_resource_digest",
+                    "resource_indicator_digest",
+                    "resource_endpoint_binding_digest",
+                )
+            )
+            or type(p["allow_refresh"]) is not bool
+            or p["requested_scopes"] != registration.payload["default_scopes"]
+            or p["bearer_response_guard_digest"] != BEARER_RESPONSE_GUARD_DIGEST
+            or not proof.payload["issued_at_epoch_ms"]
+            <= v["issued_at_epoch_ms"]
+            < v["deadline_epoch_ms"]
+            <= proof.payload["expires_at_epoch_ms"]
+            or n
+            != network_binding(
+                proof=proof,
+                registration=registration,
+                resource_source_digest=n["protected_resource_source_digest"],
+                token_policy_digest=n["token_policy_digest"],
+            )
+            or value_digest(NETWORK_BINDING_SCHEMA_ID, n) != p["network_binding_digest"]
+        ):
+            _invalid()
+        object.__setattr__(self, "payload", bounded_value(v, maximum_bytes=CEREMONY_MAX_BYTES))
+
+    @property
+    def digest(self):
+        return value_digest(CEREMONY_APPROVAL_SCHEMA_ID, self.payload)
+
+    @property
+    def state(self):
+        return ExternalApprovalState(self.payload["state"], self.payload["revision"])
+
+    def transition(self, *, expected, successor, presenter_proof_digest=None):
+        return transition_approval(self, expected, successor, presenter_proof_digest)
+
+    def require_discovery(self, *, operation, discovery_approval, effects):
+        """Replay joins prior canonical facts; no mutable registry or current clock is read."""
+        if type(discovery_approval) is not OAuthMetadataDiscoveryApproval:
+            _invalid()
+        p = self.payload["parents"]
+        if discovery_approval.digest != p["discovery_approval_digest"] or any(
+            p[k] != discovery_approval.payload["parents"][k] for k in DISCOVERY_PARENT_FIELDS
+        ):
+            _invalid()
+        proof = OAuthIssuerSelectionProof(p["issuer_selection_record"])
+        found = tuple(
+            e
+            for e in effects
+            if e.record.payload["effect_id"] == proof.payload["metadata_effect_id"]
+        )
+        if len(found) != 1 or found[0].state.stage != "traced" or found[0].candidates is None:
+            _invalid()
+        server = found[0]
+        proof.require_parents(
+            operation=operation,
+            approval=discovery_approval,
+            registration=OAuthClientRegistration(p["registration_record"]),
+            candidates=server.candidates,
+            server_effect=server.record,
+            trace=server.trace,
+        )
+        if (
+            p["network_binding"]["protected_resource_source_digest"]
+            != server.candidates.payload["protected_resource_metadata_record"][
+                "source_document_digest"
+            ]
+        ):
+            _invalid()

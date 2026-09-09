@@ -19,6 +19,7 @@ from branespace.app.services.agent_tools.function_tool_admission import (
 from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
 from branespace.app.services.agent_tools.function_tool_local_execution import (
     ToolInvocationOutcomeUnknown,
+    ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
@@ -155,7 +156,13 @@ class _InvokeContext:
             return self._unavailable()
 
     def require_oauth_access_token(self):
-        return self._unavailable()
+        try:
+            self._require_live(provider=True)
+            if self._bearer is None:
+                self._bearer = create_tool_bearer_custody(self)
+            return self._bearer.release_oauth_access_token()
+        except Exception:
+            return self._unavailable()
 
     def admit_bearer_response(self, bounded_response_bytes):
         try:
@@ -224,7 +231,11 @@ class RemoteFunctionToolExecutor:
             type(admission) is not FunctionToolRunAdmission
             or type(journal) is not FunctionToolInvocationJournal
             or type(custody) is not RunToolCustody
-            or not admission._remote_tools
+            or len(admission._remote_tools)
+            != sum(
+                item.payload["source_class"] == "remote_mcp"
+                for item in admission._bindings.bindings
+            )
             or admission._requirements is None
             or journal._require_current != admission.require_current
             or journal._require_settlement_current
@@ -299,6 +310,16 @@ class RemoteFunctionToolExecutor:
                     "request_commitment_digest": commitment,
                 }
             )
+            if value["authentication_class"] == "oauth_bearer":
+                from branespace.app.services.authorizations.refresh_attempt import (
+                    OAuthRefreshUnavailable,
+                )
+
+                deadline = self._journal.preparation_deadline(approval)
+                try:
+                    self._refresh_before_reservation(prepared, deadline)
+                except OAuthRefreshUnavailable, ValueError:
+                    raise ToolOAuthPreparationUnavailable from None
             # Only this exact Run's concrete admission gate can consume approval.
             seal = self._journal.reserve(
                 approval=approval, arguments=arguments, result_limit_bytes=result_limit_bytes
@@ -310,12 +331,10 @@ class RemoteFunctionToolExecutor:
                     def prepare():
                         self._journal.revalidate(seal)
                         prepared.require_current()
-                        item = prepared._catalog._binding_observation_at(
-                            value["observed_catalog_revision"]
-                        )
+                        item = prepared._binding_observation()
                         cutoff = self._deadline(seal)
                         pin = self._network.prepare(
-                            item.requirement.selection.endpoint_projection, deadline_ns=cutoff
+                            item.selection.endpoint_projection, deadline_ns=cutoff
                         )
                         return _InvokeContext(self, prepared, scope, seal, pin, cutoff, commitment)
 
@@ -400,6 +419,40 @@ class RemoteFunctionToolExecutor:
                 self._live = None
         finally:
             self._busy = False
+
+    def _refresh_before_reservation(self, prepared, deadline):
+        from branespace.app.services.authorizations.refresh_attempt import (
+            refresh_oauth_authorization,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+            POINTER_SCHEMA_ID,
+        )
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+            value_digest,
+        )
+
+        catalog = prepared._catalog
+        item = prepared._binding_observation(maintenance=True)
+        oauth = catalog._authority._oauth(item.selection, maintenance=True)
+        if oauth.snapshot.lifecycle.state == "refreshing" or (
+            oauth.metadata.payload["refresh_available"]
+            and oauth.metadata.payload["expires_at_epoch_ms"] <= deadline + 60000
+        ):
+            refreshed = refresh_oauth_authorization(
+                home=catalog._authority._home,
+                plugin_source_roots=catalog._authority._roots,
+                mounted_runtime=catalog._mounted,
+                connection_id=item.selection.connection_id,
+                expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
+                operation_deadline_epoch_ms=deadline,
+                vault=catalog._vault,
+            )
+            if refreshed.lifecycle.state == "outcome_unknown" or refreshed.lease.unresolved:
+                raise ToolOAuthPreparationUnavailable("authorization_reconciliation_required")
+            if refreshed.lifecycle.state != "ready" or refreshed.pointer == oauth.snapshot.pointer:
+                raise ValueError
+        elif oauth.metadata.payload["expires_at_epoch_ms"] <= deadline + 60000:
+            raise ValueError
 
     def _deadline(self, seal, cutoff=None):
         # The journal enforces both of its clocks. The transport also observes

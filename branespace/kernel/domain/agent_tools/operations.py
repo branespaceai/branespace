@@ -174,7 +174,9 @@ class RunToolLimits:
         if tool_timestamp(value["issued_at"]) >= tool_timestamp(value["deadline"]):
             _invalid()
         entries = value["per_tool"]
-        if not isinstance(entries, FrozenJsonArray) or not 1 <= len(entries) <= MAX_TOOL_CALLS:
+        if not isinstance(entries, FrozenJsonArray) or len(entries) > MAX_TOOL_CALLS:
+            _invalid()
+        if not entries and value["binding_set_digest"] != SavedToolBindingSet(()).digest:
             _invalid()
         seen = set()
         for item in entries:
@@ -329,7 +331,7 @@ class ToolInvocationReservation:
                 "binding_digest": approved.payload["saved_profile_tool_binding_digest"],
                 "request_commitment_digest": approved.payload["canonical_request_digest"],
                 "approval_record_digest": approved.digest,
-                "allowance_digest": None,
+                "allowance_digest": approved.payload.get("delegation_allowance_digest"),
                 "leaf_requirement_digest": approved.payload["leaf_consumer_requirement_digest"],
                 "operation_seal_digest": self.operation_seal_digest,
                 "call_ordinal": approved.payload["call_ordinal"],
@@ -382,7 +384,10 @@ def tool_invocation_move_metadata(
 
 
 def tool_invocation_dispatch_fact(
-    reservation: ToolInvocationReservation, *, dispatched_at: str
+    reservation: ToolInvocationReservation,
+    *,
+    dispatched_at: str,
+    protected_resource_dispatch: Mapping[str, Any] | None = None,
 ) -> Mapping[str, Any]:
     value = reservation.payload
     if (
@@ -401,6 +406,16 @@ def tool_invocation_dispatch_fact(
         "dispatched_at": dispatched_at,
         "credential_use_fence_digest": value["oauth_fences"]["credential_use_fence_digest"],
     }
+    approval = reservation.approval.payload
+    if (
+        approval["source_class"] == "typed_capability"
+        and approval["authentication_class"] == "oauth_bearer"
+    ):
+        fact["protected_resource_dispatch"] = _protected_resource_dispatch(
+            protected_resource_dispatch, approval
+        )
+    elif protected_resource_dispatch is not None:
+        _invalid()
     return bounded_json_value(
         fact
         | {
@@ -414,6 +429,34 @@ def tool_invocation_dispatch_fact(
             )
         }
     )
+
+
+def _protected_resource_dispatch(record, approval):
+    """Retain typed resource metadata in the existing operation; never new authority."""
+    record = bounded_json_value(record, maximum_bytes=4096)
+    joins = {
+        "compatibility_digest": "oauth_protected_resource_compatibility_digest",
+        "network_policy_digest": "oauth_protected_resource_network_policy_digest",
+        "bearer_response_guard_digest": "bearer_response_guard_digest",
+        "recipient_confidentiality_acceptance_digest": "recipient_confidentiality_acceptance_digest",
+    }
+    fields = {
+        "target_digest",
+        "request_commitment_digest",
+        "approved_address_binding_digest",
+    } | set(joins)
+    if not isinstance(record, Mapping) or set(record) != fields | {"schema_id", "schema_version"}:
+        _invalid()
+    if (
+        record["schema_id"] != "connection.authorization.oauth.protected_resource_dispatch.v1"
+        or type(record["schema_version"]) is not int
+        or record["schema_version"] != 1
+        or any(record[field] != approval[parent] for field, parent in joins.items())
+    ):
+        _invalid()
+    for field in fields:
+        require_digest(record[field])
+    return record
 
 
 def tool_invocation_settlement_fact(
@@ -458,7 +501,7 @@ def tool_invocation_settlement_fact(
             _invalid()
     if approval["effect_class"] == "read_only" and value["effect_certainty"] != "no_effect":
         _invalid()
-    if succeeded and approval["authentication_class"] != "none":
+    if dispatched and approval["authentication_class"] != "none":
         require_digest(response_admission_digest)
     elif response_admission_digest is not None:
         _invalid()
@@ -493,7 +536,11 @@ def validate_tool_invocation_dispatch_fact(
 ) -> None:
     fact = bounded_json_value(fact, maximum_bytes=16_384)
     try:
-        expected = tool_invocation_dispatch_fact(reservation, dispatched_at=fact["dispatched_at"])
+        expected = tool_invocation_dispatch_fact(
+            reservation,
+            dispatched_at=fact["dispatched_at"],
+            protected_resource_dispatch=fact.get("protected_resource_dispatch"),
+        )
         if canonical_json_bytes(expected) != canonical_json_bytes(fact):
             _invalid()
     except KeyError, TypeError:

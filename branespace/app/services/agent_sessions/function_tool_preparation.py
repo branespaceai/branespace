@@ -16,6 +16,11 @@ from branespace.app.services.agent_runs.sequential.computer_resource_profile imp
     SequentialRunComputerResourcePreparation,
     prepare_sequential_run_computer_resource,
 )
+from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+    _bound_memory_selections,
+    _prepare_sequential_bound_memory,
+    _SequentialBoundMemoryPreparation,
+)
 from branespace.app.services.agent_runs.sequential.preparation_surface import (
     _LOCAL_CLI_SURFACE,
     _local_http_surface,
@@ -54,6 +59,7 @@ class PreparedFunctionToolRunRoles:
     _surface: _SequentialPreparationSurface = field(repr=False)
     _challenge_expires: datetime = field(repr=False)
     _owner_thread: int
+    memory: _SequentialBoundMemoryPreparation | None = field(default=None, repr=False)
 
     def require_current(self):
         try:
@@ -73,7 +79,7 @@ class PreparedFunctionToolRunRoles:
             challenge_expires=self._challenge_expires,
             delegation_lifetime_seconds=self.computer.policy.payload["delegation_lifetime_seconds"],
         )
-        if self.profile.bind_memory_disabled(computer=self.computer) != self.binding:
+        if self.profile.bind(computer=self.computer, memory=self.memory) != self.binding:
             raise ValueError
 
     def __repr__(self):
@@ -187,14 +193,39 @@ def _prepare_roles(
                 web_presenter=_web_presenter_context(surface, presenter_session=presenter),
             )
             resources.callback(computer._revoke_initial_challenge_preparation)
+            document = profile.record.document
+            memory = None
+            if document.memory_mode.value == "bound":
+                selections = _bound_memory_selections(
+                    (
+                        document.memory_recall_provider_id,
+                        document.memory_observe_provider_id,
+                        document.memory_scope_id,
+                    ),
+                    app_home=profile.home,
+                    source_roots=profile.source_roots,
+                    runtime_snapshot=profile.agent.generation,
+                )
+                memory = _prepare_sequential_bound_memory(
+                    app_home=profile.home,
+                    source_roots=profile.source_roots,
+                    mounted_runtime=mounted_runtime,
+                    worker_facet=profile.agent.role.facet,
+                    model_provider_id=document.model_provider_id,
+                    model_id=document.model_id,
+                    recall_selection=selections[0],
+                    observe_selection=selections[1],
+                )
+                resources.callback(memory.revoke)
             roles = PreparedFunctionToolRunRoles(
                 profile,
                 computer,
-                profile.bind_memory_disabled(computer=computer),
+                profile.bind(computer=computer, memory=memory),
                 scope,
                 surface,
                 expires,
                 get_ident(),
+                memory,
             )
             roles.require_current()
         except Exception:

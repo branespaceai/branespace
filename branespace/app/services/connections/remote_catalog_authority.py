@@ -144,6 +144,9 @@ class _Requirement:
     expires_at: str
 
 
+_CLI_CATALOG_GUARD = object()
+
+
 class RemoteCatalogAuthority:
     """Own explicit options and finite opaque grant requirements for one mounted host.
 
@@ -161,7 +164,13 @@ class RemoteCatalogAuthority:
         mounted_runtime: MountedPluginRuntime,
         presenter_registry=None,
         monotonic=time.monotonic,
+        _cli_guard=None,
     ):
+        if _cli_guard is not None and (
+            _cli_guard is not _CLI_CATALOG_GUARD or presenter_registry is not None
+        ):
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_presenter_invalid")
+        self._cli = _cli_guard is _CLI_CATALOG_GUARD
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
@@ -176,6 +185,15 @@ class RemoteCatalogAuthority:
         self._lock = threading.RLock()
         self._requirements: dict[str, _Requirement] = {}
         self._closed = False
+
+    @classmethod
+    def for_controlling_terminal(cls, *, home, plugin_source_roots, mounted_runtime):
+        return cls(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            _cli_guard=_CLI_CATALOG_GUARD,
+        )
 
     def client_options(self, *, source_id: str, connection_id: str):
         with self._lock, _boundary():
@@ -326,12 +344,30 @@ class RemoteCatalogAuthority:
                 raise RemoteCatalogAuthorityConflict("remote_catalog_selection_conflict")
 
             def operation():
-                def mutate(proof_digest=None):
+                def mutate(proof_digest=None, presenter_origin="web_shell"):
                     return self._mutate_grant(
-                        action, key, payload, command_scope, digest, requirement, proof_digest
+                        action,
+                        key,
+                        payload,
+                        command_scope,
+                        digest,
+                        requirement,
+                        proof_digest,
+                        presenter_origin=presenter_origin,
                     )
 
                 if action == "authorize" and requirement.recipient is not None:
+                    if origin == LOCAL_CLI_COMMAND_ORIGIN and self._cli and proof is None:
+                        from branespace.app.services.connections.remote_recipient_review import (
+                            confirm_static_recipient_on_controlling_terminal,
+                        )
+
+                        return mutate(
+                            confirm_static_recipient_on_controlling_terminal(
+                                recipient_review(requirement, payload["expected_grant_revision"])
+                            ),
+                            "cli_tty",
+                        )
                     if (
                         origin != LOCAL_HTTP_COMMAND_ORIGIN
                         or type(self._presenters) is not InMemoryWebShellPresenterRegistry
@@ -388,7 +424,18 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogAuthorityOutcomeUnknown("remote_catalog_grant_outcome_unknown")
         return True
 
-    def _mutate_grant(self, action, key, payload, command_scope, digest, requirement, proof_digest):
+    def _mutate_grant(
+        self,
+        action,
+        key,
+        payload,
+        command_scope,
+        digest,
+        requirement,
+        proof_digest,
+        *,
+        presenter_origin="web_shell",
+    ):
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         duplicate = False
@@ -437,6 +484,7 @@ class RemoteCatalogAuthority:
                                 scope=scope,
                                 grant=requirement.grant,
                                 proof_digest=proof_digest,
+                                presenter_origin=presenter_origin,
                             )
                         self._require_current(requirement)
                     else:
@@ -493,13 +541,15 @@ class RemoteCatalogAuthority:
             duplicate,
         )
 
-    def _derive(self, **query):
+    def _derive(self, *, maintenance=False, **query):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
         selection = self._options.resolve(**query)
         saved_selection = self._options._require_saved_selection(selection)
-        authority, grant, recipient = self._derive_authority(selection, generation)
+        authority, grant, recipient = self._derive_authority(
+            selection, generation, maintenance=maintenance
+        )
         deadline = min(
             self._clock() + SNAPSHOT_LIFETIME_SECONDS,
             self._options._deadline_for_selection(selection),
@@ -520,13 +570,20 @@ class RemoteCatalogAuthority:
             ),
         )
 
-    def _derive_authority(self, selection, generation):
+    def _derive_authority(self, selection, generation, *, admission=True, maintenance=False):
         authentication = selection.endpoint_projection.payload["authentication_class"]
-        if authentication != "none" and (
-            authentication != "static_bearer"
-            or type(self._presenters) is not InMemoryWebShellPresenterRegistry
+        if (
+            authentication == "static_bearer"
+            and admission
+            and not self._cli
+            and type(self._presenters) is not InMemoryWebShellPresenterRegistry
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_recipient_acceptance_required")
+        oauth = (
+            self._oauth(selection, admission=admission, maintenance=maintenance)
+            if authentication == "oauth_bearer"
+            else None
+        )
         fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
         discovery = discover_source_plugins(self._roots)
         if discovery.errors or discovery.conflicts:
@@ -561,7 +618,7 @@ class RemoteCatalogAuthority:
         )
         recipient = (
             None
-            if authentication == "none"
+            if authentication != "static_bearer"
             else prepare_static_recipient(home=self._home, selection=selection, effective=effective)
         )
         authority = McpAuthorityScope(
@@ -591,6 +648,7 @@ class RemoteCatalogAuthority:
                 "recipient_confidentiality_acceptance_digest": None
                 if recipient is None
                 else recipient.record.digest,
+                **({} if oauth is None else oauth.commitments),
                 "remote_source_id": selection.source_binding.payload["source_id"],
                 "remote_source_binding_digest": selection.source_binding.digest,
                 "remote_client_binding_digest": client.binding.digest,
@@ -614,13 +672,28 @@ class RemoteCatalogAuthority:
             raise ValueError
         return authority, grant, recipient
 
-    def _require_current(self, requirement):
+    def _oauth(self, selection, *, admission=True, maintenance=False):
+        from branespace.app.services.authorizations.resource_authorization import (
+            resolve_oauth_mcp_authorization,
+        )
+
+        return resolve_oauth_mcp_authorization(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            selection=selection,
+            admission=admission,
+            maintenance=maintenance,
+        )
+
+    def _require_current(self, requirement, *, maintenance=False):
         selected = requirement.selection
         current = self._derive(
             source_id=requirement.authority.payload["remote_source_id"],
             connection_id=selected.connection_id,
             remote_client_options_snapshot_id=selected.remote_client_options_snapshot_id,
             option_id=selected.option_id,
+            maintenance=maintenance,
         )
         if (
             current.selection != selected
@@ -632,7 +705,7 @@ class RemoteCatalogAuthority:
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
-    def _require_operation_current(self, requirement):
+    def _require_operation_current(self, requirement, *, maintenance=False):
         """Read-only currentness for a separately sealed live discovery operation."""
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
@@ -642,7 +715,9 @@ class RemoteCatalogAuthority:
             != requirement.saved_selection
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-        authority, grant, _ = self._derive_authority(requirement.selection, requirement.generation)
+        authority, grant, _ = self._derive_authority(
+            requirement.selection, requirement.generation, admission=False, maintenance=maintenance
+        )
         if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 

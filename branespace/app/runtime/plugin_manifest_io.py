@@ -4,6 +4,7 @@ import json
 import os
 import stat
 from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
 
 from branespace.kernel.domain.extensions.plugins import (
@@ -28,12 +29,21 @@ def load_plugin_manifest(
     phase: ManifestValidationPhase = ManifestValidationPhase.ACTIVATION,
 ) -> PluginManifest:
     manifest_path = Path(path)
+    # Always reopen and read the stable bounded file. Only the pure validation
+    # result is reused, keyed by exact contents and validation phase, never stat
+    # metadata, a path, activation, permissions, or a runtime generation.
+    raw_manifest = _read_bounded_regular_manifest(manifest_path)
+    if len(raw_manifest) > MAX_PLUGIN_MANIFEST_BYTES:
+        raise PluginManifestValidationError(
+            f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."
+        )
+    return _validated_manifest(raw_manifest, phase)
+
+
+@lru_cache(maxsize=64, typed=True)
+def _validated_manifest(raw_manifest: bytes, phase: ManifestValidationPhase) -> PluginManifest:
+    """Bounded content memoization of frozen declarations, not live authority."""
     try:
-        raw_manifest = _read_bounded_regular_manifest(manifest_path)
-        if len(raw_manifest) > MAX_PLUGIN_MANIFEST_BYTES:
-            raise PluginManifestValidationError(
-                f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."
-            )
         value = json.loads(
             raw_manifest.decode("utf-8"),
             object_pairs_hook=json_object_without_duplicate_keys,

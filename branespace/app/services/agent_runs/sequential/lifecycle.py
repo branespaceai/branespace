@@ -85,6 +85,7 @@ class SequentialAgentMoveLifecycleOwner:
         "_owner_thread_id",
         "_poisoned",
         "_records",
+        "_read_acknowledged_prefix",
         "_run",
         "_runtime",
         "_runtime_store",
@@ -102,6 +103,7 @@ class SequentialAgentMoveLifecycleOwner:
         runtime: RuntimeService,
         transactions: SQLiteUnitOfWork,
         session: SequentialMoveSessionPredicate,
+        read_acknowledged_prefix=None,
     ) -> None:
         if (
             type(job) is not Job
@@ -136,6 +138,9 @@ class SequentialAgentMoveLifecycleOwner:
         self._runtime = runtime
         self._transactions = transactions
         self._session = session
+        if read_acknowledged_prefix is not None and not callable(read_acknowledged_prefix):
+            raise _unavailable()
+        self._read_acknowledged_prefix = read_acknowledged_prefix
         self._lock = RLock()
         self._owner_thread_id = get_ident()
         self._active = True
@@ -567,6 +572,31 @@ class SequentialAgentMoveLifecycleOwner:
             if get_ident() != self._owner_thread_id or self._in_flight:
                 self._poison_locked(outcome_unknown=self._effect_started)
                 raise _unavailable()
+            if self._read_acknowledged_prefix is not None:
+                # The function-tool composition has separate model/tool journals.
+                # It supplies their acknowledged, read-back prefix, never raw Move rows.
+                try:
+                    records = self._read_acknowledged_prefix()
+                    if (
+                        type(records) is not tuple
+                        or records[: len(self._records)] != tuple(self._records)
+                        or any(
+                            type(record) is not SequentialMoveRecord
+                            or record.move.state is not MoveState.COMPLETED
+                            or record.terminal is None
+                            or record.move.run_id != self._run.id
+                            or record.move.sequence != ordinal
+                            for ordinal, record in enumerate(records, 1)
+                        )
+                        or tuple(record.move for record in records)
+                        != tuple(self._runtime_store.list_moves_for_run(self._run.id))
+                    ):
+                        raise ValueError
+                    self._records = list(records)
+                    self._attempt_count = self._callback_return_count = len(records)
+                except Exception:
+                    self._poison_locked(outcome_unknown=False)
+                    raise _unavailable() from None
             if role is SequentialMoveRole.MEMORY_RECALL:
                 if self._memory_recall_attempted:
                     self._poison_locked(outcome_unknown=False)

@@ -36,6 +36,8 @@ import { createRelevanceSemanticRecordOperations } from "./relevanceSemanticReco
 import { createPluginViewOperations } from "./pluginViewClient";
 import { createDefaultConnectionCredentialOperations } from "./defaultConnectionCredentialClient";
 import { createConnectionOperations } from "./connectionClient";
+import { createOAuthConnectionOperations } from "./oauthConnectionClient";
+import { signOAuthPresenterProof } from "../presenter/oauthPresenterProof";
 import { createRemoteToolOperations } from "./remoteToolClient";
 import { signStaticMcpRecipientProof } from "../presenter/staticMcpRecipientProof";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
@@ -472,6 +474,15 @@ export function createTrustedShellSession(
     ...createMemoryManagerOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
+    ...createOAuthConnectionOperations(routeClient, {
+      current: functionToolParent,
+      async sign(review, decision) {
+        const parent = functionToolParent();
+        const proof = await signOAuthPresenterProof(review, decision, parent);
+        if (functionToolParent().key !== parent.key) throw new Error("OAuth presenter unavailable.");
+        return proof;
+      },
+    }),
     ...createRemoteToolOperations(routeClient, {
       async sign(review) {
         const parent = functionToolParent();

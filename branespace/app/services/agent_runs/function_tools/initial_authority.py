@@ -11,6 +11,9 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     FunctionToolInitialConsentUnavailable,
     PreparedFunctionToolInitialConsent,
 )
+from branespace.app.services.agent_runs.sequential.consumption_authority import (
+    _memory_authority_expectations,
+)
 from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
     _capture_sequential_run_consumption_authority_snapshot,
     _SequentialConsumptionActivationExpectation,
@@ -42,14 +45,28 @@ def capture_function_tool_initial_authority(
 
 def _capture(prepared):
     prepared.require_current()
-    authority = FunctionToolProfileAuthority(profile=prepared.profile, computer=prepared.computer)
+    authority = FunctionToolProfileAuthority(
+        profile=prepared.profile, computer=prepared.computer, memory=prepared.memory
+    )
     try:
         if authority._binding != prepared.binding:
             raise ValueError
         code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+        memory_activations, memory_grants = (), ()
+        if prepared.memory_owner is not None:
+            recall, observe = prepared.memory_owner._exact_plans_for_consumption_fence(
+                prepare_result=prepared.prepare_result,
+                binding=prepared.binding,
+                authority_scope=prepared.authority,
+            )
+            memory_activations, memory_grants = _memory_authority_expectations(
+                recall=recall,
+                observe=observe,
+                invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
+            )
         captured = _capture_sequential_run_consumption_authority_snapshot(
             app_home=prepared.profile.home,
-            activations=_participants(prepared),
+            activations=(*_participants(prepared), *memory_activations),
             grants=tuple(
                 _SequentialConsumptionGrantExpectation(
                     grant=item.request.grant,
@@ -57,7 +74,8 @@ def _capture(prepared):
                     invalidation_code=code,
                 )
                 for item in authority._requirements
-            ),
+            )
+            + tuple(memory_grants),
             binding_digest=prepared.binding.digest,
             physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
             function_tool_consent=prepared,
@@ -80,11 +98,14 @@ def _participants(prepared):
     }
     for name in (computer["provider_plugin_id"],):
         codes[name] = SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
+    for projection in profile.projections:
+        for contribution in (projection.provider_contribution, projection.steward_contribution):
+            codes[contribution.plugin_id] = (
+                SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+            )
     for remote in profile.remote_tools:
         tool = remote.binding.payload
-        source = remote._catalog._binding_observation_at(
-            tool["observed_catalog_revision"]
-        ).requirement.selection.source_binding.payload
+        source = remote._binding_observation().selection.source_binding.payload
         for name in (
             tool["provider_plugin_id"],
             source["owner_plugin_id"],

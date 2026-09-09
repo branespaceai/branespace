@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from branespace.app.services.authorizations.source_admission import (
     OAuthSourceOrigin,
+    oauth_selection_parents,
     resolve_oauth_source_registration,
 )
 from branespace.app.services.plugin_management.activated_contracts.queries import (
@@ -23,9 +24,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
     OAuthClientRegistrationSelection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
-    identity,
-    value_digest,
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+    registration_selection_slot,
 )
 
 
@@ -57,6 +57,8 @@ def resolve_oauth_discovery_source(
     source_id,
     revision,
     callback_uri,
+    connection_id=None,
+    consumer_class="remote_mcp",
 ):
     """The caller holds the mounted-generation fence around this exact writer.
 
@@ -65,10 +67,35 @@ def resolve_oauth_discovery_source(
     selection and parents. These values contain no credential or effect context.
     """
     transactions.require_active_for_connection(scope, connection=database)
+    return inspect_oauth_discovery_source(
+        database=database,
+        transactions=transactions,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime=runtime,
+        source_id=source_id,
+        revision=revision,
+        callback_uri=callback_uri,
+        connection_id=connection_id,
+        consumer_class=consumer_class,
+    )
+
+
+def inspect_oauth_discovery_source(
+    *,
+    database,
+    transactions,
+    home,
+    plugin_source_roots,
+    runtime,
+    source_id,
+    revision,
+    callback_uri,
+    connection_id=None,
+    consumer_class="remote_mcp",
+):
+    """Pure input join under the caller's database snapshot and mounted-generation fence."""
     try:
-        identity(source_id)
-        if type(revision) is not int or not 1 <= revision < 2**63:
-            raise OAuthDiscoverySourceUnavailable
         origin, registration = resolve_oauth_source_registration(
             database=database,
             home=home,
@@ -77,15 +104,11 @@ def resolve_oauth_discovery_source(
             source_id=source_id,
             revision=revision,
             callback_uri=callback_uri,
+            connection_id=connection_id,
+            consumer_class=consumer_class,
         )
-        slot_digest = value_digest(
-            "connection.authorization.oauth.client_registration_selection.slot.v1",
-            {
-                "consumer_class": "remote_mcp",
-                "connection_id": origin.connection_id,
-                "source_id": source_id,
-            },
-        )
+        expected = oauth_selection_parents(origin, registration)
+        slot_digest = registration_selection_slot(expected)
         selection = SQLiteAuthorizationRegistrationSelectionStore(
             database,
             transactions=transactions,
@@ -93,28 +116,7 @@ def resolve_oauth_discovery_source(
         ).get_current(slot_digest)
         if selection is None:
             raise OAuthDiscoverySourceUnavailable
-        value, source = selection.payload, origin.source.content.payload
-        expected = {
-            "consumer_class": "remote_mcp",
-            "connection_id": origin.connection_id,
-            "connection_revision": origin.connection_revision,
-            "connection_binding_digest": origin.connection_digest,
-            "registration_id": registration.payload["registration_id"],
-            "registration_record_digest": registration.digest,
-            "consumer_binding": {
-                "remote_source_binding": origin.source.binding.payload,
-                "remote_source_binding_digest": origin.source.binding.digest,
-            },
-            **{
-                f: source[f]
-                for f in (
-                    "connection_type_id",
-                    "connection_type_declaration_digest",
-                    "authorization_profile_id",
-                    "authorization_profile_digest",
-                )
-            },
-        }
+        value = selection.payload
         if any(value[k] != v for k, v in expected.items()):
             raise OAuthDiscoverySourceUnavailable
         adapters = _adapter_options(origin, home, plugin_source_roots, runtime)
@@ -124,7 +126,7 @@ def resolve_oauth_discovery_source(
 
 
 def _adapter_options(origin, home, roots, runtime):
-    source = origin.source.content.payload
+    source = origin.source_metadata
     adapters = runtime.authorization_metadata_adapters
     if type(adapters) is not tuple or any(
         type(f) is not AuthorizationMetadataRuntimeFacet for f in adapters

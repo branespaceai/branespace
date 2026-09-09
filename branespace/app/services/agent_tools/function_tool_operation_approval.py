@@ -28,6 +28,11 @@ from branespace.app.services.agent_tools.function_tool_custody import RunToolCus
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
+from branespace.app.services.agent_tools.function_tool_remembered_consent import (
+    find_remembered_consent,
+    publish_remembered_consent,
+    require_remembered_consent,
+)
 from branespace.app.services.connections.remote_catalog_discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
@@ -43,15 +48,19 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals
     SQLiteToolOperationApprovalStore,
 )
 from branespace.kernel.domain.agent_tools.approvals import (
+    TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+    TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
 from branespace.kernel.domain.agent_tools.authority import RESULT_DISCLOSURE_CLASS
 from branespace.kernel.domain.agent_tools.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.agent_tools.delegation_records import ToolDelegationPublication
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
 from branespace.kernel.domain.agent_tools.primitives import (
     MAX_OPERATION_APPROVAL_SECONDS,
     MAX_RESULT_BYTES,
+    AgentToolContractValidationError,
     require_correlation_id,
     tool_timestamp,
 )
@@ -80,6 +89,7 @@ class FunctionToolOperationReview:
 
     approval: ToolOperationApproval
     rendering: str = field(repr=False)
+    remember_scopes: tuple[str, ...] = ()
 
 
 @dataclass(slots=True, repr=False)
@@ -107,6 +117,9 @@ class FunctionToolOperationApprovals:
         custody: RunToolCustody,
         presenters: InMemoryWebShellPresenterRegistry | None,
         presenter_session_id: str | None,
+        read_typed_review=None,
+        delegations=None,
+        remember_context=None,
         _cli_guard: object | None = None,
     ):
         cli = _cli_guard is _CLI_GUARD and presenters is None and presenter_session_id is None
@@ -117,7 +130,15 @@ class FunctionToolOperationApprovals:
             or not (
                 cli or _cli_guard is None and type(presenters) is InMemoryWebShellPresenterRegistry
             )
-            or not admission._remote_tools
+            or (read_typed_review is None)
+            != (
+                not any(
+                    item.payload["source_class"] == "typed_capability"
+                    for item in admission._bindings.bindings
+                )
+            )
+            or read_typed_review is not None
+            and not callable(read_typed_review)
             or admission._requirements is None
             or journal._require_current != admission.require_current
             or journal._transactions is not admission._transactions
@@ -135,6 +156,15 @@ class FunctionToolOperationApprovals:
             model_scope=admission.model_scope,
         )
         self._admission, self._journal, self._custody = admission, journal, custody
+        self._read_typed_review = read_typed_review
+        self._remember_context = None if remember_context is None else dict(remember_context)
+        if self._remember_context is not None:
+            from branespace.kernel.domain.agents.composition_presets import validate_preset_id
+
+            if set(self._remember_context) != {"profile_id", "conversation_id"}:
+                raise FunctionToolOperationApprovalUnavailable("tool_consent_context_invalid")
+            validate_preset_id(self._remember_context["profile_id"])
+            require_correlation_id(self._remember_context["conversation_id"])
         self._presenters = presenters
         self._presenter_id = (
             None if presenter_session_id is None else require_correlation_id(presenter_session_id)
@@ -151,6 +181,23 @@ class FunctionToolOperationApprovals:
             admission._connection,
             transactions=admission._transactions,
         )
+        self._delegations = {} if delegations is None else dict(delegations)
+        expected_delegations = {
+            item.digest
+            for item in admission._bindings.bindings
+            if item.payload["effective_policy"]["operation_approval_class"] == "run_delegated"
+        }
+        if set(self._delegations) != expected_delegations:
+            raise FunctionToolOperationApprovalUnavailable("tool_delegation_inventory_invalid")
+        for digest, publication in self._delegations.items():
+            if (
+                type(publication) is not ToolDelegationPublication
+                or publication.payload["run_id"] != admission._run_id
+                or publication.payload["agent_binding_digest"] != admission._binding.digest
+                or publication.allowance.payload["saved_profile_tool_binding_digest"] != digest
+                or self._store._delegations.get(publication.payload["allowance_id"]) != publication
+            ):
+                raise FunctionToolOperationApprovalUnavailable("tool_delegation_inventory_invalid")
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._pending: _Pending | None = None
         self._approved = None
@@ -160,7 +207,16 @@ class FunctionToolOperationApprovals:
         journal._operation_approvals = self
 
     @classmethod
-    def for_controlling_terminal(cls, *, admission, journal, custody):
+    def for_controlling_terminal(
+        cls,
+        *,
+        admission,
+        journal,
+        custody,
+        read_typed_review=None,
+        delegations=None,
+        remember_context=None,
+    ):
         """Bind a fresh local presenter identity, without approving a proposal."""
         if cls is not FunctionToolOperationApprovals:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_binding_invalid")
@@ -171,6 +227,9 @@ class FunctionToolOperationApprovals:
             presenters=None,
             presenter_session_id=None,
             _cli_guard=_CLI_GUARD,
+            read_typed_review=read_typed_review,
+            delegations=delegations,
+            remember_context=remember_context,
         )
 
     def prepare(self, *, proposal, tool, arguments, result_limit_bytes=MAX_RESULT_BYTES):
@@ -190,12 +249,14 @@ class FunctionToolOperationApprovals:
                 tool=tool,
                 arguments=arguments,
             )
-            if (
-                binding.digest not in self._admission._remote_tools
-                or binding.payload["authentication_class"] not in {"none", "static_bearer"}
-                or binding.payload["effective_policy"]["operation_approval_class"]
-                != "per_operation"
-            ):
+            if binding.payload["authentication_class"] not in {
+                "none",
+                "static_bearer",
+                "oauth_bearer",
+            } or binding.payload["effective_policy"]["operation_approval_class"] not in {
+                "per_operation",
+                "run_delegated",
+            }:
                 raise FunctionToolOperationApprovalUnavailable(
                     "tool_operation_review_lane_unavailable"
                 )
@@ -206,9 +267,27 @@ class FunctionToolOperationApprovals:
             journal = self._journal
             started = journal._monotonic_time()
             now = tool_timestamp(journal._now())
-            remote = self._admission._remote_tools[binding.digest]
+            delegated = self._delegations.get(binding.digest)
+            remembered = find_remembered_consent(self, binding)
+            derived = delegated is not None or remembered is not None
+            if delegated is not None:
+                try:
+                    self._store._delegations.request_ordinal(
+                        delegated, commitment, now=_timestamp(now)
+                    )
+                except AgentToolContractValidationError:
+                    allowance = delegated.allowance.payload
+                    reason = (
+                        "approval_expired"
+                        if _timestamp(now) >= allowance["deadline"]
+                        else "authority_denied"
+                        if commitment not in allowance["request_commitments"]
+                        else "budget_exhausted"
+                    )
+                    return self._refuse(proposal, binding, model_call, reason)
+            remote = self._admission._remote_tools.get(binding.digest)
             try:
-                observation, _ = remote._catalog._binding_observation(remote._operation_id)
+                observation = None if remote is None else remote._binding_observation()
                 rendering = self._render(binding, arguments, ordinal)
             except RemoteCatalogDiscoveryUnavailable:
                 self._history(binding, model_move, model_call, arguments, result_limit_bytes)
@@ -216,26 +295,34 @@ class FunctionToolOperationApprovals:
             remaining = min(
                 MAX_OPERATION_APPROVAL_SECONDS,
                 int(journal._run_deadline_monotonic - started),
-                int((observation.cutoff_ns - time.monotonic_ns()) / 1_000_000_000),
+                MAX_OPERATION_APPROVAL_SECONDS
+                if observation is None
+                else int((observation.cutoff_ns - time.monotonic_ns()) / 1_000_000_000),
             )
             deadline = min(
                 now + timedelta(seconds=remaining),
                 tool_timestamp(journal._limits.payload["deadline"]),
                 tool_timestamp(self._presenter.expires_at),
             )
+            if delegated is not None:
+                deadline = min(deadline, tool_timestamp(delegated.allowance.payload["deadline"]))
             if deadline <= now:
                 return self._refuse(proposal, binding, model_call, "approval_expired")
             requirement, agent_use, leaf = journal._authority[binding.digest]
             value, model = binding.payload, self._admission.model_scope
             approval = ToolOperationApproval(
                 {
-                    "schema_id": TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                    "schema_id": TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+                    if remembered is not None
+                    else TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
+                    if delegated is not None
+                    else TOOL_OPERATION_APPROVAL_SCHEMA_ID,
                     "schema_version": 1,
                     "approval_id": str(uuid4()),
                     "challenge_id": str(uuid4()),
                     "nonce": str(uuid4()),
-                    "state": "prepared",
-                    "revision": 1,
+                    "state": "approved" if derived else "prepared",
+                    "revision": 2 if derived else 1,
                     "job_id": self._admission._job_id,
                     "run_id": journal._run_id,
                     "worker_generation": journal._worker_generation,
@@ -285,13 +372,40 @@ class FunctionToolOperationApprovals:
                     "result_disclosure_class": RESULT_DISCLOSURE_CLASS,
                     "presenter_origin": self._presenter_origin,
                     "presenter_session_id": self._presenter_id,
-                    "presenter_decision_proof_digest": None,
+                    "presenter_decision_proof_digest": (
+                        None
+                        if delegated is None
+                        else delegated.allowance.payload["presenter_decision_proof_digest"]
+                    ),
                     "issued_at": _timestamp(now),
                     "deadline": _timestamp(deadline),
+                    **(
+                        {
+                            "delegation_allowance_id": delegated.payload["allowance_id"],
+                            "delegation_allowance_digest": delegated.allowance.digest,
+                        }
+                        if delegated is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "remembered_approval_id": remembered.payload["consent_id"],
+                            "remembered_approval_revision": remembered.payload["revision"],
+                            "remembered_approval_digest": remembered.digest,
+                        }
+                        if remembered is not None
+                        else {}
+                    ),
                 }
             )
             pending = _Pending(
-                FunctionToolOperationReview(approval, rendering),
+                FunctionToolOperationReview(
+                    approval,
+                    rendering,
+                    ("conversation", "profile")
+                    if remote is not None and self._remember_context is not None
+                    else (),
+                ),
                 proposal,
                 tool,
                 arguments,
@@ -303,7 +417,12 @@ class FunctionToolOperationApprovals:
                 with self._admission._transactions.transaction() as scope:
                     self._require_pending(pending, scope=scope)
                     attempted = True
-                    if self._store.create_prepared(scope=scope, approval=approval) != approval:
+                    create = (
+                        self._store.create_prepared
+                        if not derived
+                        else self._store.create_delegated_approved
+                    )
+                    if create(scope=scope, approval=approval) != approval:
                         raise ValueError
             except Exception as exc:
                 if attempted:
@@ -316,6 +435,9 @@ class FunctionToolOperationApprovals:
             self._readback(approval)
             if self._resolve_presenter() != self._presenter:
                 return self._terminate("invalidated", "presenter_unavailable")
+            if derived:
+                self._approved, self._pending = pending, None
+                return approval
             return pending.review
         finally:
             self._busy = False
@@ -336,6 +458,27 @@ class FunctionToolOperationApprovals:
             ):
                 return None
             return result
+        finally:
+            if self._pending is self._approved:
+                self._pending = None
+            self._busy = False
+
+    def invalidate_approved_authorization(self, approval, *, diagnostic="authorization_required"):
+        """Refuse only an unreserved resource call; OAuth retains its own maintenance facts."""
+        self._check()
+        if (
+            diagnostic not in {"authorization_required", "authorization_reconciliation_required"}
+            or self._approved is None
+            or self._approved.review.approval != approval
+            or self._pending is not None
+            or self._journal._seal is not None
+            or self._approved_consumed()
+        ):
+            raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
+        self._pending = self._approved
+        self._busy = True
+        try:
+            return self._terminate("invalidated", diagnostic)
         finally:
             if self._pending is self._approved:
                 self._pending = None
@@ -378,7 +521,12 @@ class FunctionToolOperationApprovals:
                     proof=proof,
                     approval=current.approval,
                     host_generation_id=self._admission._binding.payload["host_generation_id"],
-                    approval_cas=self._decide_cas,
+                    approval_cas=lambda expected, replacement, timestamp: self._decide_cas(
+                        expected,
+                        replacement,
+                        timestamp,
+                        remember_scope=proof.payload.get("remember_scope", "once"),
+                    ),
                 )
             except WebShellPresenterProofRejectedError:
                 # A malformed proof is not denial. Keep the exact challenge pending.
@@ -435,19 +583,29 @@ class FunctionToolOperationApprovals:
                 expiry.cancel()
                 with self._cli_lock:
                     self._cli_interruption = None
-            if type(approved) is not bool:
+            if type(approved) is not bool and approved not in (
+                "once",
+                "conversation",
+                "profile",
+                "deny",
+            ):
                 return self._terminate("invalidated", "presenter_unavailable")
             current = self._refresh()
             if type(current) is ToolInvocationResult:
                 return current
             now = self._journal._now()
             replacement = current.approval.transition(
-                "approved" if approved else "denied",
+                "denied" if approved is False or approved == "deny" else "approved",
                 expected_revision=current.approval.payload["revision"],
                 now=now,
             )
             try:
-                decided = self._decide_cas(current.approval, replacement, now)
+                decided = self._decide_cas(
+                    current.approval,
+                    replacement,
+                    now,
+                    remember_scope=approved if approved in ("conversation", "profile") else "once",
+                )
             except FunctionToolAdmissionError:
                 return self._terminate("invalidated", "binding_drifted")
             return self._acknowledge_decision(decided)
@@ -465,7 +623,7 @@ class FunctionToolOperationApprovals:
         self._pending = None
         return decided
 
-    def _decide_cas(self, expected, replacement, timestamp):
+    def _decide_cas(self, expected, replacement, timestamp, *, remember_scope="once"):
         # The presenter verified this exact request. No presenter call or
         # dispatch is allowed inside the following transaction.
         pending = self._pending
@@ -484,11 +642,24 @@ class FunctionToolOperationApprovals:
                 )
                 if result != replacement:
                     raise ValueError
+                remembered = publish_remembered_consent(
+                    self,
+                    pending,
+                    replacement,
+                    choice=remember_scope,
+                    scope=scope,
+                    timestamp=timestamp,
+                )
         except Exception:
             if attempted:
                 self._uncertain()
             raise
         self._readback(replacement)
+        if (
+            remembered is not None
+            and self._store._remembered.get(remembered.payload["consent_id"]) != remembered
+        ):
+            self._uncertain()
         return replacement
 
     def _terminate(self, state, diagnostic):
@@ -550,6 +721,7 @@ class FunctionToolOperationApprovals:
     def _require_pending(self, pending, *, scope):
         binding, _, _, _ = self._require_history(pending)
         self._admission.require_current(scope, pending.review.approval)
+        require_remembered_consent(self, binding, pending.review.approval)
         try:
             rendering = self._render(
                 binding, pending.arguments, pending.review.approval.payload["call_ordinal"]
@@ -628,20 +800,43 @@ class FunctionToolOperationApprovals:
         return session
 
     def _render(self, binding, arguments, ordinal):
-        remote = self._admission._remote_tools[binding.digest]
-        observation, _ = remote._catalog._binding_observation(remote._operation_id)
-        endpoint = observation.requirement.selection.endpoint_projection.payload["endpoint"]
+        remote = self._admission._remote_tools.get(binding.digest)
+        if remote is None:
+            endpoint, arguments = self._read_typed_review(binding, arguments)
+        else:
+            observation = remote._binding_observation()
+            endpoint = observation.selection.endpoint_projection.payload["endpoint"]
         model = self._admission.model_scope.payload
         # Only host-authored labels; remote identifiers and every argument are
         # quoted literal JSON, including controls, bidi marks and markup.
         text = "\n".join(
             (
-                "Approve one external tool call",
+                "Approve one external tool call"
+                if remote is not None
+                else "Approve one typed read",
                 "Job: " + self._admission._job_id,
                 "Run: " + self._journal._run_id,
                 "Call: " + str(ordinal),
-                "Tool: " + _quoted(binding.payload["remote_tool_id"]),
+                "Tool: "
+                + _quoted(
+                    binding.payload["remote_tool_id"]
+                    if remote is not None
+                    else binding.payload["capability_name"]
+                ),
                 "Source: " + _quoted(binding.payload["source_id"]),
+                *(
+                    (
+                        "Profile: " + _quoted(self._remember_context["profile_id"]),
+                        "Conversation: " + _quoted(self._remember_context["conversation_id"]),
+                        "Allow once approves only this request. Allow for this conversation or "
+                        "Remember for this Profile also permits future arguments to this exact "
+                        "MCP tool and connection until revoked.",
+                        "Remembered consent requires fresh approval when the tool, connection, "
+                        "authorization, provider, policy or model recipient changes.",
+                    )
+                    if remote is not None and self._remember_context is not None
+                    else ()
+                ),
                 "Destination: " + _quoted(endpoint),
                 "Client provider: " + _quoted(binding.payload["provider_plugin_id"]),
                 *(
@@ -651,10 +846,13 @@ class FunctionToolOperationApprovals:
                         "Fixed response scans do not guarantee credential confidentiality. "
                         "Returned content may contain prompt injection.",
                     )
-                    if binding.payload["authentication_class"] == "static_bearer"
+                    if binding.payload["authentication_class"] in {"static_bearer", "oauth_bearer"}
                     else ()
                 ),
-                "This MCP tool has unclassified external effects. Approval permits this exact request.",
+                "This MCP tool has unclassified external effects. Approval permits this exact request."
+                if remote is not None
+                else "This typed tool is read-only. Approval permits this exact request.",
+                "Data egress: " + _quoted(binding.payload["effective_policy"]["data_egress_floor"]),
                 "All arguments below will be sent to the displayed destination.",
                 "Returned tool data may be disclosed to model "
                 + _quoted(model["model"]["model_id"])

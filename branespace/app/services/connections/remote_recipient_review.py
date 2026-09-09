@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import json
+import time
 from contextlib import closing
 from dataclasses import asdict, dataclass
+from uuid import uuid4
 
+from branespace.app.runtime.computer_execution_terminal import (
+    open_local_computer_execution_controlling_terminal,
+)
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
@@ -15,6 +20,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.primitives import tool_timestamp
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
@@ -45,7 +51,9 @@ class StaticRecipientCandidate:
     record: StaticMcpRecipientAcceptance
     rendering: str
 
-    def persist(self, *, database, transactions, scope, grant, proof_digest):
+    def persist(
+        self, *, database, transactions, scope, grant, proof_digest, presenter_origin="web_shell"
+    ):
         store = SQLiteRecipientAcceptanceStore(database, transactions=transactions)
         if store.get(self.record.payload["acceptance_id"]) != self.expected:
             raise ValueError("recipient_acceptance_revision_conflict")
@@ -62,10 +70,47 @@ class StaticRecipientCandidate:
             scope=scope,
             expected=self.expected,
             replacement=self.record,
-            presenter_origin="web_shell",
+            presenter_origin=presenter_origin,
             presenter_decision_proof_digest=proof_digest,
             catalog_grant_event_id=event.id,
         )
+
+
+def confirm_static_recipient_on_controlling_terminal(review):
+    """The host verifies one live exact decision; callers cannot supply its digest."""
+    deadline = int(tool_timestamp(review["expires_at"]).timestamp() * 1000)
+    if time.time_ns() // 1_000_000 >= deadline:
+        raise ValueError("remote_catalog_recipient_review_expired")
+    phrase = "ACCEPT RECIPIENT " + review["fingerprint"]
+    display = (
+        review["rendering"] + "\n\nType " + phrase + " to accept, or any other line to cancel:\n"
+    )
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        accepted = terminal.present_and_confirm_prepared(
+            display_bytes=display.encode("ascii"), expected_phrase=phrase.encode("ascii")
+        )
+    if accepted is not True or time.time_ns() // 1_000_000 >= deadline:
+        raise ValueError("remote_catalog_recipient_review_declined")
+    schema = "agent.tool.static_mcp_recipient_cli_decision.v1"
+    decision = {
+        "schema_id": schema,
+        "schema_version": 1,
+        "presenter_origin": "cli_tty",
+        "decision": "approve",
+        "nonce": str(uuid4()),
+        **{
+            key: review[key]
+            for key in (
+                "authority_requirement_id",
+                "acceptance_digest",
+                "canonical_request_digest",
+                "trusted_rendering_digest",
+                "issued_at",
+                "expires_at",
+            )
+        },
+    }
+    return tool_value_digest(schema, decision)
 
 
 def prepare_static_recipient(*, home, selection, effective):

@@ -6,6 +6,12 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 
+from branespace.data_layer.sqlite.agent_run_delegations.remembered_approvals import (
+    SQLiteRememberedToolApprovalStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.tool_delegations import (
+    SQLiteToolDelegationStore,
+)
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
@@ -13,7 +19,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agent_tools.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
-    TOOL_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
     replay_tool_approval_transition,
     tool_approval_transition_fact,
@@ -47,6 +52,8 @@ class SQLiteToolOperationApprovalStore:
         self._transactions = transactions
         self._events = SQLiteEventStore(connection)
         self._branes = SQLiteBraneStore(connection)
+        self._delegations = SQLiteToolDelegationStore(connection, transactions=transactions)
+        self._remembered = SQLiteRememberedToolApprovalStore(connection, transactions=transactions)
 
     def list_for_run(self, run_id: str) -> tuple[ToolOperationApproval, ...]:
         """Bounded canonical approval inventory; mutable rows cannot add authority."""
@@ -92,7 +99,11 @@ class SQLiteToolOperationApprovalStore:
                 if row is not None:
                     raise ToolApprovalPersistenceError("approval_event_lineage_missing")
                 return None
-            self._require_brane(approval_id, first)
+            self._require_brane(approval_id, first, canonical.payload["schema_id"])
+            if canonical.delegated:
+                self._delegations.require_operation(canonical)
+            if canonical.remembered:
+                self._remembered.require_operation(canonical)
             if row is None:
                 raise ToolApprovalPersistenceError("approval_projection_missing")
             projected = ToolOperationApproval(
@@ -119,10 +130,18 @@ class SQLiteToolOperationApprovalStore:
     def create_prepared(
         self, *, scope: TransactionScope, approval: ToolOperationApproval
     ) -> ToolOperationApproval:
+        return self._create(scope=scope, approval=approval, delegated=False)
+
+    def create_delegated_approved(self, *, scope, approval):
+        """Derive an operation from published initial consent, without a new human decision."""
+        return self._create(scope=scope, approval=approval, delegated=True)
+
+    def _create(self, *, scope, approval, delegated):
         with self._mutation(scope):
             if (
                 type(approval) is not ToolOperationApproval
-                or approval.payload["state"] != "prepared"
+                or approval.derived != delegated
+                or approval.payload["state"] != ("approved" if delegated else "prepared")
             ):
                 raise ToolApprovalPersistenceError("approval_initial_state_invalid")
             existing = self.get_by_id(approval.payload["approval_id"])
@@ -133,6 +152,10 @@ class SQLiteToolOperationApprovalStore:
                     raise ToolApprovalCompareAndSetError("approval_identity_reused")
                 return existing
             self._require_live_parents(approval)
+            if approval.delegated:
+                self._delegations.require_available(approval, now=approval.payload["issued_at"])
+            if approval.remembered:
+                self._remembered.require_operation(approval, current=True)
             event = self._events.append(
                 event_type=TOOL_APPROVAL_EVENT_TYPE,
                 source=TOOL_APPROVAL_EVENT_SOURCE,
@@ -143,7 +166,7 @@ class SQLiteToolOperationApprovalStore:
             )
             self._branes.create_brane(
                 brane_id=approval.payload["approval_id"],
-                brane_type=TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                brane_type=approval.payload["schema_id"],
                 source_event_id=event.id,
             )
             self._insert_projection(approval, event.id)
@@ -252,11 +275,11 @@ class SQLiteToolOperationApprovalStore:
             if brane is None:
                 self._branes.create_brane(
                     brane_id=approval_id,
-                    brane_type=TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+                    brane_type=canonical.payload["schema_id"],
                     source_event_id=first,
                 )
             else:
-                self._require_brane(approval_id, first)
+                self._require_brane(approval_id, first, canonical.payload["schema_id"])
             self._connection.execute(
                 "DELETE FROM agent_tool_operation_approvals WHERE approval_id = ?", (approval_id,)
             )
@@ -281,11 +304,11 @@ class SQLiteToolOperationApprovalStore:
                 raise ToolApprovalPersistenceError("approval_event_lineage_invalid")
         return current, rows[-1]["id"] if rows else None, rows[0]["id"] if rows else None
 
-    def _require_brane(self, approval_id: str, first_event_id: str | None) -> None:
+    def _require_brane(self, approval_id: str, first_event_id: str | None, schema_id: str) -> None:
         brane = self._branes.get_brane(approval_id)
         if (
             brane is None
-            or brane.brane_type != TOOL_OPERATION_APPROVAL_SCHEMA_ID
+            or brane.brane_type != schema_id
             or brane.source_event_id != first_event_id
         ):
             raise ToolApprovalPersistenceError("approval_brane_mismatch")

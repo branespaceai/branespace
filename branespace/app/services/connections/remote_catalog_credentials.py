@@ -32,18 +32,24 @@ def create_catalog_bearer_custody(context):
     return McpBearerResponseCustody(
         operation_id=context._record.payload["operation_id"],
         source_binding_digest=context._requirement.selection.source_binding.digest,
-        recipient_acceptance_digest=context._requirement.recipient.record.digest,
+        recipient_acceptance_digest=context._requirement.authority.payload[
+            "recipient_confidentiality_acceptance_digest"
+        ],
         dispatch_fence_digest=current.dispatch_fact["dispatch_fence_digest"],
         normalized_limit=MCP_NORMALIZED_RESPONSE_LIMIT,
         require_current=require_current,
         read_bearer=lambda: _read_bearer(context),
         invalidate_recipient=lambda: _invalidate(context),
+        **context._record.payload["credential_fences"],
     )
 
 
 def require_catalog_bearer_current(context):
     context._require_live()
-    if not context._acknowledged or context._requirement.recipient is None:
+    if (
+        not context._acknowledged
+        or context._requirement.authority.payload["bearer_response_guard_digest"] is None
+    ):
         raise ValueError("catalog_bearer_unavailable")
     context._owner._require_current(context)
     with closing(connect_readonly_database(context._owner._path)) as database:
@@ -59,6 +65,19 @@ def require_catalog_bearer_current(context):
 def _read_bearer(context):
     require_catalog_bearer_current(context)
     selected = context._requirement.selection
+    if context._record.payload["credential_fences"]["credential_revision"] is not None:
+        from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+
+        authorization = context._owner._authority._oauth(selected, admission=False)
+        material = OAuthCredentialVault(context._owner._vault).read_candidate(
+            connection_id=selected.connection_id,
+            metadata=authorization.metadata,
+            require_current=lambda: require_catalog_bearer_current(context),
+        )
+        try:
+            return material.take_access_token()
+        finally:
+            material.close()
     with closing(connect_readonly_database(context._owner._path)) as database:
         connection, revision = SQLiteConnectionStore(database).get_active_with_event_revision(
             selected.connection_id
@@ -88,7 +107,9 @@ def _invalidate(context):
 
 def _persist_invalidation(context):
     """A reflection fence and catalog rejection commit together, even after expiry."""
-    expected = context._requirement.recipient.record
+    expected = (
+        None if context._requirement.recipient is None else context._requirement.recipient.record
+    )
     with closing(connect_existing_database(context._owner._path)) as database:
         transactions = SQLiteUnitOfWork(database)
         recipients = SQLiteRecipientAcceptanceStore(database, transactions=transactions)
@@ -101,14 +122,19 @@ def _persist_invalidation(context):
                 or current.state != "dispatch_started"
             ):
                 raise ValueError("catalog_bearer_unavailable")
-            invalidated = recipients.invalidate(scope=scope, expected=expected)
+            invalidated = (
+                None if expected is None else recipients.invalidate(scope=scope, expected=expected)
+            )
+            # For OAuth the consumed generation's acceptance is a projection:
+            # this exact rejection invalidates it in the same committed fact.
             rejected = operations.reject(
                 scope=scope, expected=current, diagnostic_code="credential_reflection_blocked"
             )
     with closing(connect_readonly_database(context._owner._path)) as database:
         transactions = SQLiteUnitOfWork(database)
         if (
-            SQLiteRecipientAcceptanceStore(database, transactions=transactions).get(
+            expected is not None
+            and SQLiteRecipientAcceptanceStore(database, transactions=transactions).get(
                 expected.payload["acceptance_id"]
             )
             != invalidated

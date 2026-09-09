@@ -76,6 +76,7 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         document: SequentialAgentRunFunctionToolPresetDocument,
+        _fresh_runtime: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         if mounted_runtime is not self.mounted_runtime:
             raise FunctionToolModelUnavailable("function_tool_model_stale")
@@ -84,6 +85,7 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             document=document,
+            _fresh_runtime=_fresh_runtime,
         )
         if (
             current.generation is not self.generation
@@ -99,6 +101,7 @@ def prepare_function_tool_model(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     document: SequentialAgentRunFunctionToolPresetDocument,
+    _fresh_runtime: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedFunctionToolModel:
     """Read one exact current model; never substitute a model, mode or binding.
 
@@ -120,13 +123,15 @@ def prepare_function_tool_model(
         roots = tuple(root.resolve() for root in plugin_source_roots)
         with mounted_runtime.open_operation_scope() as scope:
             return scope._run_while_active(
-                lambda: _prepare_current(resolved_home, roots, mounted_runtime, document)
+                lambda: _prepare_current(
+                    resolved_home, roots, mounted_runtime, document, _fresh_runtime
+                )
             )
     except Exception:
         raise FunctionToolModelUnavailable("function_tool_model_unavailable") from None
 
 
-def _prepare_current(home, roots, mounted, document):
+def _prepare_current(home, roots, mounted, document, fresh_runtime=None):
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if generation is None:
         raise ValueError
@@ -137,7 +142,8 @@ def _prepare_current(home, roots, mounted, document):
     ).payload
     contract = requirement["model_contract_id"]
     current = _resolve(generation, document, contract)
-    fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+    if fresh_runtime is None:
+        fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
     fresh = _resolve(fresh_runtime, document, contract)
     if fresh != current:
         raise ValueError

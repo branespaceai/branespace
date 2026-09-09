@@ -668,6 +668,23 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
     }
     return { type: "text" as const, text };
   });
+  return {
+    sessionId,
+    body: {
+      preset_id: presetId,
+      preset_revision: presetRevision,
+      sequential_preset_id: sequentialPresetId,
+      sequential_preset_revision: sequentialPresetRevision,
+      model_id: modelId,
+      goal,
+      ...buildAgentSessionAttachmentRequest(options),
+    },
+  };
+}
+
+export function buildAgentSessionAttachmentRequest(
+  options: Pick<AgentSessionTurnSubmitOptions, "attachments" | "attachmentEgressConfirmed">,
+) {
   const attachments = (options.attachments ?? []).map((artifact, index) => ({
     position: index + 1,
     artifact_id: requireIdentity(artifact.artifactId, "Attachment artifact identity"),
@@ -698,25 +715,16 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
     throw new TypeError("Attachment egress must be confirmed for this turn.");
   }
   return {
-    sessionId,
-    body: {
-      preset_id: presetId,
-      preset_revision: presetRevision,
-      sequential_preset_id: sequentialPresetId,
-      sequential_preset_revision: sequentialPresetRevision,
-      model_id: modelId,
-      goal,
-      attachments: attachments.map((artifact) => ({
-        position: artifact.position,
-        artifact_id: artifact.artifact_id,
-        artifact_version_id: artifact.artifact_version_id,
-        content_object_id: artifact.content_object_id,
-        display_name: artifact.display_name,
-        media_type: artifact.media_type,
-        size_bytes: artifact.content_size_bytes,
-      })),
-      attachment_egress_confirmed: attachmentEgressConfirmed,
-    },
+    attachments: attachments.map((artifact) => ({
+      position: artifact.position,
+      artifact_id: artifact.artifact_id,
+      artifact_version_id: artifact.artifact_version_id,
+      content_object_id: artifact.content_object_id,
+      display_name: artifact.display_name,
+      media_type: artifact.media_type,
+      size_bytes: artifact.content_size_bytes,
+    })),
+    attachment_egress_confirmed: attachmentEgressConfirmed,
   };
 }
 

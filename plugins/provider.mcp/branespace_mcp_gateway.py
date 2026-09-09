@@ -204,6 +204,7 @@ def _declare_client(context: RemoteToolClientRegistrationV1):
             "catalog_provider_id": CATALOG_PROVIDER_ID,
             "invoke_provider_id": INVOKE_PROVIDER_ID,
             "connection_type_ids": [
+                "ai.branespace.integration.mcp.oauth",
                 "ai.branespace.integration.mcp.public",
                 "ai.branespace.integration.mcp.static_bearer",
             ],

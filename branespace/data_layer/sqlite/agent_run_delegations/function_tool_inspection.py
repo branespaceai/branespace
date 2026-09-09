@@ -15,6 +15,8 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns impo
 from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialMoveFactRows,
     _caused_by_read_failure,
+    _events_for_json_identity,
+    _referenced_observation_memory_events,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
@@ -26,7 +28,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_receipts import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.runtime.store import move_from_row
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore, move_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -39,14 +41,61 @@ from branespace.kernel.domain.extensions.runtime import (
     MOVE_CREATED_EVENT_TYPE,
     MOVE_STATE_CHANGED_EVENT_TYPE,
     RUN_STATE_CHANGED_EVENT_TYPE,
+    Job,
     Move,
     MoveState,
+    Run,
 )
 from branespace.kernel.domain.substrate.events import Event
 
 
 class FunctionToolRunReadError(RuntimeError):
     """The snapshot could not be read; no raw persistence details are public."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class FunctionToolObservationRows:
+    job: Job
+    run: Run
+    observation_claim_events: tuple[Event, ...]
+    observation_terminal_events: tuple[Event, ...]
+    observation_memory_events: tuple[Event, ...]
+
+
+def read_function_tool_observation(*, database_path, job_id, run_id, invocation_id, vocabulary):
+    """Read only one Run's bounded Observe lineage, without interpreting it."""
+    with (
+        closing(connect_readonly_database(database_path)) as connection,
+        sqlite_read_snapshot(connection),
+    ):
+        runtime = SQLiteRuntimeStore(connection)
+        job, run = runtime.get_job(job_id), runtime.get_run(run_id)
+        if (
+            job is None
+            or run is None
+            or run.job_id != job.id
+            or job.payload.get("invocation_id") != invocation_id
+        ):
+            raise FunctionToolRunReadError("function_tool_observation_unavailable")
+
+        def events(kind):
+            return _events_for_json_identity(
+                connection,
+                event_types=(kind,),
+                json_field="invocation_id",
+                value=invocation_id,
+                limit=2,
+            )
+
+        claims = events(vocabulary.observation_claim_event_type)
+        terminals = events(vocabulary.observation_terminal_event_type)
+        return FunctionToolObservationRows(
+            job,
+            run,
+            claims,
+            terminals,
+            _referenced_observation_memory_events(connection, terminals=terminals),
+        )
 
 
 class FunctionToolRunStructureError(RuntimeError):

@@ -348,6 +348,10 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
             connection_type_contract_payload(connection_type)
             for connection_type in manifest.connection_types
         ]
+    if manifest.connection_authorization_declarations:
+        payload["connection_authorization_declarations"] = [
+            to_json_compatible(item) for item in manifest.connection_authorization_declarations
+        ]
     if manifest.domain_record_types:
         payload["domain_record_types"] = [
             domain_record_declaration_manifest_value(declaration)

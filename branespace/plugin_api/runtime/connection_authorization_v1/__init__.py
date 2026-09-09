@@ -6,19 +6,39 @@ from threading import RLock
 from typing import Protocol
 
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthBrowserLaunchRequest,
     OAuthMetadataReadRequest,
     OAuthPublicMetadataDocument,
     OAuthPublicMetadataRequest,
     OAuthPublicMetadataResult,
 )
 
+from ._private import _PrivateValue
+from .resource import OAuthProtectedResourceContext, send_protected_resource_request
+from .token import (
+    OAuthPrivateTokenParameters,
+    OAuthPrivateTokenResult,
+    OAuthTokenHttpResponse,
+    encode_token_form,
+    parse_token_response,
+)
+
 __all__ = (
+    "OAuthProtectedResourceContext",
+    "send_protected_resource_request",
     "OAuthEffectContext",
     "OAuthEffectResultSink",
     "OAuthEffectTransport",
     "OAuthMetadataHttpResponse",
     "OAuthPrivateMetadataResult",
     "OAuthPublicMetadataNormalizer",
+    "OAuthPrivateBrowserParameters",
+    "OAuthPrivateBrowserResult",
+    "OAuthPrivateTokenParameters",
+    "OAuthPrivateTokenResult",
+    "OAuthTokenHttpResponse",
+    "encode_token_form",
+    "parse_token_response",
 )
 
 
@@ -27,18 +47,42 @@ class OAuthPublicMetadataNormalizer(Protocol):
 
 
 class OAuthEffectTransport(Protocol):
+    def exchange_token(
+        self, *, request_commitment_digest: str, body: bytes, authorization: str | None
+    ) -> OAuthTokenHttpResponse: ...
+
+    def launch_authorization_url(
+        self, *, request_commitment_digest: str, authorization_url: str
+    ) -> None:
+        """One exact URL under the consumed browser reservation; no general navigation."""
+        ...
+
     def read_public_metadata(self, *, request_commitment_digest: str) -> OAuthMetadataHttpResponse:
         """One sealed GET; host currentness, dispatch, DNS/TLS, limits and no redirect."""
         ...
 
 
 class OAuthEffectResultSink(Protocol):
+    def submit_token(self, result: OAuthPrivateTokenResult) -> str: ...
+
+    def submit_browser(self, result: OAuthPrivateBrowserResult) -> str: ...
+
     def submit_metadata(self, result: OAuthPrivateMetadataResult) -> str:
         """One operation-affine submission; host validates against its transport custody."""
         ...
 
 
 class OAuthEffectContext(Protocol):
+    @property
+    def token_parameters(self) -> OAuthPrivateTokenParameters: ...
+
+    def require_token_operation(self, request) -> None: ...
+
+    @property
+    def browser_parameters(self) -> OAuthPrivateBrowserParameters: ...
+
+    def require_browser_operation(self, request: OAuthBrowserLaunchRequest) -> None: ...
+
     @property
     def metadata_role(self) -> str: ...
 
@@ -56,20 +100,86 @@ class OAuthEffectContext(Protocol):
         ...
 
 
-class _PrivateValue:
-    __slots__ = ()
+class OAuthPrivateBrowserParameters(_PrivateValue):
+    """Minimal browser material for the fixed first-party encoder; one consume."""
 
-    def __repr__(self):
-        return "<private authorization effect value>"
+    __slots__ = ("_request", "_parameters", "_lock")
 
-    def __reduce_ex__(self, protocol):
-        raise TypeError("authorization_effect_value_not_serializable")
+    def __init__(self, request: OAuthBrowserLaunchRequest, *, parameters):
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+            bounded_value,
+            record,
+        )
 
-    def __copy__(self):
-        raise TypeError("authorization_effect_value_not_copyable")
+        if type(request) is not OAuthBrowserLaunchRequest:
+            raise ValueError("authorization_browser_parameters_invalid")
+        value = record(
+            bounded_value(parameters, maximum_bytes=32768),
+            frozenset(
+                (
+                    "authorization_endpoint",
+                    "client_id",
+                    "redirect_uri",
+                    "resource",
+                    "scope",
+                    "state",
+                    "code_challenge",
+                    "code_challenge_method",
+                    "response_type",
+                )
+            ),
+        )
+        if (
+            any(type(v) is not str for v in value.values())
+            or value["response_type"] != "code"
+            or value["code_challenge_method"] != "S256"
+        ):
+            raise ValueError("authorization_browser_parameters_invalid")
+        self._request, self._parameters, self._lock = (
+            request,
+            bounded_value(value, maximum_bytes=32768),
+            RLock(),
+        )
 
-    def __deepcopy__(self, memo):
-        raise TypeError("authorization_effect_value_not_copyable")
+    def consume_for(self, request):
+        with self._lock:
+            expected, value = self._request, self._parameters
+            self.close()
+        if (
+            type(request) is not OAuthBrowserLaunchRequest
+            or expected is None
+            or request != expected
+        ):
+            raise ValueError("authorization_browser_parameters_unavailable")
+        return value
+
+    def close(self):
+        with self._lock:
+            self._request = self._parameters = None
+
+
+class OAuthPrivateBrowserResult(_PrivateValue):
+    __slots__ = ("_request", "_lock")
+
+    def __init__(self, request: OAuthBrowserLaunchRequest):
+        if type(request) is not OAuthBrowserLaunchRequest:
+            raise ValueError("authorization_browser_result_invalid")
+        self._request, self._lock = request, RLock()
+
+    def consume_for(self, request):
+        with self._lock:
+            expected = self._request
+            self.close()
+        if (
+            type(request) is not OAuthBrowserLaunchRequest
+            or expected is None
+            or request != expected
+        ):
+            raise ValueError("authorization_browser_result_unavailable")
+
+    def close(self):
+        with self._lock:
+            self._request = None
 
 
 class OAuthMetadataHttpResponse(_PrivateValue):

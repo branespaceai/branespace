@@ -9,6 +9,8 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.agent_tool_consents import register_consent_parsers
+from branespace.app.cli.commands.agent_tool_setup import register_setup_parsers
 from branespace.app.services.connections.remote_sources import (
     CustomRemoteSourceCommands,
     RemoteSourceInventory,
@@ -23,6 +25,12 @@ def register_agent_tool_parsers(
 ):
     tools = subcommands.add_parser("agent-tools", help="Manage Agent tool sources.")
     groups = tools.add_subparsers(dest="agent_tool_group", required=True)
+    register_consent_parsers(groups, add_home_argument=add_home_argument)
+    register_setup_parsers(
+        groups,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
     sources = groups.add_parser(
         "remote-sources", help="Inspect and manage local MCP source intent."
     )

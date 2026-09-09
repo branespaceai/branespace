@@ -45,6 +45,7 @@ from branespace.app.server.features.connections.composition import (
     AppConnectionCommand,
     AppConnectionReader,
 )
+from branespace.app.server.features.connections.oauth import compose_oauth_endpoint
 from branespace.app.server.features.domain_record_authorities import (
     AppDomainRecordAuthorityEndpoint,
 )
@@ -55,12 +56,8 @@ from branespace.app.server.features.local_access.composition import (
     AppShellSessionReattachmentCommand,
     AppWebShellPresenterBootstrapCommand,
 )
-from branespace.app.server.features.memory.composition import (
-    AppMemoryRevectorizationEndpoint,
-)
-from branespace.app.server.features.memory.manager_composition import (
-    AppMemoryManagerEndpoint,
-)
+from branespace.app.server.features.memory.composition import AppMemoryRevectorizationEndpoint
+from branespace.app.server.features.memory.manager_composition import AppMemoryManagerEndpoint
 from branespace.app.server.features.model_embedding_target_presets.composition import (
     AppModelEmbeddingTargetPresetEndpoint,
 )
@@ -153,9 +150,7 @@ from branespace.app.services.agent_runs.sequential.sqlite_http_response_construc
 from branespace.app.services.agent_sessions.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
-)
+from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
@@ -240,6 +235,7 @@ class ShellAuthorityHandoffCodeError(ValueError):
 def create_server_app(
     *,
     app_home: Path,
+    core_port: int = DEFAULT_SERVER_PORT,
     plugin_source_roots: Iterable[str | Path] = (),
     enable_local_shell_authority_handoff: bool = False,
     local_shell_authority_handoff_shell_url: str | None = None,
@@ -512,6 +508,15 @@ def create_server_app(
         )
     )
     sequential_http_execution_lanes = SequentialHttpServerExecutionLanes()
+    agent_run_endpoints = compose_agent_run_metadata_endpoints(
+        app_home,
+        source_roots,
+        mounted_runtime,
+        computer_process_gates=computer_execution_process_gates,
+        presenter_registry=web_shell_presenter_registry,
+        shell_origin=trusted_shell_origin,
+        activity_hub=agent_session_activity_hub,
+    )
     sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
         plugin_source_roots=source_roots,
@@ -522,6 +527,7 @@ def create_server_app(
         response_construction_command_coordinator=(sequential_http_response_construction_commands),
         execution_lanes=sequential_http_execution_lanes,
         shell_origin=trusted_shell_origin,
+        function_tool_control=agent_run_endpoints["function_tool_web_endpoint"],
     )
     agent_session_sequential_runner = (
         ProductionAgentSessionSequentialRunner(
@@ -555,6 +561,7 @@ def create_server_app(
         service=agent_session_service,
         worker=agent_session_worker,
         sequential_control=agent_session_sequential_runner,
+        function_tool_control=agent_run_endpoints["function_tool_web_endpoint"],
         activity_hub=agent_session_activity_hub,
         provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
             app_home=app_home
@@ -573,13 +580,8 @@ def create_server_app(
                 plugin_source_roots=source_roots,
             )
 
-    agent_run_endpoints = compose_agent_run_metadata_endpoints(
-        app_home,
-        source_roots,
-        mounted_runtime,
-        presenter_registry=web_shell_presenter_registry,
-        shell_origin=trusted_shell_origin,
-        activity_hub=agent_session_activity_hub,
+    oauth_endpoint = compose_oauth_endpoint(
+        app_home, source_roots, mounted_runtime, core_port, web_shell_presenter_registry
     )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
@@ -598,8 +600,10 @@ def create_server_app(
         runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
         function_tool_presets_close=agent_run_endpoints["function_tool_preset_endpoint"].close,
         function_tool_runs_close=agent_run_endpoints["function_tool_web_endpoint"].close,
+        oauth_setup_close=oauth_endpoint.close,
     )
     services = HttpServices(
+        oauth_callback_endpoint=oauth_endpoint,
         status_service=local_status_service(
             app_home,
             plugin_source_roots=source_roots,
@@ -833,6 +837,7 @@ def run_server(
     request_drain_signal = asyncio.Event()
     app = create_server_app(
         app_home=app_home,
+        core_port=port,
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_shell_url=shell_launch_url,
         request_drain_signal=request_drain_signal,
@@ -870,6 +875,7 @@ def _run_uvicorn(
 
     config = uvicorn.Config(
         app,
+        access_log=False,
         host=host,
         port=port,
         timeout_graceful_shutdown=timeout_graceful_shutdown,

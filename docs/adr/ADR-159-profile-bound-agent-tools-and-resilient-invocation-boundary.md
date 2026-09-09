@@ -8,36 +8,32 @@ Accepted
 
 Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md
 
-Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-116, ADR-117, ADR-118, ADR-123, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-147, ADR-148, ADR-163
+Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-116, ADR-117, ADR-118, ADR-123, ADR-125, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-147, ADR-148, ADR-163
 
-Amended by ADR-160 on 2026-09-06 for authorization, registration, credential
-release, response admission and distinct OAuth/MCP policy joins; its 2026-09-08
-bearer-admission clarification fixes host-only static-MCP commitments.
+Amended by ADR-160 for OAuth authorization, custody and policy joins (2026-09-06), static-MCP
+response commitments (2026-09-08), and typed-resource dispatch commitments in the existing invocation journal (2026-09-09).
 
 Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-146,
 ADR-162, and ADR-164.
 
-Accepted jointly with ADR-160 on the owner's reviewed MCP/tools instruction.
-Architecture acceptance is distinct from implementation and release qualification.
+Accepted jointly with ADR-160 on the owner's reviewed instruction; release qualification is separate.
+Clarified 2026-09-09: initial consent retains Memory/native roles and closes finite typed-read delegation.
+Amended 2026-09-09 on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile.
 
 ## Context
 
-Two concrete consumers need model-native function proposals: selected typed
-integration operations and a user-configured remote MCP catalog. Existing
-text-only inference and fixed image/Web callbacks cannot represent either
-without changing published contracts. Giving an Engine a registry instead
-creates ambient authority. Remote schemas and descriptions cannot decide
-risk, custody, retry, or effect semantics.
+Selected typed integrations and a user-configured MCP catalog need model-native function proposals. Existing
+text inference and fixed image/Web callbacks cannot represent them without changing published contracts. An
+Engine registry creates ambient authority. Remote descriptions cannot decide risk, custody, retry or
+effects.
 
-Known tool failures should be usable evidence. The existing sequential worker
-poisons its session on callback failure, while uncertain external effects must
-remain unclosed and must never be replayed. A new profile makes these different
-outcomes explicit without reinterpreting historical Moves.
+Known tool failures should be usable evidence. The existing worker poisons its session on callback failure;
+uncertain external effects must remain unclosed and never be replayed. A new profile distinguishes outcomes
+without reinterpreting Moves.
 
-The admission gate is met: the choice changes public contracts, plugin
-communication, model egress, Run binding, worker state, and provenance. Fixed
-callbacks, ambient invocation, a finite broker, and deferral have different
-tradeoffs independent of one provider, endpoint, or implementation sequence.
+The choice changes contracts, plugin communication, model egress, Run binding, worker state and provenance.
+Fixed callbacks, ambient invocation, a finite broker and deferral have different tradeoffs independent of
+one implementation sequence.
 
 ## Decision
 
@@ -97,6 +93,14 @@ Physical and regulated financial effects are ineligible. Typed tools must be
 secretless or use ADR-160's exact OAuth protected-resource context; direct
 static-secret typed tools are ineligible.
 
+Amended in place on 2026-09-09: generic typed reads may use a saved-binding-derived
+provider/package/policy leaf scope, closing their missing admission path without
+one host adapter per contract. It authorizes schema-valid reads at that exact
+provider and OAuth resource. It excludes Agent/model identity, aliases, catalog
+snapshots and arguments; Agent-use and request consent remain separate. It never
+replaces dedicated capability authority. A validated ordinary response proves
+completion; business status remains result data without inferred failure semantics.
+
 A remote gateway supplies distinct `mcp.catalog.read.v1` (`high`, read) and
 `mcp.tool.invoke.v1` (`critical`, unclassified external effect) providers.
 Individual MCP descriptors are untrusted bounded data, never contracts or risk
@@ -135,12 +139,10 @@ credential-bearing source object is introduced. Disabled sources cannot be
 updated or re-enabled; deletion remains terminal. The companion fixes replay
 and projection mechanics under the existing ownership and CAS rules.
 
-Clarification on 2026-09-07: the endpoint commitment hashes the closed
-`connection.endpoint.v1` record containing schema version and the exact sealed
-HTTPS endpoint. It performs no URL normalization or network admission. The
-separate projection commitment retains the declaration and field provenance.
-The existing strict destination policy must admit this exact value before
-dispatch; canonicalization cannot silently retarget a granted source.
+Clarification on 2026-09-07: `connection.endpoint.v1` commits the exact sealed
+HTTPS endpoint without normalization or network admission. Projection retains
+declaration and field provenance; strict destination policy admits the exact
+value before dispatch; canonicalization cannot silently retarget a granted source.
 
 Only `ai.branespace.core.remote_tool_catalog_caller` receives the source-only
 catalog-caller exception: no runtime, provider, stewardship, or invoke authority.
@@ -156,25 +158,19 @@ Clarification on 2026-09-08: static-MCP recipient acceptance is event-backed,
 with accepted/invalidated revisions and a separate signed recipient review coupled to exact catalog grants.
 Replay restores metadata only; repair requires fresh explicit rebind/regrant.
 
-Clarification on 2026-09-07: the existing dispatch-marker acknowledgement
-returns the host's exact operation cutoff on the shared process monotonic
-clock. The gateway tightens its local network budget before credential access
-or connection establishment and retains that cutoff across all catalog pages.
-This makes the existing rule that a tighter Run, approval, or policy deadline
-wins executable without a new context method, transport authority, or durable
-coordinate. An invalid, expired, missing, or lost acknowledgement cannot prove
-the marker unconsumed and permits no request or bearer release. ADR-160's
-credential fence, token-release and response-admission rules are unchanged.
+Clarification on 2026-09-07: dispatch-marker acknowledgement returns the host's
+exact monotonic cutoff. The tighter Run, approval, or policy deadline constrains
+credential access, connection establishment, and every catalog page. Invalid,
+expired, missing, or lost acknowledgement permits no request or bearer release;
+ADR-160's credential and response-admission fences remain mandatory.
 
-Amended in place on 2026-09-07: catalog operations now record reservation and
-dispatch-start facts before their existing observed/rejected terminal facts.
-Previously the frozen event table omitted the durable prefix required by the
-accepted one-use marker. Each operation is an event-backed brane with exact
-connection/grant causal events. Replay preserves an interrupted prefix and
-creates no context or retry authority. Only complete admitted catalog metadata
-is durable; transient definitions expire and require explicit discovery after
-custody loss. Rejection proves no catalog was admitted, not that no request was
-sent. The companion closes this existing operation's record and CAS mechanics.
+Amended in place on 2026-09-07: the frozen event table omitted the durable prefix
+required by the one-use marker. Catalog operations now include reservation and
+dispatch-start events, as branes with exact connection/grant causes. Replay
+retains interrupted prefixes without contexts or retry authority. Only complete
+admitted metadata is durable; definitions expire and require fresh discovery after
+custody loss. Rejection proves no catalog was admitted, not absence of a request.
+The companion fixes record and CAS mechanics.
 
 ### Additive model and worker contracts
 
@@ -189,6 +185,12 @@ proposal evidence. Mixed or multiple proposals dispatch no prefix. Core
 independently reparses aliases, JSON, schema, and bounds. The new conversation
 execution profiles use binding/provider-context v2 and the v2 worker protocol,
 retaining Memory, computer, native image/Web, construction, and artifact roles.
+Amended 2026-09-09 on the owner's completion instruction: an explicitly selected
+response stack uses ADR-124 and ADR-125's unchanged public-text operator package
+before canonical conversation publication. Additive consent and source/sink
+identities bind this one live turn; intermediate candidates remain transient.
+Only the gated output and content-free provenance become durable. Failure
+withholds output, preserves Run truth, and grants no replay or fallback.
 Old contracts, scopes, and ABI remain byte-exact, with no inference fallback.
 
 ### Authority and informed approval
@@ -210,12 +212,16 @@ separate acyclic commitments. Profile authorization may atomically grant the
 exact missing set without starting a Run. Revoking Agent-use authority does
 not revoke independently reusable model/leaf grants.
 
-Persistent grants never approve model-authored arguments. Every arbitrary MCP
-call requires `per_operation` approval after full validation and before its
-Move. The trusted presenter sees every argument in bounded Core rendering,
-not merely a digest. Only typed read-only tools may use a finite, fully
-materialized, count/deadline-bounded Run delegation allowance; every other
-eligible typed tool requires exact operation approval.
+Ordinary grants never approve model-authored arguments. MCP defaults to exact
+operation approval, with every argument in bounded Core rendering. The user may
+explicitly allow future arguments for that exact tool and connection in this
+conversation, or remember consent for the selected Profile. This replaces the
+former unconditional per-call rule to avoid repetitive approval. Consent is
+durable, inspectable and revocable; provider, policy, tool definition, endpoint,
+authorization or model-recipient changes require fresh consent. Catalog freshness
+alone does not renew or invalidate it. Critical risk and all other grants remain
+unchanged. Only typed read-only tools may use a finite, fully materialized,
+count/deadline-bounded Run allowance; other typed tools require exact approval.
 
 Web decisions require phase-specific authenticated presenter proof over the
 operation, rendering, request commitment, Origin, session, challenge, nonce,
@@ -278,22 +284,16 @@ eligibility.
 
 ## Alternatives Considered
 
-- Widening existing inference would reinterpret published semantic, schema,
-  grant, and egress identities.
-- An ambient registry or name/payload invoker permits effects outside the saved
-  finite binding.
+- Widening existing inference would reinterpret published semantic, schema, grant, and egress identities.
+- An ambient registry or name/payload invoker permits effects outside the saved finite binding.
 - Fixed callbacks alone cannot represent a changing user-selected MCP catalog.
-- Remote schemas/annotations cannot establish authority, confidentiality, or
-  settlement guarantees.
-- Failing every Run on a tool error loses useful known-no-effect evidence;
-  uncertain effects still require stopping.
+- Remote schemas/annotations cannot establish authority, confidentiality, or settlement guarantees.
+- Failing every Run on a tool error loses useful known-no-effect evidence; uncertain effects still require stopping.
 
 ## Consequences
 
-The finite broker enables selected typed and remote tools while old profiles
-remain usable. Known failure becomes useful durable evidence; uncertainty stays
-conservative. The cost is additive contracts, a worker ABI, exact approval and
-selection machinery, private result custody, and stricter compatibility gates.
-The companion fixes mechanical fields, limits, digest preimages, package bytes,
-transitions, and vectors. Those rules do not attest to a remote server's
-honesty, sandbox a trusted-host plugin, or authorize release qualification.
+The finite broker enables selected typed and remote tools while old profiles remain usable. Known failure becomes useful
+durable evidence; uncertainty stays conservative. The cost is additive contracts, a worker ABI, exact approval and
+selection machinery, private result custody, and stricter compatibility gates. The companion fixes fields, limits,
+digests, package bytes, transitions and vectors. It does not attest to server honesty, sandbox plugins, or authorize
+release qualification.

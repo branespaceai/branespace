@@ -160,10 +160,13 @@ def delete_connection_with_secret_events(
     connection_origin: ConnectionOrigin,
     secret_origin: SecretOrigin,
     actor_id: str | None,
+    require_local_cleanup=None,
 ) -> ConnectionDeleteResult:
     event_store = SQLiteEventStore(connection)
     transactions = SQLiteUnitOfWork(connection)
     with transactions.transaction():
+        if require_local_cleanup is not None and require_local_cleanup() is not None:
+            raise SecretCommandError("connection credential cleanup is incomplete.")
         for owned_ref in owned_secret_refs:
             event_store.append(
                 event_type=SECRET_DELETED_EVENT_TYPE,

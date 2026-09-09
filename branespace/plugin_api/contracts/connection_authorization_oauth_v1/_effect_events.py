@@ -7,8 +7,11 @@ from dataclasses import dataclass
 
 from branespace.kernel.domain.external_authorizations.effects import ExternalEffectState
 
+from ._ceremony_effects import OAuthCeremonyEffect, OAuthPendingAttempt
+from ._effects import OAUTH_BROWSER_LAUNCH, OAUTH_CODE_EXCHANGE, OAUTH_TOKEN_REFRESH
 from ._issuer_candidates import OAuthAuthorizationServerCandidates
 from ._metadata_effects import OAuthMetadataEffect
+from ._refresh import OAuthRefreshEffect
 from ._values import (
     OAuthContractValidationError,
     bounded_value,
@@ -43,6 +46,10 @@ EFFECT_EVENT_FIELDS = {
 SERVER_RESERVED_FIELDS = EFFECT_EVENT_FIELDS[EFFECT_RESERVED_EVENT] | {
     "authorization_server_candidates_record",
     "authorization_server_candidates_digest",
+}
+CEREMONY_RESERVED_FIELDS = EFFECT_EVENT_FIELDS[EFFECT_RESERVED_EVENT] | {
+    "pending_record",
+    "pending_record_digest",
 }
 TRACE_COORDINATES = frozenset(
     (
@@ -94,21 +101,32 @@ def _invalid():
 
 @dataclass(frozen=True, slots=True)
 class OAuthMetadataEffectSnapshot:
-    record: OAuthMetadataEffect
+    record: OAuthMetadataEffect | OAuthCeremonyEffect | OAuthRefreshEffect
     state: ExternalEffectState
     trace: object = None
     candidates: OAuthAuthorizationServerCandidates | None = None
+    pending: OAuthPendingAttempt | None = None
 
     def __post_init__(self):
         if (
-            type(self.record) is not OAuthMetadataEffect
+            type(self.record) not in (OAuthMetadataEffect, OAuthCeremonyEffect, OAuthRefreshEffect)
             or type(self.state) is not ExternalEffectState
             or (self.state.stage == "traced") != (self.trace is not None)
         ):
             _invalid()
         if self.trace is not None:
             object.__setattr__(self, "trace", validate_trace(self.record, self.state, self.trace))
-        if self.record.payload["authority_scope"]["metadata_role"] == "authorization_server":
+        if type(self.record) is OAuthCeremonyEffect:
+            if (
+                type(self.pending) is not OAuthPendingAttempt
+                or self.candidates is not None
+                or self.pending.digest
+                != self.record.payload["authority_scope"]["pending_record_digest"]
+            ):
+                _invalid()
+        elif self.pending is not None:
+            _invalid()
+        if self.record.payload["authority_scope"].get("metadata_role") == "authorization_server":
             if type(self.candidates) is not OAuthAuthorizationServerCandidates:
                 _invalid()
             self.candidates.require_invocation(self.record)
@@ -116,15 +134,32 @@ class OAuthMetadataEffectSnapshot:
             _invalid()
 
 
+def trace_coordinates(invocation):
+    return (
+        (TRACE_COORDINATES - {"initiator"}) | {"caller_plugin_id"}
+        if type(invocation) is OAuthRefreshEffect
+        else TRACE_COORDINATES
+    )
+
+
+def _token_mutation(invocation):
+    return type(invocation) is OAuthRefreshEffect or (
+        type(invocation) is OAuthCeremonyEffect and invocation.kind == "code_exchange"
+    )
+
+
 def validate_trace(invocation, state, value):
-    v = record(bounded_value(value, maximum_bytes=16384), TRACE_FIELDS)
+    coordinates = trace_coordinates(invocation)
+    v = record(
+        bounded_value(value, maximum_bytes=16384), (TRACE_FIELDS - TRACE_COORDINATES) | coordinates
+    )
     if (
         v["schema_id"] != TRACE_SCHEMA_ID
         or type(v["schema_version"]) is not int
         or v["schema_version"] != 1
         or any(
             v[k] != invocation.payload[k] or type(v[k]) is not type(invocation.payload[k])
-            for k in TRACE_COORDINATES
+            for k in coordinates
         )
         or v["invocation_digest"] != invocation.digest
         or v["payload_persisted"] is not False
@@ -137,11 +172,32 @@ def validate_trace(invocation, state, value):
         digest(v["private_result_commitment_digest"])
         if not state.dispatched or v["diagnostic_code"] is not None:
             _invalid()
-    elif v["terminal_state"] == "failed":
+    elif v["terminal_state"] in ("failed", "outcome_unknown"):
+        allowed = (
+            FAILURE_DIAGNOSTICS
+            if type(invocation) is OAuthMetadataEffect
+            else {
+                "browser_launch_failed",
+                "token_transport_unavailable",
+                "token_provider_failed",
+                "parents_changed",
+                "expired",
+                "interrupted",
+            }
+        )
         if (
             v["private_result_commitment_digest"] is not None
             or type(v["diagnostic_code"]) is not str
-            or v["diagnostic_code"] not in FAILURE_DIAGNOSTICS
+            or v["diagnostic_code"] not in allowed
+            or (
+                v["terminal_state"] == "outcome_unknown"
+                and (not state.dispatched or not _token_mutation(invocation))
+            )
+            or (
+                _token_mutation(invocation)
+                and state.dispatched
+                and v["terminal_state"] != "outcome_unknown"
+            )
         ):
             _invalid()
     else:
@@ -158,12 +214,18 @@ def trace_record(current, *, result_commitment_digest=None, diagnostic_code=None
         {
             "schema_id": TRACE_SCHEMA_ID,
             "schema_version": 1,
-            **{f: current.record.payload[f] for f in TRACE_COORDINATES},
+            **{f: current.record.payload[f] for f in trace_coordinates(current.record)},
             "invocation_digest": current.record.digest,
             "dispatch_classification": "possibly_dispatched"
             if current.state.dispatched
             else "not_dispatched",
-            "terminal_state": "succeeded" if result_commitment_digest is not None else "failed",
+            "terminal_state": "succeeded"
+            if result_commitment_digest is not None
+            else (
+                "outcome_unknown"
+                if _token_mutation(current.record) and current.state.dispatched
+                else "failed"
+            ),
             "private_result_commitment_digest": result_commitment_digest,
             "diagnostic_code": diagnostic_code,
             "payload_persisted": False,
@@ -172,8 +234,8 @@ def trace_record(current, *, result_commitment_digest=None, diagnostic_code=None
     )
 
 
-def effect_event(invocation, current=None, *, trace=None, candidates=None):
-    if type(invocation) is not OAuthMetadataEffect or (
+def effect_event(invocation, current=None, *, trace=None, candidates=None, pending=None):
+    if type(invocation) not in (OAuthMetadataEffect, OAuthCeremonyEffect, OAuthRefreshEffect) or (
         current is not None
         and (type(current) is not OAuthMetadataEffectSnapshot or current.record != invocation)
     ):
@@ -181,6 +243,8 @@ def effect_event(invocation, current=None, *, trace=None, candidates=None):
     if candidates is not None and (
         current is not None or type(candidates) is not OAuthAuthorizationServerCandidates
     ):
+        _invalid()
+    if pending is not None and (current is not None or type(pending) is not OAuthPendingAttempt):
         _invalid()
     revision = 1 if current is None else current.state.revision + 1
     value = {
@@ -207,6 +271,8 @@ def effect_event(invocation, current=None, *, trace=None, candidates=None):
                 "authorization_server_candidates_record": candidates.payload,
                 "authorization_server_candidates_digest": candidates.digest,
             }
+        if pending is not None:
+            value |= {"pending_record": pending.payload, "pending_record_digest": pending.digest}
     else:
         kind = EFFECT_DISPATCHED_EVENT
         value |= {
@@ -237,10 +303,21 @@ def replay_effect_event(current, event_type, payload):
         current is not None and type(current) is not OAuthMetadataEffectSnapshot
     ):
         _invalid()
+    ceremony = (
+        event_type == EFFECT_RESERVED_EVENT
+        and isinstance(payload, Mapping)
+        and isinstance(payload.get("invocation_record"), Mapping)
+        and payload["invocation_record"].get("capability_name")
+        in (OAUTH_BROWSER_LAUNCH.capability_name, OAUTH_CODE_EXCHANGE.capability_name)
+    )
     fields = (
-        SERVER_RESERVED_FIELDS
-        if _server_reservation(event_type, payload)
-        else EFFECT_EVENT_FIELDS[event_type]
+        CEREMONY_RESERVED_FIELDS
+        if ceremony
+        else (
+            SERVER_RESERVED_FIELDS
+            if _server_reservation(event_type, payload)
+            else EFFECT_EVENT_FIELDS[event_type]
+        )
     )
     v = record(bounded_value(payload, maximum_bytes=_event_limit(event_type, payload)), fields)
     for field in ("subject_id", "effect_id", "operation_id", "authorization_id"):
@@ -259,19 +336,34 @@ def replay_effect_event(current, event_type, payload):
     if current is None:
         if event_type != EFFECT_RESERVED_EVENT:
             _invalid()
-        invocation = OAuthMetadataEffect(v["invocation_record"])
+        invocation = (
+            OAuthCeremonyEffect
+            if ceremony
+            else (
+                OAuthRefreshEffect
+                if v["invocation_record"].get("capability_name")
+                == OAUTH_TOKEN_REFRESH.capability_name
+                else OAuthMetadataEffect
+            )
+        )(v["invocation_record"])
         if invocation.digest != v["invocation_digest"]:
             _invalid()
         state, trace, candidates = ExternalEffectState(), None, None
+        pending = None
         if fields == SERVER_RESERVED_FIELDS:
             candidates = OAuthAuthorizationServerCandidates(
                 v["authorization_server_candidates_record"]
             )
             if candidates.digest != v["authorization_server_candidates_digest"]:
                 _invalid()
+        if ceremony:
+            pending = OAuthPendingAttempt(v["pending_record"])
+            if pending.digest != v["pending_record_digest"]:
+                _invalid()
     else:
         invocation = current.record
         candidates = current.candidates
+        pending = current.pending
         trace = None
         if event_type == EFFECT_DISPATCHED_EVENT:
             if (
@@ -292,4 +384,4 @@ def replay_effect_event(current, event_type, payload):
         for f in ("effect_id", "operation_id", "authorization_id", "lease_generation")
     ):
         _invalid()
-    return OAuthMetadataEffectSnapshot(invocation, state, trace, candidates)
+    return OAuthMetadataEffectSnapshot(invocation, state, trace, candidates, pending)

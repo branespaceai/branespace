@@ -85,7 +85,11 @@ class OAuthMetadataProviderTests(unittest.TestCase):
                 runtime_artifact_revision=revision,
             )
         cls.runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
-        handlers = cls.runtime.provider_handlers
+        handlers = tuple(
+            handler
+            for handler in cls.runtime.provider_handlers
+            if handler.provider_id == OAUTH_METADATA_READ.provider_id
+        )
         if len(handlers) != 1 or handlers[0].provider_id != OAUTH_METADATA_READ.provider_id:
             raise AssertionError(
                 [(item.plugin_id, item.state, item.detail) for item in cls.runtime.plugin_results]

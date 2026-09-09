@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -72,7 +73,7 @@ def remote_catalog_binding_choices(
         raise ValueError
     sources, bindings, origins = set(), [], []
     for operation_id in operation_ids:
-        observation, revision = catalog._binding_observation(operation_id)
+        observation, revision = catalog._binding_observation(operation_id, maintenance=True)
         selection, generation = (
             observation.requirement.selection,
             observation.requirement.generation,
@@ -83,7 +84,7 @@ def remote_catalog_binding_choices(
             selection.connection_binding_digest,
         )
         authentication = selection.endpoint_projection.payload["authentication_class"]
-        if source_key in sources or authentication not in {"none", "static_bearer"}:
+        if source_key in sources or authentication not in {"none", "static_bearer", "oauth_bearer"}:
             raise ValueError
         sources.add(source_key)
         client = resolve_remote_tool_client(
@@ -171,11 +172,8 @@ def remote_catalog_binding_choices(
                         ),
                         "connection_binding_digest": selection.connection_binding_digest,
                         **{
-                            key: observation.requirement.authority.payload[key]
-                            for key in (
-                                "bearer_response_guard_digest",
-                                "recipient_confidentiality_acceptance_digest",
-                            )
+                            key: observation.requirement.authority.payload.get(key)
+                            for key in CONNECTION_COMMITMENT_FIELDS
                         },
                         **dict.fromkeys(
                             (
@@ -211,17 +209,29 @@ class PreparedRemoteFunctionTool:
     _operation_id: str
     _catalog: RemoteCatalogDiscovery = field(compare=False)
     _route: _ExactProviderRuntimeRouteSeal = field(compare=False)
+    _cutoff_ns: int = field(compare=False)
 
     def require_current(self) -> None:
         try:
-            item = self._catalog._binding_observation_at(
-                self.binding.payload["observed_catalog_revision"]
-            )
-            if item.journal.record.payload["operation_id"] != self._operation_id:
-                raise ValueError
+            self._binding_observation(maintenance=True)
             self._require_route_current()
         except Exception:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
+
+    def _binding_observation(self, *, maintenance=False):
+        value = self.binding.payload
+        item = self._catalog._saved_binding_observation_at(
+            value["observed_catalog_revision"],
+            value["remote_client_options_snapshot_id"],
+            maintenance=maintenance,
+        )
+        if (
+            item.journal.record.payload["operation_id"] != self._operation_id
+            or item.generation is not self._route._runtime_snapshot
+            or time.monotonic_ns() >= self._cutoff_ns
+        ):
+            raise ValueError
+        return item
 
     def _require_route_current(self) -> None:
         _revalidate_exact_provider_runtime_route(
@@ -313,40 +323,19 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
         or catalog._mounted is not mounted
     ):
         raise ValueError
-    candidates, prepared = {}, []
+    observations, prepared = {}, []
     for binding in selected:
         value = binding.payload
         revision = value["observed_catalog_revision"]
-        if revision not in candidates:
-            observation = catalog._binding_observation_at(revision)
-            operation_id = observation.journal.record.payload["operation_id"]
-            choices = remote_catalog_bindings(
-                catalog,
-                operation_ids=(operation_id,),
-                snapshot_id=value["tool_options_snapshot_id"],
-                model_compatibility_digest=value["model_tool_compatibility_digest"],
-                model_options_observation_digest=value["model_options_observation_digest"],
-                maximum_options=128,
+        key = (revision, value["remote_client_options_snapshot_id"])
+        if key not in observations:
+            observations[key] = catalog._saved_binding_observation_at(
+                revision, key[1], maintenance=True
             )
-            candidates[revision] = (
-                observation,
-                {item.payload["binding_id"]: item for item in choices},
-            )
-        observation, choices = candidates[revision]
-        candidate = choices[value["binding_id"]]
-        # Selection order changes the host alias and its definition commitment.
-        # SavedToolBinding independently validates that alias-bound definition;
-        # every remaining coordinate must equal the exact admitted candidate.
-        if {
-            key: item for key, item in value.items() if key not in ("ordinal", "definition_digest")
-        } != {
-            key: item
-            for key, item in candidate.payload.items()
-            if key not in ("ordinal", "definition_digest")
-        }:
-            raise ValueError
+        observation = observations[key]
+        _require_saved_binding_metadata(binding, observation)
         route = _seal_exact_provider_runtime_route(
-            runtime_snapshot=observation.requirement.generation,
+            runtime_snapshot=observation.generation,
             **{
                 key: value[key]
                 for key in (
@@ -368,6 +357,61 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
                 observation.journal.record.payload["operation_id"],
                 catalog,
                 route,
+                observation.cutoff_ns,
             )
         )
     return tuple(prepared)
+
+
+def _require_saved_binding_metadata(binding, observation):
+    """The canonical Profile owns its selected definition; current metadata must match."""
+    value, selected = binding.payload, observation.selection
+    operation_id = observation.journal.record.payload["operation_id"]
+    client = resolve_remote_tool_client(
+        observation.generation,
+        client_id=selected.client_binding.payload["client_id"],
+        connection_type_id=selected.client_binding.payload["connection_type_id"],
+    )
+    if client.binding != selected.client_binding:
+        raise ValueError
+    coordinates = client.binding.payload
+    provider = next(
+        item
+        for item in observation.generation.active_capabilities.descriptors_for("mcp.tool.invoke")
+        if item.provider_id == coordinates["invoke_provider_id"]
+    )
+    policy = next(
+        item
+        for item in client.owner.policies
+        if item.digest == coordinates["invoke_agent_tool_policy_digest"]
+    )
+    expected = {
+        "binding_id": str(
+            uuid.uuid5(
+                uuid.UUID(value["tool_options_snapshot_id"]),
+                "remote_mcp/" + operation_id + "/" + value["remote_tool_id"],
+            )
+        ),
+        "source_id": selected.source_binding.payload["source_id"],
+        "remote_source_binding_digest": selected.source_binding.digest,
+        "remote_client_binding_digest": client.binding.digest,
+        "provider_id": provider.provider_id,
+        "provider_plugin_id": provider.provider_plugin_id,
+        "capability_name": "mcp.tool.invoke",
+        "contract_steward_plugin_id": "ai.branespace.core.tools",
+        "contract_id": coordinates["invoke_contract_id"],
+        "contract_digest": coordinates["invoke_contract_digest"],
+        "activated_manifest_digest": client.owner.activated_manifest_digest,
+        "runtime_artifact_revision": client.owner.runtime_artifact_revision,
+        "effective_policy": combine_agent_tool_policy(
+            policy, active_provider_risk=provider.risk_class, contract=None
+        ),
+        "agent_tool_policy_digest": policy.digest,
+        "authentication_class": selected.endpoint_projection.payload["authentication_class"],
+        "remote_endpoint_projection_digest": selected.endpoint_projection.digest,
+        "endpoint_digest": selected.endpoint_projection.endpoint_digest,
+        "observed_catalog_digest": observation.journal.terminal_fact["catalog_digest"],
+        **{key: observation.authority.payload.get(key) for key in CONNECTION_COMMITMENT_FIELDS},
+    }
+    if any(value[name] != item for name, item in expected.items()):
+        raise ValueError

@@ -432,6 +432,7 @@ class PluginRuntimeLoadResult:
     _function_tool_contributions: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _authorization_profiles: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _authorization_metadata_adapters: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+    _authorization_resources: tuple[Any, ...] = field(default=(), repr=False, compare=False)
     _agent_tool_provider_option_resolvers: tuple[Any, ...] = field(
         default=(),
         repr=False,

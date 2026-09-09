@@ -130,7 +130,14 @@ class _FixtureEnvelope(RecordingHostCallbacks):
 
 
 class RemoteFunctionToolWorkerTests(unittest.TestCase):
-    def setUp(self, *, session_initializer=None, currentness_initializer=None, maximum_calls=32):
+    def setUp(
+        self,
+        *,
+        session_initializer=None,
+        currentness_initializer=None,
+        maximum_calls=32,
+        resource_base=None,
+    ):
         if session_initializer is None:
 
             def session_initializer(**values):
@@ -146,6 +153,7 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
                 remote_only=True,
                 worker_initializer=self.launch,
                 session_initializer=session_initializer,
+                base=resource_base,
             )
         h = self.h = self.base.harness
         limits = RunToolLimits.from_bindings(

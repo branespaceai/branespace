@@ -1,13 +1,14 @@
-"""Finite host-owned metadata discovery prefix. No browser, callback or credentials.
+"""Host-owned, consented OAuth discovery and browser ceremony.
 
-The internal context keeps its exclusive attempt across both reads. Until the
-credential ceremony is connected, leaving it explicitly cleans up this prefix;
-there is deliberately no public Connect command advertising OAuth readiness.
+The context holds one exclusive attempt through both metadata reads and the
+second consent. A launched ceremony survives context exit for the fixed Core
+callback; earlier exits clean up the undispatched attempt.
 """
 
 from __future__ import annotations
 
 import time
+import webbrowser
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -16,16 +17,30 @@ from branespace.app.runtime.oauth_metadata_http import (
     OAuthPublicDnsResolver,
 )
 from branespace.app.runtime.oauth_registration_terminal import (
+    review_oauth_ceremony,
     review_oauth_metadata_discovery,
     select_oauth_metadata_adapter,
 )
+from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.services.authorizations.browser_custody import OAuthBrowserCustody
+from branespace.app.services.authorizations.ceremony_effect_admission import (
+    OAuthCeremonyEffectAdmission,
+)
 from branespace.app.services.authorizations.client_registrations import oauth_callback_uri
-from branespace.app.services.authorizations.discovery_review import OAuthDiscoveryOptions
+from branespace.app.services.authorizations.discovery_review import (
+    OAuthCeremonyReview,
+    OAuthDiscoveryOptions,
+    require_saved_ceremony_inputs,
+)
 from branespace.app.services.authorizations.discovery_sources import resolve_oauth_discovery_source
 from branespace.app.services.authorizations.metadata_effect_admission import (
     OAuthMetadataEffectAdmission,
 )
 from branespace.app.services.authorizations.oauth_metadata_custody import OAuthMetadataCustody
+from branespace.app.services.authorizations.private_custody import (
+    OAuthPendingSecrets,
+    OAuthPrivateVault,
+)
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.plugin_runtime.authorization_metadata import (
     normalize_authorization_metadata,
@@ -36,6 +51,10 @@ from branespace.app.services.plugin_runtime.queries import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
+from branespace.data_layer.sqlite.authorizations.custody import (
+    custody_intent_digest,
+    observe_custody,
+)
 from branespace.data_layer.sqlite.authorizations.metadata_effects import (
     SQLiteAuthorizationMetadataEffectStore,
 )
@@ -48,6 +67,7 @@ from branespace.kernel.services.commands import CommandPolicy
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
+    OAuthBrowserLaunchResponse,
     OAuthMetadataReadResponse,
     OAuthPublicMetadataRequest,
     canonical_oauth_issuer,
@@ -60,9 +80,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_c
     OAuthIssuerSelectionProof,
     require_resource_header_method,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+    OAuthOperationSnapshot,
+)
 
 _COMMAND = "connection.authorization.oauth.connect"
-_POLICY = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli",)),))
+_POLICY = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, ("local.cli", "local.http")),))
 
 
 class OAuthDiscoveryUnavailable(RuntimeError):
@@ -83,14 +106,26 @@ class OAuthDiscoveryOutcomeUnknown(RuntimeError):
 
 @contextmanager
 def open_oauth_metadata_discovery(
-    *, home, plugin_source_roots, mounted_runtime, core_port, source_id, expected_source_revision
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    core_port,
+    source_id,
+    expected_source_revision,
+    replace_existing=False,
+    connection_id=None,
+    consumer_class="remote_mcp",
 ):
-    """Trusted controlling-terminal entry to the internal, initial-authorization prefix."""
+    """Trusted controlling-terminal entry to an initial authorization ceremony."""
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise OAuthDiscoveryUnavailable
     attempt = _DiscoveryAttempt(
         home, plugin_source_roots, mounted_runtime, core_port, source_id, expected_source_revision
     )
+    attempt._replace_existing = replace_existing
+    attempt._connection_id = connection_id
+    attempt._consumer_class = consumer_class
     with mounted_runtime.open_operation_scope() as runtime_scope:
         attempt._runtime_scope = runtime_scope
         try:
@@ -112,24 +147,68 @@ class _DiscoveryAttempt:
         self._roots = tuple(Path(root).resolve() for root in roots)
         self._mounted, self._callback = mounted, oauth_callback_uri(port)
         self._source_id, self._revision = source_id, revision
+        self._connection_id = None
+        self._consumer_class = "remote_mcp"
         self._runtime_scope = self._runtime = self._route = self._review = None
         self._decision = self._consume_expected = self._invocation = self._effect = None
         self._validated_result = self._resource_document = None
         self._candidates = None
         self._issuer_proof = self._issuer_proof_monotonic_end = None
+        self._ceremony_review = None
+        self._operation = self._saved_approval = None
+        self._pending = self._vault = self._vault_observation = None
+        self._effect_monotonic_end = None
+        self._effect_kind = "browser_launch"
+        self._owner = None
+        self._pending_monotonic_end = None
+        self._keep_pending = False
         self._discovery_deadline_ms = self._discovery_monotonic_end = None
         self._entered = self._reserved = self._uncertain = self._closed = False
         self._reason = "interrupted_before_exchange"
+        self._replace_existing = False
+        self._options = None
+        self._require_presenter_current = lambda: None
 
     @property
     def operation_id(self):
-        return None if self._review is None else self._review.operation.payload["operation_id"]
+        return None if self._operation is None else self._operation.payload["operation_id"]
 
     def start(self):
+        options = self.prepare_options()
+        selected = select_oauth_metadata_adapter(snapshot=options.snapshot)
+        if selected is None:
+            raise OAuthDiscoveryDeclined
+        review = self.prepare_discovery(options, selected)
+        approved = self.decide_review(
+            review,
+            review_oauth_metadata_discovery(display=review.display, approval=review.approval),
+        )
+        self.consume_discovery(approved)
+
+    def prepare_options(self, *, presenter_session_id=None):
         if self._entered:
             raise OAuthDiscoveryUnavailable
         self._entered = True
-        _POLICY.require_allowed(CommandRequest(_COMMAND, "local.cli", "local.node.operator"))
+        origin = "local.cli" if presenter_session_id is None else "local.http"
+        _POLICY.require_allowed(CommandRequest(_COMMAND, origin, "local.node.operator"))
+        self._load_runtime()
+
+        def prepare_options(store, effects, admission, scope, resolve):
+            inputs = resolve()
+            current = store.get_for_connection(
+                inputs.origin.connection_id, inputs.registration.payload["authorization_profile_id"]
+            )
+            return OAuthDiscoveryOptions.prepare(
+                inputs,
+                current,
+                replace_existing=self._replace_existing,
+                presenter_session_id=presenter_session_id,
+            )
+
+        self._options = self._writer(prepare_options)
+        return self._options
+
+    def _load_runtime(self):
         self._runtime = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -145,50 +224,57 @@ class _DiscoveryAttempt:
             require_context=True,
         )
 
-        def prepare_options(store, effects, admission, scope, resolve):
-            inputs = resolve()
-            current = store.get_for_connection(
-                inputs.origin.connection_id, inputs.registration.payload["authorization_profile_id"]
-            )
-            return OAuthDiscoveryOptions.prepare(inputs, current)
-
-        options = self._writer(prepare_options)
-        selected = select_oauth_metadata_adapter(snapshot=options.snapshot)
-        if selected is None:
-            raise OAuthDiscoveryDeclined
+    def prepare_discovery(self, options, selected):
+        if options is not self._options or self._operation is not None:
+            raise OAuthDiscoveryUnavailable
         self._review = options.choose(selected)
+        self._operation = self._review.operation
+        self._owner = OAuthWriterOwner(
+            home=self._home, authorization_id=self._operation.payload["authorization_id"]
+        )
         self._writer(
             lambda store, effects, admission, scope, resolve: store.prepare(
                 scope=scope,
-                operation=self._review.operation,
+                operation=self._operation,
                 approval=self._review.approval,
             )
         )
         self._reserved = True
-        accepted = review_oauth_metadata_discovery(
-            display=self._review.display, approval=self._review.approval
-        )
-        if type(accepted) is not bool:
+        return self._review
+
+    def decide_review(self, review, accepted, *, presenter_proof_digest=None):
+        if type(accepted) is not bool or (
+            review is not self._review and review is not self._ceremony_review
+        ):
             raise OAuthDiscoveryUnavailable
         successor = "approved" if accepted else "denied"
         self._decision = (
-            self._review.approval,
-            self._review.approval.transition(expected=self._review.approval, successor=successor),
-        )
-        decided = self._writer(
-            lambda store, effects, admission, scope, resolve: store.decide(
-                scope=scope,
-                expected=self._review.approval,
+            review.approval,
+            review.approval.transition(
+                expected=review.approval,
                 successor=successor,
-            )
+                presenter_proof_digest=presenter_proof_digest,
+            ),
         )
-        self._decision = None
+        try:
+            decided = self._writer(
+                lambda store, effects, admission, scope, resolve: store.decide(
+                    scope=scope,
+                    expected=review.approval,
+                    successor=successor,
+                    presenter_proof_digest=presenter_proof_digest,
+                )
+            )
+        finally:
+            self._decision = None
         if not accepted:
             self._reason = "denied"
             raise OAuthDiscoveryDeclined
-        self._consume_expected = next(
-            a for a in decided.approvals if a.payload["operation_id"] == self.operation_id
-        )
+        return decided.approvals[-1]
+
+    def consume_discovery(self, approved):
+        options = self._options
+        self._consume_expected = approved
         self._discovery_deadline_ms = min(
             self._review.approval.payload["deadline_epoch_ms"], time.time_ns() // 1_000_000 + 60000
         )
@@ -201,7 +287,16 @@ class _DiscoveryAttempt:
         self._consume_expected = None
 
     def _writer(self, work, *, live=True):
+        if live and self._decision is None:
+            # Resolve the presenter before the runtime/SQLite gates. The proof
+            # verifier holds its own lock only during the exact decision CAS.
+            self._require_presenter_current()
+
         def execute():
+            if self._operation is not None:
+                if self._owner is None:
+                    raise OAuthDiscoveryUnavailable
+                self._owner.require_current()
             if live:
                 if self._closed or self._uncertain:
                     raise OAuthDiscoveryUnavailable
@@ -224,16 +319,36 @@ class _DiscoveryAttempt:
                         source_id=self._source_id,
                         revision=self._revision,
                         callback_uri=self._callback,
+                        connection_id=self._connection_id,
+                        consumer_class=self._consumer_class,
                     )
 
                 def parents(operation, approval, participant_scope):
                     transactions.require_active_for_connection(participant_scope, connection=db)
-                    if participant_scope is not scope or self._review is None:
+                    if participant_scope is not scope:
                         raise OAuthDiscoveryUnavailable
-                    self._review.require_records(operation, approval)
+                    if self._saved_approval is not None:
+                        if operation != self._operation or approval != self._saved_approval:
+                            raise OAuthDiscoveryUnavailable
+                        require_saved_ceremony_inputs(
+                            inputs=resolve(),
+                            operation=operation,
+                            approval=approval,
+                            pending=self._pending,
+                        )
+                        return
+                    if self._review is None:
+                        raise OAuthDiscoveryUnavailable
+                    review = (
+                        self._review
+                        if approval.payload["phase"] == "metadata_discovery"
+                        else self._ceremony_review
+                    )
+                    if review is None:
+                        raise OAuthDiscoveryUnavailable
+                    review.require_records(operation, approval)
                     if resolve() != self._review.options.inputs:
                         raise OAuthDiscoveryUnavailable
-                    self._review.options.require_live()
 
                 def decision(before, after, participant_scope):
                     transactions.require_active_for_connection(participant_scope, connection=db)
@@ -242,8 +357,23 @@ class _DiscoveryAttempt:
 
                 def start(operation, approval, participant_scope):
                     transactions.require_active_for_connection(participant_scope, connection=db)
-                    if self._consume_expected != approval or operation != self._review.operation:
+                    if self._consume_expected != approval or operation != self._operation:
                         raise OAuthDiscoveryUnavailable
+                    if approval.payload["phase"] == "browser_ceremony":
+                        current, active, _ = self._current(store)
+                        next_operation = OAuthOperationSnapshot(
+                            active.record,
+                            active.state.advance(
+                                expected=active.state, successor="pending_callback"
+                            ),
+                        )
+                        admission.require_current(
+                            self._invocation,
+                            next_operation,
+                            approval.transition(expected=approval, successor="consumed"),
+                            current.lease,
+                            participant_scope,
+                        )
 
                 def effect_current(invocation, operation, approval, lease, participant_scope):
                     parents(operation.record, approval, participant_scope)
@@ -267,6 +397,19 @@ class _DiscoveryAttempt:
                     ):
                         raise OAuthDiscoveryUnavailable
 
+                def ceremony_current(
+                    invocation, operation, approval, pending, lease, participant_scope
+                ):
+                    parents(operation.record, approval, participant_scope)
+                    if (
+                        pending != self._pending
+                        or invocation != self._invocation
+                        or lease.operation_id != self.operation_id
+                        or self._effect_monotonic_end is None
+                        or time.monotonic() >= self._effect_monotonic_end
+                    ):
+                        raise OAuthDiscoveryUnavailable
+
                 store = SQLiteAuthorizationCeremonyStore(
                     db,
                     transactions=transactions,
@@ -274,19 +417,26 @@ class _DiscoveryAttempt:
                     require_presenter_decision=decision,
                     require_coordinator_start=start,
                 )
-                admission = (
-                    OAuthMetadataEffectAdmission(
-                        self._runtime, require_parents_current=effect_current
+                admission = None
+                if live:
+                    admission = (
+                        OAuthMetadataEffectAdmission(
+                            self._runtime, require_parents_current=effect_current
+                        )
+                        if self._pending is None
+                        else OAuthCeremonyEffectAdmission(
+                            self._runtime,
+                            kind=self._effect_kind,
+                            pending=self._pending,
+                            require_parents_current=ceremony_current,
+                        )
                     )
-                    if live
-                    else None
-                )
                 effects = SQLiteAuthorizationMetadataEffectStore(
                     store,
                     require_effect_current=admission.require_current if live else effect_current,
                     require_result=result,
                 )
-                with transactions.transaction() as scope:
+                with transactions.transaction() as scope, store.coherent_reads(scope):
                     return work(store, effects, admission, scope, resolve)
 
         try:
@@ -296,17 +446,17 @@ class _DiscoveryAttempt:
             raise OAuthDiscoveryOutcomeUnknown(self.operation_id) from None
 
     def _current(self, store):
-        current = store.get_authorization(self._review.operation.payload["authorization_id"])
+        current = store.get_authorization(self._operation.payload["authorization_id"])
         operation = next(
             o for o in current.operations if o.record.payload["operation_id"] == self.operation_id
         )
         approval = next(
-            a for a in current.approvals if a.payload["operation_id"] == self.operation_id
+            a for a in reversed(current.approvals) if a.payload["operation_id"] == self.operation_id
         )
         if (
             current.lease.operation_id != self.operation_id
             or current.lease.unresolved
-            or operation.record != self._review.operation
+            or operation.record != self._operation
         ):
             raise OAuthDiscoveryUnavailable
         return current, operation, approval
@@ -464,6 +614,36 @@ class _DiscoveryAttempt:
         )
         self._issuer_proof = proof
 
+    def approve_ceremony(self, *, allow_refresh):
+        review = self.prepare_ceremony(allow_refresh=allow_refresh)
+        return self.decide_review(
+            review, review_oauth_ceremony(display=review.display, approval=review.approval)
+        )
+
+    def prepare_ceremony(self, *, allow_refresh):
+        proof = self.issuer_selection_proof
+        if self._ceremony_review is not None:
+            raise OAuthDiscoveryUnavailable
+
+        def prepare(store, effects, admission, scope, resolve):
+            current, operation, first = self._current(store)
+            self._ceremony_review = OAuthCeremonyReview.prepare(
+                discovery=self._review,
+                first_approval=first,
+                proof=proof,
+                candidates=self._candidates,
+                allow_refresh=allow_refresh,
+                monotonic_end=self._issuer_proof_monotonic_end,
+            )
+            return store.prepare_ceremony(
+                scope=scope,
+                expected_operation=operation,
+                approval=self._ceremony_review.approval,
+            )
+
+        self._writer(prepare)
+        return self._ceremony_review
+
     @property
     def issuer_selection_proof(self):
         """Bounded output for the next review; this accessor grants no effect authority."""
@@ -479,6 +659,248 @@ class _DiscoveryAttempt:
         except ValueError:
             raise OAuthDiscoveryUnavailable from None
         return self._issuer_proof
+
+    def start_browser(self):
+        if self._pending is not None or self._ceremony_review is None:
+            raise OAuthDiscoveryUnavailable
+
+        def prepare(store, effects, admission, scope, resolve):
+            _, operation, approval = self._current(store)
+            self._ceremony_review.require_records(operation.record, approval)
+            return OAuthPendingSecrets.prepare(
+                operation=operation,
+                approval=approval,
+                generation=self._review.options.snapshot["authorization_generation"],
+            ), approval
+
+        (material, self._pending), approved = self._writer(prepare)
+        self._pending_monotonic_end = (
+            time.monotonic()
+            + max(0, self._pending.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000)
+            / 1000
+        )
+        self._vault = OAuthPrivateVault()
+        self._consume_expected = approved
+        try:
+
+            def reserve(store, effects, admission, scope, resolve):
+                current, operation, approval = self._current(store)
+                consumed = approval.transition(expected=approval, successor="consumed")
+                next_operation = OAuthOperationSnapshot(
+                    operation.record,
+                    operation.state.advance(expected=operation.state, successor="pending_callback"),
+                )
+                self._invocation = admission.prepare(operation=next_operation, approval=consumed)
+                self._effect_monotonic_end = (
+                    time.monotonic()
+                    + max(
+                        0,
+                        self._invocation.payload["deadline_epoch_ms"] - time.time_ns() // 1_000_000,
+                    )
+                    / 1000
+                )
+                updated = store.consume(
+                    scope=scope,
+                    expected=approval,
+                    browser_reservation=(self._pending, self._invocation),
+                )
+                return updated, admission.route
+
+            snapshot, route = self._writer(reserve)
+            self._consume_expected = None
+            self._effect = snapshot.effects[-1]
+            consumed = snapshot.approvals[-1]
+            item = snapshot.custody[-1]
+            evidence = self._vault.write_pending(
+                connection_id=self._operation.payload["connection_id"],
+                pending=self._pending,
+                material=material,
+                require_current=self._check_current,
+            )
+            self._record_vault(item, "written", evidence)
+        finally:
+            material.close()
+
+        request = self._invocation.request
+
+        def mark(commitment):
+            if commitment != request.digest:
+                raise OAuthDiscoveryUnavailable
+            self._effect = self._writer(
+                lambda store, effects, admission, scope, resolve: effects.dispatch(
+                    scope=scope, expected=self._effect
+                )
+            )
+
+        def parameters():
+            value = self._vault.read_pending(
+                connection_id=self._operation.payload["connection_id"],
+                pending=self._pending,
+                require_current=lambda: self._check_current(dispatched=True),
+            )
+            try:
+                return value.browser_parameters(
+                    request=request, pending=self._pending, approval=consumed
+                )
+            finally:
+                value.close()
+
+        custody = OAuthBrowserCustody(
+            request=request,
+            require_current=self._check_current,
+            mark_dispatch=mark,
+            load_parameters=parameters,
+            open_url=lambda url: webbrowser.open(url, new=2, autoraise=True),
+        )
+        try:
+            response = route._handler_callable(request, custody.context)
+            response = OAuthBrowserLaunchResponse(getattr(response, "payload", response))
+            commitment = custody.finish(response)
+            self._validated_result = (self._invocation.digest, commitment)
+            self._effect = self._writer(
+                lambda store, effects, admission, scope, resolve: effects.trace(
+                    scope=scope,
+                    expected=self._effect,
+                    trace=trace_record(self._effect, result_commitment_digest=commitment),
+                )
+            )
+            self._keep_pending = True
+            return self.operation_id
+        finally:
+            custody.close()
+            self._validated_result = None
+
+    def _record_vault(self, item, successor, evidence):
+        self._vault_observation = (item, successor, evidence)
+
+        def require_evidence(expected, status, digest, scope):
+            if self._vault_observation != (expected, status, digest):
+                raise OAuthDiscoveryUnavailable
+
+        try:
+            return self._writer(
+                lambda store, effects, admission, scope, resolve: observe_custody(
+                    store,
+                    scope=scope,
+                    expected=item,
+                    successor=successor,
+                    operation_id=self.operation_id,
+                    evidence_digest=evidence,
+                    require_evidence=require_evidence,
+                ),
+                live=False,
+            )
+        finally:
+            self._vault_observation = None
+
+    def accept_callback(self, *, query, callback_uri):
+        """Internal host receipt: invalid requests preserve the pending attempt."""
+        expected = None
+
+        def current(store, effects, admission, scope, resolve):
+            snapshot, operation, approval = self._current(store)
+            if (
+                self._pending is None
+                or operation.state.stage != "pending_callback"
+                or time.monotonic() >= self._pending_monotonic_end
+                or (expected is not None and (operation, approval) != expected)
+                or not self._pending.payload["issued_at_epoch_ms"]
+                <= time.time_ns() // 1_000_000
+                < self._pending.payload["deadline_epoch_ms"]
+                or not any(
+                    item.record["operation_id"] == self.operation_id
+                    and item.record["bundle_kind"] == "pending"
+                    and item.state.status == "written"
+                    for item in snapshot.custody
+                )
+            ):
+                raise OAuthDiscoveryUnavailable
+            store._require_live(scope, operation.record, approval)
+            return operation, approval
+
+        expected = self._writer(current)
+
+        def still_current():
+            self._writer(current)
+
+        material = self._vault.read_pending(
+            connection_id=expected[0].record.payload["connection_id"],
+            pending=self._pending,
+            require_current=still_current,
+        )
+        validated = None
+        try:
+            validated = material.validate_callback(
+                query=query,
+                callback_uri=callback_uri,
+                pending=self._pending,
+                operation=expected[0],
+                approval=expected[1],
+            )
+
+            def received(operation, pending, callback, scope):
+                if (
+                    operation != expected[0]
+                    or pending != self._pending
+                    or callback != validated.admission
+                ):
+                    raise OAuthDiscoveryUnavailable
+
+            self._writer(
+                lambda store, effects, admission, scope, resolve: store.admit_callback(
+                    scope=scope,
+                    expected_operation=expected[0],
+                    pending=self._pending,
+                    callback=validated.admission,
+                    require_received=received,
+                )
+            )
+            return validated
+        except Exception:
+            if validated is not None:
+                validated.close()
+            raise OAuthDiscoveryUnavailable from None
+        finally:
+            material.close()
+
+    def _cleanup_pending(self):
+        if self._pending is None or self._vault is None:
+            return
+
+        def held(store, effects, admission, scope, resolve):
+            current, _, _ = self._current(store)
+            return next(
+                (
+                    item
+                    for item in current.custody
+                    if item.record["operation_id"] == self.operation_id
+                ),
+                None,
+            )
+
+        item = self._writer(held, live=False)
+        if item is None or item.state.status == "proven_deleted":
+            return
+        if item.state.status != "deletion_pending":
+            item = self._record_vault(
+                item, "deletion_pending", custody_intent_digest(item.record, "deletion_pending")
+            )
+
+        def current():
+            if self._writer(held, live=False) != item:
+                raise OAuthDiscoveryUnavailable
+
+        proof = self._vault.delete_pending(
+            connection_id=self._operation.payload["connection_id"],
+            pending=self._pending,
+            require_current=current,
+        )
+        self._record_vault(item, "proven_deleted", proof)
+
+    def cancel_pending(self):
+        self._keep_pending = False
+        self._reason = "cancelled"
+        self.close()
 
     def _normalize(self, document):
         choice = self._review.approval.payload["parents"]["adapter_choice"]
@@ -538,11 +960,20 @@ class _DiscoveryAttempt:
             raise OAuthDiscoveryUnavailable
 
     def close(self):
+        try:
+            self._finish_context()
+        finally:
+            if self._owner is not None:
+                self._owner.close()
+                self._owner = None
+
+    def _finish_context(self):
         if self._closed:
             return
         self._closed = True
-        if not self._reserved or self._uncertain:
+        if not self._reserved or self._uncertain or self._keep_pending:
             return
+        self._cleanup_pending()
 
         def cancel(store, effects, admission, scope, resolve):
             _, operation, _ = self._current(store)

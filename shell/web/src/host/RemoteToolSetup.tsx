@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { ConnectionRecord } from "../contracts/connections";
+import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../contracts/oauthConnections";
+import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
 import {
   RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation,
   type RemoteClientOptions, type RemoteClientSelection, type RemoteSource,
@@ -11,6 +13,7 @@ interface RemoteToolSetupProps {
   readonly source: RemoteSource;
   readonly connections: readonly ConnectionRecord[];
   readonly operations: RemoteToolOperations | undefined;
+  readonly oauthOperations?: Partial<OAuthConnectionOperations>;
   readonly refreshRevision: number;
   readonly fixedConnectionId?: string;
   readonly disabled?: boolean;
@@ -25,6 +28,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const [optionId, setOptionId] = createSignal("");
   const [access, setAccess] = createSignal<RemoteCatalogAccess>();
   const [operation, setOperation] = createSignal<RemoteCatalogOperation | null>();
+  const [oauthStatus, setOAuthStatus] = createSignal<OAuthAuthorizationStatus>();
   const [loading, setLoading] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
@@ -51,7 +55,11 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     const current = operation();
     return current !== undefined && current !== null && ["reserved", "dispatch_started", "unavailable"].includes(current.status);
   });
-  const locked = createMemo(() => props.disabled === true || !enabled() || busy() || loading() || unknownAttempt() !== undefined);
+  const oauthReady = createMemo(() => props.source.authenticationClass !== "oauth_bearer" || (
+    oauthStatus()?.connectionId === selectedConnectionId() && oauthStatus()?.lifecycleState === "ready" &&
+    !oauthStatus()?.disconnectPending && (oauthStatus()?.refreshAvailable === true || (oauthStatus()?.expiresAtEpochMs ?? 0) > now())
+  ));
+  const locked = createMemo(() => props.disabled === true || !enabled() || !oauthReady() || busy() || loading() || unknownAttempt() !== undefined);
   const freshOptions = createMemo(() => options() !== undefined && now() < optionsDeadline());
   const freshAccess = createMemo(() => access() !== undefined && now() < accessDeadline());
   const savedGatewayName = createMemo(() => options()?.options.find((item) => item.clientId === selection()?.clientId)?.publicName ?? "Saved gateway unavailable");
@@ -250,6 +258,11 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         </label>
       </Show>
       <Show when={target() !== undefined}>
+        <Show when={props.source.authenticationClass === "oauth_bearer"}>
+          <OAuthConnectionSetup connectionId={selectedConnectionId()} operations={props.oauthOperations}
+            sourceId={props.source.sourceId} sourceRevision={props.source.revision}
+            refreshRevision={props.refreshRevision} nowEpochMs={now()} onStatusChange={setOAuthStatus} />
+        </Show>
         <div class="remote-tools__actions">
           <button class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
             onClick={() => void refresh()}>Refresh saved state</button>
@@ -287,7 +300,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             <div><dt>Destination</dt><dd>{reviewed().endpoint}</dd></div>
             <div><dt>Risk</dt><dd>{reviewed().riskClass}</dd></div>
             <div><dt>Access</dt><dd>{reviewed().grantStatus}</dd></div>
-            <div><dt>Authentication</dt><dd>{reviewed().authenticationClass === "static_bearer" ? "Bearer credential" : "No credentials"}</dd></div>
+            <div><dt>Authentication</dt><dd>{reviewed().authenticationClass === "oauth_bearer" ? "OAuth sign-in" : reviewed().authenticationClass === "static_bearer" ? "Bearer credential" : "No credentials"}</dd></div>
           </dl>
           <p>Allow this gateway to contact the destination and read its tool catalog. Calling tools requires separate authority.</p>
           <Show when={reviewed().recipientReview}>{(recipient) => <section aria-label="Credential recipient review">

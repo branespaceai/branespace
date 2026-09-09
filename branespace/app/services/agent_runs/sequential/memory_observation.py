@@ -12,8 +12,8 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_observation_terminal_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.substrate.events import Event
 
@@ -76,7 +76,7 @@ class SequentialMemoryObservationIdentity:
             "memory_scope_digest",
         ):
             _require_digest(field_name, getattr(self, field_name))
-        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if self.execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise ValueError("execution_profile is not a supported sequential profile.")
 
 

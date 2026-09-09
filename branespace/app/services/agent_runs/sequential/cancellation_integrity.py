@@ -88,6 +88,7 @@ class SequentialAgentRunCancellationIntegrityFence:
     ) -> None:
         from branespace.app.services.agent_runs.function_tools.currentness import (
             FunctionToolRunCurrentness,
+            _FunctionToolLiveCancellationCurrentness,
         )
 
         if (
@@ -96,6 +97,7 @@ class SequentialAgentRunCancellationIntegrityFence:
             not in {
                 SequentialAgentExecutionCurrentnessCustody,
                 FunctionToolRunCurrentness,
+                _FunctionToolLiveCancellationCurrentness,
             }
             or not callable(getattr(approvals, "get_nonterminal_for_run", None))
             or not callable(

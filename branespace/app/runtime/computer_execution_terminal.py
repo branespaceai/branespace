@@ -350,6 +350,7 @@ class ComputerExecutionControllingTerminalSession:
         *,
         display_bytes: bytes,
         accepted_phrases: tuple[bytes, ...],
+        interruption_event: threading.Event | None = None,
     ) -> int:
         """Return only the index of one exact visible resource selection.
 
@@ -363,6 +364,7 @@ class ComputerExecutionControllingTerminalSession:
             expected_phrases=accepted_phrases,
             expected_state="opened",
             reject_unmatched=True,
+            interruption_event=interruption_event,
         )
         if selected is None:  # defensive: reject_unmatched prevents this
             raise ComputerExecutionControllingTerminalInputError from None

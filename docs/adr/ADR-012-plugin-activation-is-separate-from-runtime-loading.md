@@ -6,6 +6,11 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-160 on 2026-09-09: host-validated inert authorization declarations
+may publish immutable catalog records after successful exact activation, including
+for connection-only releases. Publication does not require runtime loading and
+does not choose a registration or confer authorization.
+
 ## Context
 
 Source discovery, administrative lifecycle, contract admission, and executable

@@ -1,8 +1,8 @@
 """Live saved Profile and selected computer joined to one private consent packet.
 
-Preparation creates no challenge, grant, Job, Run, worker or effect. The initial
+Preparation uses existing paired Memory authority when selected. The initial
 coordinator must still persist and consume approval, prove authority current,
-and transfer computer/token custody before starting a worker.
+and transfer the prepared custody before creating a worker or dispatching effects.
 """
 
 from __future__ import annotations
@@ -14,21 +14,38 @@ from threading import get_ident
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from branespace.app.services.agent_runs.function_tools.construction_preparation import (
+    PreparedFunctionToolConstruction,
+    prepare_function_tool_construction,
+)
+from branespace.app.services.agent_runs.function_tools.delegation_preparation import (
+    prepare_function_tool_delegations,
+)
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
 from branespace.app.services.agent_runs.sequential.initial_composition import (
     _require_initial_composition,
 )
+from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+    SequentialBoundMemoryInitialOwner,
+)
+from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+    _SequentialBoundMemoryPreparation,
+)
+from branespace.app.services.agent_runs.sequential.preparation import _contextual_artifact_inputs
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     PreparedFunctionToolProfile,
 )
-from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.initial_consent import (
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
-    FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
-    FUNCTION_TOOL_WARNING_ID,
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_WARNING_ID,
+    function_tool_initial_schemas,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator, AgentRunRequest
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
@@ -43,7 +60,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     generate_sequential_run_presenter_nonce,
     new_sequential_run_challenge_packet,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunAuthorityScope,
+    SequentialAgentRunBinding,
+    sequential_agent_run_authority_scope,
+)
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
@@ -69,17 +90,28 @@ class PreparedFunctionToolInitialConsent:
     computer_plan: AgentRunSequentialComputerPlan = field(repr=False)
     owner_thread: int
     operation_workspace: AgentSessionOperationWorkspace | None = field(default=None, repr=False)
+    memory: _SequentialBoundMemoryPreparation | None = field(default=None, repr=False)
+    memory_owner: SequentialBoundMemoryInitialOwner | None = field(default=None, repr=False)
+    authority: SequentialAgentRunAuthorityScope | None = field(default=None, repr=False)
+    artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
+    construction: PreparedFunctionToolConstruction | None = field(default=None, repr=False)
 
     def require_current(self, *, now: datetime | None = None) -> None:
         try:
             issued = _instant(now)
             plan = self.prepare_result.plan.payload
+            if self.construction is not None:
+                self.construction.require_current()
+                if self.construction.display != plan.get("response_construction"):
+                    raise ValueError
+            elif "response_construction" in plan:
+                raise ValueError
             if self.owner_thread != get_ident() or not (
                 plan["issued_at"] <= _timestamp(issued) < plan["challenge_expires_at"]
             ):
                 raise ValueError
             if (
-                self.profile.bind_memory_disabled(computer=self.computer) != self.binding
+                self.profile.bind(computer=self.computer, memory=self.memory) != self.binding
                 or self.profile.record.preset_id != plan["saved_profile_id"]
                 or self.profile.record.revision != plan["saved_profile_revision"]
                 or self.computer._challenge_token_for_currentness()
@@ -87,6 +119,28 @@ class PreparedFunctionToolInitialConsent:
             ):
                 raise ValueError
             if self.computer_plan != _computer_plan(self.prepare_result):
+                raise ValueError
+            delegations = prepare_function_tool_delegations(
+                self.profile,
+                self.prepare_result.challenge_packet.prepare_request.payload.get(
+                    "function_tool_delegations", ()
+                ),
+            )
+            if delegations != plan.get("function_tool_delegations", ()):
+                raise ValueError
+            if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or (
+                self.binding.payload["execution_profile"] == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+            ) != bool(self.artifact_inputs):
+                raise ValueError
+            if self.binding.payload["memory_mode"] == "bound":
+                if type(self.memory_owner) is not SequentialBoundMemoryInitialOwner:
+                    raise ValueError
+                self.memory_owner._exact_plans_for_consumption_fence(
+                    prepare_result=self.prepare_result,
+                    binding=self.binding,
+                    authority_scope=self.authority,
+                )
+            elif self.memory is not None or self.memory_owner is not None:
                 raise ValueError
             presenter = self.computer._web_presenter_context_for_operation_approval()
             if plan["presenter_session_id"] != (
@@ -125,8 +179,13 @@ def _prepare_initial_consent(
     computer_predicates: Sequence[Mapping[str, Any]],
     now: datetime | None = None,
     operation_workspace: AgentSessionOperationWorkspace | None = None,
+    memory: _SequentialBoundMemoryPreparation | None = None,
+    artifact_inputs: tuple[Mapping[str, Any], ...] = (),
+    function_tool_delegations=(),
+    response_construction=None,
 ) -> PreparedFunctionToolInitialConsent:
     """The entrypoint selects a surface; actual computer custody must agree."""
+    memory_owner = None
     try:
         if (
             type(profile) is not PreparedFunctionToolProfile
@@ -137,9 +196,23 @@ def _prepare_initial_consent(
         if (presenter is not None) != require_web_presenter:
             raise ValueError
         issued = _instant(now)
-        binding = profile.bind_memory_disabled(computer=computer)
+        binding = profile.bind(computer=computer, memory=memory)
         value, policy = binding.payload, computer.policy.payload
+        artifact_inputs = _contextual_artifact_inputs(artifact_inputs)
+        if (value["execution_profile"] == CONTEXTUAL_FUNCTION_TOOLS_PROFILE) != bool(
+            artifact_inputs
+        ):
+            raise ValueError
         model = profile.agent.model.authority_scope.payload
+        delegations = prepare_function_tool_delegations(profile, function_tool_delegations)
+        construction = prepare_function_tool_construction(
+            profile=profile,
+            selection=response_construction,
+            command_origin="local.http" if require_web_presenter else "local.cli",
+        )
+        schemas = function_tool_initial_schemas(
+            delegated=bool(delegations), constructed=construction is not None
+        )
         descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
         selected = {
             "saved_profile_id": profile.record.preset_id,
@@ -148,7 +221,7 @@ def _prepare_initial_consent(
         }
         prepare = SequentialRunPrepareRequest(
             {
-                "schema_id": FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
+                "schema_id": schemas["prepare_request"],
                 "schema_version": 1,
                 **selected,
                 **{
@@ -164,7 +237,7 @@ def _prepare_initial_consent(
                     )
                 },
                 **{
-                    f"{prefix}_{key}": None
+                    f"{prefix}_{key}": getattr(profile.record.document, f"{prefix}_{key}")
                     for prefix in ("image_generation", "web_search")
                     for key in ("provider_id", "provider_plugin_id", "model_id")
                 },
@@ -177,6 +250,12 @@ def _prepare_initial_consent(
                 "computer_allowance": policy["computer_allowance"],
                 "delegation_lifetime_seconds": policy["delegation_lifetime_seconds"],
                 "request": request,
+                **({"function_tool_delegations": function_tool_delegations} if delegations else {}),
+                **(
+                    {"response_construction": construction.selection.payload}
+                    if construction is not None
+                    else {}
+                ),
             }
         )
         packet = new_sequential_run_challenge_packet(
@@ -189,7 +268,7 @@ def _prepare_initial_consent(
         )
         plan = SequentialRunDisplayedPlan(
             {
-                "schema_id": FUNCTION_TOOL_PLAN_SCHEMA_ID,
+                "schema_id": schemas["plan"],
                 "schema_version": 1,
                 **selected,
                 **{
@@ -255,9 +334,41 @@ def _prepare_initial_consent(
                     else "agent.run.request.sequential_conversation_contextual.v3"
                 ),
                 "function_tool_warning_id": FUNCTION_TOOL_WARNING_ID,
+                **(
+                    {"response_construction": construction.display}
+                    if construction is not None
+                    else {}
+                ),
+                **(
+                    {
+                        "function_tool_delegations": delegations,
+                        "function_tool_delegation_deadline": _timestamp(
+                            issued + timedelta(seconds=policy["delegation_lifetime_seconds"])
+                        ),
+                    }
+                    if delegations
+                    else {}
+                ),
             }
         )
         prepare_result = build_sequential_run_prepare_result(packet, plan)
+        origin = plan.payload["command_origin"]
+        authority = sequential_agent_run_authority_scope(
+            initiator=AgentRunInitiator.for_local_operator(command_origin=origin),
+            binding=binding,
+            plan_commitment=prepare_result.plan_commitment,
+        )
+        if memory is not None:
+            memory_owner = memory.finalize_initial_owner(
+                app_home=profile.home,
+                source_roots=profile.source_roots,
+                mounted_runtime=profile.mounted_runtime,
+                binding=binding,
+                authority_scope=authority,
+                prepare_result=prepare_result,
+                request=AgentRunRequest.from_sequential_payload(request),
+                command_origin=origin,
+            )
         result = PreparedFunctionToolInitialConsent(
             profile,
             computer,
@@ -266,10 +377,17 @@ def _prepare_initial_consent(
             _computer_plan(prepare_result),
             get_ident(),
             operation_workspace,
+            memory,
+            memory_owner,
+            authority,
+            artifact_inputs,
+            construction,
         )
         result.require_current(now=issued)
         return result
     except Exception:
+        if memory_owner is not None:
+            memory_owner.revoke()
         raise FunctionToolInitialConsentUnavailable(_UNAVAILABLE) from None
 
 

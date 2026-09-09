@@ -21,7 +21,12 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
     FunctionToolInitialWebDecisionRejected,
     prepare_function_tool_web_initial_run,
 )
-from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.agent_runs.sequential.live_cancellation import (
+    _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
+    build_sequential_web_computer_operation_approval_presenter,
+)
 from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionOutcomeUnknown,
@@ -32,24 +37,25 @@ from branespace.app.services.agent_sessions.function_tool_context import (
     prepare_function_tool_web_turn,
 )
 from branespace.app.services.agent_sessions.function_tool_execution import (
-    _inspect_bound_run,
     execute_function_tool_web_turn,
+    fail_unpublished_function_tool_turn,
 )
 from branespace.app.services.agent_sessions.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.agent_sessions.submission import submit_function_tool_web_turn
+from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterProof,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
-    function_tool_turn_by_id,
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+    SQLiteSequentialComputerOperationApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
@@ -62,7 +68,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengePacket,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.session_turns import (
+    AgentSessionTurnAttachment,
+    AgentSessionTurnState,
+    validate_agent_session_turn_attachments,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 
@@ -153,11 +163,19 @@ class FunctionToolWebTurn:
         computer_allowance,
         delegation_lifetime_seconds,
         idempotency_key,
+        computer_process_gates,
         activity_hub=None,
+        attachments=(),
+        attachment_egress_confirmed=False,
+        read_requests=(),
+        response_construction=None,
     ):
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._catalog, self._presenters = remote_catalog, presenter_registry
+        self._computer_gates = computer_process_gates
+        self._computer_presenter = None
+        self._live_control = None
         self._surface = dict(
             authority_scope=authority_scope,
             shell_origin=shell_origin,
@@ -179,6 +197,7 @@ class FunctionToolWebTurn:
         try:
             if (
                 type(mounted_runtime) is not MountedPluginRuntime
+                or type(computer_process_gates) is not ComputerExecutionProcessGates
                 or type(presenter_registry) is not InMemoryWebShellPresenterRegistry
                 or (activity_hub is not None and type(activity_hub) is not AgentSessionActivityHub)
             ):
@@ -206,6 +225,24 @@ class FunctionToolWebTurn:
             ):
                 raise ValueError
             self._blocks = tuple(text_blocks)
+            self._read_requests = bounded_json_value(
+                [] if type(read_requests) is tuple and not read_requests else read_requests,
+                maximum_bytes=131_072,
+            )
+            from branespace.kernel.domain.agent_tools.response_construction import (
+                construction_selection,
+            )
+
+            self._response_construction = (
+                None
+                if response_construction is None
+                else construction_selection(response_construction).payload
+            )
+            self._attachments = validate_agent_session_turn_attachments(
+                tuple(AgentSessionTurnAttachment(**item) for item in attachments),
+                attachment_egress_confirmed=attachment_egress_confirmed,
+            )
+            self._attachment_egress_confirmed = attachment_egress_confirmed
             self._selectors = dict(
                 preset_id=preset_id,
                 expected_revision=expected_revision,
@@ -376,6 +413,8 @@ class FunctionToolWebTurn:
                     roles=roles,
                     session_id=self._session_id,
                     text_blocks=self._blocks,
+                    attachments=self._attachments,
+                    attachment_egress_confirmed=self._attachment_egress_confirmed,
                     generation_id=generation,
                     idempotency_key=self._idempotency_key,
                 )
@@ -391,6 +430,8 @@ class FunctionToolWebTurn:
                     roles=roles,
                     claimed=claimed,
                     computer_predicates=[dict(predicate) for predicate in _PREDICATES],
+                    read_requests=self._read_requests,
+                    response_construction=self._response_construction,
                 )
                 owner = prepare_function_tool_web_initial_run(prepared)
                 with self._condition:
@@ -430,7 +471,12 @@ class FunctionToolWebTurn:
                         )
                     )
                     terminal = execute_function_tool_web_turn(
-                        custody, presenter_ready=self._presenter_ready, activity_sink=activity
+                        custody,
+                        presenter_ready=self._presenter_ready,
+                        activity_sink=activity,
+                        computer_process_gates=self._computer_gates,
+                        computer_presenter_factory=self._computer_presenter_factory,
+                        live_control_ready=self._live_control_ready,
                     )
                     self._publish(
                         "outcome_unknown"
@@ -466,7 +512,12 @@ class FunctionToolWebTurn:
                     unknown = True
             self._publish("outcome_unknown" if unknown else "unavailable")
         finally:
-            for resource in (self._presenter, self._custody, self._initial_owner):
+            for resource in (
+                self._computer_presenter,
+                self._presenter,
+                self._custody,
+                self._initial_owner,
+            ):
                 if resource is not None:
                     try:
                         resource.close()
@@ -475,6 +526,7 @@ class FunctionToolWebTurn:
             with self._condition:
                 self._blocks = self._pending = self._tool_session = None
                 self._initial_owner = self._custody = self._presenter = None
+                self._live_control = None
                 for _, reply in self._decisions.values():
                     if not reply.done():
                         reply.set_exception(FunctionToolWebTurnOutcomeUnknown())
@@ -523,6 +575,63 @@ class FunctionToolWebTurn:
             return result
         raise FunctionToolWebTurnUnavailable()
 
+    def _live_control_ready(self, control):
+        with self._condition:
+            if (
+                type(control) is not _SequentialAgentRunLiveCancellationControl
+                or self._live_control is not None
+                or self._turn is None
+                or (control.job_id, control.run_id) != (self._turn.job_id, self._turn.run_id)
+            ):
+                raise FunctionToolWebTurnUnavailable()
+            self._live_control = control
+            self._condition.notify_all()
+
+    def notify_durable_cancellation_request(self):
+        """The existing cancellation broker rechecks the canonical turn before CAS."""
+        with self._condition:
+            control, presenter = self._live_control, self._computer_presenter
+            self._condition.notify_all()
+        if control is None:
+            return
+        result = control.cancel(reason_code="operator_cancelled")
+        if result.state != "revoked" or presenter is None:
+            return
+        try:
+            pending = presenter.get_computer_operation_approval(
+                presenter_session_id=presenter.presenter_session_id
+            )
+            if pending.approval_id is not None:
+                with closing(connect_readonly_database(database_path(self._home))) as connection:
+                    approval = SQLiteSequentialComputerOperationApprovalStore(connection).get_by_id(
+                        pending.approval_id
+                    )
+                presenter.notify_durable_run_cancellation(approval)
+        except Exception:
+            presenter.close()
+            raise FunctionToolWebTurnOutcomeUnknown() from None
+
+    def _computer_presenter_factory(self, prepared, identity):
+        with self._condition:
+            if self._stop.is_set() or self._custody is None or self._computer_presenter is not None:
+                raise FunctionToolWebTurnUnavailable()
+            exact = self._custody._prepared
+            presenter = build_sequential_web_computer_operation_approval_presenter(
+                app_home=self._home,
+                challenge_id=exact.prepare_result.plan.payload["challenge_id"],
+                identity=identity,
+                computer=exact.computer,
+            )
+            self._computer_presenter = presenter
+            return presenter
+
+    def computer_presentation(self):
+        """The composition host routes the existing authenticated computer controls."""
+        with self._condition:
+            return (
+                None if self._stop.is_set() or self._finished.is_set() else self._computer_presenter
+            )
+
     def _presenter_ready(self, *, presenter, session):
         with self._condition:
             if self._stop.is_set() or self._presenter is not None:
@@ -531,41 +640,7 @@ class FunctionToolWebTurn:
         self._publish("running")
 
     def _fail_unpublished_turn(self, service, claimed, *, unknown):
-        with (
-            closing(connect_readonly_database(database_path(self._home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
-            if rows is None:
-                raise FunctionToolWebTurnOutcomeUnknown()
-            current = require_function_tool_turn(rows)
-        if current.state not in (
-            AgentSessionTurnState.RUNNING,
-            AgentSessionTurnState.CANCELLATION_REQUESTED,
-        ):
-            return
-        # Initial consumption can leave a zero-Move Run; shutdown or an
-        # interrupted publisher can also leave a worker prefix. Preserve any
-        # proven tail without retrying execution or asserting Run closure.
-        inspected = None if current.run_id is None else _inspect_bound_run(self._home, current)
-        moves = () if inspected is None else inspected["record"]["moves"]["items"]
-        service.fail_turn(
-            claimed=claimed,
-            generation_id=claimed.claimed_generation_id,
-            outcome_unknown=unknown or current.run_id is not None,
-            reason_code="function_tool_turn_outcome_unknown"
-            if unknown or current.run_id
-            else "function_tool_initial_unavailable",
-            reason=(
-                "The Run outcome could not be proven. Inspect the turn before submitting another request."
-                if unknown or current.run_id is not None
-                else "The function-tool Run could not start. Review its Profile and permissions."
-            ),
-            agent_run_invocation_id=current.agent_run_invocation_id,
-            job_id=current.job_id,
-            run_id=current.run_id,
-            move_id=None if not moves else moves[-1]["move_id"],
-        )
+        return fail_unpublished_function_tool_turn(service, claimed, unknown=unknown)
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):
         with self._condition:
@@ -624,7 +699,7 @@ class FunctionToolWebTurn:
     def begin_shutdown(self):
         self._stop.set()
         with self._condition:
-            custody, presenter = self._custody, self._presenter
+            custody, presenter, computer = self._custody, self._presenter, self._computer_presenter
             if self._thread is None:
                 self._blocks = None
                 self._finished.set()
@@ -633,6 +708,8 @@ class FunctionToolWebTurn:
         # an already-dispatched external effect. The worker records its result.
         if presenter is not None:
             presenter.close()
+        if computer is not None:
+            computer.close()
         if custody is not None:
             custody.close()
 

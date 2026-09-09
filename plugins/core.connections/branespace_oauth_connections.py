@@ -1,19 +1,37 @@
 """Fixed first-party OAuth effects; every actual effect is supplied by the host."""
 
+from urllib.parse import urlencode
+
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_BROWSER_LAUNCH,
+    OAUTH_CODE_EXCHANGE,
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
+    OAUTH_TOKEN_REFRESH,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
+    OAuthBrowserLaunchRequest,
+    OAuthBrowserLaunchResponse,
+    OAuthCodeExchangeRequest,
+    OAuthCodeExchangeResponse,
     OAuthMetadataReadRequest,
     OAuthMetadataReadResponse,
     OAuthPublicMetadataDocument,
     OAuthPublicMetadataRequest,
     OAuthPublicMetadataResult,
+    OAuthTokenRefreshRequest,
+    OAuthTokenRefreshResponse,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     OAuthEffectContext,
     OAuthMetadataHttpResponse,
+    OAuthPrivateBrowserParameters,
+    OAuthPrivateBrowserResult,
     OAuthPrivateMetadataResult,
+    OAuthPrivateTokenParameters,
+    OAuthPrivateTokenResult,
+    OAuthTokenHttpResponse,
+    encode_token_form,
+    parse_token_response,
 )
 
 
@@ -70,18 +88,119 @@ def normalize_public_metadata(request: OAuthPublicMetadataRequest) -> OAuthPubli
     )
 
 
+def launch_browser(request, context: OAuthEffectContext):
+    material = result = None
+    try:
+        sent = OAuthBrowserLaunchRequest(getattr(request, "payload", request))
+        context.require_browser_operation(sent)
+        material = context.browser_parameters
+        if type(material) is not OAuthPrivateBrowserParameters:
+            raise OAuthMetadataUnavailable
+        parameters = dict(material.consume_for(sent))
+        endpoint = parameters.pop("authorization_endpoint")
+        url = endpoint + "?" + urlencode(sorted(parameters.items()))
+        context.transport.launch_authorization_url(
+            request_commitment_digest=sent.digest, authorization_url=url
+        )
+        parameters = url = None
+        context.require_browser_operation(sent)
+        result = OAuthPrivateBrowserResult(sent)
+        commitment = context.result_sink.submit_browser(result)
+        return OAuthBrowserLaunchResponse(
+            {
+                "schema_version": 1,
+                "operation_id": sent.payload["operation_id"],
+                "outcome": "succeeded",
+                "private_result_commitment_digest": commitment,
+                "private_payload_serialized": False,
+            }
+        ).payload
+    except Exception:
+        raise OAuthMetadataUnavailable from None
+    finally:
+        parameters = url = None
+        if type(material) is OAuthPrivateBrowserParameters:
+            material.close()
+        if type(result) is OAuthPrivateBrowserResult:
+            result.close()
+
+
+def exchange_code(request, context: OAuthEffectContext):
+    return _exchange_token(request, context, OAuthCodeExchangeRequest, OAuthCodeExchangeResponse)
+
+
+def refresh_token(request, context: OAuthEffectContext):
+    return _exchange_token(request, context, OAuthTokenRefreshRequest, OAuthTokenRefreshResponse)
+
+
+def _exchange_token(request, context, request_type, response_type):
+    material = response = result = parameters = body = authorization = None
+    try:
+        sent = request_type(getattr(request, "payload", request))
+        context.require_token_operation(sent)
+        material = context.token_parameters
+        if type(material) is not OAuthPrivateTokenParameters:
+            raise OAuthMetadataUnavailable
+        parameters = material.consume_for(sent)
+        body, authorization = encode_token_form(parameters)
+        response = context.transport.exchange_token(
+            request_commitment_digest=sent.digest,
+            body=body,
+            authorization=authorization,
+        )
+        body = authorization = None
+        if type(response) is not OAuthTokenHttpResponse:
+            raise OAuthMetadataUnavailable
+        status, received = response.consume_for(sent)
+        observation = parse_token_response(
+            status=status,
+            body=received,
+            requested_scopes=parameters["scope"].split() if parameters["scope"] else (),
+        )
+        received = None
+        context.require_token_operation(sent)
+        result = OAuthPrivateTokenResult(sent, observation=observation)
+        observation = None
+        commitment = context.result_sink.submit_token(result)
+        return response_type(
+            {
+                "schema_version": 1,
+                "operation_id": sent.payload["operation_id"],
+                "outcome": "succeeded",
+                "private_result_commitment_digest": commitment,
+                "private_payload_serialized": False,
+            }
+        ).payload
+    except Exception:
+        raise OAuthMetadataUnavailable from None
+    finally:
+        parameters = body = authorization = received = observation = None
+        for capsule, kind in (
+            (material, OAuthPrivateTokenParameters),
+            (response, OAuthTokenHttpResponse),
+            (result, OAuthPrivateTokenResult),
+        ):
+            if type(capsule) is kind:
+                capsule.close()
+
+
 def register(context):
     context.declare_connection_authorization_profile(profile=STANDARD_OAUTH_AUTHORIZATION_PROFILE)
-    package = OAUTH_METADATA_READ
-    context.provide_capability(
-        provider_id=package.provider_id,
-        capability_name=package.capability_name,
-        risk_class=package.risk_class,
-        handler=read_metadata,
-    )
-    context.declare_provider_contract(
-        provider_id=package.provider_id,
-        steward_plugin_id=OAUTH_STEWARD_PLUGIN_ID,
-        contract_id=package.contract_id,
-        contract_digest=package.contract_digest,
-    )
+    for package, handler in (
+        (OAUTH_METADATA_READ, read_metadata),
+        (OAUTH_BROWSER_LAUNCH, launch_browser),
+        (OAUTH_CODE_EXCHANGE, exchange_code),
+        (OAUTH_TOKEN_REFRESH, refresh_token),
+    ):
+        context.provide_capability(
+            provider_id=package.provider_id,
+            capability_name=package.capability_name,
+            risk_class=package.risk_class,
+            handler=handler,
+        )
+        context.declare_provider_contract(
+            provider_id=package.provider_id,
+            steward_plugin_id=OAUTH_STEWARD_PLUGIN_ID,
+            contract_id=package.contract_id,
+            contract_digest=package.contract_digest,
+        )

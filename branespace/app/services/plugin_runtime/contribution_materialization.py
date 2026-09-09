@@ -33,6 +33,7 @@ from .agent_tool_facets import (
 )
 from .authorization_metadata import materialize_authorization_metadata_adapters
 from .authorization_profiles import materialize_authorization_profiles
+from .authorization_resources import materialize_authorization_resources
 from .commands import (
     retained_computer_resource_resolver_with_runtime_import_scope,
     retained_handler_with_runtime_import_scope,
@@ -684,6 +685,13 @@ def materialize_runtime_contribution(
 
     try:
         authorization_profiles = materialize_authorization_profiles(activated, context=context)
+        authorization_resources = materialize_authorization_resources(
+            activated,
+            context=context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+            sidecars=provider_contract_sidecars,
+        )
         authorization_metadata_adapters = materialize_authorization_metadata_adapters(
             activated,
             context=context,
@@ -733,6 +741,7 @@ def materialize_runtime_contribution(
             _function_tool_contributions=function_tool_contributions,
             _authorization_profiles=authorization_profiles,
             _authorization_metadata_adapters=authorization_metadata_adapters,
+            _authorization_resources=authorization_resources,
             _agent_tool_provider_option_resolvers=(agent_tool_provider_option_resolvers),
             _domain_record_external_authorities=domain_record_external_authorities,
             _relevance_provider_runtime_facets=relevance_provider_runtime_facets,

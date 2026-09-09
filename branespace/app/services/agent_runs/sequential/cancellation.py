@@ -220,7 +220,7 @@ class SequentialAgentRunCancellationCoordinator:
         delegations: SequentialRunDelegationStore,
         transactions: RollbackVerifyingTransactionManager,
         fence: SequentialCancellationFence,
-        terminalizer: SequentialAgentRunTerminalizer,
+        terminalizer: SequentialAgentRunTerminalizer | None,
     ) -> None:
         self._runtime_store = runtime_store
         self._delegations = delegations
@@ -236,9 +236,10 @@ class SequentialAgentRunCancellationCoordinator:
             getattr(fence, "require_cancellation_current_in_transaction", None),
             getattr(fence, "invalidate_pending_computer_approval_in_transaction", None),
         )
-        if not isinstance(terminalizer, SequentialAgentRunTerminalizer) or not all(
-            callable(item) for item in required
-        ):
+        if (
+            terminalizer is not None
+            and not isinstance(terminalizer, SequentialAgentRunTerminalizer)
+        ) or not all(callable(item) for item in required):
             raise TypeError("sequential cancellation collaborators are incomplete.")
 
     def cancel(
@@ -425,6 +426,10 @@ class SequentialAgentRunCancellationCoordinator:
             reason_code,
             closed_at,
         ) = parts
+        if self._terminalizer is None:
+            # A foreign-thread revocation owner hands this exact custody back
+            # to the Run thread, which owns terminal evidence and publication.
+            return _continuation_required(custody, revision=revoked_revision)
         try:
             effects_known = owner.relevant_effect_outcomes_are_known()
         except Exception:

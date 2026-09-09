@@ -17,6 +17,7 @@ from typing import Any
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     require_function_tool_model_consumer,
 )
+from branespace.app.services.agent_tools.function_tool_leaf_authority import typed_read_leaf_scope
 from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
@@ -67,11 +68,12 @@ class FunctionToolAdmissionError(RuntimeError):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class FunctionToolLeafScope:
-    """Snapshot of an existing capability-specific, pre-Run derived scope.
+    """Snapshot of the exact Accepted, pre-Run derived leaf scope.
 
     Construction validates bytes only. The mandatory outer currentness check
     must establish exact typed scope eligibility and derivation. There is no
-    generic scope schema, argument-dependent derivation, or plugin resolver.
+    argument-dependent derivation or plugin resolver. Ordinary typed reads use
+    the closed ADR-159 read scope; dedicated capability scopes stay separate.
     """
 
     schema_id: str
@@ -157,13 +159,14 @@ class FunctionToolRunAdmission:
         if any(
             item.payload["authentication_class"]
             not in (
-                {"none", "static_bearer"}
+                {"none", "static_bearer", "oauth_bearer"}
                 if item.payload["source_class"] == "remote_mcp"
-                else {"none"}
+                else {"none", "oauth_bearer"}
             )
             or (
                 item.payload["source_class"] == "typed_capability"
-                and item.payload["connection_binding_digest"] is not None
+                and (item.payload["connection_binding_digest"] is not None)
+                != (item.payload["authentication_class"] == "oauth_bearer")
             )
             for item in self._bindings.bindings
         ):
@@ -381,6 +384,7 @@ class FunctionToolRunAdmission:
                 )
                 if (
                     binding.payload["source_class"] == "typed_capability"
+                    and binding.payload["authentication_class"] != "oauth_bearer"
                     and provider_manifest.manifest.connection_types
                 ):
                     raise FunctionToolAdmissionError("tool_connection_scope_unavailable")
@@ -449,6 +453,9 @@ class FunctionToolRunAdmission:
             evidence.runtime, projection_id=value["projection_id"]
         )
         resolved.require_saved_binding(binding)
+        expected = typed_read_leaf_scope(binding, resolved)
+        if (leaf.schema_id, leaf.payload) != (expected.schema_id, expected.payload):
+            raise FunctionToolAdmissionError("tool_typed_scope_stale")
         _exact_manifest(
             evidence,
             value["contract_steward_plugin_id"],

@@ -41,6 +41,7 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name).resolve()
+        self.home = home
         initialize_database(home)
         self.path = database_path(home)
         self.connection = connect_database(self.path)

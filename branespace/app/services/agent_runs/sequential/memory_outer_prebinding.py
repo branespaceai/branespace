@@ -87,7 +87,6 @@ from branespace.data_layer.sqlite.plugins.active_generation_fences import (
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
-    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
@@ -354,6 +353,24 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     data_egress_class=model.authority_snapshot.data_egress_class,
                     connection_type_id=model.authority_snapshot.connection_type_id,
                 )
+                if payload["schema_id"] == "agent.run.sequential.binding.v2":
+                    from branespace.kernel.domain.agent_tools.authority import (
+                        ModelToolsAuthorityScope,
+                    )
+                    from branespace.kernel.domain.agent_tools.bindings import (
+                        SavedToolBinding,
+                        SavedToolBindingSet,
+                    )
+
+                    model_scope = ModelToolsAuthorityScope.from_binding_set(
+                        execution_profile=payload["execution_profile"],
+                        model=model_scope,
+                        bindings=SavedToolBindingSet(
+                            tuple(
+                                SavedToolBinding(item) for item in payload["function_tool_bindings"]
+                            )
+                        ),
+                    )
                 model_sidecar = model.contract_sidecar_snapshot
                 memory_activation_snapshot = self.__memory_activation_snapshot
                 if (
@@ -385,8 +402,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     != sidecar.steward_plugin_id
                     or payload["agent_runtime_sidecar_contract_id"] != sidecar.contract_id
                     or payload["agent_runtime_sidecar_contract_digest"] != sidecar.contract_digest
-                    or payload["agent_worker_handler_facet_id"]
-                    != AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID
+                    or payload["agent_worker_handler_facet_id"] != agent.worker_recipe.facet_id
                     or payload["runtime_requirement_digest"]
                     != agent.runtime_requirement_snapshot.digest
                     or payload["model_provider_id"] != model.provider_snapshot.provider_id

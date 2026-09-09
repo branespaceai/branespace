@@ -209,6 +209,7 @@ endpoint projection           connection.authorization.oauth.endpoint_projection
 resource/endpoint binding     connection.authorization.oauth.resource_endpoint_binding.v1
 typed resource compatibility connection.authorization.oauth.protected_resource_compatibility.v1
 candidate validation fact     connection.authorization.oauth.credential_candidate.validation.v1
+refresh candidate validation  connection.authorization.oauth.refresh_candidate.validation.v1
 public-metadata adapter facet connection.authorization.oauth.public_metadata_adapter.v1
 adapter runtime contribution  connection.authorization.oauth.public_metadata_runtime.v1
 adapter membrane              connection.authorization.oauth.public_metadata_membrane.v1
@@ -302,6 +303,57 @@ browser success, or a proof for another phase is never consent. Dropped HTTP,
 tab, or CLI transport alone neither invalidates nor decides a record; only
 independently proven presenter-session expiry/invalidation, denial, parent
 drift, or deadline does.
+
+The Web proof's exact fields are:
+
+```text
+schema_id, schema_version, phase, approval_id, operation_id, authorization_id,
+approval_record_digest, challenge_id, trusted_rendering_digest,
+options_snapshot_id, options_snapshot_digest, presenter_session_id,
+host_generation_id, decision, fingerprint, actor_id, authority_scope,
+shell_origin, issued_at_epoch_ms, expires_at_epoch_ms, nonce, mac
+```
+
+The schema version is the integer 1. The identity fields use the canonical
+UUIDs of the prepared approval and active root presenter binding. Digest fields
+are canonical SHA-256 commitments; the fingerprint is the first 16 hexadecimal
+characters of the trusted-rendering digest. The nonce is the prepared approval's
+64 lowercase hexadecimal characters. Timestamps are positive, exactly
+representable millisecond integers, with at most 120,000 milliseconds between
+issue and expiry. The proof window must be contained in both the approval and
+presenter session windows; the host samples the OAuth wall clock at millisecond
+precision. The HTTP Origin must equal the proof and active presenter Origin.
+
+The MAC is HMAC-SHA-256 under that session's memory-only key over the schema id,
+one zero byte, and canonical JSON of the complete proof excluding `mac`.
+Its encoding is `hmac-sha256:` followed by 64 lowercase hexadecimal characters.
+The stored proof commitment is H(the proof schema id plus `.digest`, complete
+proof). Core verifies the prepared approval's full record digest, phase, option
+snapshot, rendering, nonce, and exact presenter identity before consuming the
+nonce and performing the approval CAS. This bounded CAS performs no network or
+browser work and cannot reenter the presenter registry. A consumed nonce is
+never restored after a failed or uncertain CAS.
+
+The trusted Shell renders the exact host-provided ASCII display text as text,
+checks H(the corresponding rendering schema, `{"display_text": text}`), and
+signs only an explicit approve or deny action. It receives no pending secret,
+authorization URL, callback state, verifier, or credential. The host can retain
+at most 32 temporary review handles, each with at most 64 offered adapter
+choices. These handles hold presentation and runtime context only; canonical
+approvals and effect facts remain in the journal. An exact selection retry or
+inspection can recover the current review after a lost response. Neither
+inspection nor proof replay repeats discovery or browser launch. Each review
+expires at its original deadline; closing the host releases its cooperative
+owner while leaving canonical recovery facts intact.
+
+The local HTTP disconnect action supplies the displayed authorization id,
+authorization revision, and lease generation. The first writer checks all three
+before requesting disconnect; subsequent cleanup remains bound to that exact
+disconnect request. A stale request cannot touch a later authorization.
+Cancellation names the current pending-callback operation, and reconciliation
+names one exact operation. Both use the existing local recovery path and never
+retry a token request. All these routes return only bounded, no-store status or
+review metadata.
 
 Before any metadata operation is admitted or dispatched, the explicit Connect or reauthorize
 command creates one prepared
@@ -603,6 +655,25 @@ activated-manifest, declaration id and declaration digest; only that downstream
 tuple enters the validated catalog record. Declaration replacement never
 mutates an existing record or grants authorization.
 
+Manifest placement is the optional top-level
+`connection_authorization_declarations` array. It contains at most 64 inert JSON
+objects, at most 16,384 canonical UTF-8 bytes each and 262,144 bytes together.
+Absent and empty values have the same legacy manifest commitment; non-empty
+values enter the manifest preimage outside `connection_types`. The kernel only
+freezes bounded metadata. Application activation validates each closed OAuth
+declaration, its unique declaration id, exact owning plugin, release version,
+connection-type digest, standard profile and endpoint/secret requirements before
+activation work. No executable contribution supplies these declarations.
+
+After successful activation, one local writer rechecks the current source and
+activation and publishes all declarations atomically. An identical current
+record keeps its registration identity and slot revision. A changed declaration
+creates a new immutable record; a retired empty slot is never silently revived.
+A failed or uncertain publication confers no readiness; repeating the explicit
+activation may complete a previously unpublished slot, without network, vault,
+selection, or authorization effects. Runtime use independently revalidates the
+exact callback listener, profile, consumer and current origin.
+
 The endpoint field is accepted only when the same exact connection-type
 declaration requires it as one bounded top-level non-secret string. For a
 remote-MCP source it must equal that source declaration's
@@ -628,6 +699,17 @@ protected-resource-compatibility-facet, and authorization-profile digests and
 omits the remote-source field. Impossible
 mixtures reject. Sole availability, declaration order, or a stale prior
 selection chooses nothing.
+
+For Web setup, the host binds a bounded, two-minute registration option snapshot
+to the exact connection, normalized consumer, authenticated local authority,
+active root presenter session and exact Origin. An explicit selected option
+consumes that held request before its canonical slot CAS; a failed or uncertain
+CAS is not retried from the same request. A repeated HTTP submission after a
+confirmed selection retrieves the retained next setup step without a new choice.
+A missing or stale selection exposes this choice before metadata-adapter options.
+A still-current selection may be reused after its independent parents are checked.
+No registration is created by this interface, and selection grants neither
+metadata lookup nor browser-launch consent.
 
 The selection is a downstream join: its digest is sealed into authorization,
 profile, scopes, and operation plans, but is never fed back into a remote
@@ -890,7 +972,11 @@ guard and recipient-confidentiality-acceptance digests, operation id,
 deadline, and a
 one-use `connection.authorization.oauth.access_token_release.operation_seal.v1`.
 V1 admits one bearer-bearing protected-resource request per typed capability
-invocation. Before its no-argument `require_access_token()` can release the
+invocation. Its read-only `endpoint_projection` property returns the exact
+selected `OAuthEndpointProjection`, without a connection selector. The fixed
+context protocol commits `endpoint_property=endpoint_projection` and
+`endpoint_value=exact_selected_oauth_endpoint_projection`.
+Before its no-argument `require_access_token()` can release the
 current access token, the typed provider must consume the context's one-use
 `mark_protected_resource_dispatch_started(canonical_target,
 request_commitment_digest)` fence. Core validates the target and policy below,
@@ -1031,6 +1117,56 @@ does not guess release. Plugins remain trusted
 same-user code with `containment=none`; these contract, currentness, and
 conformance controls are not represented as an OS sandbox or revocation of a
 copied bearer.
+
+The typed compatibility declaration is a closed metadata object with
+`schema_id`, `schema_version`, `compatibility_id`, `provider_id`,
+`capability_name`, `contract_steward_plugin_id`, `contract_id`,
+`contract_digest`, `connection_type_id`, `connection_type_declaration_digest`,
+`authorization_profile_id`, `authorization_profile_digest`,
+`endpoint_setting_field`, `client_registration_declaration_id`,
+`client_registration_declaration_digest`, `context_protocol_digest`, and
+`network_policy_digest`. The inert same-release registration requirement is
+independent of its downstream catalog record. Core seals the declaration digest,
+provider plugin, activated manifest and runtime artifact into the activated
+compatibility digest; no activation coordinate feeds its own preimage.
+Runtime publication checks the exact owning connection type, registration
+declaration, provided contract package and context-taking handler atomically.
+At most 64 declarations are staged per release, without duplicate compatibility
+ids or provider/capability/connection-type tuples. Publication performs no I/O,
+chooses no connection, and grants no authorization.
+
+The standard typed transport consumes the opaque approved address through
+`send_protected_resource_request(address, method, target, headers, body)`. It
+recomputes the request commitment before address consumption, pins the complete
+public DNS answer set and verifies the original TLS hostname, then calls the
+operation's no-argument accessor. Only the generated Authorization header
+carries the bearer. No proxy, secondary destination, redirect, or retry is
+available. The provider receives only integer HTTP status and bounded body;
+it must still call `admit_protected_response` before parsing the body. Transport
+return alone is neither response admission nor known capability settlement.
+
+The request commitment is H(`connection.authorization.oauth.protected_resource_request.v1`,
+`{method, target_digest, headers_digest, body_digest, body_bytes}`). Target digest
+uses H(`connection.authorization.oauth.protected_resource_target.v1`, `{target}`).
+Headers digest uses H(`connection.authorization.oauth.protected_resource_headers.v1`,
+the sorted array of `[lowercase_name, value]` pairs). Body digest is SHA-256 of
+the exact bytes. Supported uppercase methods are GET, HEAD, POST, PUT, PATCH,
+DELETE and OPTIONS; GET and HEAD carry no body. Body size is at most 1,048,576
+bytes. At most 32 additional fields contribute at most 4,096 serialized header
+bytes, within the 16,384-byte complete header limit. Authorization, proxy
+authorization, Host, connection/framing, compression negotiation, upgrade,
+expectation, trailer and Cookie fields are transport-owned or prohibited.
+No header value contains a control character. The optional nonempty query is
+ASCII URI data with canonical uppercase percent escapes, no encoded controls,
+backslash or nested escape, and no bearer or fixed-wrapper encoding of it.
+
+An approved-address binding digest is
+H(`connection.authorization.oauth.approved_resource_address.v1`,
+`{operation_id, request_commitment_digest, target_digest, host, port, addresses,
+network_policy_digest}`), with the sorted unique public numeric address array.
+Only its digest enters the invocation commitment. It is an ephemeral,
+nonserializable object bound to one host thread, request and deadline. Successful
+consumption or any failed attempt makes a second send unavailable.
 
 These two contexts deliberately resolve the exact connection id already sealed
 into the typed provider or remote-source/profile binding. They do not use or
@@ -1224,7 +1360,9 @@ vault.
 
 Before a response-valid candidate can become publication-eligible, the
 coordinator appends one metadata-only
-`connection.authorization.oauth.credential_candidate.validation.v1` fact. Its
+`connection.authorization.oauth.credential_candidate.validation.v1` fact for
+code exchange, or the same-generation
+`connection.authorization.oauth.refresh_candidate.validation.v1` variant. Its
 commitment binds the exact attempt and candidate-bundle digest; authorization
 and credential revisions; effective canonical scope set; connection,
 registration-selection and selected-record, authorization-profile, adapter,
@@ -1243,7 +1381,31 @@ create or repair this validation fact.
 Recovery is one host-owned, idempotent, local-only reconciliation keyed by the
 exact attempt, expected revisions, candidate coordinate, and current
 authorization generation. It performs no metadata, authorization, token, MCP,
-or other provider request and applies this closed order:
+or other provider request.
+
+The standard local host holds a nonblocking POSIX advisory lock on one private,
+empty per-authorization file while it owns active ceremony, callback, refresh,
+or reconciliation work. The descriptor is close-on-exec and the file is never
+unlinked; its regular-file type, owner, mode, link count, empty contents and
+named inode are checked. It contains no PID, credential or canonical state.
+Recovery must acquire this same lock before local mutations. A callback may
+wait at most five seconds for the initiating context to close; elapsed time
+never takes a held lock or durable lease. Process exit releases the descriptor,
+but only the canonical evidence below can permit reconciliation. This is
+cooperating-host liveness coordination within the local trust model.
+
+The dispatch deadline bounds the original network effect. It is never extended
+or reused to send another request. Local completion of an already eligible
+code-exchange or refresh candidate may occur after that deadline only while
+the exact original writer, validation, pointer and authority parents still
+match and the candidate itself remains unexpired. The host must reacquire the
+owner lock and revalidate the original provider artifact, source, registration,
+recipient and applicable maintenance grant. This local publication entry cannot
+create an eligible validation or reserve a new effect. An already committed
+publication can finish its local cleanup and settlement without reopening its
+credential bundle.
+
+Recovery applies this closed order:
 
 1. if the durable current pointer and a matching publication-eligible
    validation plus completion fact already identify the candidate, settle the
@@ -1261,6 +1423,16 @@ network, resource-indicator, resource-endpoint, provider/package,
    and no candidate bundle exists, abandon the attempt and retain the prior
    proven state; or
 4. otherwise preserve the quarantine and `outcome_unknown` state.
+
+For an abandoned attempt without an eligible candidate, the local owner checks
+the exact saved dispatch prefix before cleanup. A possibly dispatched token
+mutation is preserved as unknown with its candidate inventory quarantined.
+For an undispatched attempt, an unexpected existing credential coordinate
+prevents a no-effect claim; recovery cannot delete it to manufacture absence.
+Pending browser state may be retired locally. Only proven absence of all of
+that attempt's noncurrent coordinates allows its no-effect settlement. Any
+changed operation, effect, validation, pointer, binding or disconnect fence
+invalidates this local closure; no timeout supplies ownership.
 
 Absence of a candidate after possible exchange does not prove that a rotating
 refresh token remains valid. A changed pointer, competing operation, malformed
@@ -1299,6 +1471,49 @@ rather than resurrecting authorization. Connection disablement, deletion, and
 authorization replacement advance the same fence so every older writer loses
 publication authority. Connection deletion applies the same complete inventory
 and proof rule before it may claim OAuth custody removal.
+
+The initial `disconnect.requested` fact is an operator-owned admission fence,
+recorded before waiting for a live owner. Its request brane has a typed relation
+to the authorization. It identifies one future disconnect operation, the exact
+connection and observed authorization revision, and the request time. Repeating
+the command resumes that request; it does not create another writer or extend
+an old effect deadline. New effects, publication, credential reservations and
+resource dispatch are denied. A resource dispatch whose canonical marker
+precedes the request can finish under its unchanged pointer and use fence.
+Disconnect still cannot acquire its mutation lease while that use remains held.
+
+After acquiring the host owner lock, local closure of an interrupted predecessor
+preserves its actual dispatch classification. An unpublished, possibly dispatched
+token mutation settles unknown with its entire reserved or written candidate
+quarantined; disconnect does not invent an eligible validation or publish it.
+A pending or provably undispatched attempt can settle no-effect only after
+proving its own candidate/pending coordinates absent. A publication already
+committed before the disconnect request can finish its local pending cleanup
+and known settlement. These closures do not grant further effect authority.
+
+Under the new disconnect lease, `disconnect.retired` commits the exact inventory
+commitment, prior binding/pointer digests and their projection revisions. The
+same transaction clears both current projections, advances their revisions,
+and places every remaining coordinate in `deletion_pending`. It cannot yet
+claim `disconnected`. Inventory commitments fold sorted canonical reservation,
+status and revision metadata, so old generations are never omitted because of
+a fixed JSON list limit. Each exact local coordinate is checked, deleted when
+present, and independently checked for absence. An uncertain deletion leaves
+its entry pending. Resuming first checks for absence and does not repeat a
+deletion already proved unnecessary. The final `disconnect.proven` commitment
+joins the retirement and complete deleted inventory. Only then does the
+operation settle `succeeded` with `credentials_removed` and the authorization
+become `disconnected`. Historical bindings, outcomes, approvals and quarantine
+facts remain inspectable; this is local custody removal, not remote revocation.
+
+Connection deletion invokes that same explicit cleanup before changing its
+metadata. If a writer, resource use, or uncertain deletion still prevents proof,
+the connection remains undeleted and the disconnect request remains visible.
+The final connection deletion transaction rechecks the complete removal proof,
+empty current projections and idle lease while holding the SQLite writer. A
+new ceremony that wins between cleanup and this transaction therefore prevents
+deletion; a ceremony arriving afterward encounters the deleted connection and
+cannot publish or create custody.
 
 ### Refresh Is Single-Flight And Fenced Before Tool Dispatch
 
@@ -1631,6 +1846,14 @@ profile coordinates; its independently computed digest must match. For
 exact bounded public identifiers and digests. The outer type, profile and
 connection binding apply to both variants. Mixed or unknown fields reject.
 
+The normalized consumer digest preserves `remote_source_binding_digest` for
+MCP. For a typed consumer it is
+H(`connection.authorization.oauth.typed_consumer_binding.v1`, the closed
+ten-field `consumer_binding`). Shared ephemeral adapter options name
+`consumer_class` and `consumer_binding_digest`; the recipient-acceptance
+projection's existing `source_binding_digest` carries that normalized digest.
+This does not change any MCP recipient-acceptance preimage.
+
 `presenter_origin` is `local.cli` with a null `presenter_session_id`, or
 `local.http` with the trusted presenter's canonical session UUID. The snapshot
 digest commits the exact offered options; its id, chosen option, nonce and
@@ -1725,8 +1948,14 @@ every shared declared-field and endpoint coordinate must equal the independent
 `agent.tool.remote_endpoint_projection.v1` record; that record must itself be
 `streamable_http` and `oauth_bearer`. These two domain-separated record digests
 are distinct; correspondence never permits a different field or destination.
-Typed correspondence remains the same independently admitted projection check
-at its own boundary. The projection digest is H(schema id, complete record).
+For typed consumers the endpoint field must be required, nonsecret, and a
+string bounded to 2,048 characters in the exact activated connection type.
+Its field projection digest is
+H(`connection.authorization.oauth.typed_endpoint_field_projection.v1`,
+`{connection_type_id, connection_type_declaration_digest, endpoint_setting_field}`).
+The host reads the canonical endpoint from that exact connection's validated
+settings. It never constructs a remote-MCP source for the typed consumer.
+The projection digest is H(schema id, complete record).
 
 The `connection.authorization.oauth.resource_endpoint_binding.v1` record has
 exactly `schema_id`, `schema_version=1`, `authorization_id`, `generation`,
@@ -2584,6 +2813,7 @@ remaining time and cannot extend an expiry after clock rollback.
 | One public metadata document / normalized metadata bytes | 131,072 / 131,072 |
 | Authorization-server candidates | 16 |
 | One HTTP header block / token response body bytes | 16,384 / 65,536 |
+| One typed protected-resource raw response bytes | 1,048,576 |
 | Additional public-metadata chunk framing / one chunk-size line bytes | 16,384 / 128 |
 | Access token / refresh token / client secret bytes | 8,192 / 8,192 / 8,192 |
 | Authorization code bytes / scope tokens / one scope-token bytes | 8,192 / 64 / 128 |
@@ -3007,7 +3237,7 @@ canonical objects or caller-supplied authority.
     "connection_binding_digest", "connection_id", "connection_revision",
     "expected_authorization_revision", "expires_at_epoch_ms", "issued_at_epoch_ms",
     "lease_generation", "nonce", "options", "presenter_origin", "presenter_session_id",
-    "registration_record_digest", "registration_selection_digest", "remote_source_binding_digest",
+    "registration_record_digest", "registration_selection_digest", "consumer_class", "consumer_binding_digest",
     "schema_id", "schema_version", "snapshot_id"
   ],
   "rendering_schema_id": "connection.authorization.oauth.metadata_discovery_terminal.v1",
@@ -3065,13 +3295,17 @@ or a recovery grant. The initial operation deadline is ten minutes from the
 options' issue time; the narrower first-review deadline still governs every
 metadata read. These encodings contain no approval digest cycle.
 
-This initial prefix accepts only the replay-verified `absent` lifecycle with
-an empty resolved lease. The currently closed journal prefix contains no
-credential inventory or generation publication; therefore its proposed first
-resource binding uses generation 1. A known cancelled attempt reuses the
-canonical authorization identity and next lease generation, without treating
-that lease as a credential-generation counter. Unknown acknowledgement keeps
-the old attempt and supplies no dispatch or automatic retry. The host repeats
+Connect accepts the replay-verified `absent` lifecycle with an empty resolved
+lease. Explicit Reauthorize accepts the governed replacement predecessors;
+it never follows implicitly from a readiness failure. The options and both
+trusted renderings disclose `operation_kind` and `predecessor_state`. Options
+also contain the proposed `authorization_generation`, one greater than the
+maximum generation in canonical custody (zero for an empty inventory). Browser
+reservation independently checks and reserves that generation. An attempt
+cancelled before pending custody exists does not mint a generation; a reserved
+generation is never reused, including after proven deletion. Lease generations
+advance independently for every writer. Unknown acknowledgement keeps the old
+attempt and supplies no dispatch or automatic retry. The host repeats
 source, connection, registration, explicit registration selection, complete
 adapter option set, fixed profile, actual network policy and mounted-runtime
 joins in the writer before approval consumption and every effect boundary.
@@ -3650,6 +3884,327 @@ The following inert fixture freezes inventories and example commitments:
 }
 ```
 
+## Frozen browser, callback, and credential publication records
+
+The second review is `connection.authorization.oauth.ceremony_approval.v1`,
+with the same closed approval header and transitions as the discovery review,
+phase `browser_ceremony`, and maximum canonical size 262,144 bytes. Its parents
+contain every discovery-review parent plus exactly `discovery_approval_digest`,
+`registration_record`, `issuer_selection_record`, `issuer_selection_digest`,
+`network_binding`, `network_binding_digest`, `requested_scopes`, `allow_refresh`,
+and `bearer_response_guard_digest`. The full registration, issuer evidence and
+network binding are independently checked against their canonical ancestors.
+Requested scopes are the selected registration's default scopes; refresh is a
+separate Boolean choice shown in this review. Consumed approval expiry cannot
+revoke an already admitted callback, but the pending-attempt deadline and all
+current parent/fence checks still apply.
+
+`connection.authorization.oauth.pending_attempt.v1` has exactly:
+
+```json
+[
+  "schema_id", "schema_version", "operation_id", "authorization_id",
+  "lease_generation", "generation", "bundle_revision", "approval_id",
+  "approval_record_digest", "network_binding_digest", "resource_indicator_digest",
+  "resource_endpoint_binding_digest", "state_digest", "pkce_challenge_digest",
+  "authorization_parameters_digest", "issued_at_epoch_ms", "deadline_epoch_ms"
+]
+```
+
+Its maximum is 8,192 canonical bytes and its deadline is at most 600 seconds
+after issuance. State and verifier are independent 32-byte random values,
+base64url encoded without padding. Only the state hash and S256 challenge hash
+enter the record. The authorization-parameters commitment is
+`H(connection.authorization.oauth.authorization_parameters.v1, value)` over
+exactly `network_binding_digest`, `approval_record_digest`,
+`resource_indicator_digest`, `state_digest`, and `pkce_challenge_digest`.
+Second-approval consumption, browser reservation and pending-custody reservation
+are atomic. Vault write and readback precede URL release.
+
+`connection.authorization.oauth.callback_admission.v1` is at most 8,192 bytes
+and contains exactly `schema_id`, `schema_version`, `operation_id`,
+`authorization_id`, `lease_generation`, `pending_record_digest`,
+`approval_record_digest`, `network_binding_digest`, `state_digest`,
+`issuer_digest`, `callback_digest`, `received_at_epoch_ms`, and `response_kind`.
+The final field is `code | error`. Only the host can supply the private receipt
+participant; constructing this metadata is not proof that a callback arrived.
+The full record and its digest accompany the transition into `exchanging`.
+
+The callback route is exactly `GET /api/v1/oauth/callback` at the registered
+`http://127.0.0.1:<configured-core-port>` origin. Duplicate Host headers, other
+origins, encoded path aliases, and queries exceeding 65,536 bytes do not reach
+the coordinator. It accepts no ordinary Shell bearer in place of issuer/state
+validation. All outcomes return the same fixed HTML page with `Cache-Control:
+no-store`, `Referrer-Policy: no-referrer`, no cookies or external resources, and
+a fixed history replacement to `/api/v1/oauth/complete`. Core access logging is
+disabled; the route clears the query from the shared request scope and never
+echoes query values or exceptions. The completion route performs no operation.
+
+Browser and code exchange use the closed 24-field effect envelope above.
+Their scopes bind the operation/authorization/lease, consumed approval and
+pending record, state and parameter commitments, network/resource/registration/
+adapter/issuer/discovery evidence, requested-scope and guard digests, and exact
+destination/callback digests. Code exchange additionally commits the fixed
+token POST policy. Dispatch precedes DNS and reserves one immutable credential
+coordinate; a lost reply never authorizes a repeated token request.
+
+`connection.authorization.oauth.credential_bundle_metadata.v1` contains exactly
+`schema_id`, `schema_version`, `authorization_id`, `operation_id`, `generation`,
+`bundle_revision`, `resource_indicator_digest`, `granted_scopes`,
+`refresh_available`, `issued_at_epoch_ms`, and `expires_at_epoch_ms`. Its maximum
+is 16,384 bytes. The expiry is derived from a strict integer `expires_in` in
+1..86,400 and the conservative dispatch timestamp. This is public metadata,
+not a credential hash. The private immutable OS bundle contains the complete
+normalized token observation together with this metadata and its digest.
+
+The 32,768-byte `connection.authorization.oauth.credential_candidate.validation.v1`
+fact contains exactly `schema_id`, `schema_version`, `authorization_id`,
+`operation_id`, `generation`, `bundle_revision`, `candidate_metadata`,
+`candidate_metadata_digest`, `operation_record_digest`, `approval_record_digest`,
+`pending_record_digest`, `invocation_digest`, `dispatch_commitment_digest`,
+`private_result_commitment_digest`, `custody_reservation_digest`,
+`expected_authorization_revision`, `expected_credential_revision`,
+`lease_generation`, `credential_mutation_fence_revision`, `parent_bindings`,
+`observed_at_epoch_ms`, and `currentness_observation_digest`. The currentness
+digest is H under that schema id plus `.currentness`, over the complete record
+before adding that field. Initial publication expects credential revision 0.
+The journal independently joins the actual successful code effect, private
+result acknowledgement, written custody, consumed consent and all live parents.
+
+The stable generation binding has exactly `schema_id`, `schema_version`,
+`authorization_id`, `generation`, `connection_id`, `authorization_profile_id`,
+`protected_resource`, `issuer`, `principal_digest`, `granted_scopes`,
+`parent_bindings`, and `ceremony_approval_digest`. An unknown principal is null;
+no unvalidated provider identity assertion is substituted. The credential
+pointer has exactly `schema_id`, `schema_version`, `authorization_id`,
+`generation`, `bundle_revision`, `candidate_metadata_digest`, `binding_digest`,
+and `validation_fact_digest`. Binding/pointer publication and custody becoming
+current are atomic. Initial `ready` settlement additionally requires proven
+pending-bundle deletion. Local recovery can finish an already eligible
+publication; it cannot create an eligibility fact or repeat an exchange.
+
+The same-generation refresh variant uses
+`connection.authorization.oauth.refresh_candidate.validation.v1`. It retains
+the candidate-validation fields above, replaces `pending_record_digest` with
+`prior_pointer_digest`, and adds `grant_event_revision` and
+`authorization_binding_digest`. Its maximum is 32,768 bytes; its currentness
+digest uses this variant's schema id plus `.currentness`. The journal joins
+the exact refresh invocation and dispatch, the old pointer, the unchanged
+binding, written candidate custody, and the same consumed ceremony approval.
+The returned scope set must equal the binding's granted scope set. Neither
+subset nor superset produces an eligible refresh validation.
+
+The 16,384-byte maintenance scope contains exactly `authorization_id`,
+`generation`, `authorization_binding_digest`, `connection_id`,
+`authorization_profile_id`, `granted_scopes`, `ceremony_approval_digest`,
+every field of `parent_bindings`, `registration_issuer_digest`,
+`protected_resource_digest`, `token_endpoint_digest`, and `token_policy_digest`.
+The token-endpoint digest is H under
+`connection.authorization.oauth.endpoint.v1` over the complete endpoint record
+in the consumed ceremony's network binding. The scope contains no operation
+id, deadline, credential revision, or credential reference. Its exact
+five-field permission is committed atomically with initial/replacement
+publication only when the consumed review permits refresh and the complete
+candidate actually contains a refresh credential. A refresh never regrants
+that permission; revocation remains effective.
+
+The refresh invocation retains the 24-field effect envelope, replaces
+`initiator` with the fixed `caller_plugin_id`, and adds `credential_revision`,
+`credential_pointer_digest`, and `grant_event_revision`. Its scope schema is
+`connection.authorization.oauth.refresh_maintenance.scope.v1`; its seal schema
+is `connection.authorization.oauth.refresh.operation_seal.v1`. The seal hashes
+the envelope excluding `schema_id`, `schema_version`, `authority_scope`,
+`operation_seal_schema_id`, and `operation_seal_digest`. The trace replaces
+the operator initiator with that same fixed caller. Refresh operation,
+lifecycle, effect, custody, validation, pointer and settlement events use the
+fixed steward as their actor; they do not fabricate an operator ceremony.
+
+The operation's request commitment is H under
+`connection.authorization.oauth.refresh_intent.v1` over exactly
+`authority_scope`, `credential_pointer_digest`, `credential_revision`, and
+`grant_event_revision`. Reservation, its `refreshing` stage, the lifecycle
+transition, the one effect reservation, and candidate custody reservation are
+atomic. Credential revision uses the new mutation lease generation;
+authorization generation stays unchanged. Dispatch and successful evidence
+replay join the actual canonical grant prefix, including revoke/regrant
+revision changes. Publication emits a new pointer under the existing binding
+and atomically marks the old bundle `superseded_unretired` and the candidate
+`current`; it emits no new binding fact.
+
+A successful same-scope response may inherit its own generation's refresh
+token when the response omits a replacement. A scope change retains complete
+candidate custody and settles `action_required`. A possible unresolved token
+mutation records `refresh_outcome_unknown` and keeps the old pointer and
+exclusive unknown owner. A failure before dispatch may return to `ready`
+only after proving the reserved candidate absent and recording its custody as
+`proven_deleted`; its diagnostic is `interrupted_before_exchange`. If the prior
+credential has expired at the committed settlement timestamp, the no-effect
+operation instead settles the lifecycle to `action_required`. Replay derives
+the same target from the prior candidate metadata and that canonical timestamp.
+
+The mounted host owns one ephemeral coordinator keyed by connection and
+current-pointer digest. Waiters use their own bounded deadline and reread the
+canonical result; they receive no cached private response and start no second
+request. The durable lease remains the cross-process authority. Catalog, approved
+tool and admitted direct typed capability entry points may invoke it before resource-use
+reservation, after checking their own grants. Pure historical metadata checks
+may inspect a ready or refreshing generation for maintenance without releasing
+a credential; effect admission still requires a ready current pointer and a
+credential that outlives the actual resource deadline plus the refresh skew.
+
+## Frozen OAuth MCP recipient and resource-use projections
+
+For OAuth, recipient acceptance is a projection of the published authorization
+generation's consumed second review. It is separate from the static-MCP
+acceptance record and does not grant catalog or tool access. Its schema is
+`connection.authorization.oauth.recipient_acceptance.v1`, maximum 8,192 bytes,
+with exactly `schema_id`, `schema_version`, `authorization_id`, `revision`
+(the authorization generation), `authorization_binding_digest`,
+`ceremony_approval_digest`, `source_binding_digest`,
+`resource_endpoint_binding_digest`, `bearer_response_guard_digest`, and
+`trusted_rendering_digest`. The source binding is taken from the exact
+registration selection committed by that review. No independent consent table
+or copied browser state is introduced.
+
+The existing catalog/tool reservation and dispatch journals, and the direct
+typed capability trace below, own credential-use
+lifetime. For a catalog reservation, remove `credential_fences`; for a tool
+reservation, remove `oauth_fences`. The use-fence preimage is exactly
+`operation_kind` (`catalog | tool | capability`), that complete remaining `operation`,
+`authorization_binding_digest`, `credential_pointer_digest`, and
+`credential_mutation_fence_revision`. Hash it under
+`connection.authorization.oauth.credential_use_fence.v1`. The release-seal
+digest is H under
+`connection.authorization.oauth.access_token_release.operation_seal.v1`, over
+exactly `credential_use_fence_digest` and `credential_pointer_digest`.
+The reservation's existing three-field fence object retains those two digests
+and the positive `credential_revision` from the pointer's bundle revision.
+The final resource marker rechecks these values against the current pointer in
+its writer transaction. An acknowledged marker activates the use fence; expiry
+alone never releases it. A catalog observation or known tool settlement proves
+completion. A dispatched catalog rejection or an invocation lacking known
+settlement remains held for explicit recovery/replacement.
+
+### Direct typed capability dispatch clarification (2026-09-09)
+
+An ordinary typed OAuth call retains its ordinary capability caller, provider,
+package validation and permission admission. It selects only the explicitly
+configured default of the compatibility facet's exact connection type; it
+never chooses another ready connection. Agent-use approval is additional only
+when an Agent invokes the tool. The direct call creates no Job, Run, Move or
+second credential-use lease. Legacy provider contexts remain unchanged.
+An exact, nonserializable prepared-invocation admission is consumed before
+maintenance. Copies, duplicate calls and concurrent claimants cannot renew it
+or start another refresh, context or resource request.
+
+Its reservation, dispatch and settlement are successive closed version-3
+records in the existing `kernel.capability.invocation.traced` event family and
+source. Versions 1 and 2 retain their encodings. The Core-connections contract
+owns this OAuth-specific variant outside the kernel. The record carries the
+ordinary trace fields plus `protected_resource_invocation`, containing exactly
+`reservation`, `dispatch` and `settlement`. Each event repeats the complete
+immutable reservation and acknowledged prior stage; replay checks the prefix.
+The ordinary invocation id is the sole operation identity. The actor is the
+ordinary caller. No request or response payload is persisted.
+
+The reservation contains exactly `invocation_id`, `deadline_epoch_ms`,
+`consumer_binding` (the existing closed typed consumer), `authority_scope`
+(the exact typed authorization commitments), `request_digest` (SHA-256 of the
+validated canonical request), and `oauth_fences`. Its deadline is at most 60
+seconds after admission and must precede token expiry by the existing skew.
+Its fence preimage uses `operation_kind=capability` and removes `oauth_fences`.
+The dispatch contains exactly `protected_resource_dispatch` (the same closed
+record used by the typed Agent lane) and `dispatch_fence_digest`, hashing the
+complete reservation and that record under
+`connection.authorization.oauth.direct_dispatch_fence.v1`.
+
+Settlement contains exactly `state`, `diagnostic_code`, and
+`response_admission_digest`. State is `succeeded`, `provider_failed`,
+`response_invalid`, or `outcome_unknown`. Success requires acknowledged
+dispatch and the matching host response-admission digest. An exception or
+invalid response after dispatch remains unknown; no retry or elapsed deadline
+turns it into proof of no effect. A guarded response rejection stores only
+`credential_reflection_blocked`, invalidates that exact recipient through the
+same canonical trace, and remains unknown. Explicit replacement may supersede
+that completed host rejection; other unresolved dispatches keep their use
+fence. Nonterminal trace states are `reserved` and `dispatch_started`.
+Generic tracing reads back this terminal fact rather than appending a second
+ungoverned result. Currentness is checked at reservation, dispatch, token
+release, raw admission and normalized admission; settlement readback precedes
+ordinary caller disclosure.
+
+For typed OAuth invocations only, the existing tool dispatch event additionally
+retains `protected_resource_dispatch`. The closed record has `schema_id`
+(`connection.authorization.oauth.protected_resource_dispatch.v1`), integer
+`schema_version=1`, and seven digests: `target_digest`,
+`request_commitment_digest`, `approved_address_binding_digest`,
+`compatibility_digest`, `network_policy_digest`, `bearer_response_guard_digest`,
+and `recipient_confidentiality_acceptance_digest`. The last four equal the
+reserved typed OAuth approval's exact compatibility, policy, guard and recipient
+commitments. The host verifies the first three against its current request and
+opaque address before the marker CAS. The complete record enters the existing
+dispatch-fence preimage, so replay validates the exact metadata without storing
+the target, headers, body, bearer or private address object. Other invocation
+classes omit this field and keep their existing event encoding. The record
+alone grants neither dispatch nor credential access.
+
+Typed response custody uses
+`connection.authorization.oauth.typed_bearer_response_admission.v1` over the
+OAuth MCP admission fields below plus `protected_resource_dispatch_digest`
+(H of the closed dispatch record under its schema id). Its final
+`access_token_release_seal_digest` is H under the existing release-seal schema
+over `{base_access_token_release_seal_digest, protected_resource_dispatch_digest,
+dispatch_fence_digest}`. This binds the reserved credential pointer to the
+acknowledged exact typed resource marker; MCP and typed admissions cannot
+substitute for each other. Both use the same host raw/normalized guard and
+recipient invalidation rules.
+
+OAuth MCP response admission uses the separate protocol
+`connection.authorization.oauth.mcp_bearer_response_admission.v1`. Its preimage
+has the eight fields listed for static MCP admission, a nonnull credential
+revision, and the additional `credential_use_fence_digest` and
+`access_token_release_seal_digest`. The same host guard scans raw and normalized
+bytes, but static and OAuth accessors and commitment shapes cannot substitute
+for one another. Reflection rejection invalidates the exact generation's
+recipient projection from the canonical resource receipt, leaves OAuth
+lifecycle truth unchanged, and requires the full new authorization ceremony.
+
+Every credential-changing writer checks the resource journals in the same
+transaction that reserves its lease. An explicit Reauthorize command can
+supersede a finished host rejection: a canonical rejected catalog operation,
+or the exact tool recipient-rejection receipt below. It cannot supersede a
+live resource dispatch without such evidence. The old resource result remains
+rejected and its external outcome remains unknown; it is never replayed. The
+new generation's approval, publication and new grants replace its authority.
+
+For an OAuth tool invocation whose external outcome remains unknown, the host
+records its response rejection using the existing
+`kernel.agent_tool.recipient_acceptance.invalidated` event family and
+`kernel.agent_tools` source. The exact OAuth payload variant is
+`schema_version`, `invocation_id`, `authorization_binding_digest`,
+`receipt_record`, and `receipt_digest`. The receipt contains exactly
+`schema_id` (`connection.authorization.oauth.recipient_rejection.v1`),
+`schema_version`, `invocation_id`, `authorization_binding_digest`,
+`recipient_confidentiality_acceptance_digest`, `dispatch_fence_digest`, and
+`diagnostic_code` (`credential_reflection_blocked`), bounded to 4,096 bytes.
+Its digest is H under that receipt schema over the complete receipt. The host
+requires its operation-affine guard's actual rejection and joins the canonical
+unsettled dispatch, approval and generation before writing; independent
+post-commit readback must reproduce the same receipt. This fact invalidates
+recipient eligibility without creating a tool observation or settlement.
+
+Reauthorization publication uses the same eligible-candidate, binding and
+pointer schemas. Validation records the actual prior credential revision.
+Binding and pointer events each advance their own canonical publication
+revision and retain their exact prior digest; these revisions are independent
+of authorization and lease generations. Publication atomically marks the old
+current bundle `superseded_unretired` under the new operation's lease, with the
+new pointer digest as evidence, and the new bundle current. Historical custody
+and quarantine remain. Cancellation restores the exact prior lifecycle and
+pointer. A replacement of `outcome_unknown` retains that state and an unresolved
+lease on cancellation or known scope failure; only proven new publication
+restores ready. The previous terminal operation is never rewritten.
+
 ## Frozen durable records, events, and replay
 
 Canonical source is `kernel.connection_authorizations.oauth`. Every metadata
@@ -3716,7 +4271,9 @@ credentials, credential derivatives, vault addresses, or secret references.
 | effect.dispatched | effect_id, operation_id, authorization_id, lease_generation, invocation_digest, request_digest | exact reserved revision only; acknowledged commit before any DNS or bytes; uncertain acknowledgement never retries |
 | effect.traced | effect_id, operation_id, authorization_id, lease_generation, trace_record, trace_record_digest | exact closed effect_trace record and predecessor, payload_persisted=false and response_data_persisted=false; trace loss never repeats effect |
 | operation.settled | operation_id, authorization_id, outcome, diagnostic_code, settlement_evidence_digest, lease_generation | known no-effect/success/action-required/unknown; unknown preserves unresolved lease and custody fences |
-| disconnect.proven | authorization_id, operation_id, custody_inventory_digest, deletion_evidence_digest, lease_generation | fenced use/writers and proved deletion of every inventory coordinate across every generation |
+| disconnect.requested | authorization_id, operation_id, connection_id, expected_authorization_revision, requested_at_epoch_ms | operator request brane fences new admission before waiting for a live owner; one active request per authorization |
+| disconnect.retired | authorization_id, operation_id, request_digest, custody_inventory_digest, binding_digest, pointer_digest, expected_binding_revision, binding_revision, expected_pointer_revision, pointer_revision, lease_generation | exact new disconnect lease; atomic projection retraction and pending retirement of the whole inventory |
+| disconnect.proven | authorization_id, operation_id, request_digest, custody_inventory_digest, deletion_evidence_digest, lease_generation | fenced use/writers and proved deletion of every inventory coordinate across every generation |
 
 One writer reservation and one compatible resource-use reservation cannot both
 win their original conflicting revision. A use reservation that wins retains

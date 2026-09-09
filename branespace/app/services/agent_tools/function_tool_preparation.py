@@ -220,19 +220,16 @@ def validate_custom_remote_source_connection(
     ):
         raise AgentToolContractValidationError("remote_source_unavailable")
     authentication = value["authentication_class"]
-    if (
-        (authentication == "none" and declaration.allowed_secret_names)
-        or (
-            authentication == "static_bearer"
-            and (
-                declaration.required_secret_names != {"bearer_token"}
-                or declaration.allowed_secret_names != {"bearer_token"}
-            )
+    if (authentication == "none" and declaration.allowed_secret_names) or (
+        authentication == "static_bearer"
+        and (
+            declaration.required_secret_names != {"bearer_token"}
+            or declaration.allowed_secret_names != {"bearer_token"}
         )
-        or authentication == "oauth_bearer"
     ):
-        # OAuth metadata alone cannot establish ADR-160 authorization-profile evidence.
         raise AgentToolContractValidationError("remote_source_authentication_unavailable")
+    # OAuth source metadata can be selected before sign-in. Resource admission
+    # separately requires the current ADR-160 generation, recipient and use fence.
     settings = validate_connection_settings_against_schema(connection.settings, schema)
     validate_secret_ref_map(
         connection.secret_refs,
@@ -461,6 +458,29 @@ class ResolvedTypedToolProjection:
         }
         if any(binding.payload[key] != value for key, value in expected.items()):
             raise AgentToolContractValidationError("tool_projection_binding_stale")
+
+    def saved_oauth_binding(self, *, authorization, **coordinates) -> SavedToolBinding:
+        """Project one explicitly selected current OAuth connection; no grant or token access."""
+        from branespace.app.services.authorizations.resource_authorization import (
+            OAuthResourceAuthorization,
+        )
+
+        if (
+            type(authorization) is not OAuthResourceAuthorization
+            or not self.handler.accepts_context
+        ):
+            raise AgentToolContractValidationError("tool_projection_binding_stale")
+        metadata = self.saved_secretless_binding(**coordinates)
+        binding = SavedToolBinding(
+            metadata.payload
+            | {
+                "authentication_class": "oauth_bearer",
+                **authorization.typed_binding_commitments,
+            }
+        )
+        self.require_saved_binding(binding)
+        authorization.require_typed_binding(binding)
+        return binding
 
 
 def _current_contributions(

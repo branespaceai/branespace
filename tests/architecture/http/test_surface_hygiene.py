@@ -458,6 +458,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             {
                 ("features/agent_sessions/function_tool_routes.py", path, method): 1
                 for path, method in (
+                    ("/api/v1/agent-tools/remembered-approvals/{consent_id}/revoke", "post"),
                     ("/api/v1/agent-sessions/{session_id}/function-tool-turns", "post"),
                     (
                         "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent/{challenge_id}/{decision}",
@@ -507,6 +508,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 )
             }
         )
+        allowed_routes.update(
+            {
+                (
+                    "features/connections/oauth_routes.py",
+                    "/connections/{connection_id}/oauth/" + path,
+                    "post",
+                ): 1
+                for path in (
+                    "prepare",
+                    "select",
+                    "inspect",
+                    "decide",
+                    "actions/disconnect",
+                    "actions/cancel",
+                    "actions/reconcile",
+                )
+            }
+        )
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []
@@ -552,7 +571,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            205,
+            217,
         )
         self.assertEqual(
             tuple(

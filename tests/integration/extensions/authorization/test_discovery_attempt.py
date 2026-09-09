@@ -17,6 +17,7 @@ from branespace.app.services.authorizations.discovery_review import (
     OAuthDiscoveryOptions,
     OAuthDiscoveryReviewUnavailable,
 )
+from branespace.app.services.authorizations.private_custody import OAuthPrivateVault
 from branespace.app.services.connections import update_connection
 from branespace.data_layer.sqlite.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -42,22 +43,49 @@ def forbidden(*args):
     raise AssertionError("inspection attempted authority")
 
 
-class OAuthDiscoveryAttemptTests(unittest.TestCase):
+class PendingVault:
+    def __init__(self):
+        self.values = {}
+
+    def has_secret(self, ref):
+        return ref in self.values
+
+    def store_secret(self, ref, value):
+        if ref in self.values:
+            raise ValueError("duplicate pending fixture")
+        self.values[ref] = value
+
+    def read_secret(self, ref):
+        return self.values[ref]
+
+    def delete_secret(self, ref):
+        del self.values[ref]
+
+
+class OAuthDiscoveryScenario:
     @classmethod
     def setUpClass(cls):
         source_fixture.OAuthDiscoverySourceTests.setUpClass.__func__(cls)
 
     setUp = source_fixture.OAuthDiscoverySourceTests.setUp
+
     commands_for = source_fixture.OAuthDiscoverySourceTests.commands_for
+
     new_connection = source_fixture.OAuthDiscoverySourceTests.new_connection
+
     registration_command = source_fixture.OAuthDiscoverySourceTests.registration_command
+
     selection_setup = source_fixture.OAuthDiscoverySourceTests.selection_setup
+
     selected = source_fixture.OAuthDiscoverySourceTests.selected
+
     resolve = source_fixture.OAuthDiscoverySourceTests.resolve
+
     review_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.review_patch)
+
     selection_patch = staticmethod(source_fixture.OAuthDiscoverySourceTests.selection_patch)
 
-    def open_attempt(self, source):
+    def open_attempt(self, source, *, replace_existing=False):
         return discovery.open_oauth_metadata_discovery(
             home=self.home,
             plugin_source_roots=self.roots,
@@ -65,6 +93,7 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
             core_port=8765,
             source_id=source.source_brane_id,
             expected_source_revision=source.revision,
+            replace_existing=replace_existing,
         )
 
     @contextmanager
@@ -141,6 +170,108 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
         ):
             yield
 
+    def _exchange_case(
+        self, token, *, vault=None, source=None, replace_existing=False, allow_refresh=False
+    ):
+        from urllib.parse import parse_qs, urlencode, urlsplit
+
+        from branespace.app.services.authorizations import token_attempt
+        from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+
+        if source is None:
+            source, *_ = self.selected()
+        self.exchange_source = source
+        vault = PendingVault() if vault is None else vault
+        urls = []
+        with (
+            self.presenter(),
+            self.network((*self.documents(), token)),
+            patch.object(discovery, "review_oauth_ceremony", return_value=True),
+            patch.object(
+                discovery, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+            ),
+            patch.object(
+                token_attempt,
+                "OAuthCredentialVault",
+                side_effect=lambda: OAuthCredentialVault(vault),
+            ),
+            patch.object(
+                discovery.webbrowser, "open", side_effect=lambda url, **_: urls.append(url) or True
+            ),
+            self.open_attempt(source, replace_existing=replace_existing) as attempt,
+        ):
+            attempt.read("protected_resource")
+            attempt.read("authorization_server")
+            attempt.approve_ceremony(allow_refresh=allow_refresh)
+            attempt.start_browser()
+            params = parse_qs(urlsplit(urls[0]).query)
+            validated = attempt.accept_callback(
+                query=urlencode(
+                    {
+                        "iss": "https://issuer.example",
+                        "state": params["state"][0],
+                        "code": "failure-case-code",
+                    }
+                ).encode(),
+                callback_uri=params["redirect_uri"][0],
+            )
+            result = token_attempt.exchange_authorization_code(attempt, validated)
+        self.assertEqual(self.inspect(), result)
+        self.assertEqual(len(self.sockets), 3)
+        self.assertEqual(len(self.sockets[-1][1].sent), 1)
+        return result, vault
+
+    def assert_lost_commit(self, stage):
+        source, *_ = self.selected()
+        owner = (
+            SQLiteAuthorizationCeremonyStore
+            if stage == "consume"
+            else discovery.SQLiteAuthorizationMetadataEffectStore
+        )
+        original = getattr(owner, stage)
+
+        def lose(store, **kwargs):
+            result = original(store, **kwargs)
+            db = store._db if stage == "consume" else store._journal._db
+            db.lose_commit = True
+            return result
+
+        def connect(path):
+            db = sqlite3.connect(path, isolation_level=None, factory=_LostCommitConnection)
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            return db
+
+        with (
+            self.presenter(),
+            self.network(),
+            patch.object(discovery, "connect_existing_database", side_effect=connect),
+            patch.object(owner, stage, lose),
+            self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as caught,
+            self.open_attempt(source) as attempt,
+        ):
+            attempt.read("protected_resource")
+        current = self.inspect()
+        self.assertEqual(current.lifecycle.state, "authorizing")
+        self.assertEqual(current.lease.operation_id, caught.exception.operation_id)
+        self.assertEqual(current.approvals[-1].payload["state"], "consumed")
+        self.assertEqual(len(self.sockets), 1 if stage == "trace" else 0)
+        self.assertEqual(len(current.effects), 0 if stage == "consume" else 1)
+        if current.effects:
+            self.assertEqual(
+                current.effects[0].state.stage, "traced" if stage == "trace" else "dispatched"
+            )
+        with (
+            self.presenter(),
+            patch("socket.getaddrinfo", side_effect=AssertionError("unknown attempt replayed")),
+            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            self.open_attempt(source),
+        ):
+            self.fail("held writer was stolen")
+        self.assertEqual(self.inspect(), current)
+
+
+class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_actual_two_read_path_keeps_all_candidates_and_cleans_up_without_credentials(self):
         source, *_ = self.selected()
         with self.presenter(), self.network(), self.open_attempt(source) as attempt:
@@ -415,55 +546,6 @@ class OAuthDiscoveryAttemptTests(unittest.TestCase):
                 attempt.read("authorization_server")
         self.assertEqual(len(self.sockets), 2)
         self.assertEqual(len(self.inspect().effects), 2)
-
-    def assert_lost_commit(self, stage):
-        source, *_ = self.selected()
-        owner = (
-            SQLiteAuthorizationCeremonyStore
-            if stage == "consume"
-            else discovery.SQLiteAuthorizationMetadataEffectStore
-        )
-        original = getattr(owner, stage)
-
-        def lose(store, **kwargs):
-            result = original(store, **kwargs)
-            db = store._db if stage == "consume" else store._journal._db
-            db.lose_commit = True
-            return result
-
-        def connect(path):
-            db = sqlite3.connect(path, isolation_level=None, factory=_LostCommitConnection)
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys = ON")
-            return db
-
-        with (
-            self.presenter(),
-            self.network(),
-            patch.object(discovery, "connect_existing_database", side_effect=connect),
-            patch.object(owner, stage, lose),
-            self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as caught,
-            self.open_attempt(source) as attempt,
-        ):
-            attempt.read("protected_resource")
-        current = self.inspect()
-        self.assertEqual(current.lifecycle.state, "authorizing")
-        self.assertEqual(current.lease.operation_id, caught.exception.operation_id)
-        self.assertEqual(current.approvals[-1].payload["state"], "consumed")
-        self.assertEqual(len(self.sockets), 1 if stage == "trace" else 0)
-        self.assertEqual(len(current.effects), 0 if stage == "consume" else 1)
-        if current.effects:
-            self.assertEqual(
-                current.effects[0].state.stage, "traced" if stage == "trace" else "dispatched"
-            )
-        with (
-            self.presenter(),
-            patch("socket.getaddrinfo", side_effect=AssertionError("unknown attempt replayed")),
-            self.assertRaises(discovery.OAuthDiscoveryUnavailable),
-            self.open_attempt(source),
-        ):
-            self.fail("held writer was stolen")
-        self.assertEqual(self.inspect(), current)
 
     def test_lost_consumption_commit_starts_no_network_and_retains_the_owner(self):
         self.assert_lost_commit("consume")

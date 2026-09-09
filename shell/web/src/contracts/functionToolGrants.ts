@@ -1,18 +1,34 @@
+export interface RememberedToolConsent {
+  readonly consentId: string;
+  readonly profileId: string;
+  readonly conversationId: string | null;
+  readonly revision: number;
+  readonly state: "active" | "revoked";
+  readonly scope: "conversation" | "profile";
+  readonly toolName: string;
+  readonly sourceId: string;
+}
+export interface RememberedToolConsentOperations {
+  listRememberedToolConsents(options: { presetId: string; afterId?: string; signal?: AbortSignal }): Promise<{ approvals: readonly RememberedToolConsent[]; nextCursor: string | null }>;
+  revokeRememberedToolConsent(options: { presetId: string; consentId: string; expectedRevision: number; signal?: AbortSignal }): Promise<RememberedToolConsent>;
+}
+
 export type FunctionToolGrantRole =
   | "model_tools"
   | "conversation_context"
   | "agent_use"
-  | "leaf_effect";
+  | "leaf_effect"
+  | "native_image_generation"
+  | "native_web_search"
+  | "memory_retention"
+  | "memory_embedding";
 
 export interface FunctionToolGrantRequirement {
   readonly requirementId: string;
   readonly role: FunctionToolGrantRole;
   readonly grant: {
     readonly callerPluginId: string;
-    readonly capabilityName:
-      | "model.infer"
-      | "agent.run.tool_use"
-      | "mcp.tool.invoke";
+    readonly capabilityName: string;
     readonly riskClass: "low" | "medium" | "high" | "critical";
     readonly authorityScopeSchemaId: string;
     readonly authorityScopeDigest: string;
@@ -23,9 +39,9 @@ export interface FunctionToolGrantRequirement {
   readonly destination: string;
   readonly effectClass: string;
   readonly dataEgressClass: string;
-  readonly operationApprovalClass: "per_operation" | null;
+  readonly operationApprovalClass: "per_operation" | "run_delegated" | null;
   readonly revocationScope: "all_exact_grant_dependents";
-  readonly authenticationClass: "none" | "static_bearer" | null;
+  readonly authenticationClass: "none" | "static_bearer" | "oauth_bearer" | null;
 }
 
 export interface FunctionToolGrantReview {
@@ -64,7 +80,7 @@ type Command = Request & {
   readonly expectedPresetRevision: string;
   readonly idempotencyKey: string;
 };
-export interface FunctionToolGrantOperations {
+export interface FunctionToolGrantOperations extends RememberedToolConsentOperations {
   inspectFunctionToolGrants(
     options: Request & {
       readonly expectedRevision: string;

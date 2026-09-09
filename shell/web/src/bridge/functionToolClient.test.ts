@@ -33,6 +33,32 @@ function bridge() {
 }
 
 describe("function-tool Profile bridge", () => {
+  test("accepts a connected typed tool without a catalog and requires egress disclosure", async () => {
+    const { client, operations } = bridge();
+    const option = {
+      ...TOOL_OPTIONS[0]!,
+      connectionId: `conn_${"a".repeat(32)}`,
+      dataEgressClass: "external_provider" as const,
+    };
+    const query = {
+      executionProfile: TEXT_FUNCTION_TOOLS,
+      modelProviderId: OPTIONS.modelProviderId,
+      modelId: OPTIONS.modelId,
+    } as const;
+    client.get.mockResolvedValueOnce(wireOptions({ options: [option] }));
+    await expect(operations.listFunctionToolOptions(query)).resolves.toMatchObject({
+      options: [option],
+    });
+    for (const invalid of [
+      { ...option, catalogOperationId: UUID("a") },
+      { ...option, dataEgressClass: "none" as const },
+    ]) {
+      client.get.mockResolvedValueOnce(wireOptions({ options: [invalid] }));
+      await expect(operations.listFunctionToolOptions(query)).rejects.toThrow();
+    }
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
   test("reads only exact revision-fenced MCP dependencies and rejects broader coverage or substituted coordinates", async () => {
     const { client, operations } = bridge();
     const query = {

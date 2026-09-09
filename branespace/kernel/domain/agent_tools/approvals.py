@@ -39,6 +39,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
 )
 
 TOOL_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_operation_approval.v1"
+TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_delegated_operation_approval.v1"
+TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_remembered_operation_approval.v1"
 TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID = "agent.run.tool_delegation_allowance.v1"
 TOOL_APPROVAL_EVENT_SOURCE = "kernel.agent_tools"
 TOOL_APPROVAL_EVENT_TYPE = "kernel.agent_tool.operation_approval.transitioned"
@@ -211,8 +213,36 @@ class ToolOperationApproval:
     payload: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        value = _object(bounded_json_value(self.payload, maximum_bytes=16_384), _APPROVAL_FIELDS)
-        _common(value, TOOL_OPERATION_APPROVAL_SCHEMA_ID)
+        snapshot = bounded_json_value(self.payload, maximum_bytes=16_384)
+        delegated = (
+            isinstance(snapshot, Mapping)
+            and snapshot.get("schema_id") == TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
+        )
+        remembered = (
+            isinstance(snapshot, Mapping)
+            and snapshot.get("schema_id") == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+        )
+        fields = (
+            _APPROVAL_FIELDS | {"delegation_allowance_id", "delegation_allowance_digest"}
+            if delegated
+            else _APPROVAL_FIELDS
+            | {
+                "remembered_approval_id",
+                "remembered_approval_revision",
+                "remembered_approval_digest",
+            }
+            if remembered
+            else _APPROVAL_FIELDS
+        )
+        value = _object(snapshot, fields)
+        _common(
+            value,
+            TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
+            if delegated
+            else TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+            if remembered
+            else TOOL_OPERATION_APPROVAL_SCHEMA_ID,
+        )
         state = value["state"]
         if (
             not isinstance(state, str)
@@ -284,18 +314,52 @@ class ToolOperationApproval:
         if value["result_disclosure_class"] != RESULT_DISCLOSURE_CLASS:
             _invalid()
         decided = state in ("approved", "consumed", "denied") or value["revision"] == 3
-        _presenter(value, decision_required=decided)
+        _presenter(value, decision_required=decided and not remembered)
         if not decided and value["presenter_decision_proof_digest"] is not None:
             _invalid()
         if (
             _time(value["deadline"]) - _time(value["issued_at"])
         ).total_seconds() > MAX_OPERATION_APPROVAL_SECONDS:
             _invalid()
+        if delegated:
+            require_correlation_id(value["delegation_allowance_id"])
+            require_digest(value["delegation_allowance_digest"])
+            if (
+                state not in {"approved", "consumed", "expired", "invalidated"}
+                or value["revision"] != (2 if state == "approved" else 3)
+                or value["source_class"] != "typed_capability"
+                or value["effect_class"] != "read_only"
+            ):
+                _invalid()
+        if remembered:
+            require_correlation_id(value["remembered_approval_id"])
+            require_digest(value["remembered_approval_digest"])
+            if (
+                state not in {"approved", "consumed", "expired", "invalidated"}
+                or value["revision"] != (2 if state == "approved" else 3)
+                or type(value["remembered_approval_revision"]) is not int
+                or value["remembered_approval_revision"] != 1
+                or value["source_class"] != "remote_mcp"
+                or value["presenter_decision_proof_digest"] is not None
+            ):
+                _invalid()
         object.__setattr__(self, "payload", value)
 
     @property
     def digest(self) -> str:
-        return tool_value_digest(TOOL_OPERATION_APPROVAL_SCHEMA_ID, self.payload)
+        return tool_value_digest(self.payload["schema_id"], self.payload)
+
+    @property
+    def delegated(self) -> bool:
+        return self.payload["schema_id"] == TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID
+
+    @property
+    def remembered(self) -> bool:
+        return self.payload["schema_id"] == TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
+
+    @property
+    def derived(self) -> bool:
+        return self.delegated or self.remembered
 
     def require_context(
         self,
@@ -399,7 +463,8 @@ class ToolOperationApproval:
             _invalid()
         policy = binding.payload["effective_policy"]
         if (
-            policy["operation_approval_class"] != "per_operation"
+            policy["operation_approval_class"]
+            != ("run_delegated" if self.delegated else "per_operation")
             or value["effect_class"] != policy["effect_floor"]
             or value["data_egress_class"] != policy["data_egress_floor"]
         ):
@@ -556,7 +621,7 @@ def tool_approval_transition_fact(
     _time(transitioned_at)
     if previous is None:
         if (
-            replacement.payload["state"] != "prepared"
+            replacement.payload["state"] != ("approved" if replacement.derived else "prepared")
             or transitioned_at != replacement.payload["issued_at"]
         ):
             _invalid()

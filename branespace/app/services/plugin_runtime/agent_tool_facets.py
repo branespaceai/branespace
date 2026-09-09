@@ -823,8 +823,27 @@ def materialize_remote_sources(
         ):
             raise AgentToolContractValidationError("remote_source_secret_shape_invalid")
         if authentication == "oauth_bearer":
-            # A selector cannot fabricate the ADR-160 profile and same-release declaration.
-            raise AgentToolContractValidationError("remote_source_oauth_evidence_unavailable")
+            from branespace.app.services.authorizations.plugin_registrations import (
+                validate_plugin_registration_declarations,
+            )
+
+            declarations = tuple(
+                item
+                for item in validate_plugin_registration_declarations(activated.manifest)
+                if item.payload["declaration_id"] == value["client_registration_declaration_id"]
+                and item.digest == value["client_registration_declaration_digest"]
+            )
+            if len(declarations) != 1 or any(
+                declarations[0].payload[name] != value[name]
+                for name in (
+                    "connection_type_id",
+                    "connection_type_declaration_digest",
+                    "authorization_profile_id",
+                    "authorization_profile_digest",
+                    "endpoint_setting_field",
+                )
+            ):
+                raise AgentToolContractValidationError("remote_source_oauth_evidence_unavailable")
         if value["source_id"] in seen:
             raise AgentToolContractValidationError("remote_source_duplicate")
         seen.add(value["source_id"])

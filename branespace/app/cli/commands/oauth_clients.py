@@ -82,7 +82,14 @@ def register_oauth_client_parsers(
     add_home_argument(select)
     add_plugin_source_roots_argument(select)
     select.add_argument("--source", required=True)
-    select.add_argument("--expected-source-revision", type=int, required=True)
+    select.add_argument("--expected-source-revision", type=int)
+    select.add_argument("--connection", help="Exact connection for a plugin-declared source.")
+    select.add_argument(
+        "--consumer-class",
+        choices=("remote_mcp", "typed_capability"),
+        default="remote_mcp",
+        help="Use a source id for MCP or a provider id for a typed capability.",
+    )
     select.add_argument("--core-port", type=int, default=DEFAULT_SERVER_PORT)
     select.set_defaults(func=run_select)
     selection_show = selection_actions.add_parser(
@@ -203,7 +210,10 @@ def run_select(args):
         selection = OAuthClientRegistrationSelectionCommands(
             home=home, plugin_source_roots=roots, mounted_runtime=mounted, core_port=args.core_port
         ).select_from_controlling_terminal(
-            source_id=args.source, expected_source_revision=args.expected_source_revision
+            source_id=args.source,
+            expected_source_revision=args.expected_source_revision,
+            connection_id=args.connection,
+            consumer_class=args.consumer_class,
         )
         _render_selection(selection)
         exit_code = 0

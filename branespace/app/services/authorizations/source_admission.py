@@ -5,6 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from branespace.app.services.agent_tools.function_tool_preparation import (
+    ResolvedRemoteToolSource,
+    _current_contributions,
+    resolve_remote_tool_source,
+)
+from branespace.app.services.authorizations.plugin_registrations import (
+    current_registration_manifest,
+    plugin_registration_slot,
+    registration_from_declaration,
+    validate_plugin_registration_declarations,
+)
 from branespace.app.services.connections.contract_resolution import (
     ResolvedConnectionType,
     resolve_activated_connection_type,
@@ -18,6 +29,10 @@ from branespace.app.services.plugin_runtime.authorization_profiles import (
     AuthorizationProfileRuntimeFacet,
     require_current_authorization_profile,
 )
+from branespace.app.services.plugin_runtime.authorization_resources import (
+    AuthorizationResourceRuntimeFacet,
+    require_current_authorization_resource,
+)
 from branespace.data_layer.sqlite.authorizations.registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
@@ -30,6 +45,7 @@ from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
     connection_binding_digest,
+    validate_connection_id,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -38,7 +54,18 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     canonical_oauth_endpoint,
     oauth_resource_matches_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_bindings import (
+    ENDPOINT_SCHEMA_ID,
+    OAuthEndpointProjection,
+    oauth_endpoint_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+    consumer_binding_digest,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+    bounded_value,
+    value_digest,
+)
 
 
 class OAuthSourceUnavailable(ValueError):
@@ -47,13 +74,28 @@ class OAuthSourceUnavailable(ValueError):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class ResolvedOAuthTypedSource:
+    owner: AuthorizationResourceRuntimeFacet
+    consumer_binding: Mapping
+
+    def __post_init__(self):
+        object.__setattr__(
+            self, "consumer_binding", bounded_value(self.consumer_binding, maximum_bytes=8192)
+        )
+
+    @property
+    def facet(self):
+        return self.owner.descriptor
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class OAuthSourceOrigin:
-    source: CustomRemoteSource
+    source: CustomRemoteSource | ResolvedRemoteToolSource | ResolvedOAuthTypedSource
     profile: AuthorizationProfileRuntimeFacet
     connection_id: str
     connection_revision: int
     connection_digest: str
-    endpoint_projection: AgentToolRemoteEndpointProjection
+    endpoint_projection: AgentToolRemoteEndpointProjection | OAuthEndpointProjection
     connection_owner_plugin_id: str
     allowed_secret_names: frozenset[str]
 
@@ -61,28 +103,118 @@ class OAuthSourceOrigin:
     def endpoint(self):
         return self.endpoint_projection.payload["endpoint"]
 
+    @property
+    def source_metadata(self):
+        if type(self.source) is CustomRemoteSource:
+            return self.source.content.payload
+        if type(self.source) is ResolvedOAuthTypedSource:
+            return self.source.facet.payload | {
+                "public_name": self.source.facet.payload["provider_id"]
+            }
+        return self.source.facet.payload
+
+    @property
+    def consumer_class(self):
+        return "typed_capability" if type(self.source) is ResolvedOAuthTypedSource else "remote_mcp"
+
+    @property
+    def consumer_binding(self):
+        if type(self.source) is ResolvedOAuthTypedSource:
+            return self.source.consumer_binding
+        return {
+            "remote_source_binding": self.source.binding.payload,
+            "remote_source_binding_digest": self.source.binding.digest,
+        }
+
+    @property
+    def consumer_digest(self):
+        return consumer_binding_digest(
+            {
+                "consumer_class": self.consumer_class,
+                "consumer_binding": self.consumer_binding,
+                "connection_id": self.connection_id,
+                **self.source_metadata,
+            }
+        )
+
+    @property
+    def oauth_endpoint_projection(self):
+        if type(self.endpoint_projection) is OAuthEndpointProjection:
+            return self.endpoint_projection
+        return OAuthEndpointProjection.from_remote_projection(self.endpoint_projection)
+
 
 def resolve_oauth_source_origin(
-    *, database, home, plugin_source_roots, runtime, source_id, revision
+    *,
+    database,
+    home,
+    plugin_source_roots,
+    runtime,
+    source_id,
+    revision,
+    connection_id=None,
+    consumer_class="remote_mcp",
 ):
     """Shared registration/selection admission; mutating callers hold the local writer."""
-    source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
-        source_id
-    )
-    if source is None or source.state != "active" or source.revision != revision:
+    source = None
+    if consumer_class not in ("remote_mcp", "typed_capability") or (
+        consumer_class == "typed_capability" and revision is not None
+    ):
         raise OAuthSourceUnavailable
+    if revision is not None:
+        if type(revision) is not int or not 1 <= revision < 2**63:
+            raise OAuthSourceUnavailable
+        source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
+            source_id
+        )
+        if (
+            source is None
+            or source.state != "active"
+            or source.revision != revision
+            or connection_id is not None
+            and source.connection_id != connection_id
+        ):
+            raise OAuthSourceUnavailable
+        connection_id = source.connection_id
+    validate_connection_id(connection_id)
     connection, connection_revision = SQLiteConnectionStore(
         database
-    ).get_active_with_event_revision(source.connection_id)
+    ).get_active_with_event_revision(connection_id)
     declaration = resolve_activated_connection_type(
         home, plugin_source_roots, connection.connection_type_id
     )
     profile = current_oauth_profile(
         runtime=runtime, home=home, plugin_source_roots=plugin_source_roots
     )
-    projection = validate_oauth_source_connection(
-        source=source, connection=connection, declaration=declaration, profile=profile
-    )
+    if consumer_class == "typed_capability":
+        source, projection = _typed_source(
+            runtime, source_id, connection, declaration, profile, database, plugin_source_roots
+        )
+    elif source is None:
+        source = resolve_remote_tool_source(
+            runtime,
+            source_id=source_id,
+            connection=connection,
+            declaration=declaration,
+        )
+        value = source.facet.payload
+        if (
+            value["authentication_class"] != "oauth_bearer"
+            or value["registration_requirement_class"] != "plugin_declaration"
+            or value["authorization_profile_id"] != profile.profile.payload["schema_id"]
+            or value["authorization_profile_digest"] != profile.profile.digest
+        ):
+            raise OAuthSourceUnavailable
+        projection = source.endpoint_projection
+        if (
+            canonical_oauth_endpoint(projection.payload["endpoint"])
+            != projection.payload["endpoint"]
+        ):
+            raise OAuthSourceUnavailable
+    else:
+        projection = validate_oauth_source_connection(
+            source=source, connection=connection, declaration=declaration, profile=profile
+        )
     return OAuthSourceOrigin(
         source,
         profile,
@@ -95,12 +227,119 @@ def resolve_oauth_source_origin(
     )
 
 
+def _typed_source(runtime, provider_id, connection, declaration, profile, database, roots):
+    owner = require_current_authorization_resource(
+        runtime, provider_id=provider_id, connection_type_id=connection.connection_type_id
+    )
+    value = owner.descriptor.payload
+    if (
+        connection.status is not ConnectionStatus.ACTIVE
+        or (connection.declaring_plugin_id, connection.connection_type_digest)
+        != (owner.plugin_id, declaration.digest)
+        or (declaration.plugin_id, declaration.connection_type_id, declaration.digest)
+        != (
+            owner.plugin_id,
+            value["connection_type_id"],
+            value["connection_type_declaration_digest"],
+        )
+        or (value["authorization_profile_id"], value["authorization_profile_digest"])
+        != (profile.profile.payload["schema_id"], profile.profile.digest)
+    ):
+        raise OAuthSourceUnavailable
+    families = tuple(
+        (contribution, family)
+        for contribution in _current_contributions(runtime)
+        if contribution.plugin_id == value["contract_steward_plugin_id"]
+        for family in contribution.contract_families
+        if (family.policy.payload["contract_id"], family.policy.payload["contract_digest"])
+        == (value["contract_id"], value["contract_digest"])
+    )
+    if len(families) != 1:
+        raise OAuthSourceUnavailable
+    steward, family = families[0]
+    current_registration_manifest(
+        database=database,
+        plugin_source_roots=roots,
+        plugin_id=steward.plugin_id,
+        expected_runtime_artifact_revision=steward.runtime_artifact_revision,
+    )
+    endpoint = _connection_endpoint(connection, declaration, value["endpoint_setting_field"])
+    binding = {
+        **{
+            name: value[name]
+            for name in (
+                "capability_name",
+                "provider_id",
+                "contract_steward_plugin_id",
+                "contract_id",
+                "contract_digest",
+            )
+        },
+        "provider_plugin_id": owner.plugin_id,
+        "activated_manifest_digest": owner.activated_manifest_digest,
+        "runtime_artifact_revision": owner.runtime_artifact_revision,
+        "typed_contract_policy_digest": family.policy.digest,
+        "protected_resource_compatibility_facet_digest": owner.digest,
+    }
+    projection = OAuthEndpointProjection(
+        {
+            "schema_id": ENDPOINT_SCHEMA_ID,
+            "schema_version": 1,
+            "connection_type_id": declaration.connection_type_id,
+            "connection_type_declaration_digest": declaration.digest,
+            "endpoint_field_projection_digest": value_digest(
+                "connection.authorization.oauth.typed_endpoint_field_projection.v1",
+                {
+                    name: value[name]
+                    for name in (
+                        "connection_type_id",
+                        "connection_type_declaration_digest",
+                        "endpoint_setting_field",
+                    )
+                },
+            ),
+            "endpoint": endpoint,
+            "endpoint_digest": oauth_endpoint_digest(endpoint),
+        }
+    )
+    return ResolvedOAuthTypedSource(owner, binding), projection
+
+
+def _connection_endpoint(connection, declaration, field):
+    schema = declaration.settings_schema
+    properties = schema.get("properties", {})
+    endpoint_schema = properties.get(field, {}) if isinstance(properties, Mapping) else {}
+    if (
+        field not in schema.get("required", ())
+        or field in declaration.allowed_secret_names
+        or not isinstance(endpoint_schema, Mapping)
+        or endpoint_schema.get("type") != "string"
+        or type(endpoint_schema.get("maxLength")) is not int
+        or not 1 <= endpoint_schema["maxLength"] <= 2048
+    ):
+        raise OAuthSourceUnavailable
+    settings = validate_connection_settings_against_schema(connection.settings, schema)
+    endpoint = canonical_oauth_endpoint(settings[field])
+    if endpoint != settings[field]:
+        raise OAuthSourceUnavailable
+    return endpoint
+
+
 def _inspection_only(*_args):
     raise OAuthSourceUnavailable
 
 
 def resolve_oauth_source_registration(
-    *, database, home, plugin_source_roots, runtime, source_id, revision, callback_uri
+    *,
+    database,
+    home,
+    plugin_source_roots,
+    runtime,
+    source_id,
+    revision,
+    callback_uri,
+    connection_id=None,
+    consumer_class="remote_mcp",
 ):
     """Shared live registration ancestry for explicit selection and discovery.
 
@@ -114,7 +353,16 @@ def resolve_oauth_source_registration(
         runtime=runtime,
         source_id=source_id,
         revision=revision,
+        connection_id=connection_id,
+        consumer_class=consumer_class,
     )
+    if type(origin.source) in (ResolvedRemoteToolSource, ResolvedOAuthTypedSource):
+        return origin, _plugin_registration(
+            database=database,
+            roots=plugin_source_roots,
+            origin=origin,
+            callback_uri=callback_uri,
+        )
     registration = SQLiteAuthorizationRegistrationStore(
         database,
         transactions=SQLiteUnitOfWork(database),
@@ -159,6 +407,81 @@ def resolve_oauth_source_registration(
     ) or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint):
         raise OAuthSourceUnavailable
     return origin, registration
+
+
+def _plugin_registration(*, database, roots, origin, callback_uri):
+    source = origin.source
+    manifest = current_registration_manifest(
+        database=database,
+        plugin_source_roots=roots,
+        plugin_id=source.owner.plugin_id,
+        expected_runtime_artifact_revision=source.owner.runtime_artifact_revision,
+    )
+    declarations = tuple(
+        item
+        for item in validate_plugin_registration_declarations(manifest)
+        if item.payload["declaration_id"]
+        == source.facet.payload["client_registration_declaration_id"]
+        and item.digest == source.facet.payload["client_registration_declaration_digest"]
+    )
+    if len(declarations) != 1:
+        raise OAuthSourceUnavailable
+    declaration = declarations[0]
+    value = declaration.payload
+    if any(
+        value[name] != source.facet.payload[name]
+        for name in (
+            "connection_type_id",
+            "connection_type_declaration_digest",
+            "endpoint_setting_field",
+            "authorization_profile_id",
+            "authorization_profile_digest",
+        )
+    ):
+        raise OAuthSourceUnavailable
+    # The source commits only inert declaration provenance, never the derived catalog record.
+    registration = SQLiteAuthorizationRegistrationStore(
+        database,
+        transactions=SQLiteUnitOfWork(database),
+        require_origin_current=_inspection_only,
+    ).get_current(plugin_registration_slot(manifest, declaration))
+    if (
+        registration is None
+        or registration
+        != registration_from_declaration(
+            manifest,
+            declaration,
+            registration.payload["registration_id"],
+        )
+        or registration.payload["origin"]["activated_manifest_digest"]
+        != source.owner.activated_manifest_digest
+        or value["callback_uri"] != callback_uri
+        or not oauth_resource_matches_endpoint(value["protected_resource"], origin.endpoint)
+    ):
+        raise OAuthSourceUnavailable
+    return registration
+
+
+def oauth_selection_parents(origin, registration):
+    """Exact local consumer/registration joins shared by selection and later use."""
+    return {
+        "consumer_class": origin.consumer_class,
+        "connection_id": origin.connection_id,
+        "connection_revision": origin.connection_revision,
+        "connection_binding_digest": origin.connection_digest,
+        "registration_id": registration.payload["registration_id"],
+        "registration_record_digest": registration.digest,
+        "consumer_binding": origin.consumer_binding,
+        **{
+            name: registration.payload[name]
+            for name in (
+                "connection_type_id",
+                "connection_type_declaration_digest",
+                "authorization_profile_id",
+                "authorization_profile_digest",
+            )
+        },
+    }
 
 
 def current_oauth_profile(*, runtime, home, plugin_source_roots):
@@ -225,22 +548,7 @@ def validate_oauth_source_connection(*, source, connection, declaration, profile
         raise OAuthSourceUnavailable
     try:
         field = value["endpoint_setting_field"]
-        schema = declaration.settings_schema
-        properties = schema.get("properties", {})
-        endpoint_schema = properties.get(field, {}) if isinstance(properties, Mapping) else {}
-        if (
-            field not in schema.get("required", ())
-            or field in declaration.allowed_secret_names
-            or not isinstance(endpoint_schema, Mapping)
-            or endpoint_schema.get("type") != "string"
-            or type(endpoint_schema.get("maxLength")) is not int
-            or not 1 <= endpoint_schema["maxLength"] <= 2048
-        ):
-            raise OAuthSourceUnavailable
-        settings = validate_connection_settings_against_schema(connection.settings, schema)
-        endpoint = canonical_oauth_endpoint(settings[field])
-        if endpoint != settings[field]:
-            raise OAuthSourceUnavailable
+        endpoint = _connection_endpoint(connection, declaration, field)
         return AgentToolRemoteEndpointProjection(
             {
                 "schema_version": 1,

@@ -1,6 +1,6 @@
 """Finite local typed-tool execution, with durable settlement before disclosure.
 
-This initial lane accepts context-free, secretless, read-only providers only.
+This lane accepts context-free secretless or exactly bound OAuth read-only providers.
 The outer host supplies exact prepared routes and capability-specific typed
 settlement readers. Readers are host policy, never provider contributions.
 Unknown or malformed settlement evidence leaves the running prefix unresolved.
@@ -14,6 +14,7 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
+from branespace.app.services.agent_tools.function_tool_oauth_context import TypedToolOAuthContext
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
@@ -44,6 +45,19 @@ class LocalToolExecutionError(RuntimeError):
 
 class LocalToolSettlementUnavailable(RuntimeError):
     """Known provider evidence could not be published; inspect the journal, never replay."""
+
+
+class ToolOAuthPreparationUnavailable(RuntimeError):
+    """Credential maintenance did not admit a resource reservation or dispatch."""
+
+    def __init__(self, diagnostic_code="authorization_required"):
+        if diagnostic_code not in {
+            "authorization_required",
+            "authorization_reconciliation_required",
+        }:
+            raise ValueError("tool_oauth_preparation_diagnostic_invalid")
+        self.diagnostic_code = diagnostic_code
+        super().__init__(diagnostic_code)
 
 
 class ToolInvocationOutcomeUnknown(RuntimeError):
@@ -93,12 +107,18 @@ class LocalFunctionToolExecutor:
             ],
             ...,
         ],
+        oauth_context_factory: Callable | None = None,
+        oauth_preparation: Callable | None = None,
     ) -> None:
         if (
             type(bindings) is not SavedToolBindingSet
             or type(custody) is not RunToolCustody
             or type(journal) is not FunctionToolInvocationJournal
             or type(prepared) is not tuple
+            or oauth_context_factory is not None
+            and not callable(oauth_context_factory)
+            or oauth_preparation is not None
+            and not callable(oauth_preparation)
         ):
             raise LocalToolExecutionError("local_tool_execution_binding_invalid")
         typed_bindings = tuple(
@@ -114,17 +134,23 @@ class LocalFunctionToolExecutor:
             if type(resolved) is not ResolvedTypedToolProjection or not callable(reader):
                 raise LocalToolExecutionError("local_tool_execution_binding_invalid")
             resolved.require_saved_binding(binding)
+            oauth = binding.payload["authentication_class"] == "oauth_bearer"
             if (
-                resolved.handler.accepts_context is not False
-                or binding.payload["authentication_class"] != "none"
-                or binding.payload["connection_binding_digest"] is not None
+                resolved.handler.accepts_context is not oauth
+                or binding.payload["authentication_class"] not in {"none", "oauth_bearer"}
+                or (binding.payload["connection_binding_digest"] is not None) != oauth
+                or oauth
+                and oauth_context_factory is None
                 or resolved.effective_policy["effect_floor"] != "read_only"
-                or resolved.effective_policy["data_egress_floor"] != "none"
+                or resolved.effective_policy["data_egress_floor"]
+                != ("external_provider" if oauth else "none")
                 or resolved.effective_policy["settlement_evidence_class"] != "contract_typed"
             ):
                 raise LocalToolExecutionError("local_tool_execution_lane_unavailable")
             self._prepared[binding.digest] = resolved, reader
         self._custody, self._journal = custody, journal
+        self._oauth_context_factory = oauth_context_factory
+        self._oauth_preparation = oauth_preparation
         self._thread, self._busy, self._closed = get_ident(), False, False
 
     def invoke(
@@ -139,6 +165,7 @@ class LocalFunctionToolExecutor:
         if self._closed or self._busy or get_ident() != self._thread:
             raise LocalToolExecutionError("local_tool_execution_unavailable")
         self._busy = True
+        context = None
         try:
             # Snapshot before any callback. Nothing model-authored selects a
             # provider, authority scope, host context, or settlement reader.
@@ -159,6 +186,10 @@ class LocalFunctionToolExecutor:
                 raise LocalToolExecutionError("local_tool_proposal_substituted")
             resolved, reader = self._prepared[binding.digest]
             request = resolved.family.request_projection.materialize_request(arguments)
+            if binding.payload["authentication_class"] == "oauth_bearer":
+                deadline = self._journal.preparation_deadline(approval)
+                if self._oauth_preparation is not None:
+                    self._oauth_preparation(binding, deadline)
             seal = self._journal.reserve(
                 approval=approval,
                 arguments=arguments,
@@ -183,7 +214,12 @@ class LocalFunctionToolExecutor:
                 payload=request,
             )
             try:
-                self._journal.mark_dispatch_started(seal)
+                if binding.payload["authentication_class"] == "oauth_bearer":
+                    context = self._oauth_context_factory(binding, seal)
+                    if type(context) is not TypedToolOAuthContext:
+                        raise LocalToolExecutionError("local_tool_execution_binding_invalid")
+                else:
+                    self._journal.mark_dispatch_started(seal)
             except Exception:
                 try:
                     self._journal.require_not_dispatched(seal)
@@ -210,7 +246,11 @@ class LocalFunctionToolExecutor:
                     None,
                 )
             try:
-                raw = resolved.handler.handler(envelope)
+                raw = (
+                    resolved.handler.handler(envelope)
+                    if context is None
+                    else resolved.handler.handler(envelope, context)
+                )
                 if type(raw) is CapabilityInvocationResponseEnvelope:
                     if (
                         raw.invocation_id,
@@ -227,6 +267,7 @@ class LocalFunctionToolExecutor:
                     raw = raw.data
                 raw = bounded_json_value(raw)
                 projected = resolved.family.response_projection.project_result(raw)
+                admission = None if context is None else context.admit_normalized(raw)
                 settlement = reader(raw)
                 if type(settlement) is not LocalToolSettlement:
                     self._unknown()
@@ -260,16 +301,23 @@ class LocalFunctionToolExecutor:
                 raise
             except BaseException:
                 self._unknown()
-            return self._settle(seal, proposal, move_id, observation, frame)
+            return self._settle(
+                seal, proposal, move_id, observation, frame, response_admission_digest=admission
+            )
         finally:
+            if context is not None:
+                context.close()
             self._busy = False
 
-    def _settle(self, seal, proposal, move_id, observation, frame):
+    def _settle(
+        self, seal, proposal, move_id, observation, frame, *, response_admission_digest=None
+    ):
         try:
             staged = self._custody.prepare_known_result(
                 proposal,
                 source_move_id=move_id,
                 frame=frame if frame is not None else observation.to_model_frame(),
+                response_admission_digest=response_admission_digest if frame is not None else None,
             )
             self._journal.settle(
                 seal,
@@ -277,6 +325,7 @@ class LocalFunctionToolExecutor:
                 result_bytes=0
                 if frame is None
                 else len(frame.payload["canonical_json_content"].encode("utf-8")),
+                response_admission_digest=response_admission_digest,
             )
             result, transcript = self._custody.publish_known_result(staged)
             return ToolInvocationResult(observation, result, transcript)

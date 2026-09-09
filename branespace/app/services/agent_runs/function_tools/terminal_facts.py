@@ -1,4 +1,4 @@
-"""Aggregate metadata integrity for the admitted remote function-tool Run lane."""
+"""Aggregate metadata integrity for the admitted typed and remote tool Run lanes."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from branespace.kernel.domain.agent_tools.authority import (
 )
 from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE, RunToolLimits
 from branespace.kernel.domain.agent_tools.primitives import MAX_PROPOSALS
+from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
 from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
 from branespace.kernel.domain.extensions.runtime import MoveState
 
@@ -133,8 +134,8 @@ class FunctionToolTerminalFacts:
         bindings = profile.record.document.function_tool_bindings
         selected = next(
             tool
-            for tool in profile.remote_tools
-            if tool.binding.digest == value["saved_profile_tool_binding_digest"]
+            for tool in bindings.bindings
+            if tool.digest == value["saved_profile_tool_binding_digest"]
         )
         agent = profile.agent
         release = {
@@ -147,7 +148,7 @@ class FunctionToolTerminalFacts:
         }
         requirement = ToolLeafConsumerRequirement.from_bound_run(
             bindings=bindings,
-            binding_id=selected.binding.payload["binding_id"],
+            binding_id=selected.payload["binding_id"],
             execution_profile=metadata["execution_profile"],
             job_id=live._job.id,
             run_id=live._run.id,
@@ -156,7 +157,7 @@ class FunctionToolTerminalFacts:
         )
         use = ToolUseAuthorityScope.from_binding_set(
             bindings=bindings,
-            binding_id=selected.binding.payload["binding_id"],
+            binding_id=selected.payload["binding_id"],
             execution_profile=metadata["execution_profile"],
             agent_provider={
                 "provider_id": binding["agent_provider_id"],
@@ -167,7 +168,13 @@ class FunctionToolTerminalFacts:
         model = ModelToolsAuthorityScope(
             binding["model_authority_scope_schema_id"], binding["model_tools_authority_scope"]
         )
-        leaf = selected.authority_scope
+        leaf = (
+            TypedToolReadAuthorityScope(selected)
+            if selected.payload["source_class"] == "typed_capability"
+            else next(
+                item.authority_scope for item in profile.remote_tools if item.binding == selected
+            )
+        )
         approval.require_context(
             bindings=bindings,
             requirement=requirement,

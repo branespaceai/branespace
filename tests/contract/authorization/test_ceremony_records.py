@@ -206,6 +206,23 @@ class CeremonyRecordTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ExternalAuthorizationLease(bad)
 
+    def test_explicit_replacement_requires_the_actual_terminal_uncertain_owner(self):
+        held = ExternalAuthorizationLease(4, uid(1))
+        unknown = held.settle(expected=held, operation_id=uid(1), outcome_unknown=True)
+        live = ExternalAuthorizationOperationState("authorize", "exchanging", 6)
+        settled = live.settle(expected=live, outcome="outcome_unknown")
+        command = dict(
+            expected=unknown, operation_id=uid(9), predecessor_id=uid(1), predecessor_state=settled
+        )
+        self.assertEqual(
+            unknown.replace_unresolved(**command), ExternalAuthorizationLease(5, uid(9))
+        )
+        for change in ({"expected": held}, {"predecessor_id": uid(8)}, {"predecessor_state": live}):
+            with self.assertRaises(ValueError):
+                unknown.replace_unresolved(**(command | change))
+        with self.assertRaises(ValueError):
+            held.replace_unresolved(**(command | {"expected": held}))
+
     def test_operation_stages_cannot_skip_approval_or_succeed_during_discovery(self):
         state = ExternalAuthorizationOperationState("authorize")
         with self.assertRaises(ValueError):

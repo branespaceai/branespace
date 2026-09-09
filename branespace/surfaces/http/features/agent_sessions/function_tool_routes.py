@@ -43,6 +43,10 @@ from .function_tool_schemas import (
     FunctionToolPresenterResponse,
     FunctionToolPresenterRetirementResponse,
     FunctionToolTurnSubmitRequest,
+    RememberedToolConsentPage,
+    RememberedToolConsentQuery,
+    RememberedToolConsentResponse,
+    RememberedToolConsentRevoke,
 )
 from .routes import require_exact_idempotency_key
 from .schemas import AgentSessionTurnSubmissionResponse
@@ -75,6 +79,30 @@ async def _controls(
 type Controls = Annotated[tuple, Depends(_controls)]
 
 
+@router.get("/api/v1/agent-tools/remembered-approvals", response_model=RememberedToolConsentPage)
+async def list_remembered_tool_approvals(request: Request, controls: Controls):
+    _, endpoint, surface = controls
+    await _no_body(request)
+    query = _query(request, RememberedToolConsentQuery)
+    result = await _call(endpoint.remembered_consents, **surface, **query.model_dump())
+    return _json(_response(RememberedToolConsentPage, result))
+
+
+@router.post(
+    "/api/v1/agent-tools/remembered-approvals/{consent_id}/revoke",
+    response_model=RememberedToolConsentResponse,
+)
+async def revoke_remembered_tool_approval(consent_id: str, request: Request, controls: Controls):
+    _, endpoint, surface = controls
+    _id(consent_id)
+    _no_query(request)
+    body = await _body(request, RememberedToolConsentRevoke, maximum=4096)
+    result = await _call(
+        endpoint.revoke_remembered_consent, **surface, consent_id=consent_id, **body.model_dump()
+    )
+    return _json(_response(RememberedToolConsentResponse, result))
+
+
 @router.post(
     "/api/v1/agent-sessions/{session_id}/function-tool-turns",
     response_model=AgentSessionTurnSubmissionResponse,
@@ -91,8 +119,16 @@ async def submit_function_tool_turn(session_id: str, request: Request, controls:
         preset_id=body.preset_id,
         expected_revision=body.expected_revision,
         text_blocks=tuple(block.text for block in body.goal),
+        attachments=tuple(item.model_dump() for item in body.attachments),
+        attachment_egress_confirmed=body.attachment_egress_confirmed,
         computer_allowance=body.computer_allowance,
         delegation_lifetime_seconds=body.delegation_lifetime_seconds,
+        read_requests=[entry.model_dump() for entry in body.read_requests],
+        **(
+            {"response_construction": body.response_construction.model_dump()}
+            if body.response_construction is not None
+            else {}
+        ),
         idempotency_key=key,
     )
     try:

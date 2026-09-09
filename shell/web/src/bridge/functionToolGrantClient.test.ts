@@ -42,14 +42,58 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
-  test("admits static MCP disclosure metadata and rejects a credential claim on a model role", async () => {
+  test.each(["none", "oauth_bearer"])("admits exact %s typed read grants and rejects substituted authority", async (authentication) => {
+    const { client, operations } = bridge();
+    const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map((item) => {
+      if (item.toolBindingId === null) return item;
+      return { ...item, effectClass: "read_only", authenticationClass: authentication,
+        dataEgressClass: authentication === "none" ? "none" : "external_provider",
+        grant: item.role === "agent_use" ? item.grant : { ...item.grant,
+          capabilityName: "document.read", riskClass: "low", authorityScopeSchemaId: "agent.tool.read.authority_scope.v1" } };
+    }) };
+    client.get.mockResolvedValue(wire(review));
+    await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(review);
+    for (const change of [
+      { authenticationClass: "static_bearer" }, { effectClass: "idempotent_write" },
+      { dataEgressClass: authentication === "none" ? "external_provider" : "none" },
+      { grant: { ...review.requirements[3]!.grant, authorityScopeSchemaId: "mcp.tool.invoke.authority_scope.v1" } },
+    ]) {
+      client.get.mockResolvedValue(wire({ ...review, requirements: review.requirements.map((item) =>
+        item.role === "leaf_effect" ? { ...item, ...change } : item) }));
+      await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    }
+  });
+
+  test("retains Memory's own paired model grants and rejects mixed callers or an incomplete pair", async () => {
+    const { client, operations } = bridge();
+    const base = GRANT_REVIEW.requirements[0]!;
+    const memories = ["memory_retention", "memory_embedding"].map((role, index) => {
+      const capabilityName = index === 0 ? "model.infer" : "model.embed";
+      return { ...base, role, requirementId: `${index + 8}8888888-8888-4888-8888-888888888888`,
+        grant: { ...base.grant, callerPluginId: "ai.fixture.memory", capabilityName,
+          riskClass: "high", authorityScopeSchemaId: `${capabilityName}.authority_scope.v1` },
+        effectClass: role, toolBindingId: null, operationApprovalClass: null, authenticationClass: null };
+    });
+    const review = { ...GRANT_REVIEW, requirements: [...GRANT_REVIEW.requirements, ...memories] };
+    client.get.mockResolvedValue(wire(review));
+    await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(review);
+    for (const altered of [memories.slice(0, 1), [...memories].reverse(),
+      memories.map((item, index) => index ? { ...item, grant: { ...item.grant, callerPluginId: "ai.fixture.other" } } : item),
+      memories.map((item) => ({ ...item, grant: { ...item.grant, callerPluginId: base.grant.callerPluginId } })),
+    ]) {
+      client.get.mockResolvedValue(wire({ ...review, requirements: [...GRANT_REVIEW.requirements, ...altered] }));
+      await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    }
+  });
+
+  test.each(["static_bearer", "oauth_bearer"])("admits %s MCP disclosure metadata and rejects a credential claim on a model role", async (authentication) => {
     const { client, operations } = bridge();
     const review = {
       ...GRANT_REVIEW,
       requirements: GRANT_REVIEW.requirements.map((item) => ({
         ...item,
         authenticationClass:
-          item.toolBindingId === null ? null : "static_bearer",
+          item.toolBindingId === null ? null : authentication,
       })),
     };
     client.get.mockResolvedValue(wire(review));
@@ -77,6 +121,33 @@ describe("captured function-tool grants", () => {
       }),
     );
     await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+  });
+
+  test("admits an exact retained native grant and rejects repeated or substituted roles", async () => {
+    const { client, operations } = bridge();
+    const base = GRANT_REVIEW.requirements[0]!;
+    const native = {
+      ...base,
+      requirementId: "88888888-8888-4888-8888-888888888888",
+      role: "native_web_search",
+      grant: { ...base.grant, capabilityName: "web.search", riskClass: "high", authorityScopeSchemaId: "web.search.authority_scope.v1" },
+      toolBindingId: null,
+      destination: "fixture.search:fixture.model",
+      effectClass: "web_search",
+      operationApprovalClass: null,
+      authenticationClass: null,
+    };
+    const review = { ...GRANT_REVIEW, requirements: [...GRANT_REVIEW.requirements, native] };
+    client.get.mockResolvedValue(wire(review));
+    await expect(operations.inspectFunctionToolGrants(query)).resolves.toEqual(review);
+    for (const requirements of [
+      [...review.requirements, { ...native, requirementId: "99999999-9999-4999-8999-999999999999" }],
+      [...GRANT_REVIEW.requirements, { ...native, grant: { ...native.grant, capabilityName: "mcp.tool.invoke" } }],
+      [native, ...GRANT_REVIEW.requirements],
+    ]) {
+      client.get.mockResolvedValue(wire({ ...review, requirements }));
+      await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    }
   });
 
   test("reads and changes only fixed selectors with retained presenter authority", async () => {

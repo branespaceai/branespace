@@ -22,6 +22,7 @@ from .dtos import (
 )
 
 TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID = "agent.run.web_shell_tool_operation_presenter_proof.v1"
+TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID = "agent.run.web_shell_tool_operation_presenter_proof.v2"
 MAX_TOOL_OPERATION_PRESENTER_DECISIONS = 4096
 _FIELDS = frozenset(
     {
@@ -53,14 +54,27 @@ class ToolOperationPresenterProof:
     def __post_init__(self) -> None:
         try:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
+            remembered = (
+                isinstance(value, Mapping)
+                and value.get("schema_id") == TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID
+            )
             if (
                 not isinstance(value, Mapping)
-                or set(value) != _FIELDS
-                or value["schema_id"] != TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID
+                or set(value) != (_FIELDS | {"remember_scope"} if remembered else _FIELDS)
+                or value["schema_id"]
+                not in (
+                    TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
+                    TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID,
+                )
                 or type(value["schema_version"]) is not int
                 or value["schema_version"] != 1
                 or value["target_kind"] != "tool_operation"
                 or value["decision"] not in ("approve", "deny")
+            ):
+                raise ValueError
+            if remembered and (
+                value["remember_scope"] not in ("conversation", "profile")
+                or value["decision"] != "approve"
             ):
                 raise ValueError
             for key in ("presenter_session_id", "approval_id", "challenge_id", "presenter_nonce"):
@@ -90,13 +104,13 @@ class ToolOperationPresenterProof:
         return {key: value for key, value in self.payload.items() if key != "mac"}
 
     def mac_preimage(self) -> bytes:
-        return (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode(
-            "ascii"
-        ) + canonical_json_bytes(self.unsigned_payload())
+        return (self.payload["schema_id"] + "\0").encode("ascii") + canonical_json_bytes(
+            self.unsigned_payload()
+        )
 
     @property
     def digest(self) -> str:
-        return tool_value_digest(TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + ".digest", self.payload)
+        return tool_value_digest(self.payload["schema_id"] + ".digest", self.payload)
 
     def decision_record(
         self, *, approval: ToolOperationApproval, binding: WebShellPresenterSessionBinding, now: str
@@ -106,6 +120,8 @@ class ToolOperationPresenterProof:
         target = approval.payload
         if (
             target["state"] != "prepared"
+            or self.payload.get("remember_scope") is not None
+            and target["source_class"] != "remote_mcp"
             or target["presenter_origin"] != "local.http"
             or any(
                 value[key] != target[key]

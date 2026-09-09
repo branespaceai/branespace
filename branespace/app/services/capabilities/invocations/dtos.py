@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,3 +34,4 @@ class PreparedCapabilityProviderInvocation:
     vault: Any | None = None
     operation_binding_context: Any | None = None
     runtime_loading_result: Any | None = None
+    _oauth_admission: Any | None = field(default=None, repr=False, compare=False)

@@ -1,6 +1,6 @@
 """Live Profile, worker and canonical session checks for function-tool callbacks.
 
-This first composition admits disabled Memory and absent native roles. The
+This composition admits disabled Memory and exact optional native roles. The
 computer proof retains the selected resource boundary, but this owner cannot
 execute computer operations. Leaf eligibility remains in Run admission; an
 empty selected set checks the model/retained boundary without rediscovery of
@@ -38,16 +38,22 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import Sequen
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionClaim,
 )
+from branespace.app.services.agent_sessions.commands import _require_input_artifact_graph
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolRuntimeEvidence
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     FunctionToolAgentUnavailable,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     PreparedFunctionToolProfile,
+    _native,
+    _projections,
     _record,
     _settings,
 )
-from branespace.app.services.plugin_runtime import PluginRuntimeOperationScopeUnavailable
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeOperationScopeUnavailable,
+    load_plugin_runtime_providers,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_for_run,
 )
@@ -85,7 +91,16 @@ class FunctionToolRunCurrentness:
     """Exact live claim and process affinity, owned by one Run thread."""
 
     def __init__(
-        self, *, profile, claim, computer_proof, worker, session_id, connection, transactions
+        self,
+        *,
+        profile,
+        claim,
+        computer_proof,
+        worker,
+        session_id,
+        connection,
+        transactions,
+        memory=None,
     ):
         if (
             type(profile) is not PreparedFunctionToolProfile
@@ -99,11 +114,7 @@ class FunctionToolRunCurrentness:
         binding, authority = claim.binding, claim.authority_scope
         document = profile.record.document
         if (
-            document.memory_mode.value != "disabled"
-            or profile.image_generation is not None
-            or profile.web_search is not None
-            or profile.projections
-            or binding.payload["memory_mode"] != "disabled"
+            binding.payload["memory_mode"] != document.memory_mode.value
             or binding.payload["execution_profile"] != document.execution_profile
             or (binding.payload["agent_provider_id"], binding.payload["agent_provider_plugin_id"])
             != (document.agent_provider_id, document.agent_provider_plugin_id)
@@ -126,6 +137,12 @@ class FunctionToolRunCurrentness:
             or not worker.is_ready
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_binding_invalid")
+        for name in ("image_generation", "web_search"):
+            prepared = getattr(profile, name)
+            if binding.payload[name + "_binding"] != (
+                None if prepared is None else prepared.binding.payload
+            ):
+                raise FunctionToolSessionUnavailable("function_tool_session_native_binding_invalid")
         self._profile, self._claim, self._computer, self._worker = (
             profile,
             claim,
@@ -133,6 +150,20 @@ class FunctionToolRunCurrentness:
             worker,
         )
         self._binding, self._authority = binding, authority
+        self._memory = memory
+        if document.memory_mode.value == "bound":
+            from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+                _SequentialBoundMemoryRuntimeTransfer,
+            )
+
+            if type(memory) is not _SequentialBoundMemoryRuntimeTransfer:
+                raise FunctionToolSessionUnavailable("function_tool_memory_unavailable")
+            memory.currentness._require_exact_bound_owners(
+                recall_owner=memory.recall_owner,
+                observe_owner=memory.observe_owner,
+            )
+        elif memory is not None:
+            raise FunctionToolSessionUnavailable("function_tool_memory_unavailable")
         self._job, self._run, self._delegation = claim.job, claim.run, claim.delegation
         self._session_id = require_correlation_id(session_id)
         self._worker_generation = worker.worker_generation_id
@@ -172,7 +203,10 @@ class FunctionToolRunCurrentness:
             type(selected_binding_digests) is not tuple
             or len(set(selected_binding_digests)) != len(selected_binding_digests)
             or not set(selected_binding_digests)
-            <= {tool.binding.digest for tool in self._profile.remote_tools}
+            <= {
+                tool.digest
+                for tool in self._profile.record.document.function_tool_bindings.bindings
+            }
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_selection_invalid")
         return self._scope._run_while_active(
@@ -189,20 +223,57 @@ class FunctionToolRunCurrentness:
         self._rows(allow_cancellation=allow_cancellation)
         return evidence
 
-    def _read_composition(self, delegation, selected):
+    def _read_composition(self, delegation, selected, *, connection=None, cancellation=False):
         profile = self._profile
+        if self._memory is not None:
+            memory = self._memory.currentness.inspect_bound_memory_pair_currentness(
+                binding=self._binding,
+                authority_scope=self._authority,
+                run_id=self._run.id,
+                host_generation_id=self._binding.payload["host_generation_id"],
+            )
+            if memory is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
+                raise FunctionToolSessionUnavailable("function_tool_memory_changed")
+            if memory is not SEQUENTIAL_EXECUTION_CURRENT:
+                raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
         if (
             _record(profile.home, profile.record.preset_id, profile.record.revision)
             != profile.record
             or _settings(profile.home, profile.agent) != profile.worker_settings
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_profile_changed")
+        # One fresh runtime observation serves every selected participant in this
+        # boundary check. It is never retained for another admission or delivery.
+        fresh_runtime = load_plugin_runtime_providers(
+            home=profile.home,
+            plugin_source_roots=profile.source_roots,
+        )
         profile.agent.require_current(
             home=profile.home,
             plugin_source_roots=profile.source_roots,
             mounted_runtime=profile.mounted_runtime,
             document=profile.record.document,
+            _fresh_runtime=fresh_runtime,
         )
+        for name, capability in (
+            ("image_generation", "image.generate"),
+            ("web_search", "web.search"),
+        ):
+            prepared = getattr(profile, name)
+            if prepared is not None:
+                current = _native(
+                    profile.home,
+                    profile.source_roots,
+                    profile.mounted_runtime,
+                    profile.record.document,
+                    name,
+                    capability,
+                )
+                if current != prepared:
+                    raise FunctionToolSessionUnavailable("function_tool_session_native_changed")
+                self._require_exact_grant(
+                    capability, RiskClass.HIGH, prepared.authority_scope, connection=connection
+                )
         computer = self._computer.inspect_fixture_computer_currentness(
             binding=self._binding,
             authority_scope=self._authority,
@@ -210,6 +281,9 @@ class FunctionToolRunCurrentness:
             run_id=self._run.id,
             host_generation_id=self._binding.payload["host_generation_id"],
             output_flow_id=SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
+            cancellation_active_operation_id=delegation.active_operation_id
+            if cancellation
+            else None,
         )
         if computer is SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED:
             raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
@@ -230,6 +304,34 @@ class FunctionToolRunCurrentness:
             self._binding.payload["agent_provider_plugin_id"],
             self._binding.payload["model_provider_plugin_id"],
         }
+        typed = tuple(
+            item
+            for item in profile.record.document.function_tool_bindings.bindings
+            if item.digest in selected and item.payload["source_class"] == "typed_capability"
+        )
+        if typed:
+            current = _projections(
+                profile.home,
+                profile.source_roots,
+                profile.agent,
+                profile.record.document,
+                mounted=profile.mounted_runtime,
+                selected=selected,
+                fresh_runtime=fresh_runtime,
+            )
+            retained = {
+                item.projection.payload["projection_id"]: item for item in profile.projections
+            }
+            for item in current:
+                old = retained[item.projection.payload["projection_id"]]
+                if item != old or item.handler is not old.handler:
+                    raise FunctionToolSessionUnavailable("function_tool_typed_provider_changed")
+                active_plugins.update(
+                    (item.provider_contribution.plugin_id, item.steward_contribution.plugin_id)
+                )
+                plugins.update(
+                    (item.provider_contribution.plugin_id, item.steward_contribution.plugin_id)
+                )
         for remote in profile.remote_tools:
             if remote.binding.digest in selected:
                 remote.require_current()
@@ -269,7 +371,7 @@ class FunctionToolRunCurrentness:
                     runtime_artifact_revision=activation.runtime_artifact_revision,
                 )
             )
-        self._require_model_grants()
+        self._require_model_grants(connection=connection)
         return FunctionToolRuntimeEvidence(runtime, tuple(manifests))
 
     def inspect_lifecycle_currentness(self, *, phase, job, run, delegation):
@@ -344,25 +446,90 @@ class FunctionToolRunCurrentness:
             if scope is not None:
                 scope.revoke()
 
-    def _require_model_grants(self):
-        grants = SQLiteScopedPermissionGrantStore(self._connection)
+    def _require_model_grants(self, *, connection=None):
         for authority in (
             self._profile.agent.model.authority_scope,
             sequential_function_tool_context_egress_scope(self._binding),
         ):
-            record, _ = grants.get_current_with_event_revision(
-                caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
-                capability_name="model.infer",
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=authority.schema_id,
-                authority_scope_digest=authority.digest,
+            self._require_exact_grant(
+                "model.infer", RiskClass.HIGH, authority, connection=connection
             )
-            if (
-                record is None
-                or record.status is not ScopedPermissionGrantStatus.ACTIVE
-                or record.authority_scope != authority.payload
-            ):
-                raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
+
+    def _require_exact_grant(self, capability, risk, authority, *, connection=None):
+        record, _ = SQLiteScopedPermissionGrantStore(
+            self._connection if connection is None else connection
+        ).get_current_with_event_revision(
+            caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
+            capability_name=capability,
+            risk_class=risk,
+            authority_scope_schema_id=authority.schema_id,
+            authority_scope_digest=authority.digest,
+        )
+        if (
+            record is None
+            or record.status is not ScopedPermissionGrantStatus.ACTIVE
+            or record.authority_scope != authority.payload
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
+
+    def require_callback_admission_in_current_transaction(self, *, scope, role, callback_ordinal):
+        self._transactions.require_active(scope)
+        self._require_retained_role(role)
+        self.read_current_boundary(scope, ())
+        moves = tuple(self._runtime.list_moves_for_run(self._run.id))
+        if (
+            type(callback_ordinal) is not int
+            or callback_ordinal != len(moves) + 1
+            or any(move.state is not MoveState.COMPLETED for move in moves)
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_native_prefix_invalid")
+        revision = self._rows().revision
+        # Computer T1 reserves its allowance in the same transaction as the Move.
+        return revision + 1 if role is SequentialMoveRole.COMPUTER_EXECUTION else revision
+
+    def prepare_computer_operation(self, *, delegation, run_id, operation_id):
+        self._check()
+        with self._transactions.transaction() as scope:
+            self.read_current_boundary(scope, ())
+            if run_id != self._run.id or self._rows() != delegation:
+                raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
+        return self._scope._run_while_active(
+            lambda: self._computer.prepare_computer_operation(
+                delegation=delegation,
+                run_id=run_id,
+                operation_id=operation_id,
+            )
+        )
+
+    def _require_retained_role(self, role):
+        if role is SequentialMoveRole.MEMORY_RECALL:
+            if self._memory is None:
+                raise FunctionToolSessionUnavailable("function_tool_memory_unavailable")
+            return
+        if role is not SequentialMoveRole.COMPUTER_EXECUTION:
+            self._require_native_role(role)
+
+    def _require_native_role(self, role):
+        if (
+            role not in (SequentialMoveRole.IMAGE_GENERATION, SequentialMoveRole.WEB_SEARCH)
+            or getattr(self._profile, role.value) is None
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_native_unavailable")
+
+    def native_tool_effect_currentness(
+        self, *, role, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
+    ):
+        try:
+            self._affinity(run_id, binding_digest, worker_generation_id)
+            self._require_native_role(role)
+            self._require_live_worker(allow_ready=False)
+            self._scope._run_while_active(lambda: self._read_boundary(()))
+            self._model_move(move_id, callback_ordinal, MoveState.RUNNING, role=role)
+            return None
+        except FunctionToolSessionUnavailable:
+            return "binding_changed"
+        except Exception:
+            return "outcome_unknown"
 
     def model_effect_currentness(
         self, *, run_id, move_id, callback_ordinal, binding_digest, worker_generation_id
@@ -400,16 +567,16 @@ class FunctionToolRunCurrentness:
         try:
             self._check()
             if role is not SequentialMoveRole.MODEL_INFERENCE:
-                return False
+                self._require_retained_role(role)
             self._require_live_worker(allow_ready=False)
             with self._transactions.transaction() as scope:
                 self.read_current_boundary(scope, ())
-                self._model_move(move_id, callback_ordinal, MoveState.COMPLETED)
+                self._model_move(move_id, callback_ordinal, MoveState.COMPLETED, role=role)
             return True
         except Exception:
             return False
 
-    def _model_move(self, move_id, ordinal, state):
+    def _model_move(self, move_id, ordinal, state, *, role=SequentialMoveRole.MODEL_INFERENCE):
         move = self._runtime.get_move(move_id)
         prefix = self._delegations.get_move_prefix(self._run.id)
         if (
@@ -419,7 +586,7 @@ class FunctionToolRunCurrentness:
             or prefix is None
             or move.run_id != self._run.id
             or move.sequence != ordinal
-            or move.move_type != SequentialMoveRole.MODEL_INFERENCE.move_type
+            or move.move_type != role.move_type
             or move.state is not state
             or move.payload.get("binding_digest") != self._binding.digest
             or prefix.delegation_id != self._delegation.delegation_id
@@ -469,8 +636,8 @@ class FunctionToolRunCurrentness:
             turn = self._require_turn_current(allow_cancellation=True)
         return turn is not None and turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED
 
-    def _require_turn_current(self, *, allow_cancellation=False):
-        turn = self._read_turn_claim(allow_cancellation=allow_cancellation)
+    def _require_turn_current(self, *, allow_cancellation=False, connection=None):
+        turn = self._read_turn_claim(allow_cancellation=allow_cancellation, connection=connection)
         current = turn
         if (
             allow_cancellation
@@ -499,12 +666,14 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed")
         return turn
 
-    def _read_turn_claim(self, *, allow_cancellation=False):
+    def _read_turn_claim(self, *, allow_cancellation=False, connection=None):
         # Legacy fixture Runs have no canonical association. Once present, the
         # immutable event prevents a projection edit from erasing this fence.
         try:
             rows = function_tool_turn_for_run(
-                self._connection, job_id=self._job.id, run_id=self._run.id
+                self._connection if connection is None else connection,
+                job_id=self._job.id,
+                run_id=self._run.id,
             )
             if rows is None:
                 return None
@@ -543,6 +712,13 @@ class FunctionToolRunCurrentness:
                 )
             ):
                 raise ValueError
+            for attachment in turn.attachments:
+                _require_input_artifact_graph(
+                    self._connection if connection is None else connection,
+                    app_home=self._profile.home,
+                    turn_id=turn.turn_id,
+                    attachment=attachment,
+                )
             return turn
         except ValueError, StopIteration:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed") from None
@@ -595,6 +771,9 @@ class FunctionToolRunCurrentness:
         self._closed.set()
         self._scope.revoke()
 
+    def _for_live_cancellation(self, connection, *, host, reservation):
+        return _FunctionToolLiveCancellationCurrentness(self, connection, host, reservation)
+
     def __repr__(self):
         return "<private function-tool Run currentness>"
 
@@ -606,3 +785,94 @@ class FunctionToolRunCurrentness:
 
     def __reduce_ex__(self, protocol):
         raise TypeError("function_tool_session_is_nonserializable")
+
+
+class _FunctionToolLiveCancellationCurrentness:
+    """Inspect a requested revocation on the cancellation caller's transaction.
+
+    Callback admission and terminal publication remain with the Run thread.
+    This view accepts only the cancellation phase and the exact durable turn
+    request; it retains no worker-dispatch or terminalization interface.
+    """
+
+    def __init__(self, source, connection, host, reservation):
+        from .host_session import FunctionToolWorkerHostSession
+
+        if (
+            type(source) is not FunctionToolRunCurrentness
+            or connection is source._connection
+            or type(host) is not FunctionToolWorkerHostSession
+            or host._currentness is not source
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_cancellation_affinity_invalid")
+        self._source, self._connection = source, connection
+        self._host, self._reservation = host, reservation
+        self._transactions = SQLiteUnitOfWork(connection)
+        self._thread = current_thread()
+        if not self._attempt_is_live():
+            raise FunctionToolSessionUnavailable("function_tool_cancellation_affinity_invalid")
+
+    def _attempt_is_live(self):
+        state = self._host._execution_state()
+        with state.condition:
+            return (
+                state.active_reservation is self._reservation
+                and self._reservation is not None
+                and self._reservation._publisher_thread_id == self._thread.ident
+                and state.execution_phase in {"executing", "returned"}
+                and not state.handoff_closed
+                and not state.handoff_claimed
+            )
+
+    def inspect_lifecycle_currentness(self, *, phase, job, run, delegation):
+        source = self._source
+        if (
+            current_thread() is not self._thread
+            or phase is not SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION
+            or not self._connection.in_transaction
+            or not self._attempt_is_live()
+        ):
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        # Worker return freezes callback admission. The exact already-reserved
+        # cancellation must still revalidate and publish on its own transaction;
+        # closing callbacks does not revoke this metadata-only handoff.
+        operation = None
+        try:
+            durable = _inspect_lifecycle_durable_currentness(
+                app_home=source._profile.home,
+                captured_job=source._job,
+                captured_run=source._run,
+                captured_delegation=source._delegation,
+                binding=source._binding,
+                authority_scope=source._authority,
+                phase=phase,
+                job=job,
+                run=run,
+                delegation=delegation,
+            )
+            if durable is not SEQUENTIAL_EXECUTION_CURRENT:
+                return durable
+            turn = source._require_turn_current(
+                allow_cancellation=True, connection=self._connection
+            )
+            if turn is None or turn.state is not AgentSessionTurnState.CANCELLATION_REQUESTED:
+                return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+            operation = source._profile.mounted_runtime.open_operation_scope()
+            operation._run_while_active(
+                lambda: source._read_composition(
+                    delegation, (), connection=self._connection, cancellation=True
+                )
+            )
+            return SEQUENTIAL_EXECUTION_CURRENT
+        except _FunctionToolCurrentnessReadUnavailable:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        except FunctionToolSessionUnavailable, PluginRuntimeOperationScopeUnavailable:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
+        except Exception:
+            return SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE
+        finally:
+            if operation is not None:
+                operation.revoke()
+
+    def __repr__(self):
+        return "<private function-tool cancellation inspection>"

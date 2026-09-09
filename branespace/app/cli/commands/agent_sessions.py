@@ -39,6 +39,13 @@ def register_agent_session_parsers(
         help="Create, submit, and inspect durable Agentic sessions.",
     )
     commands = parser.add_subparsers(dest="agent_session_command", required=True)
+    from branespace.app.cli.sequential.function_tool_run import register_run_parser
+
+    register_run_parser(
+        commands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
 
     list_parser = commands.add_parser("list", help="List durable Agentic sessions.")
     add_home_argument(list_parser)

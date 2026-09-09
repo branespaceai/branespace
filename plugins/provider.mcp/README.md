@@ -5,8 +5,8 @@ This plugin owns the concrete MCP wire protocol behind the existing
 connection settings, credentials, default endpoint, or automatic source selection.
 Each call requires a host-created remote connection context.
 
-The gateway registers one inert client for the two explicit connection types
-owned by MCP Connections: public HTTPS and static Bearer HTTPS. Core derives
+The gateway registers one inert client for the three explicit connection types
+owned by MCP Connections: public HTTPS, static Bearer HTTPS, and OAuth. Core derives
 the client's catalog and invocation policy digests from the exact mounted
 provider pair. The connection owner and gateway activate independently, with
 no cross-plugin import. Registration does not select the sole client or grant
@@ -49,7 +49,8 @@ it returns. This is not a process sandbox or a remote rollback guarantee.
 The disposable tests exercise the staged runtime through an explicit loopback
 test seam and separately verify a real TLS handshake and wrong-hostname
 rejection. Synthetic bearer contexts do not establish production grants, vault
-custody, OAuth lifecycle, catalog publication, or Run authority. Host source/client
-selection and those production joins must be completed before exposing this
-gateway through conversation readiness. No live account or installed home is
-needed for these tests.
+custody, OAuth lifecycle, catalog publication, or Run authority. Those joins are
+owned by Core's source/client selection, OAuth, catalog, Profile, and Run
+services. See the [R&D setup guide](../../docs/development/agent-tools-and-mcp.md)
+for the combined workflow. No live account or installed home is needed for
+the disposable tests.

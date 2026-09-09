@@ -6,8 +6,18 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from branespace.app.services.authorizations.disconnect_attempt import (
+    OAuthDisconnectUnavailable,
+    disconnect_oauth_authorization,
+)
 from branespace.app.services.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.authorizations.ceremony_records import (
+    AuthorizationCeremonyConflict,
+)
+from branespace.data_layer.sqlite.authorizations.disconnect import (
+    require_connection_custody_removed,
+)
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
@@ -271,6 +281,19 @@ def delete_connection(
             existing = store.get(normalized_connection_id)
             if existing is None:
                 raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
+            try:
+                authorization = disconnect_oauth_authorization(
+                    home=app_home, connection_id=normalized_connection_id
+                )
+            except OAuthDisconnectUnavailable:
+                raise ConnectionCommandError(
+                    "OAuth credential cleanup could not be completed."
+                ) from None
+            if authorization is not None and authorization.lifecycle.state != "disconnected":
+                raise ConnectionCommandError(
+                    "OAuth cleanup is pending; the connection has not been deleted."
+                )
+            existing = store.get(normalized_connection_id)
             owned_secret_refs = owned_generated_secret_refs_for_record(
                 existing,
                 event_store=SQLiteEventStore(connection),
@@ -298,6 +321,9 @@ def delete_connection(
                         connection_origin=_command_origin(command_origin),
                         secret_origin=_secret_command_origin(command_origin),
                         actor_id=actor_id,
+                        require_local_cleanup=lambda: require_connection_custody_removed(
+                            connection, normalized_connection_id
+                        ),
                     )
                 except CONNECTION_SECRET_DELETE_METADATA_ERRORS:
                     raise ConnectionCommandError(
@@ -309,11 +335,17 @@ def delete_connection(
                 )
             else:
                 service = _lifecycle_service_with_store(connection, store)
-                result = service.delete(
-                    connection_id=normalized_connection_id,
-                    origin=_command_origin(command_origin),
-                    actor_id=actor_id,
-                )
+                with SQLiteUnitOfWork(connection).transaction():
+                    require_connection_custody_removed(connection, normalized_connection_id)
+                    result = service.delete_in_current_transaction(
+                        connection_id=normalized_connection_id,
+                        origin=_command_origin(command_origin),
+                        actor_id=actor_id,
+                    )
+    except AuthorizationCeremonyConflict:
+        raise ConnectionCommandError(
+            "OAuth custody changed; connection deletion remains pending."
+        ) from None
     except SecretCommandError as exc:
         raise ConnectionCommandError(str(exc)) from None
     except ConnectionCommandError:

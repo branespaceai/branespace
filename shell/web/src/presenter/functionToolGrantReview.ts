@@ -12,6 +12,24 @@ export function functionToolGrantReviewMatchesProfile(
   const modelScope = profile.executionProfile.includes("contextual_")
     ? "model.infer.contextual_tools.authority_scope.v1"
     : "model.infer.tools.authority_scope.v1";
+  const expected = [
+    { role: "model_tools", caller: profile.agentProviderPluginId, binding: null },
+    { role: "conversation_context", caller: profile.agentProviderPluginId, binding: null },
+    ...profile.functionToolBindings.flatMap((tool) => [
+      { role: "agent_use", caller: profile.agentProviderPluginId, binding: tool.bindingId },
+      { role: "leaf_effect", caller: profile.agentProviderPluginId, binding: tool.bindingId },
+    ]),
+    ...(profile.imageGenerationProviderId === null ? [] : [
+      { role: "native_image_generation", caller: profile.agentProviderPluginId, binding: null },
+    ]),
+    ...(profile.webSearchProviderId === null ? [] : [
+      { role: "native_web_search", caller: profile.agentProviderPluginId, binding: null },
+    ]),
+    ...(profile.memoryMode !== "bound" ? [] : [
+      { role: "memory_retention", caller: profile.memoryPluginId, binding: null },
+      { role: "memory_embedding", caller: profile.memoryPluginId, binding: null },
+    ]),
+  ];
   return (
     review.computerSelectionId === profile.computerSelectionId &&
     review.presetId === profile.presetId &&
@@ -19,15 +37,12 @@ export function functionToolGrantReviewMatchesProfile(
     review.computerAllowance === allowance &&
     review.delegationLifetimeSeconds === lifetime &&
     required[0]?.grant.authorityScopeSchemaId === modelScope &&
-    required.every(
-      (item) => item.grant.callerPluginId === profile.agentProviderPluginId,
-    ) &&
-    required.length === 2 + profile.functionToolBindings.length * 2 &&
-    profile.functionToolBindings.every(
-      (tool, i) =>
-        tool.sourceClass === "remote_mcp" &&
-        required[2 + i * 2]?.toolBindingId === tool.bindingId &&
-        required[3 + i * 2]?.toolBindingId === tool.bindingId,
+    required.length === expected.length &&
+    expected.every(
+      (item, i) =>
+        required[i]?.role === item.role &&
+        required[i]?.grant.callerPluginId === item.caller &&
+        required[i]?.toolBindingId === item.binding,
     )
   );
 }

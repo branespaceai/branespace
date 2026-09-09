@@ -305,15 +305,10 @@ def register(context):
         job, run = self.job, self.run
         self.worker = str(uuid4())
         self.outer = _OuterSession()
-        self.leaf = FunctionToolLeafScope(
-            "document.read.authority_scope.v1",
-            {
-                "schema_version": 1,
-                "provider_id": fixture.PROVIDER,
-                "collection_id": "fixture.documents",
-                "access": "read_only",
-            },
-        )
+        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+
+        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.admission = FunctionToolRunAdmission(
             connection=self.connection,
             transactions=self.transactions,
@@ -326,6 +321,15 @@ def register(context):
         )
         self.addCleanup(self.admission.close)
         self.grants = SQLiteScopedPermissionGrantStore(self.connection)
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        grant_service = ScopedPermissionGrantService(
+            grants=self.grants,
+            events=self.events,
+            transactions=self.transactions,
+        )
         with self.transactions.transaction() as scope:
             for capability, risk, authority in (
                 ("model.infer", RiskClass.HIGH, self.scope),
@@ -333,14 +337,15 @@ def register(context):
                 ("document.read", RiskClass.LOW, self.leaf),
                 ("agent.run.tool_use", RiskClass.CRITICAL, self.admission.agent_use_scopes[0]),
             ):
-                self.grants.grant(
+                grant_service.grant_in_current_transaction(
+                    scope=scope,
                     caller_plugin_id=AGENT_PLUGIN,
                     capability_name=capability,
                     risk_class=risk,
                     authority_scope_schema_id=authority.schema_id,
                     authority_scope=authority.payload,
                     authority_scope_digest=authority.digest,
-                    granted_by="local.node.operator",
+                    actor_id="local.node.operator",
                 )
             self.requirements = self.admission.derive_requirements(scope=scope)
         self.now = datetime(2026, 9, 6, 12, tzinfo=UTC)

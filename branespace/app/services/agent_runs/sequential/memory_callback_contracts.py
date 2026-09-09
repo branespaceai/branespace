@@ -16,8 +16,8 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_move_metadata_payload,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     parse_memory_operation_intent_payload,
@@ -112,7 +112,7 @@ class SequentialMemoryRecallIdentity:
             "memory_authority_scope_digest",
             self.memory_authority_scope_digest,
         )
-        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if self.execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise ValueError("execution_profile is not a supported sequential profile.")
 
     def move_metadata(self) -> Mapping[str, Any]:

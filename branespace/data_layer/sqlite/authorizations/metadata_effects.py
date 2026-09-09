@@ -4,6 +4,13 @@ from __future__ import annotations
 
 import time
 
+from branespace.data_layer.sqlite.authorizations.custody import (
+    CUSTODY_RESERVED,
+    reserve_bundle_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+    OAuthCeremonyEffect,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
     EFFECT_RESERVED_EVENT,
     EFFECT_TRACED_EVENT,
@@ -19,6 +26,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_c
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
     OAuthMetadataEffect,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+    OAuthRefreshEffect,
+)
 
 
 class AuthorizationMetadataEffectConflict(ValueError):
@@ -33,12 +43,24 @@ class MetadataEffectReplay:
         self._db, self._graph = database, graph
         self.effects, self.reservations = {}, {}
 
-    def apply(self, event, operation, approval, lease, lifecycle):
+    def apply(
+        self,
+        event,
+        operation,
+        approval,
+        lease,
+        lifecycle,
+        ceremony_approval=None,
+        *,
+        binding=None,
+        pointer=None,
+    ):
         v = event.payload
+        refresh = operation is not None and operation.state.kind == "refresh"
         if (
             operation is None
-            or approval is None
-            or lifecycle.state != "authorizing"
+            or (approval is None and not refresh)
+            or lifecycle.state != ("refreshing" if refresh else "authorizing")
             or lease.unresolved
             or lease.operation_id != v["operation_id"]
             or lease.generation != v["lease_generation"]
@@ -47,7 +69,28 @@ class MetadataEffectReplay:
         effect_id = v.get("effect_id")
         old = self.effects.get(effect_id)
         new = replay_effect_event(old, event.event_type, v)
-        new.record.require_parents(operation, approval)
+        if refresh:
+            from .refresh import require_refresh_grant
+
+            if type(new.record) is not OAuthRefreshEffect:
+                raise AuthorizationMetadataEffectConflict
+            new.record.require_parents(
+                operation=operation, approval=ceremony_approval, binding=binding, pointer=pointer
+            )
+            if (
+                event.event_type != EFFECT_TRACED_EVENT
+                or new.trace["terminal_state"] == "succeeded"
+            ):
+                require_refresh_grant(
+                    self._db,
+                    authority=new.record.payload["authority_scope"],
+                    revision=new.record.payload["grant_event_revision"],
+                    before_sequence=event.sequence,
+                )
+        elif type(new.record) is OAuthCeremonyEffect:
+            new.record.require_parents(operation, ceremony_approval, new.pending)
+        else:
+            new.record.require_parents(operation, approval)
         if event.event_type == EFFECT_RESERVED_EVENT:
             rows = self._db.execute(
                 "SELECT id FROM events WHERE event_type = ? "
@@ -56,10 +99,19 @@ class MetadataEffectReplay:
             ).fetchall()
             if len(rows) != 1 or rows[0]["id"] != event.id:
                 raise AuthorizationMetadataEffectConflict
-            require_unused_role(tuple(self.effects.values()), new.record)
-            require_candidate_parents(
-                tuple(self.effects.values()), new.record, new.candidates, operation, approval
-            )
+            if refresh:
+                if any(
+                    e.record.payload["operation_id"] == v["operation_id"]
+                    for e in self.effects.values()
+                ):
+                    raise AuthorizationMetadataEffectConflict
+            elif type(new.record) is OAuthCeremonyEffect:
+                require_ceremony_predecessors(tuple(self.effects.values()), new)
+            else:
+                require_unused_role(tuple(self.effects.values()), new.record)
+                require_candidate_parents(
+                    tuple(self.effects.values()), new.record, new.candidates, operation, approval
+                )
             self.reservations[effect_id] = event
         self.effects[effect_id] = new
 
@@ -93,6 +145,32 @@ def require_unused_role(effects, invocation):
                 or previous[0].trace["terminal_state"] != "succeeded"
             )
         )
+    ):
+        raise AuthorizationMetadataEffectConflict
+
+
+def require_ceremony_predecessors(effects, current):
+    previous = tuple(
+        e
+        for e in effects
+        if e.record.payload["operation_id"] == current.record.payload["operation_id"]
+    )
+    expected = 2 if current.record.kind == "browser_launch" else 3
+    if (
+        len(previous) != expected
+        or any(
+            e.state.stage != "traced" or e.trace["terminal_state"] != "succeeded" for e in previous
+        )
+        or (expected == 2 and any(type(e.record) is not OAuthMetadataEffect for e in previous))
+        or (
+            expected == 3
+            and (
+                type(previous[-1].record) is not OAuthCeremonyEffect
+                or previous[-1].record.kind != "browser_launch"
+                or previous[-1].pending != current.pending
+            )
+        )
+        or current.pending.payload["bundle_revision"] != current.record.payload["lease_generation"]
     ):
         raise AuthorizationMetadataEffectConflict
 
@@ -148,17 +226,34 @@ class SQLiteAuthorizationMetadataEffectStore:
             )
         )
 
-    def reserve(self, *, scope, invocation, candidates=None):
+    def reserve(self, *, scope, invocation, candidates=None, pending=None):
         j = self._journal
         with j._mutation(scope):
-            if type(invocation) is not OAuthMetadataEffect:
+            ceremony = type(invocation) is OAuthCeremonyEffect
+            if type(invocation) is not OAuthMetadataEffect and not ceremony:
                 raise AuthorizationMetadataEffectConflict
-            current, operation, approval = self._parents(invocation)
-            require_unused_role(current.effects, invocation)
-            require_candidate_parents(current.effects, invocation, candidates, operation, approval)
+            current, operation, approval = self._parents(invocation, pending=pending)
+            if ceremony:
+                if invocation.kind != "code_exchange" or candidates is not None:
+                    raise AuthorizationMetadataEffectConflict
+                probe = replay_effect_event(
+                    None, EFFECT_RESERVED_EVENT, effect_event(invocation, pending=pending)[1]
+                )
+                require_ceremony_predecessors(current.effects, probe)
+            else:
+                if pending is not None:
+                    raise AuthorizationMetadataEffectConflict
+                require_unused_role(current.effects, invocation)
+                require_candidate_parents(
+                    current.effects, invocation, candidates, operation, approval
+                )
             self._admit(scope, current, operation, approval, invocation)
-            kind, value = effect_event(invocation, candidates=candidates)
+            kind, value = effect_event(invocation, candidates=candidates, pending=pending)
             j._append(kind, value)
+            if ceremony:
+                j._append(
+                    CUSTODY_RESERVED, reserve_bundle_event(operation, pending, kind="credential")
+                )
             result = j._read(invocation.payload["authorization_id"], repair=True)[0]
             return next(e for e in result.effects if e.record == invocation)
 
@@ -210,7 +305,7 @@ class SQLiteAuthorizationMetadataEffectStore:
             result = j._read(expected.record.payload["authorization_id"])[0]
             return next(e for e in result.effects if e.record == expected.record)
 
-    def _parents(self, invocation):
+    def _parents(self, invocation, *, pending=None):
         current = self._journal._read(invocation.payload["authorization_id"])[0]
         if current is None:
             raise AuthorizationMetadataEffectConflict
@@ -222,6 +317,13 @@ class SQLiteAuthorizationMetadataEffectStore:
             ),
             None,
         )
+        if type(invocation) is OAuthRefreshEffect:
+            from .ceremony_records import operation_authority
+            from .refresh import require_refresh_effect
+
+            approval = operation_authority(current.approvals, operation, current.binding)
+            require_refresh_effect(self._journal, invocation, current, operation, approval)
+            return current, operation, approval
         approval = next(
             (
                 a
@@ -230,7 +332,38 @@ class SQLiteAuthorizationMetadataEffectStore:
             ),
             None,
         )
-        invocation.require_parents(operation, approval)
+        if type(invocation) is OAuthCeremonyEffect:
+            found = next((e for e in current.effects if e.record == invocation), None)
+            if found is None and pending is None:
+                raise AuthorizationMetadataEffectConflict
+            if pending is None:
+                pending = found.pending
+            elif found is not None:
+                raise AuthorizationMetadataEffectConflict
+            invocation.require_parents(operation, approval, pending)
+            entries = tuple(
+                item
+                for item in current.custody
+                if item.record["bundle_kind"] == "pending"
+                and item.record["generation"] == pending.payload["generation"]
+                and item.record["bundle_revision"] == pending.payload["bundle_revision"]
+            )
+            if len(entries) != 1 or entries[0].state.status != "written":
+                raise AuthorizationMetadataEffectConflict
+            if found is not None and invocation.kind == "code_exchange":
+                candidates = tuple(
+                    item
+                    for item in current.custody
+                    if item.record["operation_id"] == invocation.payload["operation_id"]
+                    and item.record["bundle_kind"] == "credential"
+                )
+                if len(candidates) != 1 or candidates[0].state.status not in (
+                    "reserved",
+                    "written",
+                ):
+                    raise AuthorizationMetadataEffectConflict
+        else:
+            invocation.require_parents(operation, approval)
         if (
             current.lifecycle.state != "authorizing"
             or current.lease.unresolved

@@ -1,10 +1,4 @@
-"""Exact ADR-159 initial consent variant; no operation or delegation authority.
-
-The common scalar checks retain the existing trusted-host ceremony. Separate
-schema tags and packet/plan correlation prevent a legacy packet from authorizing
-function tools. This first executable variant admits per-operation selections;
-it cannot silently grant a typed tool a Run delegation allowance.
-"""
+"""Exact ADR-159 initial variants; unconsumed values convey no authority."""
 
 from __future__ import annotations
 
@@ -16,7 +10,15 @@ from branespace.kernel.domain.agent_tools.authority import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.delegation_requests import (
+    require_tool_delegation_deadline,
+    validate_tool_delegation_requests,
+)
 from branespace.kernel.domain.agent_tools.primitives import SIGNED_64_MAX, require_correlation_id
+from branespace.kernel.domain.agent_tools.response_construction import (
+    construction_selection,
+    validate_construction_display,
+)
 from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -35,7 +37,6 @@ from branespace.kernel.domain.agents.sequential_run_challenge_primitives import 
     _DISPLAYED_PLAN_FIELDS,
     _HMAC_PATTERN,
     _PREPARE_REQUEST_V2_FIELDS,
-    _TOOL_PREPARE_FIELDS,
     SEQUENTIAL_RUN_MAX_DISPLAYED_PLAN_ENVELOPE_BYTES,
     SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
     SequentialRunChallengeValidationError,
@@ -57,6 +58,37 @@ FUNCTION_TOOL_CHALLENGE_SCHEMAS = {
 }
 FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID = FUNCTION_TOOL_CHALLENGE_SCHEMAS["prepare_request"]
 FUNCTION_TOOL_PLAN_SCHEMA_ID = FUNCTION_TOOL_CHALLENGE_SCHEMAS["plan"]
+FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS = {
+    name: f"agent.run.{name}.sequential_function_tools_delegated_trusted_host.v1"
+    for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
+}
+FUNCTION_TOOL_CONSTRUCTION_CHALLENGE_SCHEMAS = {
+    name: f"agent.run.{name}.sequential_function_tools_constructed_trusted_host.v1"
+    for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
+}
+FUNCTION_TOOL_DELEGATED_CONSTRUCTION_CHALLENGE_SCHEMAS = {
+    name: f"agent.run.{name}.sequential_function_tools_delegated_constructed_trusted_host.v1"
+    for name in FUNCTION_TOOL_CHALLENGE_SCHEMAS
+}
+_VARIANTS = (
+    FUNCTION_TOOL_CHALLENGE_SCHEMAS,
+    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
+    FUNCTION_TOOL_CONSTRUCTION_CHALLENGE_SCHEMAS,
+    FUNCTION_TOOL_DELEGATED_CONSTRUCTION_CHALLENGE_SCHEMAS,
+)
+
+
+def function_tool_initial_schemas(*, delegated=False, constructed=False):
+    return _VARIANTS[int(delegated) + 2 * int(constructed)]
+
+
+def _variant(value, kind):
+    for index, schemas in enumerate(_VARIANTS):
+        if value.get("schema_id") == schemas[kind]:
+            return schemas, bool(index & 1), bool(index & 2)
+    raise SequentialRunChallengeValidationError("function-tool consent variant is invalid.")
+
+
 FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL = "agent.run.plan_commitment.function_tools.hmac_sha256.v1"
 FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE = "kernel.conversation.turn.agent_run_bound"
 FUNCTION_TOOL_TURN_RUN_BOUND_FIELDS = frozenset(
@@ -95,9 +127,21 @@ _PROFILE_REQUEST_SCHEMAS = {
 }
 
 
-def function_tool_challenge_schema(kind: str, *, function_tools: bool, legacy: str) -> str:
+def is_function_tool_variant(payload, kind):
+    return isinstance(payload, Mapping) and payload.get("schema_id") in {
+        schemas[kind] for schemas in _VARIANTS
+    }
+
+
+def function_tool_challenge_schema(kind: str, *, function_tools, legacy: str) -> str:
     """Select by an already validated nested variant, never by a caller's label."""
-    return FUNCTION_TOOL_CHALLENGE_SCHEMAS[kind] if function_tools else legacy
+    if isinstance(function_tools, Mapping):
+        identity = function_tools.get("schema_id")
+        for schemas in _VARIANTS:
+            if identity in schemas.values():
+                return schemas[kind]
+        return legacy
+    return FUNCTION_TOOL_CHALLENGE_SCHEMAS[kind] if function_tools is True else legacy
 
 
 def validate_function_tool_turn_run_bound(value: Any) -> Mapping[str, Any]:
@@ -144,13 +188,21 @@ def validate_function_tool_turn_run_bound(value: Any) -> Mapping[str, Any]:
 
 def validate_function_tool_prepare_request_payload(value: Any) -> Mapping[str, Any]:
     snapshot = strict_json_snapshot(value, "sequential Run prepare request")
-    payload = exact_object(snapshot, _REQUEST_FIELDS, "function-tool prepare request")
-    schema(payload, FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID)
+    schemas, delegated, constructed = _variant(snapshot, "prepare_request")
+    fields = _REQUEST_FIELDS | {"function_tool_delegations"} if delegated else _REQUEST_FIELDS
+    if constructed:
+        fields = fields | {"response_construction"}
+    payload = exact_object(snapshot, fields, "function-tool prepare request")
+    schema(payload, schemas["prepare_request"])
+    if constructed:
+        payload["response_construction"] = construction_selection(
+            payload["response_construction"]
+        ).payload
     _validate_common_prepare_fields(payload, native_tools=True)
     _validate_profile_request(payload)
-    if any(payload[name] is not None for name in _TOOL_PREPARE_FIELDS):
-        raise SequentialRunChallengeValidationError(
-            "function-tool initial native roles are unavailable."
+    if delegated:
+        payload["function_tool_delegations"] = validate_tool_delegation_requests(
+            payload["function_tool_delegations"]
         )
     canonical_limit(
         payload,
@@ -162,8 +214,20 @@ def validate_function_tool_prepare_request_payload(value: Any) -> Mapping[str, A
 
 def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, Any]:
     snapshot = strict_json_snapshot(value, "sequential Run displayed plan")
-    payload = exact_object(snapshot, _PLAN_FIELDS, "function-tool displayed plan")
-    schema(payload, FUNCTION_TOOL_PLAN_SCHEMA_ID)
+    schemas, delegated, constructed = _variant(snapshot, "plan")
+    fields = (
+        _PLAN_FIELDS | {"function_tool_delegations", "function_tool_delegation_deadline"}
+        if delegated
+        else _PLAN_FIELDS
+    )
+    if constructed:
+        fields = fields | {"response_construction"}
+    payload = exact_object(snapshot, fields, "function-tool displayed plan")
+    schema(payload, schemas["plan"])
+    if constructed:
+        payload["response_construction"] = validate_construction_display(
+            payload["response_construction"]
+        )
     _validate_common_displayed_plan_fields(payload)
     if _PROFILE_REQUEST_SCHEMAS.get(payload["execution_profile"]) != payload["request_schema_id"]:
         raise SequentialRunChallengeValidationError(
@@ -181,11 +245,17 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
         )
     )
     if bindings.digest != payload["function_tool_binding_set_digest"] or any(
-        item.payload["effective_policy"]["operation_approval_class"] != "per_operation"
+        item.payload["effective_policy"]["operation_approval_class"]
+        not in ({"per_operation", "run_delegated"} if delegated else {"per_operation"})
         for item in bindings.bindings
     ):
         raise SequentialRunChallengeValidationError("function-tool consent binding set is invalid.")
     payload["function_tool_bindings"] = [item.payload for item in bindings.bindings]
+    if delegated:
+        payload["function_tool_delegations"] = validate_tool_delegation_requests(
+            payload["function_tool_delegations"], bindings=bindings, displayed=True
+        )
+        require_tool_delegation_deadline(payload)
     canonical_limit(
         {
             "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
@@ -201,14 +271,32 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
 def validate_function_tool_packet_plan_correlation(
     prepare: Mapping[str, Any], plan: Mapping[str, Any]
 ) -> None:
-    request_is_function_tool = prepare["schema_id"] == FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID
-    plan_is_function_tool = plan["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID
+    request_is_function_tool = is_function_tool_variant(prepare, "prepare_request")
+    plan_is_function_tool = is_function_tool_variant(plan, "plan")
     if request_is_function_tool != plan_is_function_tool or (
-        request_is_function_tool and any(prepare[name] != plan[name] for name in _PROFILE_FIELDS)
+        request_is_function_tool
+        and (
+            any(prepare[name] != plan[name] for name in _PROFILE_FIELDS)
+            or function_tool_challenge_schema("plan", function_tools=prepare, legacy="")
+            != plan["schema_id"]
+        )
     ):
         raise SequentialRunChallengeValidationError(
             "function-tool packet and plan do not correlate."
         )
+    if request_is_function_tool and "function_tool_delegations" in prepare:
+        displayed = [
+            {key: item for key, item in entry.items() if key != "destination"}
+            for entry in plan["function_tool_delegations"]
+        ]
+        if prepare["function_tool_delegations"] != freeze(displayed):
+            raise SequentialRunChallengeValidationError("function-tool request sets differ.")
+    if (
+        request_is_function_tool
+        and "response_construction" in prepare
+        and (prepare["response_construction"] != plan["response_construction"]["selection"])
+    ):
+        raise SequentialRunChallengeValidationError("function-tool construction selections differ.")
 
 
 def _validate_profile_request(payload: Mapping[str, Any]) -> None:
@@ -218,8 +306,7 @@ def _validate_profile_request(payload: Mapping[str, Any]) -> None:
     request = payload["request"]
     turn = request.get("metadata", {}).get("branespace.conversation_turn.v1")
     if (
-        payload["memory_mode"] != "disabled"
-        or "attachments" in request
+        "attachments" in request
         or not isinstance(turn, Mapping)
         or turn["preset_id"] != payload["saved_profile_id"]
         or turn["preset_revision"] != payload["saved_profile_revision"]

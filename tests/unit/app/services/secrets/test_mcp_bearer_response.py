@@ -20,6 +20,74 @@ DIGEST = "sha256:" + "1" * 64
 
 
 class McpBearerResponseCustodyTests(unittest.TestCase):
+    def test_typed_admission_commits_its_resource_dispatch_and_cannot_substitute_mcp(self):
+        results = []
+        for resource in (None, DIGEST, "sha256:" + "2" * 64):
+            custody, vault, _, _ = self.make(
+                credential_revision=1,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+                protected_resource_dispatch_digest=resource,
+            )
+            custody.release_oauth_access_token()
+            raw = custody.admit_raw(b"safe wire")
+            results.append(custody.admit_normalized(b"safe normalized", raw_admission=raw))
+            self.assertEqual(len(vault.read_refs), 1)
+        self.assertEqual(len(set(results)), 3)
+        with self.assertRaises(CredentialResponseUnavailable):
+            self.make(protected_resource_dispatch_digest=DIGEST)
+
+    def test_typed_raw_and_normalized_reflection_invalidates_before_any_admission(self):
+        for stage in ("raw", "normalized"):
+            custody, _, _, invalidated = self.make(
+                credential_revision=1,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+                protected_resource_dispatch_digest=DIGEST,
+            )
+            custody.release_oauth_access_token()
+            with self.subTest(stage=stage), self.assertRaises(CredentialReflectionBlocked):
+                if stage == "raw":
+                    custody.admit_raw(PRIVATE.encode())
+                else:
+                    raw = custody.admit_raw(b"safe raw")
+                    custody.admit_normalized(base64.b64encode(PRIVATE.encode()), raw_admission=raw)
+            invalidated.assert_called_once()
+            with self.assertRaises(CredentialResponseUnavailable):
+                custody.admit_raw(b"replacement")
+
+    def test_oauth_revision_selects_one_accessor_and_binds_response_admission(self):
+        admissions = []
+        for revision in (1, 2):
+            custody, vault, _, _ = self.make(
+                credential_revision=revision,
+                credential_use_fence_digest=DIGEST,
+                access_token_release_seal_digest=DIGEST,
+            )
+            self.assertEqual(custody.release_oauth_access_token(), PRIVATE)
+            raw = custody.admit_raw(b"safe")
+            admissions.append(custody.admit_normalized(b"safe", raw_admission=raw))
+            self.assertEqual(len(vault.read_refs), 1)
+            with self.assertRaises(CredentialResponseUnavailable):
+                custody.release_oauth_access_token()
+        self.assertNotEqual(*admissions)
+        for revision, accessor in ((None, "oauth"), (1, "static")):
+            custody, vault, _, _ = self.make(
+                credential_revision=revision,
+                **(
+                    {}
+                    if revision is None
+                    else dict(
+                        credential_use_fence_digest=DIGEST, access_token_release_seal_digest=DIGEST
+                    )
+                ),
+            )
+            with self.assertRaises(CredentialResponseUnavailable):
+                custody.release_oauth_access_token() if accessor == "oauth" else custody.release_static_bearer(
+                    "bearer_token"
+                )
+            self.assertEqual(vault.read_refs, [])
+
     def test_normalized_catalog_budget_is_independent_of_the_smaller_wire_budget(self):
         from branespace.app.services.secrets.mcp_bearer_response import (
             MCP_NORMALIZED_RESPONSE_LIMIT,

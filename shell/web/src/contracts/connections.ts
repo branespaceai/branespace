@@ -1,4 +1,5 @@
 import type { JsonValue } from "./pluginSettings";
+import type { OAuthConnectionOperations } from "./oauthConnections";
 
 export type ConnectionStatus = "active" | "disabled" | "deleted";
 
@@ -54,7 +55,7 @@ export class ConnectionMutationError extends Error {
   }
 }
 
-export interface ConnectionOperations {
+export interface ConnectionOperations extends Partial<OAuthConnectionOperations> {
   listConnections(options?: {
     readonly signal?: AbortSignal;
   }): Promise<ConnectionList>;

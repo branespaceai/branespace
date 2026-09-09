@@ -160,7 +160,7 @@ export function SystemRemoteToolsPanel(props: SystemRemoteToolsPanelProps) {
         </div>
       </Show>
       <Show when={selected()} keyed>{(source) => <RemoteToolSetup source={source} connections={props.connections}
-        operations={props.operations} refreshRevision={props.refreshRevision} />}</Show>
+        operations={props.operations} oauthOperations={props.connectionOperations} refreshRevision={props.refreshRevision} />}</Show>
       <Show when={editor() !== undefined && props.operations !== undefined && props.connectionOperations !== undefined}>
         <RemoteSourceEditor source={editor()?.source} templates={templates()} declarations={props.declarations} connections={props.connections}
           operations={props.operations!} connectionOperations={props.connectionOperations!} onConnectionsChanged={props.onConnectionsChanged}

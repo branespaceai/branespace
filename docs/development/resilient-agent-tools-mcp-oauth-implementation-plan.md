@@ -9,6 +9,65 @@ only their exact declared companions. This implementation plan remains
 non-authoritative; its sequence and historical review checkpoints cannot widen
 those decisions.
 
+## Current R&D checkpoint — 2026-09-09
+
+The source work now includes MCP and typed-tool execution, OAuth setup and
+recovery, retained Memory/computer/image/Web/artifact roles, and CLI/HTTP/Shell
+controls. Explicit MCP consent supports one call, one conversation, or the
+selected Profile, with durable inspection and revocation. Finite typed-read
+inputs now pass through normal conversation preparation and initial consent.
+See [the user and SDK guide](agent-tools-and-mcp.md).
+
+The combined disposable conversation rehearsal passed: one finite typed read
+and two MCP calls, seven real Moves, one MCP operation prompt, and canonical
+conversation output. Separate real-worker checks cover finite-set rejection,
+remembered Web/CLI consent and revocation. The latest focused verification
+includes 44 Shell approval/control checks, 32 contract checks, Shell and docs
+TypeScript checks, Ruff over 245 changed Python files, and the repository
+architecture guard. Inventory discovery now records 9,130 tests in 983 modules;
+this is discovery, not execution of the full suite.
+
+The final real-interface regression also passed (three checks, 136.176 seconds):
+the empty optional read input, a second conversation reusing the same Profile's
+MCP approval with zero operation prompts, and the ordinary hosted HTTP worker
+flow. This caught and corrected an internal empty-tuple/JSON default mismatch
+before completion. The exact command was:
+
+```sh
+.venv/bin/python -B -m unittest -v \
+  tests.integration.agents.function_tool_preparation.test_delegated_coordinator.ReadRequestInputShapeTests \
+  tests.integration.agents.function_tool_preparation.test_remembered_coordinator.RememberedCliCoordinatorTests.test_profile_choice_is_reused_by_a_new_run_in_another_conversation \
+  tests.integration.agents.function_tool_preparation.test_web_controls.FunctionToolWebHttpWorkerTests.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow
+```
+
+Explicit response construction is implemented under the bounded ADR-159/125
+amendment. CLI and Shell select the stack before initial consent. Actual
+operator filtering, required-operator failure, zero-stage publication, and
+HTTP submission with signed consent pass disposable real-worker checks. The
+combined Memory/MCP/constructed-publication scenario passes in 284.825 seconds.
+It verifies fresh durable Memory lineage before releasing response text.
+Failure withholds the turn's output while retaining the completed Run; saved
+responses cannot replay construction.
+
+The final architecture check passes all 37 tests across Accepted Agent Tools
+ADRs, service/CLI boundaries, and repository policy. The explicit layout
+inventory now includes both this work and the existing Memory/relevance owners;
+transport-neutral DTOs may reference kernel contracts. Ruff passes for all
+253 changed Python files. Shell TypeScript and the focused filter/Profile/
+bridge tests pass (16 checks across three files). The final real-operator and
+withholding regression passes both checks in 119.060 seconds:
+
+```sh
+.venv/bin/python -B -m unittest -v \
+  tests.integration.agents.function_tool_preparation.test_constructed_turn.ConstructedFunctionToolTurnTests.test_selected_operator_filters_the_actual_tool_answer_before_durable_publication \
+  tests.integration.agents.function_tool_preparation.test_constructed_turn.ConstructedFunctionToolTurnTests.test_required_filter_failure_withholds_output_and_preserves_successful_run
+```
+
+The testing home has a private stopped-home byte-copy backup whose 380 file/link
+entries match an unchanged source manifest. This is R&D recovery material,
+not a qualified backup artifact. Paid model calls, dependent compatibility
+pins, release builds, and canonical qualification are outside this closeout.
+
 ## R&D Progress — 2026-09-06
 
 Work is isolated on `codex/mcp-tools` from Core `8552351a`, leaving the current

@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_CHALLENGE_SCHEMAS
+from branespace.kernel.domain.agent_tools.initial_consent import is_function_tool_variant
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
@@ -33,15 +33,74 @@ from branespace.surfaces.http.features.sequential_agent_run_composition_presets.
     PresetRevision,
 )
 
-from .schemas import AgentSessionTextBlockRequest
+from .schemas import AgentSessionAttachmentRequest, AgentSessionTextBlockRequest
+
+
+class FunctionToolReadRequests(StrictSchema):
+    binding_id: CanonicalUuid
+    maximum_call_count: int = Field(ge=1, le=32)
+    arguments: list[dict[str, Any]] = Field(min_length=1, max_length=32)
+
+
+class FunctionToolConstructionSelection(StrictSchema):
+    schema_id: Literal["agent.run.sequential.response_construction_selection.v1"]
+    schema_version: ExactOne
+    operator_provider_ids: list[Identifier] = Field(max_length=32)
 
 
 class FunctionToolTurnSubmitRequest(StrictSchema):
     preset_id: PresetId
     expected_revision: PresetRevision
     goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
+    attachments: list[AgentSessionAttachmentRequest] = Field(default_factory=list, max_length=8)
+    attachment_egress_confirmed: bool = False
     computer_allowance: int = Field(ge=1, le=16)
     delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    read_requests: list[FunctionToolReadRequests] = Field(default_factory=list, max_length=32)
+    response_construction: FunctionToolConstructionSelection | None = None
+
+    @model_validator(mode="after")
+    def bounded_read_requests(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+        if (
+            sum(len(entry.arguments) for entry in self.read_requests) > 32
+            or sum(entry.maximum_call_count for entry in self.read_requests) > 32
+            or len(canonical_json_bytes([entry.model_dump() for entry in self.read_requests]))
+            > 131_072
+        ):
+            raise ValueError("Read request set exceeds its limits.")
+        return self
+
+
+class RememberedToolConsentQuery(StrictSchema):
+    profile_id: PresetId
+    after_id: CanonicalUuid | None = None
+
+
+class RememberedToolConsentRevoke(StrictSchema):
+    profile_id: PresetId
+    expected_revision: int = Field(ge=1, le=2)
+
+
+class RememberedToolConsentResponse(StrictSchema):
+    consent_id: CanonicalUuid
+    profile_id: PresetId
+    conversation_id: CanonicalUuid | None
+    revision: int = Field(ge=1, le=2)
+    state: Literal["active", "revoked"]
+    scope: Literal["conversation", "profile"]
+    tool_name: str = Field(min_length=1, max_length=1024)
+    source_id: str = Field(min_length=1, max_length=1024)
+    provider_plugin_id: Identifier
+    connection_binding_digest: CanonicalSha256
+    issued_at: CanonicalTimestamp
+
+
+class RememberedToolConsentPage(StrictSchema):
+    profile_id: PresetId
+    approvals: list[RememberedToolConsentResponse] = Field(max_length=50)
+    next_cursor: CanonicalUuid | None
 
 
 class FunctionToolInitialQuery(StrictSchema):
@@ -59,8 +118,7 @@ class FunctionToolInitialDecisionRequest(StrictSchema):
         packet = parse_sequential_run_challenge_packet(self.challenge_packet)
         proof = self.presenter_proof
         if (
-            self.challenge_packet["schema_id"]
-            != FUNCTION_TOOL_CHALLENGE_SCHEMAS["challenge_packet"]
+            not is_function_tool_variant(self.challenge_packet, "challenge_packet")
             or proof.target_kind != "run_plan"
             or proof.target_id != packet.challenge_id
         ):
@@ -93,8 +151,7 @@ class FunctionToolInitialResponse(StrictSchema):
             prepared = parse_sequential_run_prepare_result(self.prepare_result)
             plan = prepared.plan.payload
             if (
-                self.prepare_result["schema_id"]
-                != FUNCTION_TOOL_CHALLENGE_SCHEMAS["prepare_result"]
+                not is_function_tool_variant(self.prepare_result, "prepare_result")
                 or plan["command_origin"] != "local.http"
                 or plan["request"]["metadata"]["branespace.conversation_turn.v1"]["turn_id"]
                 != self.turn_id
@@ -151,6 +208,9 @@ class FunctionToolApprovalQuery(FunctionToolInitialQuery):
 
 
 class FunctionToolApprovalResponse(StrictSchema):
+    remember_scopes: list[Literal["conversation", "profile"]] = Field(
+        default_factory=list, max_length=2
+    )
     job_id: CanonicalUuid
     presenter_session_id: CanonicalUuid
     state: Literal[
@@ -208,12 +268,20 @@ class FunctionToolOperationProof(StrictSchema):
     mac: CanonicalHmac
 
 
+class FunctionToolRememberedOperationProof(FunctionToolOperationProof):
+    schema_id: Literal["agent.run.web_shell_tool_operation_presenter_proof.v2"]
+    decision: Literal["approve"]
+    remember_scope: Literal["conversation", "profile"]
+
+
 class FunctionToolOperationDecisionRequest(StrictSchema):
     tool_presenter_session_id: CanonicalUuid
     run_id: CanonicalUuid
     worker_generation: CanonicalUuid
     approval_revision: PositiveSigned64
-    presenter_proof: FunctionToolOperationProof
+    presenter_proof: FunctionToolOperationProof | FunctionToolRememberedOperationProof = Field(
+        discriminator="schema_id"
+    )
     wait_ms: int = Field(default=30_000, ge=0, le=30_000)
 
 

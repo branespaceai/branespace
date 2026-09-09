@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
@@ -14,6 +15,8 @@ from branespace.app.server.features.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
 from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.services.artifacts import import_artifact
+from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agent_sessions import function_tool_routes as routes
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
@@ -22,6 +25,9 @@ from branespace.surfaces.http.features.agent_sessions.function_tool_contracts im
 )
 from branespace.surfaces.http.features.agent_sessions.schemas import (
     AgentSessionTurnSubmissionResponse,
+)
+from tests.integration.agents.function_tool_preparation import (
+    test_profile_preparation as profile_fixture,
 )
 from tests.integration.agents.function_tool_preparation import test_submission as endpoint_fixture
 from tests.integration.agents.function_tools.test_http_presets import AUTHORIZATION, services
@@ -98,6 +104,51 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         self.assertEqual(page["items"][0]["settlement"], "failed")
         self.assertEqual(page["items"][0]["reason_code"], "presenter_unavailable")
         self.assertIsNone(page["items"][0]["move_id"])
+
+
+class FunctionToolWebAttachmentTests(unittest.TestCase):
+    def test_actual_http_turn_preserves_imported_attachment_through_mcp_and_model(self):
+        fixture = FunctionToolWebHttpWorkerTests()
+        self.addCleanup(fixture.doCleanups)
+        original = profile_fixture.FunctionToolProfilePreparationTests.harness
+        with patch.object(
+            profile_fixture.FunctionToolProfilePreparationTests,
+            "harness",
+            lambda owner, **options: original(
+                owner, **(options | {"profile": CONTEXTUAL_FUNCTION_TOOLS_PROFILE})
+            ),
+        ):
+            fixture.setUp()
+        content = b"Synthetic HTTP attachment with an exact retained version."
+        imported = import_artifact(
+            home=fixture.h.home,
+            plugin_source_roots=fixture.f.roles.profile.source_roots,
+            content=content,
+            display_name="http-context.txt",
+            media_type="text/plain",
+            command_origin="local.cli",
+            actor_id="local.node.operator",
+        )
+        attachment = dict(
+            position=1,
+            artifact_id=imported.artifact_id,
+            artifact_version_id=imported.version_id,
+            content_object_id=imported.content_object_id,
+            display_name=imported.display_name,
+            media_type=imported.media_type,
+            size_bytes=imported.content_size_bytes,
+        )
+        submit = fixture.submit
+        fixture.submit = lambda **changes: submit(
+            attachments=(attachment,), attachment_egress_confirmed=True, **changes
+        )
+        fixture.exercise_hosted_tool_worker(retire=False)
+        self.assertEqual(len(fixture.h.requests()), 2)
+        for request in fixture.h.requests():
+            selected = [item for item in request["input"] if item["type"] == "artifact"]
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(selected[0]["artifact_version_id"], imported.version_id)
+            self.assertEqual(base64.b64decode(selected[0]["data"]), content)
 
 
 class _HttpControls:

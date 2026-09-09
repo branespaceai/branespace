@@ -1,22 +1,20 @@
-"""Canonical first-phase ceremony journal; no transport, credentials or presenter.
-
-The required host participants admit current parents and trusted decisions.
-Consumption only starts the finite coordinator; it is not an effect grant or a
-dispatch marker. No timeout or idempotent readback starts it a second time.
-"""
+"""Canonical OAuth ceremonies with one leased writer and explicit host participants."""
 
 from __future__ import annotations
 
 import sqlite3
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
 
 from branespace.data_layer.sqlite.authorizations.ceremony_graph import AuthorizationCeremonyGraph
+from branespace.data_layer.sqlite.authorizations.custody import (
+    CUSTODY_RESERVED,
+    reserve_pending_event,
+)
 from branespace.data_layer.sqlite.authorizations.metadata_effects import (
-    MetadataEffectReplay,
     interrupt_metadata_effects,
 )
+from branespace.data_layer.sqlite.authorizations.publications import BINDING_PUBLISHED
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.kernel.domain.external_authorizations.operations import (
@@ -34,21 +32,30 @@ from branespace.kernel.ports.transactions import (
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
-    replay_approval_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
     OAuthMetadataDiscoveryApproval,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+    OAuthCeremonyApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+    OAuthCeremonyEffect,
+    OAuthPendingAttempt,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+    BINDING_SCHEMA_ID,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
-    EFFECT_EVENT_FIELDS,
-    OAuthMetadataEffectSnapshot,
+    EFFECT_RESERVED_EVENT,
+    effect_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
     OPERATION_EVENT_SOURCE,
-    OPERATION_EVENTS,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
     OPERATION_STAGED_EVENT,
+    OAuthCallbackAdmission,
     OAuthOperationSnapshot,
     operation_reserved_event,
     operation_settled_event,
@@ -60,48 +67,24 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
     bounded_value,
+    digest,
     identity,
     parse_protocol_json,
     record,
     value_digest,
 )
 
-_LIFECYCLE = "kernel.connection_authorization.oauth.lifecycle.transitioned"
-_LIFECYCLE_FIELDS = frozenset(
-    (
-        "schema_version",
-        "subject_id",
-        "revision",
-        "expected_revision",
-        "authorization_id",
-        "operation_id",
-        "from_state",
-        "to_state",
-        "binding_digest",
-        "generation",
-        "diagnostic_code",
-    )
+from . import ceremony_credentials
+from .ceremony_records import (
+    _CONSUMED_STAGES,
+    _LIFECYCLE,
+    _LIFECYCLE_FIELDS,
+    _REVIEW_STAGES,
+    AuthorizationCeremonyConflict,
+    AuthorizationCeremonyUnavailable,
+    _operation_approval,
 )
-
-
-class AuthorizationCeremonyUnavailable(RuntimeError):
-    def __init__(self):
-        super().__init__("authorization_ceremony_unavailable")
-
-
-class AuthorizationCeremonyConflict(RuntimeError):
-    def __init__(self):
-        super().__init__("authorization_ceremony_conflict")
-
-
-@dataclass(frozen=True, slots=True)
-class AuthorizationCeremonySnapshot:
-    authorization_id: str
-    lifecycle: ExternalAuthorizationState
-    lease: ExternalAuthorizationLease
-    operations: tuple[OAuthOperationSnapshot, ...]
-    approvals: tuple[OAuthMetadataDiscoveryApproval, ...]
-    effects: tuple[OAuthMetadataEffectSnapshot, ...] = ()
+from .ceremony_replay import replay_ceremony
 
 
 class SQLiteAuthorizationCeremonyStore:
@@ -115,6 +98,7 @@ class SQLiteAuthorizationCeremonyStore:
         require_coordinator_start,
     ):
         self._db, self._transactions = connection, transactions
+        self._read_scope = self._read_cache = None
         self._parents = require_parents_current
         self._decision, self._start = require_presenter_decision, require_coordinator_start
         if not all(callable(p) for p in (self._parents, self._decision, self._start)):
@@ -128,6 +112,29 @@ class SQLiteAuthorizationCeremonyStore:
         identity(authorization_id)
         with self._snapshot():
             return self._read(authorization_id)[0]
+
+    def get_for_binding_digest(self, binding_digest):
+        """Locate an exact publication, then replay and require its current pointer."""
+        digest(binding_digest)
+        with self._snapshot():
+            rows = self._db.execute(
+                "SELECT json_extract(payload_json, '$.authorization_id') AS identity FROM events "
+                "WHERE event_type = ? AND json_extract(payload_json, '$.binding_digest') = ? LIMIT 2",
+                (BINDING_PUBLISHED, binding_digest),
+            ).fetchall()
+            if len(rows) > 1:
+                raise AuthorizationCeremonyUnavailable
+            if not rows:
+                return None
+            snapshot = self._read(rows[0]["identity"])[0]
+            if (
+                snapshot is None
+                or snapshot.binding is None
+                or snapshot.pointer is None
+                or snapshot.pointer["binding_digest"] != binding_digest
+            ):
+                return None
+            return snapshot
 
     def get_operation(self, operation_id):
         identity(operation_id)
@@ -155,7 +162,12 @@ class SQLiteAuthorizationCeremonyStore:
             )
             for row in rows:
                 fact = event_from_row(row)
-                if (fact.source, fact.actor_id) != (OPERATION_EVENT_SOURCE, "local.node.operator"):
+                if (fact.source, fact.actor_id) != (
+                    OPERATION_EVENT_SOURCE,
+                    "ai.branespace.core.connections"
+                    if fact.payload.get("operation_kind") == "refresh"
+                    else "local.node.operator",
+                ):
                     raise AuthorizationCeremonyUnavailable
                 value = replay_operation_event(
                     None,
@@ -167,6 +179,41 @@ class SQLiteAuthorizationCeremonyStore:
             if len(identities) > 1:
                 raise AuthorizationCeremonyUnavailable
             return None if not identities else self._read(identities.pop())[0]
+
+    def find_pending_callback(self, state_digest):
+        """State hash locates an attempt only; the caller still must prove issuer and state."""
+        digest(state_digest)
+        with self._snapshot():
+            rows = self._db.execute(
+                "SELECT DISTINCT json_extract(payload_json, '$.authorization_id') AS authorization_id "
+                "FROM events WHERE event_type = ? "
+                "AND json_extract(payload_json, '$.pending_record.state_digest') = ? LIMIT 2",
+                (EFFECT_RESERVED_EVENT, state_digest),
+            ).fetchall()
+            if len(rows) != 1:
+                raise AuthorizationCeremonyUnavailable
+            current = self._read(rows[0]["authorization_id"])[0]
+            candidates = tuple(
+                e
+                for e in current.effects
+                if e.pending is not None
+                and e.pending.payload["state_digest"] == state_digest
+                and e.record.kind == "browser_launch"
+            )
+            if len(candidates) != 1 or current.lease.unresolved:
+                raise AuthorizationCeremonyUnavailable
+            pending = candidates[0].pending
+            op = next(
+                o
+                for o in current.operations
+                if o.record.payload["operation_id"] == pending.payload["operation_id"]
+            )
+            if (
+                op.state.stage != "pending_callback"
+                or current.lease.operation_id != pending.payload["operation_id"]
+            ):
+                raise AuthorizationCeremonyUnavailable
+            return current, pending
 
     def prepare(self, *, scope, operation, approval):
         with self._mutation(scope):
@@ -224,6 +271,51 @@ class SQLiteAuthorizationCeremonyStore:
             )
             return self._read(operation.payload["authorization_id"], repair=True)[0]
 
+    def prepare_ceremony(self, *, scope, expected_operation, approval):
+        with self._mutation(scope):
+            if (
+                type(expected_operation) is not OAuthOperationSnapshot
+                or type(approval) is not OAuthCeremonyApproval
+            ):
+                raise AuthorizationCeremonyConflict
+            current = self._read(approval.payload["authorization_id"])[0]
+            if (
+                current is None
+                or current.lease.unresolved
+                or current.lease.operation_id != approval.payload["operation_id"]
+                or expected_operation not in current.operations
+                or expected_operation.state.stage != "discovering"
+                or approval.payload["state"] != "prepared"
+                or any(
+                    a.payload["approval_id"] == approval.payload["approval_id"]
+                    or (
+                        a.payload["operation_id"] == approval.payload["operation_id"]
+                        and a.payload["phase"] == "browser_ceremony"
+                    )
+                    for a in current.approvals
+                )
+            ):
+                raise AuthorizationCeremonyConflict
+            self._join(expected_operation.record, approval)
+            approval.require_discovery(
+                operation=expected_operation,
+                discovery_approval=_operation_approval(
+                    current.approvals, current.lease.operation_id, "metadata_discovery"
+                ),
+                effects=current.effects,
+            )
+            self._require_live(scope, expected_operation.record, approval)
+            self._append(APPROVAL_TRANSITIONED_EVENT, approval_event(None, approval))
+            self._append(
+                OPERATION_STAGED_EVENT,
+                operation_staged_event(
+                    expected_operation,
+                    successor="ceremony_approval",
+                    commitment_digest=approval.digest,
+                ),
+            )
+            return self._read(current.authorization_id, repair=True)[0]
+
     def decide(self, *, scope, expected, successor, presenter_proof_digest=None):
         with self._mutation(scope):
             if successor not in ("approved", "denied"):
@@ -241,10 +333,36 @@ class SQLiteAuthorizationCeremonyStore:
             self._append(APPROVAL_TRANSITIONED_EVENT, approval_event(expected, replacement))
             return self._read(current.authorization_id)[0]
 
-    def consume(self, *, scope, expected):
+    def consume(self, *, scope, expected, browser_reservation=None):
         with self._mutation(scope):
             current, operation = self._require_approval(expected)
             replacement = expected.transition(expected=expected, successor="consumed")
+            if expected.payload["phase"] == "browser_ceremony":
+                if type(browser_reservation) is not tuple or len(browser_reservation) != 2:
+                    raise AuthorizationCeremonyConflict
+                pending, invocation = browser_reservation
+                if (
+                    type(pending) is not OAuthPendingAttempt
+                    or type(invocation) is not OAuthCeremonyEffect
+                    or invocation.kind != "browser_launch"
+                    or pending.payload["generation"]
+                    != 1
+                    + max(
+                        (c.record["generation"] for c in current.custody),
+                        default=0,
+                    )
+                ):
+                    raise AuthorizationCeremonyConflict
+                next_operation = OAuthOperationSnapshot(
+                    operation.record,
+                    operation.state.advance(
+                        expected=operation.state,
+                        successor="pending_callback",
+                    ),
+                )
+                invocation.require_parents(next_operation, replacement, pending)
+            elif browser_reservation is not None:
+                raise AuthorizationCeremonyConflict
             self._require_live(scope, operation.record, expected)
             if self._start(operation.record, expected, scope) is not None:
                 raise AuthorizationCeremonyConflict
@@ -254,13 +372,80 @@ class SQLiteAuthorizationCeremonyStore:
                 OPERATION_STAGED_EVENT,
                 operation_staged_event(
                     operation,
-                    successor="discovering",
+                    successor=_CONSUMED_STAGES[expected.payload["phase"]],
                     commitment_digest=replacement.digest,
                 ),
             )
-            successor = current.lifecycle.begin(expected=current.lifecycle)
-            self._append(_LIFECYCLE, self._lifecycle_event(current, operation, successor))
+            if expected.payload["phase"] == "metadata_discovery":
+                successor = current.lifecycle.begin(expected=current.lifecycle)
+                self._append(_LIFECYCLE, self._lifecycle_event(current, operation, successor))
+            else:
+                kind, value = effect_event(invocation, pending=pending)
+                self._append(kind, value)
+                self._append(CUSTODY_RESERVED, reserve_pending_event(next_operation, pending))
+            return self._read(current.authorization_id, repair=browser_reservation is not None)[0]
+
+    def admit_callback(self, *, scope, expected_operation, pending, callback, require_received):
+        """CAS consumes state once, after exact private receipt and current parent checks."""
+        if type(callback) is not OAuthCallbackAdmission or not callable(require_received):
+            raise AuthorizationCeremonyConflict
+        with self._mutation(scope):
+            current = self._read(expected_operation.record.payload["authorization_id"])[0]
+            if (
+                current is None
+                or expected_operation not in current.operations
+                or current.lease.operation_id != expected_operation.record.payload["operation_id"]
+                or current.lease.unresolved
+                or expected_operation.state.stage != "pending_callback"
+            ):
+                raise AuthorizationCeremonyConflict
+            approval = _operation_approval(current.approvals, current.lease.operation_id)
+            self._require_live(scope, expected_operation.record, approval)
+            self._require_callback(
+                callback, expected_operation, approval, pending, current.effects, current.custody
+            )
+            if (
+                not 0
+                <= time.time_ns() // 1_000_000 - callback.payload["received_at_epoch_ms"]
+                < 30000
+            ):
+                raise AuthorizationCeremonyConflict
+            if require_received(expected_operation, pending, callback, scope) is not None:
+                raise AuthorizationCeremonyConflict
+            self._require_live(scope, expected_operation.record, approval)
+            self._append(
+                OPERATION_STAGED_EVENT,
+                operation_staged_event(
+                    expected_operation,
+                    successor="exchanging",
+                    commitment_digest=callback.digest,
+                    callback=callback,
+                ),
+            )
             return self._read(current.authorization_id)[0]
+
+    @staticmethod
+    def _require_callback(callback, operation, approval, pending, effects, custody):
+        callback.require_parents(operation, approval, pending)
+        owned = tuple(
+            e
+            for e in effects
+            if e.record.payload["operation_id"] == callback.payload["operation_id"]
+        )
+        if (
+            len(owned) != 3
+            or any(
+                e.state.stage != "traced" or e.trace["terminal_state"] != "succeeded" for e in owned
+            )
+            or owned[-1].pending != pending
+            or not any(
+                item.record["operation_id"] == callback.payload["operation_id"]
+                and item.record["bundle_kind"] == "pending"
+                and item.state.status == "written"
+                for item in custody
+            )
+        ):
+            raise AuthorizationCeremonyConflict
 
     def cancel_before_exchange(self, *, scope, expected_operation, diagnostic_code):
         """Explicit local cleanup. Unknown/future effect facts prevent proving absence."""
@@ -274,15 +459,22 @@ class SQLiteAuthorizationCeremonyStore:
                 or (current.lease.operation_id != expected_operation.record.payload["operation_id"])
             ):
                 raise AuthorizationCeremonyConflict
-            # This journal prefix contains no admitted credential effects. The
-            # reader rejects unknown effects/custody instead of inferring absence.
-            # Recognized public reads retain their actual dispatch class on cleanup.
+            if any(
+                type(e.record) is OAuthCeremonyEffect
+                and e.record.kind == "code_exchange"
+                and e.record.payload["operation_id"] == current.lease.operation_id
+                and e.state.dispatched
+                for e in current.effects
+            ):
+                raise AuthorizationCeremonyConflict
+            if any(
+                item.record["operation_id"] == current.lease.operation_id
+                and item.state.status != "proven_deleted"
+                for item in current.custody
+            ):
+                raise AuthorizationCeremonyConflict
             interrupt_metadata_effects(self, current, current.lease.operation_id)
-            approval = next(
-                a
-                for a in current.approvals
-                if a.payload["operation_id"] == current.lease.operation_id
-            )
+            approval = _operation_approval(current.approvals, current.lease.operation_id)
             if diagnostic_code == "denied" and approval.payload["state"] != "denied":
                 raise AuthorizationCeremonyConflict
             if (
@@ -323,7 +515,7 @@ class SQLiteAuthorizationCeremonyStore:
             return self._read(authorization_id)[0]
 
     def _require_approval(self, expected):
-        if type(expected) is not OAuthMetadataDiscoveryApproval:
+        if type(expected) not in (OAuthMetadataDiscoveryApproval, OAuthCeremonyApproval):
             raise AuthorizationCeremonyConflict
         current = self._read(expected.payload["authorization_id"])[0]
         if (
@@ -337,13 +529,21 @@ class SQLiteAuthorizationCeremonyStore:
             for op in current.operations
             if op.record.payload["operation_id"] == current.lease.operation_id
         )
-        if operation.state.stage != "discovery_approval":
+        if operation.state.stage != _REVIEW_STAGES[expected.payload["phase"]]:
             raise AuthorizationCeremonyConflict
         return current, operation
 
     def _require_live(self, scope, operation, approval):
         self._unexpired(operation, approval)
+        self._require_current_parents(scope, operation, approval)
+        self._unexpired(operation, approval)
+
+    def _require_current_parents(self, scope, operation, approval):
+        """Local completion can outlive the dispatch budget, never its authority parents."""
         value = operation.payload
+        snapshot = self._read(value["authorization_id"])[0]
+        if snapshot is not None and snapshot.disconnect_requested:
+            raise AuthorizationCeremonyConflict
         connection, revision = SQLiteConnectionStore(self._db).get_active_with_event_revision(
             value["connection_id"]
         )
@@ -354,34 +554,83 @@ class SQLiteAuthorizationCeremonyStore:
             raise AuthorizationCeremonyConflict
         if self._parents(operation, approval, scope) is not None:
             raise AuthorizationCeremonyConflict
-        self._unexpired(operation, approval)
 
     @staticmethod
     def _unexpired(operation, approval):
         now = time.time_ns() // 1_000_000
+        if type(approval) is OAuthCeremonyApproval and approval.payload["state"] == "consumed":
+            if (
+                not approval.payload["issued_at_epoch_ms"]
+                <= now
+                < operation.payload["deadline_epoch_ms"]
+            ):
+                raise AuthorizationCeremonyConflict
+            return
         if (
             not 0 < approval.payload["deadline_epoch_ms"] - now <= 120_000
+            or now < approval.payload["issued_at_epoch_ms"]
             or now >= operation.payload["deadline_epoch_ms"]
         ):
             raise AuthorizationCeremonyConflict
 
     def _require_slot(self, operation, current):
         value = operation.payload
-        # Current implementation admits initial authorization and an explicitly
-        # cancelled predecessor. Existing credentials require the later custody path.
-        state = ExternalAuthorizationState() if current is None else current.lifecycle
-        lease = ExternalAuthorizationLease() if current is None else current.lease
-        if (
-            value["operation_kind"] != "authorize"
-            or state.state != "absent"
-            or (
-                state.revision != value["expected_authorization_revision"]
-                or lease.reserve(expected=lease, operation_id=value["operation_id"]).generation
-                != value["lease_generation"]
-            )
+        if current is not None and current.disconnect_requested != (
+            value["operation_kind"] == "disconnect"
         ):
             raise AuthorizationCeremonyConflict
+        state = ExternalAuthorizationState() if current is None else current.lifecycle
+        lease = ExternalAuthorizationLease() if current is None else current.lease
+        reserved = self._reserve_lease(
+            operation, state, lease, () if current is None else current.operations
+        )
+        if reserved.generation != value["lease_generation"]:
+            raise AuthorizationCeremonyConflict
+        if current is not None and current.pointer is not None:
+            from branespace.data_layer.sqlite.authorizations.resource_use import (
+                require_no_active_resource_uses,
+            )
+
+            require_no_active_resource_uses(
+                self._db,
+                self._transactions,
+                current.pointer["binding_digest"],
+                replacement=value["operation_kind"] in ("reauthorize", "disconnect"),
+            )
         self._require_single_identity(operation)
+
+    @staticmethod
+    def _reserve_lease(operation, state, lease, operations):
+        value = operation.payload
+        if (
+            value["predecessor_state"] != state.state
+            or value["expected_authorization_revision"] != state.revision
+            or value["operation_kind"] not in ("authorize", "reauthorize", "refresh", "disconnect")
+            or (
+                value["operation_kind"] != "disconnect"
+                and (value["operation_kind"] == "authorize") != (state.state == "absent")
+            )
+            or (value["operation_kind"] == "refresh" and state.state != "ready")
+        ):
+            raise AuthorizationCeremonyConflict
+        if lease.unresolved:
+            predecessor = next(
+                (o for o in operations if o.record.payload["operation_id"] == lease.operation_id),
+                None,
+            )
+            if (
+                value["operation_kind"] not in ("reauthorize", "disconnect")
+                or state.state != "outcome_unknown"
+                or predecessor is None
+            ):
+                raise AuthorizationCeremonyConflict
+            return lease.replace_unresolved(
+                expected=lease,
+                operation_id=value["operation_id"],
+                predecessor_id=predecessor.record.payload["operation_id"],
+                predecessor_state=predecessor.state,
+            )
+        return lease.reserve(expected=lease, operation_id=value["operation_id"])
 
     def _require_single_identity(self, operation):
         value = operation.payload
@@ -393,7 +642,12 @@ class SQLiteAuthorizationCeremonyStore:
         )
         for row in rows:
             fact = event_from_row(row)
-            if (fact.source, fact.actor_id) != (OPERATION_EVENT_SOURCE, "local.node.operator"):
+            if (fact.source, fact.actor_id) != (
+                OPERATION_EVENT_SOURCE,
+                "ai.branespace.core.connections"
+                if fact.payload.get("operation_kind") == "refresh"
+                else "local.node.operator",
+            ):
                 raise AuthorizationCeremonyUnavailable
             old = replay_operation_event(
                 None,
@@ -405,6 +659,74 @@ class SQLiteAuthorizationCeremonyStore:
                 and old["authorization_id"] != value["authorization_id"]
             ):
                 raise AuthorizationCeremonyConflict
+
+    def validate_candidate(self, *, scope, expected_operation, candidate, require_evidence):
+        return ceremony_credentials.validate_candidate(
+            self,
+            scope=scope,
+            expected_operation=expected_operation,
+            candidate=candidate,
+            require_evidence=require_evidence,
+        )
+
+    def publish_candidate(self, *, scope, validation, require_evidence):
+        return ceremony_credentials.publish_candidate(
+            self, scope=scope, validation=validation, require_evidence=require_evidence
+        )
+
+    def recover_candidate(self, *, scope, validation, require_evidence, require_recovery):
+        return ceremony_credentials.publish_candidate(
+            self,
+            scope=scope,
+            validation=validation,
+            require_evidence=require_evidence,
+            require_recovery=require_recovery,
+        )
+
+    def settle_published(self, *, scope, expected_operation):
+        return ceremony_credentials.settle_published(
+            self, scope=scope, expected_operation=expected_operation
+        )
+
+    def record_exchange_failure(
+        self,
+        *,
+        scope,
+        expected_operation,
+        candidate,
+        diagnostic_code,
+        protocol_error_code=None,
+        require_evidence,
+    ):
+        return ceremony_credentials.record_exchange_failure(
+            self,
+            scope=scope,
+            expected_operation=expected_operation,
+            candidate=candidate,
+            diagnostic_code=diagnostic_code,
+            protocol_error_code=protocol_error_code,
+            require_evidence=require_evidence,
+        )
+
+    @staticmethod
+    def _require_published(current, operation):
+        op_id = operation.record.payload["operation_id"]
+        if (
+            current.binding is None
+            or current.pointer is None
+            or not any(
+                v.payload["operation_id"] == op_id
+                and v.digest == current.pointer["validation_fact_digest"]
+                for v in current.validations
+            )
+            or any(
+                c.record["operation_id"] == op_id
+                and c.record["bundle_kind"] == "pending"
+                and c.state.status != "proven_deleted"
+                for c in current.custody
+            )
+        ):
+            raise AuthorizationCeremonyConflict
 
     @staticmethod
     def _join(operation, approval):
@@ -446,196 +768,32 @@ class SQLiteAuthorizationCeremonyStore:
         )
         return tuple(event_from_row(row) for row in rows)
 
+    @contextmanager
+    def coherent_reads(self, scope):
+        """Reuse canonical replay only inside this exact writer, until any local write."""
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        if self._read_scope is not None:
+            raise AuthorizationCeremonyConflict
+        self._read_scope = scope
+        try:
+            yield
+        finally:
+            self._read_scope = self._read_cache = None
+
     def _read(self, authorization_id, *, repair=False):
-        identity(authorization_id)
-        facts = self._facts(authorization_id)
-        if not facts:
-            return None, ()
-        operations, approvals, reservations, preparations, settlements = {}, {}, {}, {}, {}
-        lifecycle, lease = ExternalAuthorizationState(), ExternalAuthorizationLease()
-        effects = MetadataEffectReplay(self._db, self._graph)
-        authorization_event = None
-        for index, event in enumerate(facts):
-            previous = None if index == 0 else facts[index - 1]
-            if (event.source, event.actor_id) != (OPERATION_EVENT_SOURCE, "local.node.operator"):
-                raise AuthorizationCeremonyUnavailable
-            value = event.payload
-            if value.get("authorization_id") != authorization_id:
-                raise AuthorizationCeremonyUnavailable
-            op_id = identity(value.get("operation_id"))
-            if event.event_type in OPERATION_EVENTS:
-                old = operations.get(op_id)
-                new = replay_operation_event(old, event.event_type, value)
-                if event.event_type == OPERATION_RESERVED_EVENT:
-                    if self._reservation(op_id) != event:
-                        raise AuthorizationCeremonyUnavailable
-                    v = new.record.payload
-                    if (
-                        v["operation_kind"] != "authorize"
-                        or lifecycle.state != "absent"
-                        or (
-                            v["expected_authorization_revision"] != lifecycle.revision
-                            or v["predecessor_state"] != lifecycle.state
-                        )
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                    lease = lease.reserve(expected=lease, operation_id=op_id)
-                    if v["lease_generation"] != lease.generation:
-                        raise AuthorizationCeremonyUnavailable
-                    if authorization_event is None:
-                        self._require_single_identity(new.record)
-                        authorization_event = event
-                    else:
-                        initial = next(iter(operations.values())).record.payload
-                        if any(
-                            v[f] != initial[f]
-                            for f in (
-                                "connection_id",
-                                "authorization_profile_id",
-                                "authorization_profile_digest",
-                            )
-                        ):
-                            raise AuthorizationCeremonyUnavailable
-                    reservations[op_id] = event
-                elif lease.operation_id != op_id or value["lease_generation"] != lease.generation:
-                    raise AuthorizationCeremonyUnavailable
-                elif event.event_type == OPERATION_STAGED_EVENT:
-                    a = next(
-                        (a for a in approvals.values() if a.payload["operation_id"] == op_id), None
-                    )
-                    expected = {"discovery_approval": "prepared", "discovering": "consumed"}.get(
-                        new.state.stage
-                    )
-                    if (
-                        a is None
-                        or a.payload["state"] != expected
-                        or a.digest != value["stage_commitment_digest"]
-                        or previous is None
-                        or previous.event_type != APPROVAL_TRANSITIONED_EVENT
-                        or previous.sequence + 1 != event.sequence
-                        or previous.payload["record_digest"] != a.digest
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                else:
-                    effects.require_settled(op_id)
-                    a = next(
-                        (a for a in approvals.values() if a.payload["operation_id"] == op_id), None
-                    )
-                    if (
-                        a is None
-                        or a.payload["state"]
-                        not in ("consumed", "denied", "expired", "invalidated")
-                        or (
-                            value["settlement_evidence_digest"]
-                            != self._absence_digest(old, a, value["diagnostic_code"])
-                            or (
-                                value["diagnostic_code"] == "denied"
-                                and a.payload["state"] != "denied"
-                            )
-                        )
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                    lease = lease.settle(expected=lease, operation_id=op_id, outcome_unknown=False)
-                    settlements[op_id] = event
-                operations[op_id] = new
-            elif event.event_type == APPROVAL_TRANSITIONED_EVENT:
-                op = operations.get(op_id)
-                if (
-                    op is None
-                    or lease.operation_id != op_id
-                    or op.state.stage not in ("reserved", "discovery_approval", "discovering")
-                ):
-                    raise AuthorizationCeremonyUnavailable
-                approval_id = identity(value.get("approval_id"))
-                old = approvals.get(approval_id)
-                new = replay_approval_event(old, event.event_type, value)
-                self._join(op.record, new)
-                if old is None:
-                    if (
-                        op.state.stage != "reserved"
-                        or any(a.payload["operation_id"] == op_id for a in approvals.values())
-                        or previous != reservations[op_id]
-                        or previous.sequence + 1 != event.sequence
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                    preparations[approval_id] = event
-                elif op.state.stage != "discovery_approval":
-                    raise AuthorizationCeremonyUnavailable
-                approvals[approval_id] = new
-            elif event.event_type in EFFECT_EVENT_FIELDS:
-                effects.apply(
-                    event,
-                    operations.get(op_id),
-                    next(
-                        (a for a in approvals.values() if a.payload["operation_id"] == op_id), None
-                    ),
-                    lease,
-                    lifecycle,
-                )
-            elif event.event_type == _LIFECYCLE:
-                op = operations.get(op_id)
-                if value.get("to_state") == "authorizing":
-                    if (
-                        lease.operation_id != op_id
-                        or previous is None
-                        or (
-                            previous.event_type != OPERATION_STAGED_EVENT
-                            or previous.sequence + 1 != event.sequence
-                            or previous.payload["operation_id"] != op_id
-                            or previous.payload["to_stage"] != "discovering"
-                        )
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                else:
-                    settled = settlements.get(op_id)
-                    if (
-                        lease.operation_id is not None
-                        or settled is None
-                        or (
-                            settled.sequence + 1 != event.sequence
-                            or settled.payload["diagnostic_code"] != value.get("diagnostic_code")
-                        )
-                    ):
-                        raise AuthorizationCeremonyUnavailable
-                lifecycle = self._replay_lifecycle(lifecycle, op, value)
-            else:
-                # A future credential/custody/effect fact is never treated as absent.
-                raise AuthorizationCeremonyUnavailable
-        for op_id, op in operations.items():
-            a = next((a for a in approvals.values() if a.payload["operation_id"] == op_id), None)
-            if (
-                a is None
-                or op.state.stage == "reserved"
-                or (op.state.stage == "discovery_approval" and a.payload["state"] == "consumed")
-                or (
-                    op.state.stage == "discovering"
-                    and (a.payload["state"] != "consumed" or lifecycle.state != "authorizing")
-                )
-                or (
-                    op.state.stage == "settled"
-                    and a.payload["state"] not in ("consumed", "denied", "expired", "invalidated")
-                )
-            ):
-                raise AuthorizationCeremonyUnavailable
-            self._graph.operation(
-                op.record, reservations[op_id], authorization_event, repair=repair
-            )
-        if (lease.operation_id is None and lifecycle.state != "absent") or (
-            lease.operation_id is not None
-            and operations[lease.operation_id].state.stage == "discovery_approval"
-            and lifecycle.state != "absent"
-        ):
-            raise AuthorizationCeremonyUnavailable
-        for a in approvals.values():
-            self._graph.approval(a, preparations[a.payload["approval_id"]], repair=repair)
-        return AuthorizationCeremonySnapshot(
-            authorization_id,
-            lifecycle,
-            lease,
-            tuple(operations.values()),
-            tuple(approvals.values()),
-            effects.finish(repair=repair),
-        ), facts
+        key = None
+        if self._read_scope is not None:
+            self._transactions.require_active_for_connection(self._read_scope, connection=self._db)
+            key = (authorization_id, self._db.total_changes)
+            if not repair and self._read_cache is not None and self._read_cache[0] == key:
+                return self._read_cache[1]
+        result = self._replay(authorization_id, repair=repair)
+        if key is not None:
+            self._read_cache = ((authorization_id, self._db.total_changes), result)
+        return result
+
+    def _replay(self, authorization_id, *, repair=False):
+        return replay_ceremony(self, authorization_id, repair=repair)
 
     @staticmethod
     def _absence_digest(operation, approval, diagnostic_code):
@@ -651,7 +809,7 @@ class SQLiteAuthorizationCeremonyStore:
         )
 
     @staticmethod
-    def _replay_lifecycle(current, operation, payload):
+    def _replay_lifecycle(current, operation, payload, *, binding=None, no_effect_target=None):
         v = record(bounded_value(payload, maximum_bytes=4096), _LIFECYCLE_FIELDS)
         if (
             operation is None
@@ -661,8 +819,9 @@ class SQLiteAuthorizationCeremonyStore:
             )
             or (
                 v["schema_version"] != 1
-                or v["generation"] != 0
-                or v["binding_digest"] is not None
+                or v["generation"] != (0 if binding is None else binding["generation"])
+                or v["binding_digest"]
+                != (None if binding is None else value_digest(BINDING_SCHEMA_ID, binding))
                 or v["subject_id"] != v["authorization_id"]
                 or v["expected_revision"] != current.revision
                 or v["from_state"] != current.state
@@ -675,10 +834,46 @@ class SQLiteAuthorizationCeremonyStore:
             and v["diagnostic_code"] is None
         ):
             result = current.begin(expected=current)
+        elif (
+            v["to_state"] == "refreshing"
+            and operation.state.kind == "refresh"
+            and operation.state.stage == "refreshing"
+            and v["diagnostic_code"] is None
+        ):
+            result = current.begin_refresh(expected=current)
         elif operation.state.stage == "settled" and operation.state.outcome == "no_effect":
-            if v["to_state"] != operation.record.payload["predecessor_state"]:
+            target = (
+                no_effect_target
+                if operation.state.kind == "refresh"
+                else operation.record.payload["predecessor_state"]
+            )
+            if v["to_state"] != target:
                 raise AuthorizationCeremonyUnavailable
             result = current.restore_no_effect(expected=current, predecessor=v["to_state"])
+        elif (
+            operation.state.kind == "disconnect"
+            and operation.state.stage == "settled"
+            and operation.state.outcome == "succeeded"
+            and binding is None
+            and v["to_state"] == "disconnected"
+            and v["diagnostic_code"] == "credentials_removed"
+        ):
+            result = current.disconnect(expected=current)
+        elif (
+            operation.state.stage == "settled"
+            and operation.state.outcome == "succeeded"
+            and binding is not None
+        ):
+            result = current.settle(expected=current, outcome="succeeded")
+            if v["to_state"] != result.state or v["diagnostic_code"] != "completed":
+                raise AuthorizationCeremonyUnavailable
+        elif operation.state.stage == "settled" and operation.state.outcome in (
+            "action_required",
+            "outcome_unknown",
+        ):
+            result = current.settle(expected=current, outcome=operation.state.outcome)
+            if v["to_state"] != result.state:
+                raise AuthorizationCeremonyUnavailable
         else:
             raise AuthorizationCeremonyUnavailable
         if v["revision"] != result.revision:
@@ -696,16 +891,27 @@ class SQLiteAuthorizationCeremonyStore:
             "operation_id": operation.record.payload["operation_id"],
             "from_state": current.lifecycle.state,
             "to_state": successor.state,
-            "binding_digest": None,
-            "generation": 0,
+            "binding_digest": None
+            if current.binding is None
+            else value_digest(BINDING_SCHEMA_ID, current.binding),
+            "generation": 0 if current.binding is None else current.binding["generation"],
             "diagnostic_code": diagnostic_code,
         }
 
     def _append(self, kind, payload):
+        reservation = (
+            payload
+            if kind == OPERATION_RESERVED_EVENT
+            else self._reservation(payload["operation_id"]).payload
+        )
         return self._events.append(
             event_type=kind,
             source=OPERATION_EVENT_SOURCE,
-            actor_id="local.node.operator",
+            actor_id=(
+                "ai.branespace.core.connections"
+                if reservation["operation_kind"] == "refresh"
+                else "local.node.operator"
+            ),
             payload=payload,
         )
 

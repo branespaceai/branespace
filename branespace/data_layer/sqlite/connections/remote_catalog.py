@@ -184,7 +184,7 @@ class SQLiteCatalogOperationStore:
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
             value = expected.record.payload
-            self._require_recipient(expected.record)
+            self._require_recipient(expected.record, observation=True)
             if self.get(value["operation_id"]) != expected:
                 raise ValueError
             own = self._connection.execute(
@@ -374,14 +374,23 @@ class SQLiteCatalogOperationStore:
         ):
             raise CatalogPersistenceUnavailable("catalog_operation_source_stale")
 
-    def _require_recipient(self, record):
+    def _require_recipient(self, record, *, observation=False):
         authority = record.payload["authority_scope"]
         if authority["bearer_response_guard_digest"] is None:
             return
-        # OAuth's distinct generation/fence joins are not admitted by this
-        # static recipient record, even if all public digests happen to match.
         if authority["authorization_binding_digest"] is not None:
-            raise CatalogPersistenceUnavailable("catalog_recipient_unavailable")
+            from branespace.data_layer.sqlite.authorizations.resource_use import (
+                require_resource_observation,
+                require_resource_reservation,
+            )
+
+            if observation:
+                require_resource_observation(self._connection, self._transactions, record)
+                return
+            require_resource_reservation(
+                self._connection, self._transactions, record, kind="catalog"
+            )
+            return
         store = SQLiteRecipientAcceptanceStore(self._connection, transactions=self._transactions)
         identity = static_mcp_recipient_acceptance_id(
             source_id=authority["remote_source_id"], connection_id=record.payload["connection_id"]

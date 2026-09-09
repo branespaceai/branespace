@@ -67,6 +67,21 @@ class ExternalAuthorizationLease:
             self.generation, operation_id if outcome_unknown else None, outcome_unknown
         )
 
+    def replace_unresolved(self, *, expected, operation_id, predecessor_id, predecessor_state):
+        """Explicit replacement of a terminal uncertain owner; never timeout-based stealing."""
+        if (
+            expected != self
+            or not self.unresolved
+            or self.operation_id != predecessor_id
+            or type(predecessor_state) is not ExternalAuthorizationOperationState
+            or predecessor_state.stage != "settled"
+            or predecessor_state.outcome not in ("no_effect", "outcome_unknown")
+            or self.generation == 2**63 - 1
+        ):
+            raise ExternalAuthorizationConflict
+        _identity(operation_id)
+        return ExternalAuthorizationLease(self.generation + 1, operation_id)
+
 
 _CEREMONY = (
     "reserved",
@@ -170,9 +185,38 @@ class ExternalAuthorizationState:
     def restore_no_effect(self, *, expected, predecessor):
         """The journal must independently match the retained reservation predecessor."""
         self._require_current(expected)
-        if self.state != "authorizing" or predecessor in ("authorizing", "refreshing"):
+        if self.state not in ("authorizing", "refreshing") or predecessor in (
+            "authorizing",
+            "refreshing",
+        ):
             raise ExternalAuthorizationConflict
         return ExternalAuthorizationState(predecessor, self.revision + 1)
+
+    def settle(self, *, expected, outcome):
+        """The journal supplies exact publication or preserved-outcome evidence."""
+        self._require_current(expected)
+        if self.state not in ("authorizing", "refreshing") or outcome not in (
+            "succeeded",
+            "action_required",
+            "outcome_unknown",
+        ):
+            raise ExternalAuthorizationConflict
+        return ExternalAuthorizationState(
+            "ready" if outcome == "succeeded" else outcome, self.revision + 1
+        )
+
+    def begin_refresh(self, *, expected):
+        self._require_current(expected)
+        if self.state != "ready":
+            raise ExternalAuthorizationConflict
+        return ExternalAuthorizationState("refreshing", self.revision + 1)
+
+    def disconnect(self, *, expected):
+        """The journal must prove complete custody removal under the exclusive writer."""
+        self._require_current(expected)
+        if self.state in ("authorizing", "refreshing"):
+            raise ExternalAuthorizationConflict
+        return ExternalAuthorizationState("disconnected", self.revision + 1)
 
     def _require_current(self, expected):
         if (

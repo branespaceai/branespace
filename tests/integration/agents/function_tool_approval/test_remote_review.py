@@ -121,9 +121,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
             **changes,
         }
         key = base64.urlsafe_b64decode(self.session.presenter_session_key + "=")
-        preimage = (TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID + "\0").encode(
-            "ascii"
-        ) + canonical_json_bytes(value)
+        preimage = (value["schema_id"] + "\0").encode("ascii") + canonical_json_bytes(value)
         return ToolOperationPresenterProof(
             value | {"mac": "hmac-sha256:" + hmac.digest(key, preimage, "sha256").hex()}
         )
@@ -132,6 +130,20 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
         moves = self.h.store.list_moves_for_run(self.h.run.id)
         self.assertEqual(len(moves), 1)
         self.assertEqual(moves[0].move_type, "agent.run.model_inference.v1")
+
+    def test_remembered_scope_cannot_be_changed_after_signing(self):
+        review = self.owner.prepare(**self.command)
+        proof = self.proof(
+            review,
+            schema_id="agent.run.web_shell_tool_operation_presenter_proof.v2",
+            remember_scope="profile",
+        )
+        changed = ToolOperationPresenterProof({**proof.payload, "remember_scope": "conversation"})
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.owner.decide(changed)
+        self.assertEqual(self.owner.refresh(), review)
+        self.assert_no_tool_move()
+        self.assertEqual(self.owner.decide(self.proof(review)).payload["state"], "approved")
 
     def test_exact_rendering_and_real_web_decision_drive_three_completed_moves(self):
         review = self.owner.prepare(**self.command)

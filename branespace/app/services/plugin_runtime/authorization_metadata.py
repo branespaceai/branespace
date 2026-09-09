@@ -11,6 +11,7 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAuthProtectedResourceCompatibility,
     OAuthPublicMetadataAdapter,
     OAuthPublicMetadataRequest,
     validate_oauth_metadata_result,
@@ -43,6 +44,20 @@ def _normalizer(value):
 @dataclass(frozen=True)
 class AuthorizationMetadataRuntimeRegistration:
     _authorization_metadata_adapters: list = field(default_factory=list, init=False, repr=False)
+    _authorization_resources: list = field(default_factory=list, init=False, repr=False)
+
+    def declare_oauth_protected_resource_compatibility(self, *, descriptor):
+        if (
+            type(descriptor) is not OAuthProtectedResourceCompatibility
+            or len(self._authorization_resources) >= 64
+        ):
+            _invalid()
+        if any(
+            item.payload["compatibility_id"] == descriptor.payload["compatibility_id"]
+            for item in self._authorization_resources
+        ):
+            _invalid()
+        self._authorization_resources.append(descriptor)
 
     def declare_oauth_public_metadata_adapter(self, *, descriptor, normalizer):
         if (

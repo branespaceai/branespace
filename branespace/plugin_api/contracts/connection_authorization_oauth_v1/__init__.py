@@ -46,6 +46,18 @@ from ._metadata import (
 )
 from ._operations import OAUTH_OPERATION_RECORD_SCHEMA_ID, OAuthAuthorizationOperation
 from ._profile import STANDARD_OAUTH_AUTHORIZATION_PROFILE, OAuthAuthorizationProfile
+from ._protected_resource import (
+    OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
+    OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL,
+    OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST,
+    OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_ID,
+    OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY,
+    OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_DIGEST,
+    OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_ID,
+    OAuthProtectedResourceCompatibility,
+    protected_resource_request_commitment,
+    require_protected_resource_target,
+)
 from ._registration import (
     OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
@@ -53,14 +65,27 @@ from ._registration import (
     OAuthClientRegistration,
     OAuthClientRegistrationDeclaration,
 )
+from ._resource_bindings import OAuthEndpointProjection
 from ._selections import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
 )
 from ._values import OAuthContractValidationError
+from ._web_proof import OAUTH_WEB_PROOF_SCHEMA_ID, OAuthWebPresenterProof
 
 __all__ = (
+    "OAuthEndpointProjection",
+    "OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID",
+    "OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL",
+    "OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST",
+    "OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_ID",
+    "OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY",
+    "OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_DIGEST",
+    "OAUTH_PROTECTED_RESOURCE_NETWORK_POLICY_ID",
+    "OAuthProtectedResourceCompatibility",
+    "protected_resource_request_commitment",
+    "require_protected_resource_target",
     "OAUTH_AUTHORIZATION_PROFILE_ID",
     "OAUTH_BROWSER_LAUNCH",
     "OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID",
@@ -84,6 +109,7 @@ __all__ = (
     "OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST",
     "OAUTH_STEWARD_PLUGIN_ID",
     "OAUTH_TOKEN_REFRESH",
+    "OAUTH_WEB_PROOF_SCHEMA_ID",
     "STANDARD_OAUTH_AUTHORIZATION_PROFILE",
     "OAuthAuthorizationProfile",
     "OAuthAuthorizationOperation",
@@ -105,6 +131,7 @@ __all__ = (
     "OAuthPublicMetadataResult",
     "OAuthTokenRefreshRequest",
     "OAuthTokenRefreshResponse",
+    "OAuthWebPresenterProof",
     "canonical_oauth_endpoint",
     "canonical_oauth_issuer",
     "oauth_metadata_candidate_uri",

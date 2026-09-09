@@ -75,15 +75,10 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
             tool_handler=self.read_document,
             document_package=local_package(),
         )
-        self.leaf = FunctionToolLeafScope(
-            "document.read.authority_scope.v1",
-            {
-                "schema_version": 1,
-                "provider_id": admission_fixture.contributions.PROVIDER,
-                "collection_id": "fixture.documents",
-                "access": "read_only",
-            },
-        )
+        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+
+        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.gate = self.new_gate()
         self.addCleanup(self.gate.close)
         self.grants = SQLiteScopedPermissionGrantStore(self.connection)

@@ -120,3 +120,43 @@ def review_oauth_metadata_discovery(*, display, approval):
             display_bytes=display,
             expected_phrase=("DISCOVER " + approval.payload["approval_id"]).encode("ascii"),
         )
+
+
+def oauth_ceremony_display(*, rendering):
+    phrase = "CONNECT " + rendering["review"]["approval_id"]
+    replacement = (
+        "This explicitly replaces the prior authorization with a new generation.\n"
+        "Prior uncertain operations remain recorded; existing tool bindings require a fresh review.\n"
+        if rendering.get("operation_kind") == "reauthorize"
+        else ""
+    )
+    display = (
+        "Review this OAuth connection.\n"
+        + replacement
+        + "Approval opens the shown sign-in endpoint and permits one authorization-code exchange.\n"
+        "The requested scopes and optional background refresh permission are shown below.\n"
+        "This resource will receive the access token. Trust it to keep that token confidential.\n"
+        "Its responses may reach tool callers, the catalog display, or your selected model.\n"
+        "Responses remain untrusted. Token-reflection checks cannot detect every encoding.\n\n"
+        + json.dumps(
+            to_json_compatible(rendering),
+            ensure_ascii=True,
+            allow_nan=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n\nType "
+        + phrase
+        + " to approve, or any other line to deny:\n"
+    ).encode("ascii")
+    if len(display) > 131072:
+        raise ValueError("oauth_terminal_rendering_unavailable")
+    return display
+
+
+def review_oauth_ceremony(*, display, approval):
+    with open_local_computer_execution_controlling_terminal() as terminal:
+        return terminal.present_and_confirm_prepared(
+            display_bytes=display,
+            expected_phrase=("CONNECT " + approval.payload["approval_id"]).encode("ascii"),
+        )

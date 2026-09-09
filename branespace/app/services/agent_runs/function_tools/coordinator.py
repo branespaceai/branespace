@@ -1,6 +1,6 @@
 """Managed CLI or Web execution from one consumed function-tool launch custody.
 
-The first composition retains disabled Memory and absent native/typed roles.
+Selected native tools share the serial Run with model and function-tool calls.
 It joins actual worker, grant, callback, ledger and termination owners; neither
 this entry point nor its caller can manufacture initial or operation consent.
 """
@@ -29,15 +29,26 @@ from branespace.app.services.agent_runs.function_tools.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
 from branespace.app.services.agent_runs.function_tools.currentness import FunctionToolRunCurrentness
+from branespace.app.services.agent_runs.function_tools.delegation_custody import (
+    publish_function_tool_delegations,
+)
 from branespace.app.services.agent_runs.function_tools.host_session import (
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
+from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
+from branespace.app.services.agent_runs.function_tools.typed_tools import (
+    prepare_typed_tool_executor,
+    typed_tool_review,
+)
 from branespace.app.services.agent_runs.sequential.cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.computer_operation_approval_presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
 )
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
@@ -47,6 +58,7 @@ from branespace.app.services.agent_runs.sequential.currentness_computer import (
 )
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _compose_sequential_agent_run_cancellation,
+    _mint_sequential_agent_live_cancellation_control,
 )
 from branespace.app.services.agent_runs.sequential.memory_observation import (
     SequentialMemoryObservationResult,
@@ -70,6 +82,9 @@ from branespace.app.services.agent_tools.function_tool_admission import (
     FunctionToolRunAdmission,
 )
 from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
+from branespace.app.services.agent_tools.function_tool_leaf_authority import (
+    prepared_function_tool_leaves,
+)
 from branespace.app.services.agent_tools.function_tool_model_execution import (
     _BoundFunctionToolModel,
 )
@@ -80,10 +95,12 @@ from branespace.app.services.agent_tools.function_tool_operation_approval import
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
+from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.connections.remote_tool_execution import RemoteFunctionToolExecutor
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
@@ -100,6 +117,7 @@ from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.definitions import tool_definition_set_digest
 from branespace.kernel.domain.agent_tools.operations import RunToolLimits
+from branespace.kernel.domain.agents.agent_run_artifacts import AgentRunNativeImageArtifactDrafts
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.runtime.service import RuntimeService
@@ -108,14 +126,30 @@ __all__: tuple[str, ...] = ()
 _UNAVAILABLE = "function_tool_coordinator_unavailable"
 
 
-def execute_function_tool_cli_launch(custody, *, activity_sink=None):
+def execute_function_tool_cli_launch(
+    custody, *, activity_sink=None, computer_process_gates=None, live_control_ready=None
+):
     """Execute once on the consent owner's thread; release output only after closure."""
     return _execute_function_tool_launch(
-        custody, activity_sink=activity_sink, command_origin="local.cli", presenter_ready=None
+        custody,
+        activity_sink=activity_sink,
+        command_origin="local.cli",
+        presenter_ready=None,
+        computer_process_gates=computer_process_gates,
+        computer_presenter_factory=lambda *_: LocalSequentialComputerOperationApprovalPresenter(),
+        live_control_ready=live_control_ready,
     )
 
 
-def execute_function_tool_web_launch(custody, *, presenter_ready, activity_sink=None):
+def execute_function_tool_web_launch(
+    custody,
+    *,
+    presenter_ready,
+    activity_sink=None,
+    computer_process_gates=None,
+    computer_presenter_factory=None,
+    live_control_ready=None,
+):
     """Attach the actual Web tool presenter before the first worker model request.
 
     The trusted application host receives the Job-only session and bounded
@@ -129,10 +163,22 @@ def execute_function_tool_web_launch(custody, *, presenter_ready, activity_sink=
         activity_sink=activity_sink,
         command_origin="local.http",
         presenter_ready=presenter_ready,
+        computer_process_gates=computer_process_gates,
+        computer_presenter_factory=computer_presenter_factory or (lambda *_: None),
+        live_control_ready=live_control_ready,
     )
 
 
-def _execute_function_tool_launch(custody, *, activity_sink, command_origin, presenter_ready):
+def _execute_function_tool_launch(
+    custody,
+    *,
+    activity_sink,
+    command_origin,
+    presenter_ready,
+    computer_process_gates,
+    computer_presenter_factory,
+    live_control_ready,
+):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
@@ -140,6 +186,11 @@ def _execute_function_tool_launch(custody, *, activity_sink, command_origin, pre
         or custody._closed
         or custody._turn is None
         or custody._prepared.prepare_result.plan.payload["command_origin"] != command_origin
+        or computer_process_gates is not None
+        and type(computer_process_gates) is not ComputerExecutionProcessGates
+        or not callable(computer_presenter_factory)
+        or live_control_ready is not None
+        and not callable(live_control_ready)
     ):
         raise RuntimeError(_UNAVAILABLE)
     activity = _require_sequential_agent_activity_sink(activity_sink)
@@ -157,6 +208,23 @@ def _execute_function_tool_launch(custody, *, activity_sink, command_origin, pre
                 closing(connect_existing_database(database_path(profile.home)))
             )
             transactions = SQLiteUnitOfWork(connection)
+            delegations = publish_function_tool_delegations(
+                custody,
+                prepared=prepared,
+                claim=claim,
+                connection=connection,
+                transactions=transactions,
+            )
+            vault = default_secret_vault_registry()
+            memory = (
+                None
+                if custody._memory is None
+                else custody._memory._build_runtime_owners(
+                    session=claim,
+                    event_reader=SQLiteEventStore(connection),
+                    vault=vault,
+                )
+            )
             worker = launch_agent_run_sequential_worker(
                 app_home=profile.home, recipe=profile.agent.worker_recipe
             )
@@ -179,6 +247,7 @@ def _execute_function_tool_launch(custody, *, activity_sink, command_origin, pre
                 session_id=session_id,
                 connection=connection,
                 transactions=transactions,
+                memory=memory,
             )
             resources.callback(live.close)
             if live._turn != turn:
@@ -191,18 +260,51 @@ def _execute_function_tool_launch(custody, *, activity_sink, command_origin, pre
                 claim,
                 live,
                 worker,
+                vault=vault,
                 presenter_ready=presenter_ready,
+                delegations=delegations,
             )
+            native = None
+            if (
+                profile.image_generation is not None
+                or profile.web_search is not None
+                or computer_process_gates is not None
+                or memory is not None
+            ):
+                native = FunctionToolNativeRoles(
+                    callbacks=callbacks,
+                    currentness=live,
+                    output_workspace=prepared.operation_workspace,
+                )
+                resources.callback(native.close)
+                if memory is not None:
+                    native.compose_memory(original_input=request.text_goals)
+                if computer_process_gates is not None:
+                    native.compose_computer(
+                        computer_plan=computer_plan,
+                        process_gates=computer_process_gates,
+                        presenter_factory=computer_presenter_factory,
+                    )
             host = FunctionToolWorkerHostSession(
                 currentness=live,
                 callbacks=callbacks,
                 original_input=request.text_goals,
                 activity_sink=activity,
+                native_roles=native,
             )
             resources.callback(_retire_host, host, worker)
             semantic = _semantic(prepared, claim, computer_plan, request, values, session_id)
             terminalizer = _terminalizer(connection, transactions, live)
-            result = _execute(worker, host, semantic, callbacks, terminalizer, claim, live)
+            result = _execute(
+                worker,
+                host,
+                semantic,
+                callbacks,
+                terminalizer,
+                claim,
+                live,
+                live_control_ready=live_control_ready,
+            )
         return result
     except Exception:
         return SequentialAgentRunExecutionResult(
@@ -215,7 +317,17 @@ def _execute_function_tool_launch(custody, *, activity_sink, command_origin, pre
 
 
 def _callbacks(
-    resources, connection, transactions, prepared, claim, live, worker, *, presenter_ready
+    resources,
+    connection,
+    transactions,
+    prepared,
+    claim,
+    live,
+    worker,
+    *,
+    vault,
+    presenter_ready,
+    delegations,
 ):
     profile = prepared.profile
     bindings, model_scope = (
@@ -223,8 +335,8 @@ def _callbacks(
         profile.agent.model.authority_scope,
     )
     leaves = tuple(
-        FunctionToolLeafScope(tool.authority_scope.schema_id, tool.authority_scope.payload)
-        for tool in profile.remote_tools
+        FunctionToolLeafScope(authority.schema_id, authority.payload)
+        for _, authority, _, _ in prepared_function_tool_leaves(profile)
     )
     admission = FunctionToolRunAdmission(
         connection=connection,
@@ -270,6 +382,13 @@ def _callbacks(
     resources.callback(journal.close)
     executor = RemoteFunctionToolExecutor(admission=admission, journal=journal, custody=values)
     resources.callback(executor.close)
+    local_executor = prepare_typed_tool_executor(
+        resources=resources,
+        profile=profile,
+        journal=journal,
+        custody=values,
+        vault=vault,
+    )
     presenter = _operation_presenter(
         resources=resources,
         prepared=prepared,
@@ -278,6 +397,7 @@ def _callbacks(
         journal=journal,
         values=values,
         presenter_ready=presenter_ready,
+        delegations=delegations,
     )
     bound = _BoundFunctionToolModel(
         home=profile.home,
@@ -290,25 +410,47 @@ def _callbacks(
         session=live,
         connection=connection,
         transactions=transactions,
+        vault=vault,
+        artifact_inputs=prepared.artifact_inputs,
     )
     model = FunctionToolModelMoves(connection=connection, bound=bound, deadline=deadline)
     resources.callback(model.close)
     callbacks = FunctionToolWorkerCallbacks(
-        model_moves=model, remote_executor=executor, presenter=presenter
+        model_moves=model,
+        remote_executor=executor,
+        presenter=presenter,
+        local_executor=local_executor,
     )
     resources.callback(callbacks.close)
     return callbacks, values
 
 
 def _operation_presenter(
-    *, resources, prepared, claim, admission, journal, values, presenter_ready
+    *, resources, prepared, claim, admission, journal, values, presenter_ready, delegations
 ):
+    from functools import partial
+
+    typed_review = (
+        partial(typed_tool_review, prepared.profile) if prepared.profile.projections else None
+    )
     web = prepared.computer._web_presenter_context_for_operation_approval()
+    turn = prepared.prepare_result.plan.payload["request"]["metadata"][
+        "branespace.conversation_turn.v1"
+    ]
+    remember_context = {
+        "profile_id": prepared.profile.record.preset_id,
+        "conversation_id": turn["conversation_id"],
+    }
     if web is None:
         if presenter_ready is not None:
             raise RuntimeError(_UNAVAILABLE)
         approval = FunctionToolOperationApprovals.for_controlling_terminal(
-            admission=admission, journal=journal, custody=values
+            admission=admission,
+            journal=journal,
+            custody=values,
+            read_typed_review=typed_review,
+            delegations=delegations,
+            remember_context=remember_context,
         )
         resources.callback(approval.close)
         presenter = FunctionToolCliOperationPresenter(approvals=approval)
@@ -339,6 +481,9 @@ def _operation_presenter(
         custody=values,
         presenters=web.registry,
         presenter_session_id=session.presenter_session_id,
+        read_typed_review=typed_review,
+        delegations=delegations,
+        remember_context=remember_context,
     )
     resources.callback(approval.close)
     presenter = FunctionToolOperationPresenter(approvals=approval)
@@ -396,10 +541,10 @@ def _semantic(prepared, claim, computer_plan, request, custody, session_id):
                 "binding_digest": claim.binding.digest,
                 "computer_plan": computer_plan.payload,
                 "execution_profile": claim.binding.payload["execution_profile"],
-                "memory_mode": "disabled",
+                "memory_mode": claim.binding.payload["memory_mode"],
                 "plugin_settings": prepared.profile.worker_settings.payload,
-                "image_generation_available": False,
-                "web_search_available": False,
+                "image_generation_available": prepared.profile.image_generation is not None,
+                "web_search_available": prepared.profile.web_search is not None,
                 "tool_definitions": definitions,
                 "tool_binding_set_digest": bindings.digest,
                 "tool_definition_set_digest": tool_definition_set_digest(
@@ -434,11 +579,20 @@ def _terminalizer(connection, transactions, live):
     )
 
 
-def _execute(worker, host, semantic, callbacks, terminalizer, claim, live):
+def _execute(worker, host, semantic, callbacks, terminalizer, claim, live, *, live_control_ready):
     provider_result, failure = None, None
     cancellation, cancel_requested = None, False
     host.mark_worker_execution_started()
     try:
+        if live_control_ready is not None:
+            live_control_ready(
+                _mint_sequential_agent_live_cancellation_control(
+                    app_home=live._profile.home,
+                    host_session=host,
+                    currentness=live,
+                    delegation=claim.delegation,
+                )
+            )
         provider_result = worker.execute(semantic_input=semantic, host_callbacks=host)
     except AgentRunSequentialWorkerAgentResultInvalidError:
         failure = "agent_result_invalid"
@@ -465,9 +619,15 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim, live):
                 worker.terminate()
                 failure = failure or "worker_failed"
             host.freeze_callbacks()
-            cancel_requested = live._turn_cancellation_requested()
+            cancel_requested = host.cancellation_requested() or live._turn_cancellation_requested()
             if cancel_requested:
-                cancellation = _begin_requested_cancellation(host, claim, live)
+                cancellation = (
+                    _compose_sequential_agent_run_cancellation(
+                        connection=live._connection, currentness=live
+                    )
+                    if host.cancellation_requested()
+                    else _begin_requested_cancellation(host, claim, live)
+                )
         finally:
             host.mark_worker_execution_returned()
     if cancel_requested:
@@ -484,11 +644,14 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim, live):
         else worker.termination_evidence,
         callbacks=host.freeze_callbacks(),
     )
+    latest_delegation = live._delegations.get(claim.delegation.delegation_id)
+    if latest_delegation is None:
+        raise RuntimeError(_UNAVAILABLE)
     values = dict(
         job_id=claim.job.id,
         run_id=claim.run.id,
         delegation_id=claim.delegation.delegation_id,
-        expected_delegation_revision=claim.delegation.revision,
+        expected_delegation_revision=latest_delegation.revision,
         lifecycle_owner=host,
         worker=proof,
         recorded_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -498,7 +661,7 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim, live):
         if failure is None
         else terminalizer.terminalize_failure(**values, reason_code=failure)
     )
-    return _terminal_result(terminal, claim)
+    return _terminal_result(terminal, claim, native=host._native)
 
 
 def _begin_requested_cancellation(host, claim, live):
@@ -533,13 +696,18 @@ def _begin_requested_cancellation(host, claim, live):
 
 
 def _finish_requested_cancellation(host, claim, cancellation):
-    continuation = host.claim_cancellation_continuation(timeout_seconds=0)
+    remaining = (
+        datetime.fromisoformat(claim.delegation.scope.expires_at) - datetime.now(UTC)
+    ).total_seconds()
+    continuation = host.claim_cancellation_continuation(
+        timeout_seconds=max(0.0, min(host._cancellation_handoff_max_seconds, remaining))
+    )
     result = None if continuation is None else continuation.result
     if continuation is not None and continuation.custody is not None:
         result = cancellation.finish_cancellation(continuation.custody)
     terminal = None if result is None else result.terminalization
     if result is not None and result.state == "cancelled" and terminal is not None:
-        return _terminal_result(terminal, claim)
+        return _terminal_result(terminal, claim, native=host._native)
     return SequentialAgentRunExecutionResult(
         state="outcome_unknown",
         reason_code="function_tool_cancellation_unknown",
@@ -549,7 +717,7 @@ def _finish_requested_cancellation(host, claim, cancellation):
     )
 
 
-def _terminal_result(terminal, claim):
+def _terminal_result(terminal, claim, *, native=None):
     known = terminal.state in {"succeeded", "failed", "cancelled"}
     return SequentialAgentRunExecutionResult(
         state=terminal.state,
@@ -557,8 +725,19 @@ def _terminal_result(terminal, claim):
         job_id=claim.job.id,
         run_id=claim.run.id,
         response=terminal.response if terminal.state == "succeeded" else None,
+        generated_artifacts=(
+            native.image_drafts.claim_after_success()
+            if terminal.state == "succeeded"
+            and native is not None
+            and native.image_drafts is not None
+            else AgentRunNativeImageArtifactDrafts()
+        ),
         terminalization=terminal,
-        observation=SequentialMemoryObservationResult(
+        observation=native.observation.observe_known_terminal(
+            agent_terminal_state="completed" if terminal.state == "succeeded" else terminal.state
+        )
+        if known and native is not None and native.observation is not None
+        else SequentialMemoryObservationResult(
             agent_terminal_state="completed" if terminal.state == "succeeded" else terminal.state,
             observation_lane_state="disabled",
             coordination_state="disabled",

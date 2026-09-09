@@ -15,6 +15,11 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.app.services.authorizations.plugin_registrations import (
+    PluginRegistrationUnavailable,
+    publish_activated_registrations,
+    validate_plugin_registration_declarations,
+)
 from branespace.app.services.plugin_views.assets import (
     PluginViewAssetValidationError,
     validate_plugin_view_artifact_snapshot,
@@ -337,6 +342,7 @@ def activate_plugin(
             "Branespace home is not initialized; run `branespace init` first."
         )
 
+    plugin_source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(plugin_source_roots)
     with closing(connect_database(db_path)) as connection:
         require_current_plugin_identity(
@@ -346,6 +352,12 @@ def activate_plugin(
             expected_identity=expected_identity,
         )
     activation_candidates = discover_activation_manifest_candidates(discovery)
+    candidate = activation_candidate_for(plugin_id, activation_candidates)
+    if candidate is not None and candidate.manifest is not None:
+        try:
+            validate_plugin_registration_declarations(candidate.manifest)
+        except PluginRegistrationUnavailable:
+            raise PluginActivationCommandError("plugin_registration_unavailable") from None
     runtime_artifact_phase_result = activation_runtime_artifact_phase_result(
         app_home=app_home,
         plugin_id=plugin_id,
@@ -397,6 +409,14 @@ def activate_plugin(
                     )
                 ),
             )
+            if result.activated and candidate is not None and candidate.manifest is not None:
+                publish_activated_registrations(
+                    database=connection,
+                    plugin_source_roots=plugin_source_roots,
+                    manifest=candidate.manifest,
+                )
+    except PluginRegistrationUnavailable:
+        raise PluginActivationCommandError("plugin_registration_unavailable") from None
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
         raise PluginActivationCommandError(str(exc)) from exc
 

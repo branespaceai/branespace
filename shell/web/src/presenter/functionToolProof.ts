@@ -7,6 +7,8 @@ export const TOOL_KEY_PROTOCOL =
   "agent.run.web_shell_tool_operation_session_key.v1";
 export const TOOL_PROOF_SCHEMA =
   "agent.run.web_shell_tool_operation_presenter_proof.v1";
+export const TOOL_REMEMBER_PROOF_SCHEMA =
+  "agent.run.web_shell_tool_operation_presenter_proof.v2";
 
 /** Public, exact Core descriptor. It contains no signing material. */
 export interface ToolPresenterDescriptor {
@@ -24,7 +26,8 @@ export interface ToolPresenterDescriptor {
 }
 
 export interface UnsignedToolOperationProof {
-  readonly schema_id: typeof TOOL_PROOF_SCHEMA;
+  readonly schema_id: typeof TOOL_PROOF_SCHEMA | typeof TOOL_REMEMBER_PROOF_SCHEMA;
+  readonly remember_scope?: "conversation" | "profile";
   readonly schema_version: 1;
   readonly target_kind: "tool_operation";
   readonly presenter_session_id: string;
@@ -142,7 +145,7 @@ export async function signToolOperationProof(
   const signature = await crypto.subtle.sign(
     "HMAC",
     key,
-    domainBytes(TOOL_PROOF_SCHEMA, unsigned),
+    domainBytes(unsigned.schema_id, unsigned),
   );
   const hex = Array.from(new Uint8Array(signature), (byte) =>
     byte.toString(16).padStart(2, "0"),

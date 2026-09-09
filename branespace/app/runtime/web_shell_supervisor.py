@@ -1103,6 +1103,7 @@ def _core_child_main(argv: list[str] | None = None) -> int:
         )
         app = create_server_app(
             app_home=args.home,
+            core_port=listener.getsockname()[1],
             plugin_source_roots=tuple(args.plugin_source_root),
             local_shell_authority_handoff_shell_url=f"{shell_origin}/",
             installed_runtime_installation_id=args.installation_id,

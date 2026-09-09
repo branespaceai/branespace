@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from threading import current_thread
 
+from branespace.app.services.agent_runs.function_tools.construction_execution import (
+    FunctionToolTurnConstruction,
+)
 from branespace.app.services.agent_runs.function_tools.coordinator import (
     execute_function_tool_cli_launch,
     execute_function_tool_web_launch,
@@ -12,29 +16,105 @@ from branespace.app.services.agent_runs.function_tools.initial_launch_custody im
     FunctionToolInitialLaunchCustody,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionError,
     AgentSessionOutcomeUnknown,
     AgentSessionService,
 )
+from branespace.app.services.agent_sessions.operation_workspace import (
+    AgentSessionOperationWorkspaceError,
+    merge_agent_session_output_drafts,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+    function_tool_turn_by_id,
+)
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
 
 
-def execute_function_tool_cli_turn(custody, *, activity_sink=None):
+def fail_unpublished_function_tool_turn(service, claimed, *, unknown):
+    """Close a failed launch once, preserving any Run that already exists."""
+    home = service._app_home
+    with (
+        closing(connect_readonly_database(database_path(home))) as connection,
+        sqlite_read_snapshot(connection),
+    ):
+        rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+        if rows is None:
+            raise AgentSessionOutcomeUnknown("The function-tool turn could not be read.")
+        current = require_function_tool_turn(rows)
+    if current.state not in (
+        AgentSessionTurnState.RUNNING,
+        AgentSessionTurnState.CANCELLATION_REQUESTED,
+    ):
+        return current
+    inspected = None if current.run_id is None else _inspect_bound_run(home, current)
+    moves = () if inspected is None else inspected["record"]["moves"]["items"]
+    return service.fail_turn(
+        claimed=claimed,
+        generation_id=claimed.claimed_generation_id,
+        outcome_unknown=unknown or current.run_id is not None,
+        reason_code="function_tool_turn_outcome_unknown"
+        if unknown or current.run_id
+        else "function_tool_initial_unavailable",
+        reason=(
+            "The Run outcome could not be proven. Inspect the turn before submitting another request."
+            if unknown or current.run_id is not None
+            else "The function-tool Run could not start. Review its Profile and permissions."
+        ),
+        agent_run_invocation_id=current.agent_run_invocation_id,
+        job_id=current.job_id,
+        run_id=current.run_id,
+        move_id=None if not moves else moves[-1]["move_id"],
+    )
+
+
+def execute_function_tool_cli_turn(
+    custody, *, activity_sink=None, computer_process_gates=None, live_control_ready=None
+):
     """Return a freshly proven terminal turn, never a transient provider answer.
 
     Publication is attempted once. A lost acknowledgement is resolved only by
     durable readback; neither execution nor output publication is replayed.
     """
-    return _execute_turn(custody, execute_function_tool_cli_launch, activity_sink=activity_sink)
+    options = (
+        {} if computer_process_gates is None else {"computer_process_gates": computer_process_gates}
+    )
+    if live_control_ready is not None:
+        options["live_control_ready"] = live_control_ready
+    return _execute_turn(
+        custody, execute_function_tool_cli_launch, activity_sink=activity_sink, **options
+    )
 
 
-def execute_function_tool_web_turn(custody, *, presenter_ready, activity_sink=None):
+def execute_function_tool_web_turn(
+    custody,
+    *,
+    presenter_ready,
+    activity_sink=None,
+    computer_process_gates=None,
+    computer_presenter_factory=None,
+    live_control_ready=None,
+):
     """Use the Web presenter while preserving the same canonical output boundary."""
+    options = (
+        {}
+        if computer_process_gates is None
+        else {
+            "computer_process_gates": computer_process_gates,
+            "computer_presenter_factory": computer_presenter_factory,
+        }
+    )
+    if live_control_ready is not None:
+        options["live_control_ready"] = live_control_ready
     return _execute_turn(
         custody,
         execute_function_tool_web_launch,
         presenter_ready=presenter_ready,
         activity_sink=activity_sink,
+        **options,
     )
 
 
@@ -48,21 +128,51 @@ def _execute_turn(custody, launch, **launch_options):
     ):
         raise RuntimeError("function_tool_turn_execution_unavailable")
     claimed, profile = custody._turn, custody._prepared.profile
+    workspace = custody._prepared.operation_workspace
     service = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
+    construction = (
+        FunctionToolTurnConstruction(custody)
+        if custody._prepared.construction is not None
+        else None
+    )
     result = launch(custody, **launch_options)
     publication_unknown = False
     if result.state == "succeeded" and result.response is not None:
         try:
-            terminal = service.complete_sequential_turn(
-                claimed=claimed,
-                generation_id=claimed.claimed_generation_id,
-                response_payload=result.response,
-                agent_run_invocation_id=claimed.agent_run_invocation_id,
+            artifacts = merge_agent_session_output_drafts(
+                workspace=() if workspace is None else workspace.collect_output_drafts(),
+                generated=result.generated_artifacts,
             )
-        except AgentSessionError:
+            terminal = (
+                construction.publish(execution=result, service=service, artifacts=artifacts)
+                if construction is not None
+                else service.complete_sequential_turn(
+                    claimed=claimed,
+                    generation_id=claimed.claimed_generation_id,
+                    response_payload=result.response,
+                    agent_run_invocation_id=claimed.agent_run_invocation_id,
+                    artifacts=artifacts,
+                )
+            )
+        except AgentSessionError, AgentSessionOperationWorkspaceError:
             publication_unknown = True
         else:
-            return _require_terminal_readback(profile.home, claimed, terminal)
+            if terminal is not None:
+                return _require_terminal_readback(profile.home, claimed, terminal)
+            publication_unknown = construction is not None and construction.sink_opened
+            if construction is not None and not publication_unknown:
+                terminal = service.fail_turn(
+                    claimed=claimed,
+                    generation_id=claimed.claimed_generation_id,
+                    outcome_unknown=False,
+                    reason_code="function_tool_response_withheld",
+                    reason="The Run completed, but its selected response filters withheld the conversation output.",
+                    agent_run_invocation_id=claimed.agent_run_invocation_id,
+                    job_id=claimed.job_id,
+                    run_id=claimed.run_id,
+                    move_id=result.response["final_move_id"],
+                )
+                return _require_terminal_readback(profile.home, claimed, terminal)
     inspection = _inspect_bound_run(profile.home, claimed)
     known = (
         not publication_unknown

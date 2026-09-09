@@ -131,51 +131,75 @@ def _parents(value):
         _invalid()
 
 
+def validate_approval_header(value, *, schema_id, phase):
+    """The two concrete reviews share identity, presenter and lifetime rules only."""
+    for field in (
+        "approval_id",
+        "operation_id",
+        "authorization_id",
+        "challenge_id",
+        "options_snapshot_id",
+    ):
+        identity(value[field])
+    for field in ("trusted_rendering_digest", "options_snapshot_digest"):
+        digest(value[field])
+    for field in ("issued_at_epoch_ms", "deadline_epoch_ms"):
+        positive_integer(value[field])
+    state = ExternalApprovalState(value["state"], value["revision"])
+    if (
+        value["schema_id"] != schema_id
+        or type(value["schema_version"]) is not int
+        or value["schema_version"] != 1
+        or value["phase"] != phase
+        or not 0 < value["deadline_epoch_ms"] - value["issued_at_epoch_ms"] <= 120_000
+        or type(value["nonce"]) is not str
+        or re.fullmatch(r"[0-9a-f]{64}", value["nonce"]) is None
+        or value["approval_id"] in (value["operation_id"], value["authorization_id"])
+        or value["operation_id"] == value["authorization_id"]
+    ):
+        _invalid()
+    if value["presenter_origin"] == "local.cli":
+        if value["presenter_session_id"] is not None or value["presenter_proof_digest"] is not None:
+            _invalid()
+    elif value["presenter_origin"] == "local.http":
+        identity(value["presenter_session_id"])
+        if state.state in ("approved", "consumed", "denied") or state.revision == 3:
+            digest(value["presenter_proof_digest"])
+        elif value["presenter_proof_digest"] is not None:
+            _invalid()
+    else:
+        _invalid()
+
+
+def transition_approval(current, expected, successor, presenter_proof_digest):
+    if type(expected) is not type(current) or expected != current:
+        _invalid()
+    state = current.state.transition(expected=expected.state, successor=successor)
+    if successor not in ("approved", "denied") and presenter_proof_digest is not None:
+        _invalid()
+    return type(current)(
+        dict(
+            current.payload,
+            state=state.state,
+            revision=state.revision,
+            presenter_proof_digest=(
+                presenter_proof_digest
+                if successor in ("approved", "denied")
+                else current.payload["presenter_proof_digest"]
+            ),
+        )
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class OAuthMetadataDiscoveryApproval:
     payload: Mapping
 
     def __post_init__(self):
         value = record(bounded_value(self.payload, maximum_bytes=32768), APPROVAL_FIELDS)
-        for field in (
-            "approval_id",
-            "operation_id",
-            "authorization_id",
-            "challenge_id",
-            "options_snapshot_id",
-        ):
-            identity(value[field])
-        for field in ("trusted_rendering_digest", "options_snapshot_digest"):
-            digest(value[field])
-        for field in ("issued_at_epoch_ms", "deadline_epoch_ms"):
-            positive_integer(value[field])
-        state = ExternalApprovalState(value["state"], value["revision"])
-        if (
-            value["schema_id"] != OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID
-            or type(value["schema_version"]) is not int
-            or value["schema_version"] != 1
-            or value["phase"] != "metadata_discovery"
-            or not 0 < value["deadline_epoch_ms"] - value["issued_at_epoch_ms"] <= 120_000
-            or type(value["nonce"]) is not str
-            or re.fullmatch(r"[0-9a-f]{64}", value["nonce"]) is None
-            or value["approval_id"] in (value["operation_id"], value["authorization_id"])
-            or value["operation_id"] == value["authorization_id"]
-        ):
-            _invalid()
-        if value["presenter_origin"] == "local.cli":
-            if (
-                value["presenter_session_id"] is not None
-                or value["presenter_proof_digest"] is not None
-            ):
-                _invalid()
-        elif value["presenter_origin"] == "local.http":
-            identity(value["presenter_session_id"])
-            if state.state in ("approved", "consumed", "denied") or state.revision == 3:
-                digest(value["presenter_proof_digest"])
-            elif value["presenter_proof_digest"] is not None:
-                _invalid()
-        else:
-            _invalid()
+        validate_approval_header(
+            value, schema_id=OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID, phase="metadata_discovery"
+        )
         _parents(value["parents"])
         object.__setattr__(self, "payload", bounded_value(value, maximum_bytes=32768))
 
@@ -188,20 +212,4 @@ class OAuthMetadataDiscoveryApproval:
         return ExternalApprovalState(self.payload["state"], self.payload["revision"])
 
     def transition(self, *, expected, successor, presenter_proof_digest=None):
-        if type(expected) is not OAuthMetadataDiscoveryApproval or expected != self:
-            _invalid()
-        state = self.state.transition(expected=expected.state, successor=successor)
-        if successor not in ("approved", "denied") and presenter_proof_digest is not None:
-            _invalid()
-        return OAuthMetadataDiscoveryApproval(
-            dict(
-                self.payload,
-                state=state.state,
-                revision=state.revision,
-                presenter_proof_digest=(
-                    presenter_proof_digest
-                    if successor in ("approved", "denied")
-                    else self.payload["presenter_proof_digest"]
-                ),
-            )
-        )
+        return transition_approval(self, expected, successor, presenter_proof_digest)

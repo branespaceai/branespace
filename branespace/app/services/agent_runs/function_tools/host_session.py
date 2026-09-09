@@ -2,8 +2,8 @@
 
 This owner binds the actual worker, original input and callback services. It
 linearizes local revocation with frame enqueue. It neither grants outer consent
-nor closes durable Jobs, Runs or Moves. Retained effect roles are not admitted by
-this first composition; their existing implementations still need to be joined.
+nor closes durable Jobs, Runs or Moves. Selected native roles retain their
+existing effect, custody and durable receipt implementations.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from branespace.app.services.agent_runs.function_tools.currentness import Functi
 from branespace.app.services.agent_runs.function_tools.lifecycle import (
     freeze_function_tool_lifecycle,
 )
+from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
 from branespace.app.services.agent_runs.sequential.host_session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
     _create_host_callbacks_freeze_proof,
@@ -33,13 +34,28 @@ from branespace.app.services.agent_runs.sequential.host_session_values import (
     _resolved_model_layout,
     _text_blocks,
 )
+from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
 from branespace.app.services.agent_runs.sequential.transient_activity import (
     _require_sequential_agent_activity_sink,
 )
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialMemoryRecallSizeShadow,
+)
+from branespace.kernel.domain.extensions.runtime import Move, MoveState
 
 _OPERATIONS = frozenset(
-    {"seal_base", "seal_transient", "emit_activity", "tool_model_inference", "tool_use"}
+    {
+        "seal_base",
+        "seal_transient",
+        "emit_activity",
+        "tool_model_inference",
+        "tool_use",
+        "image_generation",
+        "web_search",
+        "computer_execution",
+        "memory_recall",
+    }
 )
 _UNAVAILABLE = "function_tool_host_session_unavailable"
 
@@ -71,13 +87,25 @@ class _DeferredFunctionToolModelFrame:
 class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     """One host on the owning Run thread; local cancellation may revoke it."""
 
-    def __init__(self, *, currentness, callbacks, original_input, activity_sink=None):
+    # A live cancellation revalidates the exact selected tools and Memory pair.
+    # Keep the returned worker's custody until that bounded attempt publishes.
+    _cancellation_handoff_max_seconds = 60.0
+
+    def __init__(
+        self, *, currentness, callbacks, original_input, activity_sink=None, native_roles=None
+    ):
         if (
             type(currentness) is not FunctionToolRunCurrentness
             or type(callbacks) is not FunctionToolWorkerCallbacks
             or callbacks._model._bound.session is not currentness
             or callbacks._host_attached
             or callbacks._last_operation
+            or native_roles is not None
+            and (
+                type(native_roles) is not FunctionToolNativeRoles
+                or native_roles._callbacks is not callbacks
+                or native_roles._currentness is not currentness
+            )
         ):
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
         currentness._check()
@@ -92,6 +120,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         _require_original_input(original_input)
         self._activity_sink = _require_sequential_agent_activity_sink(activity_sink)
         self._currentness, self._callbacks = currentness, callbacks
+        self._native = native_roles
         self._run = currentness._run
         self._session_id = currentness._session_id
         self._worker_generation_id = currentness._worker_generation
@@ -101,6 +130,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._owner_thread_id, self._lock = get_ident(), RLock()
         self._original_input, self._base_text = original_input, None
         self._transient_text = []
+        self._memory_text, self._memory_move = (), None
+        self._memory_recalled = False
         self._operation_active = self._pending_frame = None
         self._delivery_active = self._deferred_model = None
         self._semantic_operations = self._delivered_frames = 0
@@ -161,6 +192,40 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
 
         return self._invoke("seal_transient", operation_ordinal, payload, seal)
 
+    def recall_bound_memory(self, *, operation_ordinal, payload):
+        def recall(value):
+            if self._native is None or self._memory_recalled:
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            self._memory_recalled = True
+            result = self._native.invoke_memory(operation_ordinal=operation_ordinal, payload=value)
+            move = self._native.memory_callback.completed_move
+            if (
+                type(move) is not Move
+                or move.run_id != self._run.id
+                or move.move_type != "agent.run.memory_recall.v1"
+                or move.state is not MoveState.COMPLETED
+            ):
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            shadow = AgentRunSequentialMemoryRecallSizeShadow(
+                {
+                    "schema_id": "agent.run.sequential.memory_recall_size_shadow.v1",
+                    "schema_version": 1,
+                    "state": result.state,
+                    "items": [
+                        {
+                            "item_ordinal": item.item_ordinal,
+                            "text": item.text,
+                            "handle_ordinal": item.item_ordinal,
+                        }
+                        for item in result.items
+                    ],
+                }
+            )
+            self._memory_text, self._memory_move = tuple(item.text for item in result.items), move
+            return shadow.payload
+
+        return self._invoke("memory_recall", operation_ordinal, payload, recall)
+
     def invoke_bound_tool_model_inference(self, *, operation_ordinal, payload):
         def invoke(value):
             with self._lock:
@@ -168,8 +233,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     value["layout"],
                     base_text=self._base_text,
                     transient_text=tuple(self._transient_text),
-                    memory_text=(),
-                    memory_move=None,
+                    memory_text=self._memory_text,
+                    memory_move=self._memory_move,
                 )
             self._callbacks._prepare_model(
                 operation_ordinal=operation_ordinal, payload=value, resolved_layout=layout
@@ -233,6 +298,32 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             return {}
 
         return self._invoke("emit_activity", operation_ordinal, payload, emit)
+
+    def generate_bound_image(self, *, operation_ordinal, payload):
+        return self._invoke_native(SequentialMoveRole.IMAGE_GENERATION, operation_ordinal, payload)
+
+    def search_bound_web(self, *, operation_ordinal, payload):
+        return self._invoke_native(SequentialMoveRole.WEB_SEARCH, operation_ordinal, payload)
+
+    def execute_bound_computer(self, *, operation_ordinal, payload):
+        if self._native is None:
+            raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+        return self._invoke(
+            "computer_execution",
+            operation_ordinal,
+            payload,
+            lambda value: self._native.invoke_computer(
+                operation_ordinal=operation_ordinal, payload=value
+            ),
+        )
+
+    def _invoke_native(self, role, ordinal, payload):
+        def invoke(value):
+            if self._native is None:
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            return self._native.invoke(role=role, operation_ordinal=ordinal, payload=value)
+
+        return self._invoke(role.value, ordinal, payload, invoke)
 
     def _invoke(self, operation, ordinal, payload, invoke):
         with self._lock:
@@ -344,11 +435,15 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
 
     def revoke_callbacks_for_cancellation(self, *, active_computer_operation_id=None):
         """Local fence only, invoked after a successful durable cancellation CAS."""
-        if active_computer_operation_id is not None:
+        if active_computer_operation_id is not None and self._native is None:
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
         with self._lock:
             self._cancellation_revoked = self._frozen = True
             self._clear_content()
+            if self._native is not None:
+                self._native.revoke_for_cancellation(
+                    active_computer_operation_id=active_computer_operation_id
+                )
         self._currentness.close()
         self._callbacks.close()
 
@@ -367,6 +462,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             if self._pending_frame is not None:
                 self._discard_pending_after_worker_loss()
             self._frozen = True
+            if self._native is not None:
+                self._native.freeze()
             self._callbacks.close()
             self._currentness.close()
             self._clear_content()
@@ -403,12 +500,16 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         with self._lock:
             if self._lifecycle_snapshot is None:
                 try:
+                    retained = None if self._native is None else self._native.freeze()
                     self._lifecycle_snapshot = freeze_function_tool_lifecycle(
                         model=self._callbacks._model,
                         journal=self._callbacks._executor._journal,
-                        poisoned=self._poisoned,
-                        outcome_unknown=self._outcome_unknown,
+                        poisoned=self._poisoned or retained is not None and retained.poisoned,
+                        outcome_unknown=self._outcome_unknown
+                        or retained is not None
+                        and retained.outcome_unknown,
                         cancellation_revoked=self._cancellation_revoked,
+                        retained=() if retained is None else retained.records,
                     )
                 except Exception:
                     self._outcome_unknown = True
@@ -425,6 +526,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             return self._outcome_unknown
 
     def _clear_content(self):
+        self._memory_text, self._memory_move = (), None
         self._base_text = self._original_input = None
         self._transient_text.clear()
         self._deferred_model = None

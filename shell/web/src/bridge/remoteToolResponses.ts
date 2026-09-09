@@ -182,7 +182,7 @@ export function parseRemoteCatalogAccess(value: unknown): RemoteCatalogAccess {
   try { url = new URL(endpoint); } catch { return invalidRemoteResponse(); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) return invalidRemoteResponse();
   const result: RemoteCatalogAccess = { ...target(record), requirementId: remoteIdentity(record.authority_requirement_id),
-    clientId: remoteString(record.client_id), endpoint, authenticationClass: remoteOneOf(record.authentication_class, ["none", "static_bearer"]),
+    clientId: remoteString(record.client_id), endpoint, authenticationClass: remoteOneOf(record.authentication_class, AUTH),
     ...(record.recipient_review == null ? {} : { recipientReview: parseStaticRecipientReview(record.recipient_review) }),
     selectionRevision: positive(record.selection_revision), grantRevision: nullable(record.grant_revision, positive),
     grantStatus: remoteOneOf(record.grant_status, ["missing", "active", "revoked"]),

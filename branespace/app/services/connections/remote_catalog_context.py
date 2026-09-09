@@ -96,7 +96,13 @@ class _CatalogContext:
             return self._unavailable()
 
     def require_oauth_access_token(self):
-        return self._unavailable()
+        try:
+            self._require_live()
+            if self._bearer is None:
+                self._bearer = create_catalog_bearer_custody(self)
+            return self._bearer.release_oauth_access_token()
+        except Exception:
+            return self._unavailable()
 
     def admit_bearer_response(self, bounded_response_bytes):
         try:
@@ -110,7 +116,7 @@ class _CatalogContext:
 
     def _admit_normalized(self, payload):
         self._require_live()
-        if self._requirement.recipient is None:
+        if self._requirement.authority.payload["bearer_response_guard_digest"] is None:
             return None
         if self._bearer is None:
             return self._unavailable()

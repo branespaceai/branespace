@@ -141,8 +141,12 @@ function optionFields(record: Record<string, unknown>): FunctionToolOption {
   if (
     (result.projectionId !== null) !== typed ||
     (result.remoteToolId === null) !== typed ||
-    (result.catalogOperationId === null) !== (result.connectionId === null) ||
-    (typed && result.catalogOperationId !== null)
+    (!typed &&
+      (result.catalogOperationId === null) !== (result.connectionId === null)) ||
+    (typed && result.catalogOperationId !== null) ||
+    (typed &&
+      result.connectionId !== null &&
+      result.dataEgressClass !== "external_provider")
   )
     return invalidFunctionToolResponse();
   return result;

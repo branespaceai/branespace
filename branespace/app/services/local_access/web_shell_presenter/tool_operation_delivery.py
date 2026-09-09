@@ -103,6 +103,8 @@ class FunctionToolOperationPresenter:
             self._running = True
         try:
             result = self._owner.prepare(**proposal)
+            if type(result) is ToolOperationApproval and result.derived:
+                return result
             if type(result) is ToolInvocationResult:
                 self._publish("unavailable", None)
                 return result

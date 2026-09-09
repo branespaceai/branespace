@@ -1,6 +1,6 @@
 import { createHash, createHmac, webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { TEXT_FUNCTION_TOOLS } from "../contracts/functionTools";
+import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS } from "../contracts/functionTools";
 import { canonicalJsonV1Bytes } from "../presenter/canonicalJson";
 import {
   TOOL_KEY_PROTOCOL,
@@ -103,7 +103,11 @@ async function fixture() {
       if (loseDecision) return new Response("unknown", { status: 503 });
       value = retirement;
     } else if (url.pathname.endsWith("/function-tool-turns"))
-      value = { turn: turnResponse(), duplicate: false };
+      value = { turn: {
+        ...turnResponse(), attachments: body.attachments ?? [],
+        attachment_egress_confirmed: body.attachment_egress_confirmed ?? false,
+        execution_profile: body.attachments?.length ? CONTEXTUAL_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS,
+      }, duplicate: false };
     else if (url.pathname.endsWith("/initial-consent")) value = initial;
     else if (url.pathname.includes("/initial-consent/")) {
       if (loseDecision) throw new Error("synthetic lost acknowledgement");
@@ -208,6 +212,74 @@ async function fixture() {
 }
 
 describe("conversation-bound function-tool bridge", () => {
+  test("owns the explicit filter selection and rejects a changed stack before initial approval", async () => {
+    const f = await fixture();
+    try {
+      const providers = ["example.response_filter"];
+      await f.ops.submit({ ...selection, sessionId: SESSION, goalTextBlocks: ["Filter the response"], responseOperators: providers });
+      expect(f.requests[0]!.body.response_construction.operator_provider_ids).toEqual(providers);
+      const response = initialResponse();
+      const prepared = response.prepare_result;
+      for (const record of [prepared, prepared.challenge_packet, prepared.plan]) record.schema_id = record.schema_id.replace("sequential_function_tools_", "sequential_function_tools_constructed_");
+      prepared.plan.response_construction = {
+        schema_id: "agent.run.function_tools.response_construction.v1", schema_version: 1,
+        selection: { schema_id: "agent.run.sequential.response_construction_selection.v1", schema_version: 1, operator_provider_ids: [...providers] },
+        stages: [{ ordinal: 1, provider_id: providers[0] }],
+        source_adapter_id: "agent.run.function_tools.response_source.v1",
+        construction_port_id: "agent.run.function_tools.response.before_conversation.v1",
+        gate_id: "agent.run.function_tools.conversation_response_gate.v1",
+        sink_adapter_id: "agent.run.function_tools.conversation_response_sink.v1",
+        disclosure_schema_id: "agent.run.function_tools.conversation_disclosure.v1",
+        host_role_revision: "sha256:" + "a".repeat(64),
+      };
+      providers[0] = "example.substitute";
+      f.setInitial(response);
+      expect((await f.ops.observeInitial(coordinates)).review?.reviewId).toBe(INITIAL);
+      prepared.plan.response_construction.selection.operator_provider_ids[0] = "example.substitute";
+      await expect(f.ops.observeInitial(coordinates)).rejects.toThrow();
+    } finally { f.session.invalidate(); }
+  });
+
+  test("submits exact read arguments and accepts the matching finite consent variant with Memory", async () => {
+    const f = await fixture();
+    try {
+      const readRequests = [{ bindingId: id(30), maximumCallCount: 2, arguments: [{ document_id: "chosen" }] }];
+      await f.ops.submit({ ...selection, sessionId: SESSION, goalTextBlocks: ["Read chosen document"], readRequests });
+      expect(f.requests[0]!.body.read_requests).toEqual([{ binding_id: id(30), maximum_call_count: 2, arguments: [{ document_id: "chosen" }] }]);
+      const response = initialResponse();
+      const prepared = response.prepare_result;
+      for (const record of [prepared, prepared.challenge_packet, prepared.plan]) record.schema_id = record.schema_id.replace("sequential_function_tools_", "sequential_function_tools_delegated_");
+      prepared.plan.memory_mode = "bound";
+      prepared.plan.function_tool_delegations = [{ binding_id: id(30), maximum_call_count: 2, requests: [{ schema_version: 1, document_id: "chosen" }], destination: "fixture.docs" }];
+      f.setInitial(response);
+      expect((await f.ops.observeInitial(coordinates)).review?.reviewId).toBe(INITIAL);
+      readRequests[0]!.maximumCallCount = 9;
+      expect((await f.ops.observeInitial(coordinates)).review?.reviewId).toBe(INITIAL);
+      prepared.plan.function_tool_delegations[0].maximum_call_count = 3;
+      await expect(f.ops.observeInitial(coordinates)).rejects.toThrow();
+    } finally { f.session.invalidate(); }
+  });
+
+  test("sends exact imported attachment selectors only with explicit egress confirmation", async () => {
+    const f = await fixture();
+    const artifact = {
+      artifactId: id(20), versionId: id(21), contentObjectId: "a".repeat(64),
+      displayName: "context.txt", mediaType: "text/plain", contentSizeBytes: 7,
+    };
+    const options = { ...selection, sessionId: SESSION, goalTextBlocks: ["Read the attachment."], attachments: [artifact] };
+    const before = f.requests.length;
+    await expect(f.ops.submit(options)).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(f.requests).toHaveLength(before);
+    const accepted = await f.ops.submit({ ...options, attachmentEgressConfirmed: true });
+    expect(accepted.turn.attachments).toEqual([{ ...artifact, position: 1 }]);
+    expect(f.requests.at(-1)?.body).toMatchObject({
+      attachments: [{ position: 1, artifact_id: id(20), artifact_version_id: id(21),
+        content_object_id: artifact.contentObjectId, display_name: "context.txt",
+        media_type: "text/plain", size_bytes: 7 }],
+      attachment_egress_confirmed: true,
+    });
+  });
+
   test("retirement fences an approval whose asynchronous signature has not dispatched", async () => {
     const f = await fixture();
     let release!: () => void;

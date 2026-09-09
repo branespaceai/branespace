@@ -5,12 +5,14 @@ from __future__ import annotations
 import secrets
 import time
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
 from branespace.app.runtime.oauth_registration_terminal import select_oauth_client_registration
 from branespace.app.services.authorizations.client_registrations import oauth_callback_uri
 from branespace.app.services.authorizations.source_admission import (
+    oauth_selection_parents,
     resolve_oauth_source_registration,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
@@ -26,6 +28,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
 )
@@ -35,6 +38,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+    registration_selection_slot,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
     bounded_value,
     identity,
@@ -42,7 +48,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
 )
 
 _COMMAND = "kernel.connection_authorization.oauth.client_registration.select"
-_POLICY = CommandPolicy(descriptors=(CommandDescriptor(_COMMAND, (LOCAL_CLI_COMMAND_ORIGIN,)),))
+_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(_COMMAND, (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)),
+    )
+)
 _OPTIONS_ID = "connection.authorization.oauth.client_registration_options.v1"
 
 
@@ -74,141 +84,181 @@ class OAuthClientRegistrationSelectionCommands:
             raise ClientSelectionUnavailable
         self._mounted, self._callback = mounted_runtime, oauth_callback_uri(core_port)
 
-    def select_from_controlling_terminal(self, *, source_id, expected_source_revision):
-        """No caller-supplied snapshot, default choice, Boolean consent or network work."""
-        with _boundary():
-            _POLICY.require_allowed(
-                CommandRequest(_COMMAND, LOCAL_CLI_COMMAND_ORIGIN, "local.node.operator")
+    def select_from_controlling_terminal(
+        self,
+        *,
+        source_id,
+        expected_source_revision,
+        connection_id=None,
+        consumer_class="remote_mcp",
+    ):
+        with _boundary(), self._mounted.open_operation_scope() as runtime_scope:
+            prepared = self.prepare(
+                runtime_scope=runtime_scope,
+                source_id=source_id,
+                expected_source_revision=expected_source_revision,
+                connection_id=connection_id,
+                consumer_class=consumer_class,
             )
-            identity(source_id)
-            if (
-                type(expected_source_revision) is not int
-                or not 1 <= expected_source_revision < 2**63
+            option_id = select_oauth_client_registration(snapshot=prepared.snapshot)
+            if option_id is None:
+                raise ClientSelectionDeclined
+            return self.select_prepared(prepared, option_id, runtime_scope=runtime_scope)
+
+    def prepare(
+        self,
+        *,
+        runtime_scope,
+        source_id,
+        expected_source_revision,
+        connection_id=None,
+        presenter_session_id=None,
+        consumer_class="remote_mcp",
+    ):
+        """Host-only ephemeral options; neither a caller-supplied snapshot nor consent."""
+        with _boundary():
+            origin = (
+                LOCAL_CLI_COMMAND_ORIGIN
+                if presenter_session_id is None
+                else LOCAL_HTTP_COMMAND_ORIGIN
+            )
+            _POLICY.require_allowed(CommandRequest(_COMMAND, origin, "local.node.operator"))
+            if presenter_session_id is not None:
+                identity(presenter_session_id)
+            end = time.monotonic() + 120
+            parents = runtime_scope._run_while_active(
+                lambda: self._prepare(
+                    source_id,
+                    expected_source_revision,
+                    connection_id,
+                    presenter_session_id,
+                    consumer_class,
+                )
+            )
+            prepared = _PreparedSelection(
+                self,
+                source_id,
+                expected_source_revision,
+                connection_id,
+                consumer_class,
+                end,
+                *parents,
+            )
+            prepared.require_live()
+            return prepared
+
+    def select_prepared(self, prepared, option_id, *, runtime_scope):
+        with _boundary():
+            if type(prepared) is not _PreparedSelection or prepared.owner is not self:
+                raise ClientSelectionUnavailable
+            prepared.require_live()
+            origin, registration, expected, snapshot = (
+                prepared.origin,
+                prepared.registration,
+                prepared.expected,
+                prepared.snapshot,
+            )
+            if not any(
+                type(option_id) is str and item["option_id"] == option_id
+                for item in snapshot["options"]
             ):
                 raise ClientSelectionUnavailable
-            with self._mounted.open_operation_scope() as runtime_scope:
-                monotonic_end = time.monotonic() + 120
-                origin, registration, expected, snapshot = runtime_scope._run_while_active(
-                    lambda: self._prepare(source_id, expected_source_revision)
-                )
-                if time.monotonic() >= monotonic_end:
-                    raise ClientSelectionUnavailable
-                option_id = select_oauth_client_registration(snapshot=snapshot)
-                if option_id is None:
-                    raise ClientSelectionDeclined
-                options = tuple(
-                    option
-                    for option in snapshot["options"]
-                    if type(option_id) is str and option["option_id"] == option_id
-                )
-                if len(options) != 1:
-                    raise ClientSelectionUnavailable
-                selection = OAuthClientRegistrationSelection(
-                    {
-                        "schema_id": OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
-                        "schema_version": 1,
-                        "selection_id": str(uuid4()),
-                        "revision": expected.revision + 1,
-                        "slot_digest": expected.slot_digest,
-                        **{
-                            name: snapshot[name]
-                            for name in (
-                                "consumer_class",
-                                "consumer_binding",
-                                "connection_id",
-                                "connection_revision",
-                                "connection_binding_digest",
-                                "connection_type_id",
-                                "connection_type_declaration_digest",
-                                "authorization_profile_id",
-                                "authorization_profile_digest",
-                                "presenter_origin",
-                                "presenter_session_id",
-                                "nonce",
-                            )
-                        },
-                        "registration_id": registration.payload["registration_id"],
-                        "registration_record_digest": registration.digest,
-                        "options_snapshot_id": snapshot["snapshot_id"],
-                        "options_snapshot_digest": value_digest(_OPTIONS_ID, snapshot),
-                        "option_id": option_id,
-                        "option_expires_at_epoch_ms": snapshot["expires_at_epoch_ms"],
-                    }
-                )
-
-                def publish():
-                    with closing(connect_existing_database(database_path(self._home))) as database:
-                        transactions = SQLiteUnitOfWork(database)
-
-                        def admitted(proposed, scope):
-                            transactions.require_active_for_connection(scope, connection=database)
-                            if (
-                                time.time_ns() // 1_000_000 >= snapshot["expires_at_epoch_ms"]
-                                or time.monotonic() >= monotonic_end
-                                or proposed != selection
-                            ):
-                                raise ClientSelectionUnavailable
-                            fresh_origin, fresh_registration = self._parents(
-                                database, source_id, expected_source_revision
-                            )
-                            if fresh_origin != origin or fresh_registration != registration:
-                                raise ClientSelectionUnavailable
-                            if (
-                                time.time_ns() // 1_000_000 >= snapshot["expires_at_epoch_ms"]
-                                or time.monotonic() >= monotonic_end
-                            ):
-                                raise ClientSelectionUnavailable
-
-                        store = SQLiteAuthorizationRegistrationSelectionStore(
-                            database, transactions=transactions, require_choice_current=admitted
+            selection = OAuthClientRegistrationSelection(
+                {
+                    "schema_id": OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
+                    "schema_version": 1,
+                    "selection_id": str(uuid4()),
+                    "revision": expected.revision + 1,
+                    "slot_digest": expected.slot_digest,
+                    **oauth_selection_parents(origin, registration),
+                    **{
+                        name: snapshot[name]
+                        for name in (
+                            "presenter_origin",
+                            "presenter_session_id",
+                            "nonce",
                         )
-                        with transactions.transaction() as scope:
-                            return store.publish(
-                                scope=scope, expected=expected, selection=selection
-                            )
+                    },
+                    "options_snapshot_id": snapshot["snapshot_id"],
+                    "options_snapshot_digest": value_digest(_OPTIONS_ID, snapshot),
+                    "option_id": option_id,
+                    "option_expires_at_epoch_ms": snapshot["expires_at_epoch_ms"],
+                }
+            )
+            # One attempted choice consumes this ephemeral request, including uncertain CAS.
+            prepared.closed = True
 
-                try:
-                    result = runtime_scope._run_while_active(publish)
-                except TransactionOutcomeUnknownError:
-                    raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"]) from None
-                try:
-                    if (
-                        inspect_oauth_registration_selection(
-                            home=self._home, selection_id=selection.payload["selection_id"]
-                        )
-                        != result
-                    ):
-                        raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"])
-                    return result
-                except Exception:
-                    raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"]) from None
+            def publish():
+                with closing(connect_existing_database(database_path(self._home))) as database:
+                    transactions = SQLiteUnitOfWork(database)
 
-    def _prepare(self, source_id, revision):
+                    def admitted(proposed, scope):
+                        transactions.require_active_for_connection(scope, connection=database)
+                        prepared.require_time()
+                        if proposed != selection or self._parents(
+                            database,
+                            prepared.source_id,
+                            prepared.revision,
+                            prepared.connection_id,
+                            prepared.consumer_class,
+                        ) != (origin, registration):
+                            raise ClientSelectionUnavailable
+                        prepared.require_time()
+
+                    store = SQLiteAuthorizationRegistrationSelectionStore(
+                        database,
+                        transactions=transactions,
+                        require_choice_current=admitted,
+                    )
+                    with transactions.transaction() as scope:
+                        return store.publish(scope=scope, expected=expected, selection=selection)
+
+            try:
+                result = runtime_scope._run_while_active(publish)
+            except TransactionOutcomeUnknownError:
+                raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"]) from None
+            try:
+                if (
+                    inspect_oauth_registration_selection(
+                        home=self._home,
+                        selection_id=selection.payload["selection_id"],
+                    )
+                    != result
+                ):
+                    raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"])
+                return result
+            except Exception:
+                raise ClientSelectionOutcomeUnknown(selection.payload["selection_id"]) from None
+
+    def _prepare(
+        self,
+        source_id,
+        revision,
+        connection_id=None,
+        presenter_session_id=None,
+        consumer_class="remote_mcp",
+    ):
         with closing(connect_existing_database(database_path(self._home))) as database:
             transactions = SQLiteUnitOfWork(database)
             with transactions.transaction():
-                origin, registration = self._parents(database, source_id, revision)
-                slot_digest = value_digest(
-                    "connection.authorization.oauth.client_registration_selection.slot.v1",
-                    {
-                        "consumer_class": "remote_mcp",
-                        "connection_id": origin.connection_id,
-                        "source_id": source_id,
-                    },
+                origin, registration = self._parents(
+                    database, source_id, revision, connection_id, consumer_class
                 )
-                expected = SQLiteAuthorizationRegistrationSelectionStore(
+                slot_digest = registration_selection_slot(
+                    oauth_selection_parents(origin, registration)
+                )
+                selections = SQLiteAuthorizationRegistrationSelectionStore(
                     database, transactions=transactions, require_choice_current=_inspection_only
-                ).get_slot(slot_digest)
+                )
+                expected = selections.get_slot(slot_digest)
+                current = selections.get_current(slot_digest)
                 snapshot = bounded_value(
                     {
                         "schema_id": _OPTIONS_ID,
                         "schema_version": 1,
                         "snapshot_id": str(uuid4()),
-                        "consumer_class": "remote_mcp",
-                        "consumer_binding": {
-                            "remote_source_binding": origin.source.binding.payload,
-                            "remote_source_binding_digest": origin.source.binding.digest,
-                        },
+                        "consumer_class": origin.consumer_class,
+                        "consumer_binding": origin.consumer_binding,
                         "connection_id": origin.connection_id,
                         "connection_revision": origin.connection_revision,
                         "connection_binding_digest": origin.connection_digest,
@@ -222,8 +272,10 @@ class OAuthClientRegistrationSelectionCommands:
                                 "authorization_profile_digest",
                             )
                         },
-                        "presenter_origin": "local.cli",
-                        "presenter_session_id": None,
+                        "presenter_origin": "local.cli"
+                        if presenter_session_id is None
+                        else "local.http",
+                        "presenter_session_id": presenter_session_id,
                         "expires_at_epoch_ms": time.time_ns() // 1_000_000 + 120_000,
                         "nonce": secrets.token_hex(32),
                         "expected_slot": {
@@ -246,9 +298,11 @@ class OAuthClientRegistrationSelectionCommands:
                     },
                     maximum_bytes=65536,
                 )
-                return origin, registration, expected, snapshot
+                return origin, registration, expected, snapshot, current
 
-    def _parents(self, database, source_id, revision):
+    def _parents(
+        self, database, source_id, revision, connection_id=None, consumer_class="remote_mcp"
+    ):
         return resolve_oauth_source_registration(
             database=database,
             home=self._home,
@@ -259,6 +313,43 @@ class OAuthClientRegistrationSelectionCommands:
             source_id=source_id,
             revision=revision,
             callback_uri=self._callback,
+            connection_id=connection_id,
+            consumer_class=consumer_class,
+        )
+
+
+@dataclass(slots=True, repr=False)
+class _PreparedSelection:
+    owner: object
+    source_id: str
+    revision: int | None
+    connection_id: str | None
+    consumer_class: str
+    monotonic_end: float
+    origin: object
+    registration: object
+    expected: object
+    snapshot: object
+    current: object
+    closed: bool = False
+
+    def require_time(self):
+        if (
+            time.monotonic() >= self.monotonic_end
+            or time.time_ns() // 1_000_000 >= self.snapshot["expires_at_epoch_ms"]
+        ):
+            raise ClientSelectionUnavailable
+
+    def require_live(self):
+        self.require_time()
+        if self.closed:
+            raise ClientSelectionUnavailable
+
+    @property
+    def has_current_choice(self):
+        expected = oauth_selection_parents(self.origin, self.registration)
+        return self.current is not None and all(
+            self.current.payload[name] == value for name, value in expected.items()
         )
 
 

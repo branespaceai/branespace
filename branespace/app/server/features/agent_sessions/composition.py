@@ -786,12 +786,14 @@ class AppAgentSessionEndpoint:
         service: AgentSessionService,
         worker: AgentSessionWorker | None,
         sequential_control: AgentSessionSequentialControl | None = None,
+        function_tool_control=None,
         activity_hub: AgentSessionActivityHub | None = None,
         provider_failure_code_reader: (Callable[[AgentSessionTurnView], str | None] | None) = None,
     ) -> None:
         self._service = service
         self._worker = worker
         self._sequential_control = sequential_control
+        self._function_tool_control = function_tool_control
         self._activity_hub = activity_hub or AgentSessionActivityHub()
         self._provider_failure_code_reader = provider_failure_code_reader
 
@@ -1004,6 +1006,8 @@ class AppAgentSessionEndpoint:
         self.get_turn(session_id=session_id, turn_id=turn_id)
         control = self._sequential_control
         challenge_id = None if control is None else control.challenge_id_for_turn(turn_id=turn_id)
+        if challenge_id is None and self._function_tool_control is not None:
+            challenge_id = self._function_tool_control.challenge_id_for_turn(turn_id=turn_id)
         return AgentSessionSequentialChallengeProjection(
             state="active" if challenge_id is not None else "none",
             challenge_id=challenge_id,
@@ -1157,6 +1161,13 @@ class AppAgentSessionEndpoint:
             raise AgentSessionEndpointRejected(str(exc)) from None
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
+        if self._function_tool_control is not None:
+            # The durable request remains accepted; the owning Run publishes
+            # cancellation uncertainty through its canonical terminal state.
+            with suppress(Exception):
+                self._function_tool_control.notify_durable_cancellation_request(
+                    session_id=session_id, turn_id=turn_id
+                )
         return _cancellation_projection(
             result,
             provider_failure_code=self._read_provider_failure_code(result.turn),

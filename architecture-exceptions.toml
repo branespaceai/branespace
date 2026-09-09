@@ -2,18 +2,50 @@ version = 1
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "branespace/plugin_api/contracts/connection_authorization_oauth_v1"
-ceiling = 18
+path = "branespace/app/services/agent_runs/function_tools"
+ceiling = 22
+owner = "ADR-159"
+reason = "Keep finite consent, worker dispatch, and explicitly selected response construction in separate existing-owner modules. Construction reuses the shared flow and public-text operators; its live source and canonical turn sink are specific to these Profiles."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/agent_tools"
+ceiling = 20
+owner = "ADR-159/ADR-160"
+reason = "Keep exact typed leaf grants, remembered-consent management, and Run admission separate from OAuth contexts and local/MCP dispatch. Consent is event-backed and all effects remain under the existing registry and journal."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/integration/agents/function_tool_preparation"
+ceiling = 25
+owner = "ADR-159"
+reason = "Keep finite-read, remembered-consent, native-role, OAuth, constructed publication and public CLI/HTTP worker scenarios in focused modules over shared disposable fixtures."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/integration/extensions/authorization"
+ceiling = 19
 owner = "ADR-160"
-reason = "Keep resource projections and complete issuer evidence in separate cohesive modules. Issuer evidence joins the metadata invocation and first review; moving it into the metadata parser would create an approval/adapter/parser dependency cycle. Effect-event replay depends on this pure evidence contract, never the reverse. These records grant no consent, currentness or credential authority."
+reason = "Keep actual direct OAuth invocation journal and resource-use scenarios separate from registration, callback, refresh, publication and disconnect tests."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/plugin_api/contracts/connection_authorization_oauth_v1"
+ceiling = 26
+owner = "ADR-160"
+reason = "Keep exact direct-resource invocation commitments separate from the existing registration, refresh, credential and dispatch records. All declarations are pure and expose no credential or invocation authority."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/function_tools"
-ceiling = 17
+ceiling = 19
 owner = "ADR-159/ADR-160"
-reason = "Keep authenticated MCP model/tool/model execution, exact static credential release, response admission and uncertain-effect failure coverage separate from the existing unauthenticated gateway and local typed-tool execution scenarios."
+reason = "Keep remembered-consent persistence, scope isolation, actual CLI revocation, and historical evidence checks beside the existing invocation and provider-context tests."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -27,15 +59,15 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/extensions/mcp_gateway"
-ceiling = 17
+ceiling = 18
 owner = "ADR-159/ADR-160"
-reason = "Keep actual static catalog credential release, two-stage response admission, reflection transaction/readback failures, and explicit repair coverage separate from signed recipient review and unauthenticated discovery regressions."
+reason = "Keep real controlling-terminal client/catalog setup coverage separate from signed recipient, reflection and gateway transport tests."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/web_shell_supervisor.py"
-ceiling = 1394
+ceiling = 1395
 owner = "ADR-126/ADR-162/ADR-164"
 reason = "Keep exact installed-release custody, stable Shell and Core listener ownership, same-user control handling, bounded child restart, duplicate-launch attachment, origin-rebind recovery, and exact controlled runtime-rollover exit classification and planned-replacement accounting in the one supervisor state machine while the installed-runtime boundary stabilizes."
 review_by = 2026-10-31
@@ -107,17 +139,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/runtime"
-ceiling = 34
+ceiling = 36
 owner = "ADR-126/ADR-129/ADR-160/ADR-162"
-reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration terminal review and distinct sealed public-metadata HTTPS transport, and ADR-162's same-user protected installed-runtime control protocol separate from existing runtime modules. OAuth DNS/TLS/HTTP remains a concrete host adapter and grants no effect authority."
+reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration terminal review, separate one-use public-metadata and typed-resource HTTPS adapters with shared pinned TLS, and cooperative host writer lock, and ADR-162's installed-runtime control protocol separate. OAuth DNS/TLS/HTTP and owner liveness grant no effect authority."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/cli/commands"
-ceiling = 18
+ceiling = 21
 owner = "ADR-159/ADR-160"
-reason = "Keep shared Agent-tool source commands and trusted OAuth client-registration presentation in focused CLI modules with their existing application-service boundaries."
+reason = "Keep controlling-terminal tool setup, noninteractive remembered-consent inspection/revocation, and OAuth ceremonies in focused command adapters over shared application services."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -163,9 +195,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/plugin_runtime"
-ceiling = 29
+ceiling = 30
 owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-160/ADR-161"
-reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, fixed authorization profile publication, pure integration metadata-adapter publication, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
+reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, fixed authorization profile publication, pure metadata-adapter and typed-resource compatibility publication, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -203,9 +235,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 109
+ceiling = 110
 owner = "ADR-135/ADR-138/ADR-147/ADR-148/ADR-149/ADR-163"
-reason = "Keep composition-preset generations, restart-stable selection, history egress, native image and Web-search authority, Memory child authority, and exact sequential terminal-fact proofs as focused modules alongside the existing model-only, sequential Run, and response-construction integration coverage."
+reason = "Keep composition-preset generations, restart-stable selection, history egress, native authority, Memory child authority, shared acknowledged Move prefixes, and exact terminal-fact proofs as focused modules beside existing sequential Run and response-construction coverage."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -235,9 +267,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_sessions/commands.py"
-ceiling = 3473
+ceiling = 3500
 owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-163/ADR-159"
-reason = "Remaining durable-session lifecycle, archive deletion, contextual and generated artifacts, bounded default context, profile admission, provider-failure projection, cancellation, and recovery remain together. Submission and claim transactions have moved to agent_sessions/submission.py for the legacy worker and function-tool foreground owner. Expose the already accepted execution profile as read-only turn metadata."
+reason = "Retain the existing canonical message, turn, artifact and cancellation transaction. The constructed path adds a one-use gated-text handoff and content-free provenance in that transaction; operator execution remains in the function-tool construction owner."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -259,17 +291,17 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.interaction.test.ts"
-ceiling = 8199
+ceiling = 8238
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159/ADR-163"
-reason = "Keep session lifecycle, archive and deletion, stream reconciliation, restart-stable exact profile and model authority, artifact custody, native tools, uncertain mutations, provider failures, whole-conversation semantic cursor invalidation, and navigation in one interaction matrix pending fixture extraction. Two opt-in function-tool composer cases reuse this existing harness; private consent, expiry, and concurrency cases live in separate focused modules."
+reason = "Keep owning-view tool selection, receipt and consent interaction regressions with the existing integrated conversation harness. This is test code, not a runtime extension."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 5366
+ceiling = 5368
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159"
-reason = "Keep the durable Agentic view controller, Core stream and read reconciliation, archive lifecycle, exact selection and authority, artifact context and output, native tools, provider failures, and whole-conversation semantic cursor and exact lineage projection together pending a state-machine-preserving extraction. Opt-in function-tool selection and canonical submission compose separate Profile and consent controls; no proof custody or new authority rules enter this controller. Receipt lifecycle is delegated to a separate bounded read-only controller."
+reason = "Wire finite saved tool Profiles into the existing conversation module; consent, Profile controls and receipts remain separate components. No new durable state or generic invoker is owned by the view."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -611,9 +643,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/server/features/agent_sessions/composition.py"
-ceiling = 1447
+ceiling = 1458
 owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-163/ADR-159"
-reason = "Keep durable Agent Session dispatch, post-recovery profile reconciliation, activity, provider-failure projection, archive deletion, artifact publication, bounded context, and read composition in one server feature pending transport-neutral owner extraction. Project the canonical execution profile without consulting mutable Profile availability."
+reason = "Keep durable Agent Session dispatch, post-recovery profile reconciliation, activity, provider-failure projection, archive deletion, artifact publication, bounded context, and read composition in one server feature pending transport-neutral owner extraction. Route cancellation notification and challenge lookup to the exact existing function-tool owner; project the canonical execution profile without consulting mutable Profile availability."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -643,9 +675,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/agent_runs/sequential/memory_outer_prebinding.py"
-ceiling = 1019
-owner = "ADR-121/ADR-123/ADR-149"
-reason = "Keep Memory outer-route prebinding, scoped authority, exact provider database admission, currentness, and cleanup together while private Memory inspection and logical-forget behavior stabilizes."
+ceiling = 1035
+owner = "ADR-121/ADR-123/ADR-149/ADR-159"
+reason = "Keep Memory outer-route prebinding, scoped authority, provider database admission, currentness, and cleanup together. The function-tool profile retains this owner with its exact tools-model scope and admitted worker facet."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -764,9 +796,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/bridge/agentSessionClient.ts"
-ceiling = 1068
+ceiling = 1076
 owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-159"
-reason = "Keep the strict HTTP adapter for session lifecycle, archive deletion, activity streams, provider failures, attachment and artifact custody, and bounded turn projections in one versioned client boundary. Export the existing canonical acceptance parser for the separate function-tool client instead of duplicating turn validation. Admit the additive canonical execution-profile field while preserving historical responses."
+reason = "Retain the shared exact conversation submission and terminal receipt parser, including contextual function-tool attachments, while preserving old projection shapes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -951,4 +983,44 @@ path = "tests/unit/app/services/onboarding/test_runtime_reconciliation.py"
 ceiling = 1187
 owner = "ADR-146/ADR-163"
 reason = "Keep managed-foundation readiness, exact legacy lineage, duplicate-selection rejection, nonterminal fencing, restart-stable resolution, and no-op restart reconciliation proofs in one focused service matrix pending fixture extraction."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/app/services/authorizations"
+ceiling = 24
+owner = "ADR-160"
+reason = "Keep typed protected-resource authorization, browser and token custody, local publication/reconciliation, and refresh/disconnect ownership in distinct bounded modules. No new generic OAuth dispatcher is introduced."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "branespace/kernel/domain/agent_tools"
+ceiling = 20
+owner = "ADR-159"
+reason = "Keep deterministic consent, invocation and response-construction identity contracts separate. The new closed host roles enforce initial approval and source/sink identity without moving operator or transport behavior into the kernel."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/contract/tools"
+ceiling = 17
+owner = "ADR-159/ADR-160"
+reason = "Keep exact typed-read authority and finite/remembered approval contract tests separate from model exchanges, bindings and dynamic argument schemas."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/server/application/main.py"
+ceiling = 1001
+owner = "ADR-159/ADR-160"
+reason = "The existing composition root additionally wires OAuth and conversation tool controls into shared process gates and shutdown. A broad composition-root refactor is outside this bounded feature."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/services/capabilities/invocations/queries.py"
+ceiling = 1016
+owner = "ADR-160"
+reason = "The existing ordinary invocation owner adds exact typed OAuth preparation and delegates selected resource execution to the dedicated OAuth adapter. This preserves one ordinary invocation entry point and avoids copying its contract and policy checks."
 review_by = 2026-10-31

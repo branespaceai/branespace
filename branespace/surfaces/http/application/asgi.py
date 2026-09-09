@@ -47,6 +47,7 @@ from branespace.surfaces.http.features.capabilities.routes import (
 from branespace.surfaces.http.features.computer_executions.routes import (
     router as computer_executions_router,
 )
+from branespace.surfaces.http.features.connections.oauth_routes import router as oauth_router
 from branespace.surfaces.http.features.connections.remote_tool_routes import (
     router as remote_tools_router,
 )
@@ -201,6 +202,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(function_tool_grants_router)
     app.include_router(connections_router)
     app.include_router(remote_tools_router)
+    app.include_router(oauth_router)
     app.include_router(computer_executions_router)
     app.include_router(domain_record_authority_router)
     app.include_router(domain_records_router)

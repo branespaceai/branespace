@@ -8,10 +8,9 @@ Accepted
 
 Normative companion: docs/adr/companions/2026-09-06-oauth-authorization-v1-contract.md
 
-Amends: ADR-004, ADR-028, ADR-034, ADR-040, ADR-042, ADR-064, ADR-074, ADR-159
+Amends: ADR-004, ADR-007, ADR-012, ADR-028, ADR-034, ADR-040, ADR-042, ADR-064, ADR-074, ADR-159
 
-Builds on ADR-003, ADR-010, ADR-016, ADR-023, ADR-079, ADR-117, ADR-118,
-ADR-137, ADR-139, ADR-162, and ADR-164.
+Builds on ADR-003, ADR-010, ADR-016, ADR-023, ADR-079, ADR-117, ADR-118, ADR-137, ADR-139, ADR-162, and ADR-164.
 
 Accepted jointly with ADR-159 on the owner's instruction to implement the
 reviewed tools/MCP plan. The joint change includes both companions, reciprocal
@@ -21,6 +20,11 @@ The complexity review extracted mechanical detail and retained one durable
 authorization choice here, below 300 lines.
 
 ## Context
+
+On 2026-09-09, inert `connection_authorization_declarations` were placed in the
+owning manifest, independently of type digests. Discovery freezes them; host
+validation and exact activation precede catalog publication, including for
+connection-only plugins. No runtime loading or effect authority is added.
 
 Remote MCP and typed integrations need expiring, rotating authorization.
 ADR-074's static-secret connection lifecycle cannot also mean that an external
@@ -43,6 +47,10 @@ and pointer metadata are canonical facts with rebuildable projections. Existing
 connection `active | disabled | deleted` lifecycle is unchanged. Authorization
 does not grant a capability, select a Profile, approve an effect, permit model
 egress, or prove a provider current. These gates remain conjunctive.
+
+Typed-resource clarification (2026-09-09): the endpoint is a read-only context property. Closed
+dispatch commitments precede token release in existing Agent facts or the ordinary capability trace family.
+Both lanes require raw and normalized admission before settlement or disclosure; neither creates a substitute Run.
 
 Clarification on 2026-09-08: a canonical event introducing a validated metadata
 record carries that complete closed record as well as its digest. Replay

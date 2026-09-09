@@ -15,6 +15,10 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
+from branespace.app.services.authorizations.resource_authorization import (
+    OAuthResourceAuthorization,
+    ready_oauth_typed_authorizations,
+)
 from branespace.app.services.connections.remote_catalog_bindings import (
     RemoteCatalogToolOrigin,
     remote_catalog_binding_choices,
@@ -150,8 +154,11 @@ class FunctionToolOptionsCatalog:
                 preset_revision,
                 (),
             )
-            generation, bindings, digest, origins = self._capture(query, selected_catalogs)
+            generation, bindings, digest, origins, oauth = self._capture(query, selected_catalogs)
             origins_by_id = {item.binding_id: item for item in origins}
+            oauth_by_digest = {
+                item.commitments["authorization_binding_digest"]: item for item in oauth
+            }
             result = FunctionToolOptionsResult(
                 identity,
                 model_provider_id,
@@ -160,7 +167,11 @@ class FunctionToolOptionsCatalog:
                 preset_id,
                 preset_revision,
                 tuple(
-                    _option(binding, origins_by_id.get(binding.payload["binding_id"]))
+                    _option(
+                        binding,
+                        origins_by_id.get(binding.payload["binding_id"]),
+                        oauth_by_digest.get(binding.payload["authorization_binding_digest"]),
+                    )
                     for binding in bindings
                 ),
             )
@@ -216,7 +227,7 @@ class FunctionToolOptionsCatalog:
             if any(identity not in by_id for identity in selected):
                 raise FunctionToolOptionsConflict("tool_options_selection_conflict")
             try:
-                generation, _, digest, _ = self._capture(
+                generation, _, digest, _, _ = self._capture(
                     query, snapshot.remote_catalog_operation_ids
                 )
             except FunctionToolOptionsUnavailable:
@@ -245,6 +256,7 @@ class FunctionToolOptionsCatalog:
         tuple[SavedToolBinding, ...],
         str,
         tuple[RemoteCatalogToolOrigin, ...],
+        tuple[OAuthResourceAuthorization, ...],
     ]:
         try:
             if type(self._mounted) is not MountedPluginRuntime:
@@ -265,6 +277,7 @@ class FunctionToolOptionsCatalog:
         tuple[SavedToolBinding, ...],
         str,
         tuple[RemoteCatalogToolOrigin, ...],
+        tuple[OAuthResourceAuthorization, ...],
     ]:
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
@@ -314,11 +327,17 @@ class FunctionToolOptionsCatalog:
             for record in discovery.records
             if not record.manifest.connection_types
         }
+        oauth = ready_oauth_typed_authorizations(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            maximum=MAX_OPTIONS,
+        )
         bindings = _typed_bindings(
-            fresh, query, compatibility.digest, model_digest, secretless_manifests
+            fresh, query, compatibility.digest, model_digest, secretless_manifests, oauth
         )
         mounted_bindings = _typed_bindings(
-            generation, query, compatibility.digest, model_digest, secretless_manifests
+            generation, query, compatibility.digest, model_digest, secretless_manifests, oauth
         )
         if (
             bindings != mounted_bindings
@@ -352,7 +371,13 @@ class FunctionToolOptionsCatalog:
             },
             maximum_bytes=2_097_152,
         )
-        return generation, bindings, tool_value_digest(SNAPSHOT_SCHEMA_ID, observation), origins
+        return (
+            generation,
+            bindings,
+            tool_value_digest(SNAPSHOT_SCHEMA_ID, observation),
+            origins,
+            oauth,
+        )
 
     def _expire(self) -> None:
         now = self._clock()
@@ -395,6 +420,7 @@ def _typed_bindings(
     compatibility_digest: str,
     model_digest: str,
     secretless_manifests: Mapping[str, str],
+    oauth_authorizations=(),
 ) -> tuple[SavedToolBinding, ...]:
     identifiers = sorted(
         islice(
@@ -411,7 +437,37 @@ def _typed_bindings(
     bindings = []
     for identity in identifiers:
         resolved = resolve_typed_tool_projection(runtime, projection_id=identity)
-        if resolved.handler.accepts_context or (
+        if resolved.handler.accepts_context:
+            if (
+                resolved.effective_policy["network_policy_class"] != "none"
+                or resolved.effective_policy["effect_floor"] != "read_only"
+                or resolved.effective_policy["data_egress_floor"] != "external_provider"
+            ):
+                continue
+            for authorization in oauth_authorizations:
+                if (
+                    authorization.origin.consumer_binding["provider_id"]
+                    != resolved.provider.provider_id
+                ):
+                    continue
+                connection_id = authorization.origin.connection_id
+                bindings.append(
+                    resolved.saved_oauth_binding(
+                        authorization=authorization,
+                        binding_id=str(
+                            uuid.uuid5(
+                                uuid.UUID(query.tool_options_snapshot_id),
+                                identity + ":" + connection_id,
+                            )
+                        ),
+                        snapshot_id=query.tool_options_snapshot_id,
+                        ordinal=1,
+                        model_compatibility_digest=compatibility_digest,
+                        model_options_observation_digest=model_digest,
+                    )
+                )
+            continue
+        if (
             secretless_manifests.get(resolved.provider.provider_plugin_id)
             != resolved.provider_contribution.activated_manifest_digest
             or resolved.effective_policy["network_policy_class"] != "none"
@@ -428,16 +484,27 @@ def _typed_bindings(
                 model_options_observation_digest=model_digest,
             )
         )
+    if len(bindings) > MAX_OPTIONS:
+        raise ValueError("tool_options_capacity_reached")
     return tuple(bindings)
 
 
 def _option(
-    binding: SavedToolBinding, origin: RemoteCatalogToolOrigin | None
+    binding: SavedToolBinding,
+    origin: RemoteCatalogToolOrigin | None,
+    oauth: OAuthResourceAuthorization | None = None,
 ) -> FunctionToolOption:
     value = binding.payload
     policy = value["effective_policy"]
     if (value["source_class"] == "remote_mcp") != (origin is not None):
         raise ValueError("tool_option_origin_unavailable")
+    if (
+        value["source_class"] == "typed_capability"
+        and value["authentication_class"] == "oauth_bearer"
+    ) != (oauth is not None):
+        raise ValueError("tool_option_origin_unavailable")
+    if oauth is not None:
+        oauth.require_typed_binding(binding)
     return FunctionToolOption(
         value["binding_id"],
         value["source_class"],
@@ -451,7 +518,11 @@ def _option(
         value["projection_id"],
         value["remote_tool_id"],
         origin.catalog_operation_id if origin is not None else None,
-        origin.connection_id if origin is not None else None,
+        origin.connection_id
+        if origin is not None
+        else None
+        if oauth is None
+        else oauth.origin.connection_id,
     )
 
 

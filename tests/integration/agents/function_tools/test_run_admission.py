@@ -326,15 +326,10 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
         self.outer, self.bindings, self.evidence = registered_evidence()
-        self.leaf = FunctionToolLeafScope(
-            "document.read.authority_scope.v1",
-            {
-                "schema_version": 1,
-                "provider_id": contributions.PROVIDER,
-                "collection_id": "fixture.documents",
-                "access": "read_only",
-            },
-        )
+        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+
+        scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
+        self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.calls = []
         self.boundary_failure = False
         self.gate = self.new_gate()
@@ -356,19 +351,9 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
     def current_boundary(self, scope, selected_bindings):
         self.transactions.require_active_for_connection(scope, connection=self.connection)
         self.assertTrue(set(selected_bindings) <= {item.digest for item in self.bindings.bindings})
-        self.calls.append("outer_worker_and_fixed_collection_currentness")
+        self.calls.append("outer_worker_and_selected_provider_currentness")
         if self.boundary_failure:
             raise ValueError("private-boundary-diagnostic")
-        # Fixture host policy: exactly this fixed, argument-independent collection.
-        self.assertEqual(
-            dict(self.leaf.payload),
-            {
-                "schema_version": 1,
-                "provider_id": contributions.PROVIDER,
-                "collection_id": "fixture.documents",
-                "access": "read_only",
-            },
-        )
         return self.evidence
 
     def authority_rows(self):
@@ -510,6 +495,7 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         raw.update(
             agent_use_scope_digest=self.gate.agent_use_scopes[0].digest,
             leaf_consumer_requirement_digest=requirement.digest,
+            leaf_scope_schema_id=self.leaf.schema_id,
             leaf_scope_digest=self.leaf.digest,
         )
         self.prepared = ToolOperationApproval(raw)

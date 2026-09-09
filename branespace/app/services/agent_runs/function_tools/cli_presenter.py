@@ -13,6 +13,7 @@ from branespace.app.services.agent_tools.function_tool_operation_approval import
     FunctionToolOperationApprovalUnavailable,
     FunctionToolOperationReview,
 )
+from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.worker_values import ToolInvocationResult
 
 _UNAVAILABLE = "tool_cli_presenter_unavailable"
@@ -38,6 +39,8 @@ class FunctionToolCliOperationPresenter:
         try:
             review = self._owner.prepare(**proposal)
             if type(review) is ToolInvocationResult:
+                return review
+            if type(review) is ToolOperationApproval and review.derived:
                 return review
             if type(review) is not FunctionToolOperationReview:
                 raise FunctionToolOperationApprovalUnavailable(_UNAVAILABLE)
@@ -79,6 +82,23 @@ def _confirm_exact_cli_review(review, *, interruption_event):
         raise FunctionToolOperationApprovalUnavailable(_UNAVAILABLE)
     phrase = ("APPROVE TOOL " + approval.digest).encode("ascii")
     with open_local_computer_execution_controlling_terminal() as terminal:
+        if review.remember_scopes:
+            choices = ("once", "conversation", "profile", "deny")
+            phrases = tuple(
+                (choice.upper() + " TOOL " + approval.digest).encode("ascii") for choice in choices
+            )
+            phrases = (phrase, *phrases[1:])
+            selected = terminal.present_and_select_exact(
+                display_bytes=rendering
+                + b"\nType exactly one choice:\n"
+                + b"\n".join(phrases)
+                + b"\n",
+                accepted_phrases=phrases,
+                interruption_event=interruption_event,
+            )
+            if type(selected) is not int or not 0 <= selected < len(choices):
+                raise FunctionToolOperationApprovalUnavailable(_UNAVAILABLE)
+            return choices[selected]
         return terminal.present_and_confirm_prepared(
             display_bytes=rendering + b"\nType exactly to approve: " + phrase + b"\n",
             expected_phrase=phrase,

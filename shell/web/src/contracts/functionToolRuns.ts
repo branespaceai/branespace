@@ -1,4 +1,4 @@
-import type { AgentSessionTurnSubmissionOutcome } from "./agentic";
+import type { AgentSessionTurnSubmissionOutcome, ImportedLocalArtifact } from "./agentic";
 import type { FunctionToolGrantOperations } from "./functionToolGrants";
 import type { FunctionToolProfileOperations } from "./functionTools";
 import type { FunctionToolReceiptOperations } from "./functionToolReceipts";
@@ -8,9 +8,18 @@ export interface FunctionToolRunSelection {
   readonly presetRevision: string;
   readonly computerAllowance: number;
   readonly delegationLifetimeSeconds: number;
+  readonly readRequests?: readonly FunctionToolReadRequests[];
+  readonly responseOperators?: readonly string[];
+}
+
+export interface FunctionToolReadRequests {
+  readonly bindingId: string;
+  readonly maximumCallCount: number;
+  readonly arguments: readonly Readonly<Record<string, unknown>>[];
 }
 
 export interface FunctionToolConsentReview {
+  readonly rememberScopes?: readonly ("conversation" | "profile")[];
   readonly reviewId: string;
   readonly fingerprint: string;
   readonly rendering: string;
@@ -87,6 +96,8 @@ export interface FunctionToolConversationOperations
     options: FunctionToolRunSelection & {
       readonly sessionId: string;
       readonly goalTextBlocks: readonly string[];
+      readonly attachments?: readonly ImportedLocalArtifact[];
+      readonly attachmentEgressConfirmed?: boolean;
       readonly signal?: AbortSignal;
     },
   ): Promise<AgentSessionTurnSubmissionOutcome>;
@@ -97,7 +108,7 @@ export interface FunctionToolConversationOperations
   observeOperation(
     options: ObservationRequest,
   ): Promise<FunctionToolOperationObservation>;
-  decideOperation(options: DecisionRequest): Promise<FunctionToolDecisionState>;
+  decideOperation(options: DecisionRequest & { readonly rememberScope?: "conversation" | "profile" }): Promise<FunctionToolDecisionState>;
   retireToolPresenter(
     options: TurnRequest,
   ): Promise<FunctionToolRetirementState>;

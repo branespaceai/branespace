@@ -127,6 +127,18 @@ class _Observation:
     cutoff_ns: int
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _SavedBindingObservation:
+    """Current lineage metadata only; no recovered catalog or dispatch custody."""
+
+    selection: object
+    generation: object
+    recipient: object
+    authority: object
+    journal: object
+    cutoff_ns: int
+
+
 class RemoteCatalogDiscovery:
     """One active discovery and at most sixteen live observations per owner.
 
@@ -246,7 +258,7 @@ class RemoteCatalogDiscovery:
         # Selecting and admitting the exact canonical grant precedes all DNS.
         with self._authority._lock:
             requirement = self._authority._require(identity)
-            self._authority._require_current(requirement)
+            self._authority._require_current(requirement, maintenance=True)
             route = self._route(requirement)
             with closing(connect_readonly_database(self._path)) as database:
                 grant, revision = SQLiteScopedPermissionGrantStore(
@@ -268,31 +280,60 @@ class RemoteCatalogDiscovery:
                 ):
                     raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
             issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
-            record = CatalogOperationRecord(
-                {
-                    "schema_id": CATALOG_OPERATION_SCHEMA_ID,
-                    "schema_version": 1,
-                    "operation_id": str(uuid.uuid4()),
-                    "authority_scope": requirement.authority.payload,
-                    "risk_class": requirement.grant.risk_class.value,
-                    "connection_id": requirement.selection.connection_id,
-                    "connection_revision": requirement.selection.connection_revision,
-                    "grant_event_revision": revision,
-                    "request_commitment_digest": McpCatalogReadRequest(
-                        {"schema_version": 1}
-                    ).digest,
-                    "issued_at_epoch_ms": issued,
-                    "deadline_epoch_ms": issued + 60_000,
-                    "nonce": str(uuid.uuid4()),
-                    "credential_fences": dict.fromkeys(
-                        (
-                            "credential_revision",
-                            "access_token_release_seal_digest",
-                            "credential_use_fence_digest",
-                        )
-                    ),
-                }
+        if requirement.authority.payload["authorization_binding_digest"] is not None:
+            from branespace.app.services.authorizations.refresh_attempt import (
+                refresh_oauth_authorization,
             )
+            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+                POINTER_SCHEMA_ID,
+            )
+            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+                value_digest,
+            )
+
+            oauth = self._authority._oauth(requirement.selection, maintenance=True)
+            if oauth.snapshot.lifecycle.state == "refreshing" or (
+                oauth.metadata.payload["refresh_available"]
+                and oauth.metadata.payload["expires_at_epoch_ms"] <= issued + 120000
+            ):
+                refresh_oauth_authorization(
+                    home=self._authority._home,
+                    plugin_source_roots=self._authority._roots,
+                    mounted_runtime=self._mounted,
+                    connection_id=requirement.selection.connection_id,
+                    expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
+                    operation_deadline_epoch_ms=issued + 60000,
+                )
+        with self._authority._lock:
+            self._authority._require_current(requirement)
+            operation_fields = {
+                "schema_id": CATALOG_OPERATION_SCHEMA_ID,
+                "schema_version": 1,
+                "operation_id": str(uuid.uuid4()),
+                "authority_scope": requirement.authority.payload,
+                "risk_class": requirement.grant.risk_class.value,
+                "connection_id": requirement.selection.connection_id,
+                "connection_revision": requirement.selection.connection_revision,
+                "grant_event_revision": revision,
+                "request_commitment_digest": McpCatalogReadRequest({"schema_version": 1}).digest,
+                "issued_at_epoch_ms": issued,
+                "deadline_epoch_ms": issued + 60_000,
+                "nonce": str(uuid.uuid4()),
+            }
+            fences = (
+                dict.fromkeys(
+                    (
+                        "credential_revision",
+                        "access_token_release_seal_digest",
+                        "credential_use_fence_digest",
+                    )
+                )
+                if requirement.authority.payload["authorization_binding_digest"] is None
+                else self._authority._oauth(requirement.selection).fences(
+                    operation_fields, "catalog"
+                )
+            )
+            record = CatalogOperationRecord(operation_fields | {"credential_fences": fences})
         operation_id = record.payload["operation_id"]
         context = None
         diagnostic = "provider_unavailable"
@@ -554,7 +595,7 @@ class RemoteCatalogDiscovery:
         except Exception:
             return CatalogDiscoveryResult(operation_id, "unavailable", "unknown", diagnostic)
 
-    def observation(self, *, operation_id: str):
+    def observation(self, *, operation_id: str, maintenance=False):
         """Read admitted transient contents; perform no network work or new grants."""
         try:
             require_correlation_id(operation_id)
@@ -565,7 +606,9 @@ class RemoteCatalogDiscovery:
 
                 def read():
                     with self._authority._lock:
-                        self._authority._require_operation_current(item.requirement)
+                        self._authority._require_operation_current(
+                            item.requirement, maintenance=maintenance
+                        )
                     _revalidate_exact_provider_runtime_route(
                         runtime_snapshot=item.requirement.generation,
                         seal=item.route,
@@ -590,9 +633,9 @@ class RemoteCatalogDiscovery:
                 "remote_catalog_observation_unavailable"
             ) from None
 
-    def _binding_observation(self, operation_id):
+    def _binding_observation(self, operation_id, *, maintenance=False):
         """Private metadata join for explicit Profile options; no new authority."""
-        result = self.observation(operation_id=operation_id)
+        result = self.observation(operation_id=operation_id, maintenance=maintenance)
         with self._lock:
             self._expire()
             item = self._observations[operation_id]
@@ -605,17 +648,69 @@ class RemoteCatalogDiscovery:
             ).require_observation_current(item.journal)
         return item, revision
 
-    def _binding_observation_at(self, revision):
-        """Join a saved canonical revision to existing custody, without refresh."""
-        with closing(connect_readonly_database(self._path)) as database:
-            current = SQLiteCatalogOperationStore(
-                database,
-                transactions=SQLiteUnitOfWork(database),
-            ).observation_at(revision)
-        item, observed_revision = self._binding_observation(current.record.payload["operation_id"])
-        if observed_revision != revision or item.journal != current:
-            raise ValueError
-        return item
+    def _saved_binding_observation_at(self, revision, snapshot_id, *, maintenance=False):
+        """Validate a saved Profile's lineage without recovering discovery contents."""
+        try:
+            if self._closed.is_set() or self._authority._closed:
+                raise ValueError
+            with self._mounted.open_operation_scope() as scope:
+
+                def read():
+                    with closing(connect_readonly_database(self._path)) as database:
+                        journal = SQLiteCatalogOperationStore(
+                            database, transactions=SQLiteUnitOfWork(database)
+                        ).observation_at(revision)
+                    record, fact = journal.record.payload, journal.terminal_fact
+                    now = time.time_ns() // 1_000_000
+                    if not fact["observed_at_epoch_ms"] <= now < fact["expires_at_epoch_ms"]:
+                        raise ValueError
+                    cutoff = time.monotonic_ns() + (fact["expires_at_epoch_ms"] - now) * 1_000_000
+                    options = self._authority._options
+                    saved = options.read_selection(
+                        source_id=record["authority_scope"]["remote_source_id"],
+                        connection_id=record["connection_id"],
+                    )
+                    if (
+                        saved is None
+                        or saved.payload["remote_client_options_snapshot_id"] != snapshot_id
+                    ):
+                        raise ValueError
+                    _, choices, generation, _ = options._capture(
+                        snapshot_id,
+                        record["authority_scope"]["remote_source_id"],
+                        record["connection_id"],
+                    )
+                    selected = next(
+                        item for item in choices if item.option_id == saved.payload["option_id"]
+                    )
+                    if (
+                        options._require_saved_selection(selected) != saved
+                        or selected.connection_revision != record["connection_revision"]
+                    ):
+                        raise ValueError
+                    authority, grant, recipient = self._authority._derive_authority(
+                        selected, generation, admission=False, maintenance=maintenance
+                    )
+                    if (
+                        authority.payload != record["authority_scope"]
+                        or grant != journal.record.grant
+                        or time.monotonic_ns() >= cutoff
+                    ):
+                        raise ValueError
+                    return _SavedBindingObservation(
+                        selected,
+                        generation,
+                        recipient,
+                        authority,
+                        journal,
+                        cutoff,
+                    )
+
+                return scope._run_while_active(read)
+        except Exception:
+            raise RemoteCatalogDiscoveryUnavailable(
+                "remote_catalog_observation_unavailable"
+            ) from None
 
     def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):
         """Durable metadata only, including prefixes interrupted by process loss."""

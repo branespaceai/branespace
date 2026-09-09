@@ -5,6 +5,8 @@ import type {
 import type { FunctionToolProfile } from "../../contracts/functionTools";
 import { functionToolGrantReviewMatchesProfile } from "../../presenter/functionToolGrantReview";
 import type { WorkspaceElements } from "./view";
+import { FunctionToolReadRequestControls } from "./functionToolReadRequests";
+import { FunctionToolConstructionControls } from "./functionToolConstruction";
 
 /** Read-only readiness for the exact Profile and visible Run limits. */
 export class FunctionToolProfileControls {
@@ -13,6 +15,8 @@ export class FunctionToolProfileControls {
   readonly #allowance = document.createElement("input");
   readonly #lifetime = document.createElement("input");
   readonly #refresh = document.createElement("button");
+  readonly #reads: FunctionToolReadRequestControls;
+  readonly #construction: FunctionToolConstructionControls;
   #profile: FunctionToolProfile | undefined;
   #request: AbortController | undefined;
   #refreshTask: Promise<void> | undefined;
@@ -28,6 +32,8 @@ export class FunctionToolProfileControls {
     readonly elements: WorkspaceElements,
     readonly changed: () => void,
   ) {
+    this.#reads = new FunctionToolReadRequestControls(changed);
+    this.#construction = new FunctionToolConstructionControls(changed);
     this.root.className = "agentic-function-profile";
     this.root.hidden = true;
     this.root.setAttribute("aria-label", "Tool Profile permissions");
@@ -60,11 +66,20 @@ export class FunctionToolProfileControls {
     this.#refresh.className = "agentic-secondary-action";
     this.#refresh.textContent = "Refresh tool permissions";
     this.#refresh.addEventListener("click", () => void this.refresh());
-    this.root.append(guidance, fields, this.#status, this.#refresh);
+    this.root.append(guidance, fields, this.#reads.root, this.#construction.root, this.#status, this.#refresh);
     elements.runDetailsBody.append(this.root);
   }
 
   get selection(): FunctionToolRunSelection | undefined {
+    const selection = this.limitSelection;
+    const readRequests = this.#reads.value;
+    const responseOperators = this.#construction.value;
+    if (!selection || !readRequests || responseOperators === undefined) return undefined;
+    return { ...selection, ...(readRequests.length ? { readRequests } : {}),
+      ...(responseOperators === null ? {} : { responseOperators }) };
+  }
+
+  private get limitSelection(): FunctionToolRunSelection | undefined {
     const profile = this.#profile;
     const allowance = this.#allowance.valueAsNumber,
       lifetime = this.#lifetime.valueAsNumber;
@@ -93,6 +108,10 @@ export class FunctionToolProfileControls {
     clearTimeout(this.#timer);
     this.#revision += 1;
     this.#readyUntil = 0;
+    if (this.#profile?.presetId !== profile?.presetId || this.#profile?.revision !== profile?.revision) {
+      this.#reads.update([]);
+      this.#construction.clear();
+    }
     this.#profile = profile;
     this.root.hidden = profile === undefined;
     if (!profile) {
@@ -140,7 +159,7 @@ export class FunctionToolProfileControls {
   private async refreshOnce(revealDetails: boolean): Promise<void> {
     clearTimeout(this.#timer);
     this.#readyUntil = 0;
-    const selection = this.selection;
+    const selection = this.limitSelection;
     const revision = ++this.#revision;
     if (this.#disposed || !this.#profile) return;
     this.changed();
@@ -173,7 +192,7 @@ export class FunctionToolProfileControls {
       if (
         revision !== this.#revision ||
         this.#disposed ||
-        JSON.stringify(this.selection) !== JSON.stringify(selection)
+        JSON.stringify(this.limitSelection) !== JSON.stringify(selection)
       )
         return;
       if (
@@ -186,13 +205,15 @@ export class FunctionToolProfileControls {
       )
         throw new Error("Profile changed");
       const expiry = started + Math.min(review.expiresInSeconds, 60) * 1000;
+      const delegated = new Set(review.requirements.filter((item) => item.role === "agent_use" && item.operationApprovalClass === "run_delegated").map((item) => item.toolBindingId));
+      this.#reads.update(this.#profile.functionToolBindings.filter((tool) => delegated.has(tool.bindingId)));
       const missing = review.requirements.filter(
         (item) => item.grantStatus !== "active",
       ).length;
       if (missing === 0 && expiry > performance.now()) {
         this.#readyUntil = expiry;
         this.#status.textContent =
-          "Exact permissions are active. Each tool request still needs your approval.";
+          "Exact permissions are active. The initial review shows Run limits; tool requests follow your saved approval choices.";
         this.elements.runDetailsSummary.textContent = "Tool permissions active";
         this.elements.egress.textContent =
           "Data use: conversation, tool definitions and results go to the saved model; each tool’s destination is reviewed before execution.";

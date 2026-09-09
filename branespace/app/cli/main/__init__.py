@@ -577,6 +577,7 @@ def has_malformed_agent_session_leaf(argv: Sequence[str]) -> bool:
         "turn",
         "tool-receipts",
         "submit",
+        "run-tools",
         "rename",
         "archive",
         "restore",

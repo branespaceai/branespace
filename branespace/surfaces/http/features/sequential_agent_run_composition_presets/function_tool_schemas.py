@@ -234,10 +234,16 @@ class FunctionToolOptionResponse(BaseModel):
         typed = self.source_class == "typed_capability"
         if (self.projection_id is not None) != typed or (self.remote_tool_id is None) != typed:
             raise ValueError("Tool source identity is inconsistent.")
-        if (self.catalog_operation_id is None) != (self.connection_id is None):
+        if not typed and (self.catalog_operation_id is None) != (self.connection_id is None):
             raise ValueError("Catalog origin must be paired.")
         if typed and self.catalog_operation_id is not None:
             raise ValueError("Typed tools have no remote catalog origin.")
+        if (
+            typed
+            and self.connection_id is not None
+            and self.data_egress_class != "external_provider"
+        ):
+            raise ValueError("A connected typed tool must disclose its external provider egress.")
         return self
 
 

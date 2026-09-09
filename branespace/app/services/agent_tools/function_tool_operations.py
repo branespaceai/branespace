@@ -18,6 +18,9 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import 
     SQLiteToolInvocationStore,
     ToolInvocationRecord,
 )
+from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+    SQLiteToolOperationApprovalStore,
+)
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -152,6 +155,7 @@ class FunctionToolInvocationJournal:
         # Acknowledged metadata survives retirement of active effect custody.
         self._records: dict[str, ToolInvocationRecord] = {}
         self._operation_approvals = None
+        self._preparation_deadlines = {}
 
     def _check(self) -> None:
         if self._closed or self._busy or get_ident() != self._thread:
@@ -173,6 +177,47 @@ class FunctionToolInvocationJournal:
             raise ToolInvocationJournalError("tool_journal_clock_invalid")
         self._last_monotonic = value
         return value
+
+    def preparation_deadline(self, approval: ToolOperationApproval) -> int:
+        """Check current authority before maintenance, without holding locks over I/O."""
+        self._check()
+        if (
+            self._seal is not None
+            or self._stopped
+            or type(approval) is not ToolOperationApproval
+            or approval.payload["state"] != "approved"
+        ):
+            raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
+
+        def read():
+            with self._transactions.transaction() as scope:
+                approvals = SQLiteToolOperationApprovalStore(
+                    self._store._connection,
+                    transactions=self._transactions,
+                )
+                if approvals.get_by_id(approval.payload["approval_id"]) != approval:
+                    raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
+                if self._require_current(scope, approval) is not None:
+                    raise ToolInvocationJournalError("tool_journal_currentness_invalid")
+                now = tool_timestamp(self._now())
+                started = self._monotonic_time()
+                remaining = self._run_deadline_monotonic - started
+                deadline = min(
+                    now + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
+                    tool_timestamp(approval.payload["deadline"]),
+                    tool_timestamp(self._limits.payload["deadline"]),
+                )
+                if deadline <= now:
+                    raise ToolInvocationJournalError("tool_journal_approval_expired")
+                retained = self._preparation_deadlines.setdefault(
+                    approval.digest,
+                    (int(deadline.timestamp() * 1000), started + (deadline - now).total_seconds()),
+                )
+                if retained[0] <= int(now.timestamp() * 1000) or retained[1] <= started:
+                    raise ToolInvocationJournalError("tool_journal_approval_expired")
+                return retained[0]
+
+        return self._with_presenter(approval, read)
 
     def reserve(
         self,
@@ -232,12 +277,22 @@ class FunctionToolInvocationJournal:
                 now = self._now()
                 started_monotonic = self._monotonic_time()
                 remaining = int(self._run_deadline_monotonic - started_monotonic)
-                deadline = min(
+                deadlines = [
                     tool_timestamp(now)
                     + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
                     tool_timestamp(value["deadline"]),
                     tool_timestamp(self._limits.payload["deadline"]),
-                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+                ]
+                preparation = self._preparation_deadlines.get(approval.digest)
+                if preparation is not None:
+                    deadlines.extend(
+                        (
+                            datetime.fromtimestamp(preparation[0] / 1000, UTC),
+                            tool_timestamp(now)
+                            + timedelta(seconds=preparation[1] - started_monotonic),
+                        )
+                    )
+                deadline = min(deadlines).strftime("%Y-%m-%dT%H:%M:%SZ")
                 if now >= deadline:
                     raise ToolInvocationJournalError("tool_journal_approval_expired")
                 approval.transition("consumed", expected_revision=2, now=now)
@@ -256,24 +311,40 @@ class FunctionToolInvocationJournal:
                     state=MoveState.RUNNING,
                     actor_id="local.node.operator",
                 )
+                operation_fields = {
+                    "schema_id": TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+                    "schema_version": 1,
+                    "invocation_id": invocation_id,
+                    "move_id": move.id,
+                    "approved_record": approval.payload,
+                    "limits": self._limits.payload,
+                    "argument_bytes": len(canonical_json_bytes(arguments)),
+                    "result_limit_bytes": result_limit_bytes,
+                    "issued_at": now,
+                    "deadline": deadline,
+                    "nonce": str(uuid4()),
+                }
+                if value["authentication_class"] == "oauth_bearer":
+                    from branespace.data_layer.sqlite.authorizations.resource_use import (
+                        prepare_resource_fences,
+                    )
+
+                    derived = prepare_resource_fences(
+                        self._store._connection, self._transactions, operation_fields, kind="tool"
+                    )
+                    if oauth_fences is not None and oauth_fences != derived:
+                        raise ToolInvocationJournalError("tool_oauth_fence_invalid")
+                    oauth_fences = derived
                 reservation = ToolInvocationReservation(
-                    {
-                        "schema_id": TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
-                        "schema_version": 1,
-                        "invocation_id": invocation_id,
-                        "move_id": move.id,
-                        "approved_record": approval.payload,
-                        "limits": self._limits.payload,
-                        "argument_bytes": len(canonical_json_bytes(arguments)),
-                        "result_limit_bytes": result_limit_bytes,
-                        "issued_at": now,
-                        "deadline": deadline,
-                        "nonce": str(uuid4()),
-                        "oauth_fences": {
-                            "credential_revision": None,
-                            "access_token_release_seal_digest": None,
-                            "credential_use_fence_digest": None,
-                        }
+                    operation_fields
+                    | {
+                        "oauth_fences": dict.fromkeys(
+                            (
+                                "credential_revision",
+                                "access_token_release_seal_digest",
+                                "credential_use_fence_digest",
+                            )
+                        )
                         if oauth_fences is None
                         else oauth_fences,
                     }
@@ -287,6 +358,8 @@ class FunctionToolInvocationJournal:
             self._seal_deadline_monotonic = (
                 started_monotonic + (tool_timestamp(deadline) - tool_timestamp(now)).total_seconds()
             )
+            if preparation is not None:
+                self._seal_deadline_monotonic = min(self._seal_deadline_monotonic, preparation[1])
             return seal
         except BaseException:
             self.close()
@@ -306,12 +379,17 @@ class FunctionToolInvocationJournal:
         binding_digest = record.reservation.approval.payload["saved_profile_tool_binding_digest"]
         return self._authority[binding_digest][0].payload["agent_provider_plugin_id"]
 
-    def mark_dispatch_started(self, seal: _InvocationSeal) -> ToolInvocationRecord:
+    def mark_dispatch_started(
+        self, seal: _InvocationSeal, *, protected_resource_dispatch=None
+    ) -> ToolInvocationRecord:
         return self._with_presenter(
-            self.inspect(seal).reservation.approval, lambda: self._mark_dispatch_started(seal)
+            self.inspect(seal).reservation.approval,
+            lambda: self._mark_dispatch_started(
+                seal, protected_resource_dispatch=protected_resource_dispatch
+            ),
         )
 
-    def _mark_dispatch_started(self, seal):
+    def _mark_dispatch_started(self, seal, *, protected_resource_dispatch=None):
         record = self.inspect(seal)
         if self._consumed:
             raise ToolInvocationJournalError("tool_invocation_seal_consumed")
@@ -327,7 +405,10 @@ class FunctionToolInvocationJournal:
                 ):
                     raise ToolInvocationJournalError("tool_journal_deadline_expired")
                 dispatched = self._store.mark_dispatch_started(
-                    scope=scope, expected=record, dispatched_at=self._now()
+                    scope=scope,
+                    expected=record,
+                    dispatched_at=self._now(),
+                    protected_resource_dispatch=protected_resource_dispatch,
                 )
             if self._store.get(record.reservation.payload["invocation_id"]) != dispatched:
                 raise ToolInvocationJournalError("tool_journal_dispatch_readback_uncertain")

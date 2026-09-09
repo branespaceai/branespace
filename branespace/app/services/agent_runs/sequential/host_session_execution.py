@@ -235,6 +235,7 @@ class _SequentialHostExecutionCoordination:
     """Inherited host API; no execution or provider effect runs under its Condition."""
 
     __slots__ = ("_execution_coordination",)
+    _cancellation_handoff_max_seconds = _HANDOFF_WAIT_MAX_SECONDS
 
     def _bind_worker_execution(
         self,
@@ -423,7 +424,9 @@ class _SequentialHostExecutionCoordination:
 
         state = self._execution_state()
         state.require_owner_thread()
-        timeout = _require_wait_timeout(timeout_seconds)
+        timeout = _require_wait_timeout(
+            timeout_seconds, maximum=self._cancellation_handoff_max_seconds
+        )
         with state.condition:
             if state.execution_phase != "returned" or state.handoff_claimed or state.handoff_closed:
                 raise _unavailable()
@@ -582,14 +585,9 @@ def _validate_cancellation_result(
         raise _unavailable()
 
 
-def _require_wait_timeout(value: object) -> float:
-    if (
-        type(value) not in {int, float}
-        or not math.isfinite(value)
-        or value < 0
-        or value > _HANDOFF_WAIT_MAX_SECONDS
-    ):
-        raise ValueError("cancellation handoff wait must be between zero and two seconds.")
+def _require_wait_timeout(value: object, *, maximum: float = _HANDOFF_WAIT_MAX_SECONDS) -> float:
+    if type(value) not in {int, float} or not math.isfinite(value) or value < 0 or value > maximum:
+        raise ValueError("cancellation handoff wait is outside the host's bound.")
     return float(value)
 
 

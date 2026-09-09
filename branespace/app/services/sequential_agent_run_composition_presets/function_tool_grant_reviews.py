@@ -241,7 +241,10 @@ class FunctionToolGrantReviews:
                 )
             )
             authority = FunctionToolProfileAuthority(
-                profile=roles.profile, computer=roles.computer, monotonic=self._clock
+                profile=roles.profile,
+                computer=roles.computer,
+                memory=roles.memory,
+                monotonic=self._clock,
             )
             resources.callback(authority.close)
             inspection = authority.inspect()

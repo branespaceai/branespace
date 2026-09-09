@@ -98,6 +98,10 @@ describe("Job-specific tool presenter", () => {
           .update(canonicalJsonV1Bytes({ ...unsigned }))
           .digest("hex"),
     );
+    const remembered = { ...unsigned, schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2" as const, remember_scope: "conversation" as const };
+    const rememberedProof = await signToolOperationProof(remembered, childKey);
+    expect(rememberedProof.mac).toBe("hmac-sha256:" + createHmac("sha256", expectedChild).update(remembered.schema_id + "\0").update(canonicalJsonV1Bytes(remembered)).digest("hex"));
+    expect((await signToolOperationProof({ ...remembered, remember_scope: "profile" }, childKey)).mac).not.toBe(rememberedProof.mac);
     expect(proof.mac).not.toBe(
       "hmac-sha256:" +
         createHmac("sha256", expectedChild)

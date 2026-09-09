@@ -161,7 +161,9 @@ class _SequentialBoundMemoryPreparation:
     def binding_fields(self) -> dict[str, Any]:
         """Derive the final correlated group only from both admitted plans."""
 
-        if self._state != "ready":
+        # These immutable plan facts remain readable after transfer. They confer
+        # no authority; the initial or Run owner retains the actual pair custody.
+        if self._state not in {"ready", "transferred"}:
             raise RuntimeError
         recall_plan = self._recall_admitted.plan
         observe_plan = self._observe_admitted.plan

@@ -77,7 +77,7 @@ export interface RemoteCatalogAccess extends RemoteTarget {
   readonly requirementId: string;
   readonly clientId: string;
   readonly endpoint: string;
-  readonly authenticationClass: "none" | "static_bearer";
+  readonly authenticationClass: RemoteAuthenticationClass;
   readonly recipientReview?: StaticMcpRecipientReview;
   readonly selectionRevision: number;
   readonly grantRevision: number | null;

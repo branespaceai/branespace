@@ -84,3 +84,30 @@ test("coalesces rapid limit changes and waits for the previous read to settle", 
   );
   expect(controls.ready).toBe(true);
 });
+
+test("requires explicit finite read arguments, retains edits on refresh, and bounds calls", async () => {
+  const operations = functionToolOperations();
+  operations.inspectFunctionToolGrants.mockResolvedValue({
+    ...ACTIVE_GRANT_REVIEW,
+    requirements: ACTIVE_GRANT_REVIEW.requirements.map((item) => item.toolBindingId === null ? item : { ...item, operationApprovalClass: "run_delegated" }),
+  });
+  const elements = buildWorkspace("finite-reads");
+  const controls = new FunctionToolProfileControls(operations, elements, vi.fn());
+  mounted.push(controls);
+  await controls.select(CONVERSATION_TOOL_PROFILE);
+  expect(controls.ready).toBe(false);
+  const input = controls.root.querySelector("textarea")!;
+  input.value = '[{"document_id":"chosen"}]';
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(controls.ready).toBe(true);
+  expect(controls.selection?.readRequests).toEqual([{ bindingId: CONVERSATION_TOOL_PROFILE.functionToolBindings[0]!.bindingId, maximumCallCount: 1, arguments: [{ document_id: "chosen" }] }]);
+  await controls.refresh(false);
+  expect(controls.root.querySelector("textarea")).toBe(input);
+  expect(controls.ready).toBe(true);
+  const count = controls.root.querySelector("fieldset input") as HTMLInputElement;
+  count.value = "33";
+  count.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(controls.ready).toBe(false);
+  await controls.select(undefined);
+  expect(controls.root.contains(input)).toBe(false);
+});

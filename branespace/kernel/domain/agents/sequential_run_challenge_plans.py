@@ -10,9 +10,8 @@ from typing import Any, final
 
 from branespace.kernel.domain.agent_tools.initial_consent import (
     FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
-    FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
     function_tool_challenge_schema,
+    is_function_tool_variant,
     validate_function_tool_displayed_plan_payload,
     validate_function_tool_packet_plan_correlation,
     validate_function_tool_prepare_request_payload,
@@ -164,7 +163,7 @@ class SequentialRunDisplayedPlan:
                 "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
                 "digest_protocol": (
                     FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL
-                    if self.payload["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID
+                    if is_function_tool_variant(self.payload, "plan")
                     else SEQUENTIAL_RUN_PLAN_COMMITMENT_PROTOCOL
                 ),
                 "plan": self.payload,
@@ -191,8 +190,7 @@ class SequentialRunChallengePacket:
             {"schema_id": self.schema_id, "schema_version": self.schema_version},
             function_tool_challenge_schema(
                 "challenge_packet",
-                function_tools=self.prepare_request.payload["schema_id"]
-                == FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
+                function_tools=self.prepare_request.payload,
                 legacy=SEQUENTIAL_RUN_CHALLENGE_PACKET_SCHEMA_ID,
             ),
         )
@@ -268,7 +266,7 @@ class SequentialRunPrepareResult:
             {"schema_id": self.schema_id, "schema_version": self.schema_version},
             function_tool_challenge_schema(
                 "prepare_result",
-                function_tools=self.plan.payload["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID,
+                function_tools=self.plan.payload,
                 legacy=SEQUENTIAL_RUN_PREPARE_RESULT_SCHEMA_ID,
             ),
         )
@@ -330,8 +328,7 @@ class SequentialRunApprovalDecision:
             {"schema_id": self.schema_id, "schema_version": self.schema_version},
             function_tool_challenge_schema(
                 "approval_decision",
-                function_tools=self.challenge_packet.prepare_request.payload["schema_id"]
-                == FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
+                function_tools=self.challenge_packet.prepare_request.payload,
                 legacy=SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
             ),
         )
@@ -490,8 +487,7 @@ def new_sequential_run_challenge_packet(
     return SequentialRunChallengePacket(
         schema_id=function_tool_challenge_schema(
             "challenge_packet",
-            function_tools=prepare_request.payload["schema_id"]
-            == FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID,
+            function_tools=prepare_request.payload,
             legacy=SEQUENTIAL_RUN_CHALLENGE_PACKET_SCHEMA_ID,
         ),
         challenge_id=challenge_id,
@@ -514,7 +510,7 @@ def build_sequential_run_prepare_result(
     return SequentialRunPrepareResult(
         schema_id=function_tool_challenge_schema(
             "prepare_result",
-            function_tools=plan.payload["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID,
+            function_tools=plan.payload,
             legacy=SEQUENTIAL_RUN_PREPARE_RESULT_SCHEMA_ID,
         ),
         challenge_packet=packet,
@@ -634,10 +630,7 @@ def _validate_decision_prepare_result(
 
 def validate_sequential_run_prepare_request_payload(value: Any) -> Mapping[str, Any]:
     snapshot = strict_json_snapshot(value, "sequential Run prepare request")
-    if (
-        isinstance(snapshot, Mapping)
-        and snapshot.get("schema_id") == FUNCTION_TOOL_PREPARE_REQUEST_SCHEMA_ID
-    ):
+    if is_function_tool_variant(snapshot, "prepare_request"):
         return validate_function_tool_prepare_request_payload(snapshot)
     if not isinstance(snapshot, Mapping):
         raise SequentialRunChallengeValidationError(
@@ -671,7 +664,7 @@ def validate_sequential_run_prepare_request_payload(value: Any) -> Mapping[str, 
 
 def validate_sequential_run_displayed_plan_payload(value: Any) -> Mapping[str, Any]:
     snapshot = strict_json_snapshot(value, "sequential Run displayed plan")
-    if isinstance(snapshot, Mapping) and snapshot.get("schema_id") == FUNCTION_TOOL_PLAN_SCHEMA_ID:
+    if is_function_tool_variant(snapshot, "plan"):
         return validate_function_tool_displayed_plan_payload(snapshot)
     payload = exact_object(
         snapshot,

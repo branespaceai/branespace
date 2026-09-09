@@ -572,6 +572,7 @@ class PluginManifest:
     semantic_facets: tuple[SemanticFacetDeclaration, ...] = ()
     relevance_routes: tuple[RelevanceRouteDeclaration, ...] = ()
     view_types: tuple[PluginViewTypeDeclaration, ...] = ()
+    connection_authorization_declarations: tuple[Mapping[str, Any], ...] = ()
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
@@ -695,6 +696,11 @@ class PluginManifest:
             semantic_facets=semantic_facets,
             relevance_routes=relevance_routes,
             view_types=view_types,
+            connection_authorization_declarations=(
+                _plugin_manifest_shape.freeze_connection_authorization_declarations(
+                    value.get("connection_authorization_declarations", ())
+                )
+            ),
         )
 
 

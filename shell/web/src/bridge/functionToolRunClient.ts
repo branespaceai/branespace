@@ -5,7 +5,7 @@ import type {
   FunctionToolRunSelection,
 } from "../contracts/functionToolRuns";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
-import { canonicalJsonV1Bytes } from "../presenter/canonicalJson";
+import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../presenter/canonicalJson";
 import {
   parseToolPresenterDescriptor,
   signToolOperationProof,
@@ -16,9 +16,10 @@ import type {
   WebShellPresenterProof,
 } from "../presenter/presenterProof";
 import { ApiClientError } from "./apiClient";
-import { parseAgentSessionTurnSubmission } from "./agentSessionClient";
+import { buildAgentSessionAttachmentRequest, parseAgentSessionTurnSubmission } from "./agentSessionClient";
 import {
   requireExactRecord,
+  requireRecord,
   requireString,
 } from "./agenticProjectionValidation";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
@@ -474,7 +475,11 @@ export function createFunctionToolConversationHost(
           let dispatched = false;
           try {
             const proof = await signToolOperationProof(
-              { ...material.unsigned, decision },
+              options.rememberScope === undefined ? { ...material.unsigned, decision } : {
+                ...material.unsigned, decision,
+                schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2",
+                remember_scope: oneOf(options.rememberScope, ["conversation", "profile"] as const),
+              },
               key,
             );
             stillCurrent(turn);
@@ -605,10 +610,7 @@ function reserveDecision(turn: OwnedTurn, id: string): void {
   turn.decisions.add(id);
 }
 function submission(
-  options: FunctionToolRunSelection & {
-    sessionId: string;
-    goalTextBlocks: readonly string[];
-  },
+  options: Parameters<FunctionToolConversationOperations["submit"]>[0],
 ) {
   const sessionId = uuid(options.sessionId);
   const presetId = requireString(
@@ -658,12 +660,68 @@ function submission(
     preset_id: presetId,
     expected_revision: revision,
     goal,
+    ...buildAgentSessionAttachmentRequest(options),
     computer_allowance: selection.computerAllowance,
     delegation_lifetime_seconds: selection.delegationLifetimeSeconds,
+    ...readRequestSubmission(options, selection),
+    ...constructionSubmission(options, selection),
   };
   if (canonicalJsonV1Bytes(body).byteLength > 2_000_000) throw unavailable();
   return { sessionId, selection, body };
 }
+
+function constructionSubmission(options: FunctionToolRunSelection, selection: FunctionToolRunSelection): Record<string, CanonicalJsonValue> {
+  if (options.responseOperators === undefined) return {};
+  const providers = options.responseOperators;
+  if (!Array.isArray(providers) || providers.length > 32 || providers.some((value) =>
+    typeof value !== "string" || !/^[A-Za-z0-9_.:-]{1,255}$/.test(value))) throw unavailable();
+  const owned = [...providers];
+  Object.assign(selection, { responseOperators: Object.freeze(owned) });
+  return { response_construction: {
+    schema_id: "agent.run.sequential.response_construction_selection.v1",
+    schema_version: 1, operator_provider_ids: owned,
+  } };
+}
+
+function readRequestSubmission(options: FunctionToolRunSelection, selection: FunctionToolRunSelection): Record<string, CanonicalJsonValue> {
+  const values = options.readRequests;
+  if (values === undefined || Array.isArray(values) && values.length === 0) return {};
+  if (!Array.isArray(values) || values.length > 32) throw unavailable();
+  const entries = values.map(value => {
+    const entry = requireExactRecord(value, ["bindingId", "maximumCallCount", "arguments"]);
+    if (!Array.isArray(entry.arguments) || entry.arguments.length < 1 || entry.arguments.length > 32) throw unavailable();
+    return {
+      bindingId: uuid(entry.bindingId),
+      maximumCallCount: sequence(entry.maximumCallCount, 1, 32),
+      arguments: entry.arguments.map(args => requireRecord(args, "Exact read arguments"))
+    };
+  });
+  if (new Set(entries.map(entry => entry.bindingId)).size !== entries.length || entries.reduce((sum, entry) => sum + entry.arguments.length, 0) > 32 || entries.reduce((sum, entry) => sum + entry.maximumCallCount, 0) > 32) throw unavailable();
+  const read_requests = entries.map(entry => ({
+    binding_id: entry.bindingId,
+    maximum_call_count: entry.maximumCallCount,
+    arguments: entry.arguments
+  }));
+  const bytes = canonicalJsonV1Bytes(read_requests as CanonicalJsonValue);
+  if (bytes.byteLength > 131_072) throw unavailable();
+  // Retain an owned copy so view mutations cannot change the submitted selection.
+  const owned = JSON.parse(new TextDecoder().decode(bytes));
+  Object.assign(selection, {
+    readRequests: owned.map((entry: {
+      binding_id: string;
+      maximum_call_count: number;
+      arguments: Record<string, unknown>[];
+    }) => ({
+      bindingId: entry.binding_id,
+      maximumCallCount: entry.maximum_call_count,
+      arguments: entry.arguments
+    }))
+  });
+  return {
+    read_requests: owned
+  };
+}
+
 function initialPath(turn: OwnedTurn) {
   return `/api/v1/agent-sessions/${turn.selection.sessionId}/function-tool-turns/${turn.selection.turnId}/initial-consent`;
 }

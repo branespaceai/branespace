@@ -43,3 +43,41 @@ class ExternalEffectState:
     def _require_current(self, expected):
         if type(expected) is not ExternalEffectState or self != expected or self.stage == "traced":
             raise ExternalAuthorizationConflict
+
+
+_CUSTODY_TRANSITIONS = {
+    "reserved": {"written", "quarantined", "deletion_pending"},
+    "written": {"current", "quarantined", "deletion_pending"},
+    "current": {"superseded_unretired", "deletion_pending"},
+    "superseded_unretired": {"quarantined", "deletion_pending"},
+    "quarantined": {"deletion_pending"},
+    "deletion_pending": {"proven_deleted"},
+    "proven_deleted": set(),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalCustodyState:
+    """Shared pending/candidate inventory graph. Evidence and writer admission are external."""
+
+    status: str = "reserved"
+    revision: int = 1
+
+    def __post_init__(self):
+        if (
+            type(self.status) is not str
+            or self.status not in _CUSTODY_TRANSITIONS
+            or type(self.revision) is not int
+            or not 1 <= self.revision < 2**63
+            or (self.status == "reserved") != (self.revision == 1)
+        ):
+            raise ExternalAuthorizationConflict
+
+    def observe(self, *, expected, successor):
+        if (
+            type(expected) is not ExternalCustodyState
+            or self != expected
+            or successor not in _CUSTODY_TRANSITIONS[self.status]
+        ):
+            raise ExternalAuthorizationConflict
+        return ExternalCustodyState(successor, self.revision + 1)

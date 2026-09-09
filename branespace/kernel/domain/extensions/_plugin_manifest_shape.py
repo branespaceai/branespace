@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
@@ -13,6 +14,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
+    to_json_compatible,
     validate_json_object,
 )
 from branespace.kernel.domain.substrate.secrets import is_secret_key
@@ -38,6 +40,7 @@ OPTIONAL_MANIFEST_FIELDS = frozenset(
     {
         "metadata_facet_schemas",
         "connection_types",
+        "connection_authorization_declarations",
         "domain_record_types",
         "domain_record_presentations",
         "domain_record_authority",
@@ -56,6 +59,36 @@ _VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
 class PluginManifestValidationError(ValueError):
     """Raised when a plugin manifest does not match the kernel contract."""
+
+
+def freeze_connection_authorization_declarations(value: Any) -> tuple[Mapping[str, Any], ...]:
+    """Bound inert metadata; protocol validation belongs to application admission."""
+    try:
+        if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
+            raise ValueError
+        if len(value) > 64:
+            raise ValueError
+        result, total = [], 0
+        for item in value:
+            validate_json_object(item)
+            size = len(
+                json.dumps(
+                    to_json_compatible(item),
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            )
+            total += size
+            if size > 16384 or total > 262144:
+                raise ValueError
+            result.append(freeze_json_like(item))
+        return tuple(result)
+    except ValueError, TypeError, RecursionError:
+        raise PluginManifestValidationError(
+            "connection_authorization_declarations must be bounded inert JSON objects."
+        ) from None
 
 
 def validate_manifest_fields(value: Mapping[str, Any]) -> None:

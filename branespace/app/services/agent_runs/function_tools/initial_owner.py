@@ -56,6 +56,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
 )
+from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,
@@ -132,6 +133,7 @@ class FunctionToolInitialRunOwner:
         self._state = "ready"
         self._presented = self._consumption_attempted = False
         self._preparation_written = False
+        self._initial_proof_digest = None
         self._challenge = new_prepared_sequential_run_challenge(
             prepared.prepare_result,
             physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
@@ -285,6 +287,7 @@ class FunctionToolInitialRunOwner:
         ):
             raise FunctionToolInitialWebDecisionRejected(_UNAVAILABLE) from None
         self._presented = True
+        self._initial_proof_digest = tool_value_digest(proof.schema_id, proof.to_payload())
         return self._consume_decision(receipt)
 
     def _consume_decision(self, receipt):
@@ -311,6 +314,16 @@ class FunctionToolInitialRunOwner:
             binding=prepared.binding,
             plan_commitment=prepared.prepare_result.plan_commitment,
         )
+        if authority != prepared.authority:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        authority = prepared.authority
+        if prepared.memory_owner is not None:
+            prepared.memory_owner.claim_for_consumption(
+                challenge=current,
+                prepare_result=prepared.prepare_result,
+                binding=prepared.binding,
+                authority_scope=authority,
+            )
         seed = _delegation_scope_seed_for_consumed_challenge(
             challenge=current,
             binding=prepared.binding,
@@ -351,15 +364,33 @@ class FunctionToolInitialRunOwner:
             or initialized.custody is None
         ):
             raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN)
-        custody = _transfer_function_tool_initial_launch(
-            prepared=prepared,
-            token=self._token.claim_consumed(consumed),
-            session=initialized.custody,
-            authority=authority,
-            runtime_scope=self._runtime_scope,
-        )
-        result = FunctionToolInitialStartResult(_State.INITIALIZED, consumed, custody)
-        release_live_computer_challenge_owner(**self._identity)
+        token = self._token.claim_consumed(consumed)
+        memory = None
+        if prepared.memory_owner is not None:
+            memory = prepared.memory_owner.transfer_after_readback(
+                consumed_claim=token,
+                session_custody=initialized.custody,
+            )
+        try:
+            custody = _transfer_function_tool_initial_launch(
+                prepared=prepared,
+                token=token,
+                session=initialized.custody,
+                authority=authority,
+                runtime_scope=self._runtime_scope,
+                memory=memory,
+                initial_proof_digest=self._initial_proof_digest,
+            )
+        except BaseException:
+            if memory is not None:
+                memory.revoke_before_runtime_transfer()
+            raise
+        try:
+            result = FunctionToolInitialStartResult(_State.INITIALIZED, consumed, custody)
+            release_live_computer_challenge_owner(**self._identity)
+        except BaseException:
+            custody.close()
+            raise
         with self._lock:
             self._state = "transferred"
             self._prepared = self._token = self._runtime_scope = None
@@ -386,6 +417,8 @@ class FunctionToolInitialRunOwner:
                 return
             self._state = "revoking"
         try:
+            if self._prepared.memory_owner is not None:
+                self._prepared.memory_owner.revoke()
             self._prepared.computer._revoke_initial_challenge_preparation()
             self._runtime_scope.revoke()
         except Exception:

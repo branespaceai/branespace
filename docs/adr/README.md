@@ -140,6 +140,15 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-159's 2026-09-09 finite-delegation clarification closes the additive initial
+request-set variant and its exact allowance-to-invocation derivation; the
+original per-operation ceremony and its identities remain unchanged.
+Its owner-approved amendment on the same date replaces unconditional MCP
+per-call consent with explicit, revocable conversation or selected-Profile
+consent for the exact tool/connection; ordinary grants still imply no consent.
+Its completion amendment also admits explicitly selected response construction
+for these conversation profiles, preserving the original ADR-125 operation.
+
 The spine is the complete current Accepted corpus. Number gaps resolve through
 `LEGACY-MAP.md` and are intentional. Proposed decisions are deliberately not
 spine authority.
@@ -172,7 +181,7 @@ ADR-040 -> ADR-149
 
 authorized candidate-information construction and release
 ADR-004 -> ADR-023 -> ADR-034 -> ADR-097 -> ADR-117 -> ADR-118 -> ADR-124
-        -> ADR-125
+        -> ADR-125 -> ADR-159
         -> ADR-141
 
 artifact substrate, bounded local import, and Agent-authored output
@@ -238,6 +247,11 @@ Job/Run/Move unclosed and terminalize the turn as outcome_unknown without replay
 The exact companion closes scope-free saved bindings, Run consumer requirements,
 and content-free approval records. Approval transition events carry that closed
 metadata and its digest so current approval state remains replayable.
+Its 2026-09-09 clarification carries existing optional Memory and native roles in
+the already closed initial packet, preserving their independent authority and custody.
+Its same-date read-only typed amendment supplies an exact pre-Run leaf scope for
+generic packages, preserving separate dedicated authority, Agent-use and request
+consent. Schema-valid ordinary read completion supplies bounded settlement evidence.
 Its 2026-09-07 provenance clarification atomically records the exact active
 turn/Job/Run association at initial consent consumption, before worker launch,
 without a new turn state or a fabricated Move-bearing relation.
@@ -282,6 +296,13 @@ repair, stale-scope fencing and ADR-160's separate OAuth-generation rule.
 ADR-160 separately governs exact OAuth authorization and custody, fixed activated
 first-party effects, trusted immutable registration, two distinct approvals,
 proactive single-flight refresh, and conservative local-only reconciliation.
+Its 2026-09-09 manifest-placement clarification extends ADR-007 and ADR-012 with
+bounded inert connection-authorization declarations. Discovery only freezes them;
+host validation and exact activation precede immutable catalog publication.
+No runtime loading, automatic selection, or effect authority is added.
+The same-date typed-resource marker clarification retains complete closed
+resource commitments in existing Agent dispatch events and direct capability traces, keeping
+credential use visible to refresh, disconnect and restart recovery.
 Its 2026-09-07 bearer-guard clarification fixes independent one-pass decoding,
 byte/Unicode-scalar handling and bounded failure vectors. It grants no release
 authority and adds no confidentiality guarantee.
@@ -583,6 +604,9 @@ mandatory host gate controls release, and only a distinct disclosure may reach
 the selected CLI or HTTP sink. Unselected v1 stays byte-exact. HTTP finalizes
 one content-free durable release claim before one handoff; it never persists or
 replays candidate content, and acceptance alone grants no production eligibility.
+ADR-159's 2026-09-09 amendment reuses only its public-text operator package for
+explicitly selected function-tool conversation construction, with separate
+consent and source/sink identities and one canonical gated output publication.
 
 ADR-126 makes the production Web Shell a separately pinned artifact served by
 its own loopback process. The browser uses that process as its sole Origin and

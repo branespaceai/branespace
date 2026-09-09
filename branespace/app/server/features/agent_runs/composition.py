@@ -67,6 +67,7 @@ def compose_agent_run_metadata_endpoints(
     plugin_source_roots,
     mounted_runtime,
     *,
+    computer_process_gates,
     presenter_registry=None,
     shell_origin=None,
     activity_hub=None,
@@ -103,6 +104,7 @@ def compose_agent_run_metadata_endpoints(
             else tool_presets.remote_tools.catalog,
             presenter_registry=presenter_registry,
             shell_origin=shell_origin,
+            computer_process_gates=computer_process_gates,
             activity_hub=activity_hub,
         ),
     }

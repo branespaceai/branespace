@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -374,6 +375,35 @@ class PluginManifestTests(unittest.TestCase):
                 r"^plugin manifest must be valid JSON\.$",
             ):
                 load_plugin_manifest(manifest_path)
+
+    def test_content_memoization_never_reuses_stale_bytes_phase_or_file_admission(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "plugin.json"
+            data = valid_manifest_data()
+            path.write_text(json.dumps(data))
+            first = load_plugin_manifest(path)
+            self.assertEqual(load_plugin_manifest(path), first)
+            stamp = path.stat()
+            data["name"] = "Core Chit"  # Same size, with the old mtime restored.
+            path.write_text(json.dumps(data))
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(load_plugin_manifest(path).name, "Core Chit")
+            data.update(
+                id="ai.branespace.core.settings",
+                entrypoints={},
+                capabilities={"provides": [], "requires": []},
+            )
+            path.write_text(json.dumps(data))
+            load_plugin_manifest(path, phase=ManifestValidationPhase.SOURCE)
+            with self.assertRaisesRegex(
+                PluginManifestValidationError, "entrypoints must not be empty"
+            ):
+                load_plugin_manifest(path, phase=ManifestValidationPhase.ACTIVATION)
+            target = path.with_name("source.json")
+            path.rename(target)
+            path.symlink_to(target)
+            with self.assertRaisesRegex(PluginManifestValidationError, "regular file"):
+                load_plugin_manifest(path, phase=ManifestValidationPhase.SOURCE)
 
     def test_app_loader_preserves_non_object_json_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -53,6 +53,7 @@ from branespace.app.services.agent_sessions.submission import (
 from branespace.app.services.agent_tools.function_tool_operation_approval import (
     FunctionToolOperationReview,
 )
+from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -120,8 +121,12 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
         )
         selectors = self.f.f.role_selectors()
         selectors.pop("predicate_count")
+        self.computer_gates = ComputerExecutionProcessGates()
+        self.addCleanup(self.computer_gates.finish_shutdown, timeout_seconds=1)
+        self.addCleanup(self.computer_gates.begin_shutdown)
         self.hosted = FunctionToolWebTurn(
             **selectors,
+            computer_process_gates=self.computer_gates,
             presenter_registry=self.registry,
             **self.surface,
             session_id=self.f.session_id,
@@ -316,6 +321,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             remote_catalog=self.f.f.f.catalog,
             presenter_registry=self.f.registry,
             shell_origin=self.surface["shell_origin"],
+            computer_process_gates=self.f.computer_gates,
         )
         self.addCleanup(self.endpoint.close)
 
@@ -348,7 +354,9 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
         self.exercise_hosted_tool_worker(retire=False)
 
-    def exercise_hosted_tool_worker(self, *, retire):
+    def exercise_hosted_tool_worker(
+        self, *, retire, after_tool=None, expected_state="completed", expected_model_calls=2
+    ):
         alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
             0
         ].definition.payload["tool_alias"]
@@ -504,19 +512,24 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             else:
                 approved = self.endpoint.decide_tool(**decision)
                 self.assertEqual(approved["state"], "approved")
+                if after_tool is not None:
+                    after_tool(turn, packet["challenge_id"])
             while current["state"] == "running":
                 updated = self.initial(turn, current["revision"])
                 self.assertGreater(updated["revision"], current["revision"])
                 current = updated
             self.assertEqual(current["state"], "finished")
         canonical = self.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
-        self.assertEqual(canonical.state, "completed")
+        self.assertEqual(canonical.state, expected_state)
         self.assertEqual(canonical.execution_profile, turn.execution_profile)
         self.assertEqual(
-            canonical.output_text_blocks, (run_fixture.worker_fixture.FINAL["assistant_text"],)
+            canonical.output_text_blocks,
+            (run_fixture.worker_fixture.FINAL["assistant_text"],)
+            if expected_state == "completed"
+            else (),
         )
         self.assertEqual(len(seen), 0 if retire else 1)
-        self.assertEqual(len(self.h.requests()), 2)
+        self.assertEqual(len(self.h.requests()), expected_model_calls)
         self.assertIsNone(
             self.f.registry.resolve_tool_operation_session(
                 job_id=job_id, presenter_session_id=session.presenter_session_id

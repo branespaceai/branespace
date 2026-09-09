@@ -1,8 +1,8 @@
 """Current saved Profile evidence for the additive function-tool host path.
 
-This read-only composition prepares the Memory-disabled lane and retains exact
-native roles when selected. It creates no Run, grant, challenge, worker, or leaf
-scope. Bound Memory preparation remains separately unavailable.
+This read-only composition retains exact selected tools and native roles. It
+creates no Run, grant, challenge, worker, or leaf scope. A bound Memory pair
+must come from the existing paired preparation owner.
 """
 
 from __future__ import annotations
@@ -146,6 +146,9 @@ class PreparedFunctionToolProfile:
     def bind_memory_disabled(
         self, *, computer: SequentialRunComputerResourcePreparation
     ) -> SequentialAgentRunBinding:
+        return self.bind(computer=computer)
+
+    def bind(self, *, computer, memory=None) -> SequentialAgentRunBinding:
         """Build exact v2 facts with an already prepared selected computer policy.
 
         This is not a session or dispatch seal. The eventual host must retain
@@ -153,14 +156,37 @@ class PreparedFunctionToolProfile:
         """
         try:
             with self.mounted_runtime.open_operation_scope() as operation:
-                return operation._run_while_active(lambda: self._binding(computer))
+                return operation._run_while_active(lambda: self._binding(computer, memory))
         except Exception:
             raise FunctionToolProfileUnavailable(
                 "function_tool_profile_binding_unavailable"
             ) from None
 
-    def _binding(self, computer):
+    def _binding(self, computer, memory):
+        from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+            _SequentialBoundMemoryPreparation,
+        )
+
         self.require_current()
+        document = self.record.document
+        if document.memory_mode is SequentialAgentRunMemoryMode.DISABLED:
+            if memory is not None:
+                raise ValueError
+            memory_fields = _memory_disabled_binding_fields()
+        else:
+            if type(memory) is not _SequentialBoundMemoryPreparation:
+                raise ValueError
+            memory_fields = memory.binding_fields()
+            if any(
+                memory_fields[key] != getattr(document, key)
+                for key in (
+                    "memory_plugin_id",
+                    "memory_recall_provider_id",
+                    "memory_observe_provider_id",
+                    "memory_scope_id",
+                )
+            ):
+                raise ValueError
         if (
             type(computer) is not SequentialRunComputerResourcePreparation
             or computer._catalog is not self.mounted_runtime.computer_resources
@@ -221,7 +247,7 @@ class PreparedFunctionToolProfile:
                 "web_search_binding": None
                 if self.web_search is None
                 else self.web_search.binding.payload,
-                **_memory_disabled_binding_fields(),
+                **memory_fields,
             }
         )
 
@@ -266,7 +292,6 @@ def _record(home, preset_id, revision):
         or record.revision != revision
         or record.status is not AgentRunCompositionPresetStatus.ACTIVE
         or type(record.document) is not SequentialAgentRunFunctionToolPresetDocument
-        or record.document.memory_mode is not SequentialAgentRunMemoryMode.DISABLED
     ):
         raise ValueError
     return record
@@ -294,7 +319,7 @@ def _prepare(home, roots, mounted, preset_id, revision, remote_catalog):
     )
     image = _native(home, roots, mounted, document, "image_generation", "image.generate")
     web = _native(home, roots, mounted, document, "web_search", "web.search")
-    projections = _projections(home, roots, agent, document)
+    projections = _projections(home, roots, agent, document, mounted=mounted)
     remote_tools = prepare_remote_function_tools(
         catalog=remote_catalog,
         bindings=document.function_tool_bindings,
@@ -469,16 +494,26 @@ def _require_computer_source(profile, computer):
     _require_steward_package(source, matches[0].contract_sidecar)
 
 
-def _projections(home, roots, agent, document):
+def _projections(home, roots, agent, document, *, mounted, selected=None, fresh_runtime=None):
+    from branespace.app.services.agent_tools.function_tool_leaf_authority import (
+        typed_read_leaf_scope,
+    )
+    from branespace.app.services.authorizations.resource_authorization import (
+        resolve_oauth_typed_binding_authorization,
+    )
+
     runtime = agent.generation
     bindings = tuple(
         item
         for item in document.function_tool_bindings.bindings
         if item.payload["source_class"] == "typed_capability"
+        and (selected is None or item.digest in selected)
     )
     if not bindings:
         return ()
-    fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+    fresh = fresh_runtime
+    if fresh is None:
+        fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
     source = _source_evidence(
         app_home=home,
         source_roots=roots,
@@ -495,25 +530,37 @@ def _projections(home, roots, agent, document):
     projections = []
     for binding in bindings:
         value = binding.payload
+        oauth = value["authentication_class"] == "oauth_bearer"
         if (
             value["source_class"] != "typed_capability"
-            or value["authentication_class"] != "none"
-            or value["connection_binding_digest"] is not None
+            or value["authentication_class"] not in {"none", "oauth_bearer"}
+            or (value["connection_binding_digest"] is not None) != oauth
         ):
             raise ValueError
         current = resolve_typed_tool_projection(runtime, projection_id=value["projection_id"])
         renewed = resolve_typed_tool_projection(fresh, projection_id=value["projection_id"])
         current.require_saved_binding(binding)
         renewed.require_saved_binding(binding)
+        typed_read_leaf_scope(binding, current)
         if (
             replace(current, handler=renewed.handler) != renewed
-            or current.handler.accepts_context
+            or current.handler.accepts_context is not oauth
             or current.effective_policy["network_policy_class"] != "none"
             or current.effective_policy["effect_floor"] != "read_only"
-            or current.effective_policy["data_egress_floor"] != "none"
-            or records[value["provider_plugin_id"]].manifest.connection_types
+            or current.effective_policy["data_egress_floor"]
+            != ("external_provider" if oauth else "none")
+            or not oauth
+            and records[value["provider_plugin_id"]].manifest.connection_types
         ):
             raise ValueError
+        if oauth:
+            resolve_oauth_typed_binding_authorization(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
+                binding=binding,
+                maintenance=True,
+            )
         for contribution in (current.provider_contribution, current.steward_contribution):
             record = records[contribution.plugin_id]
             if manifest_contract_digest(record.manifest) != contribution.activated_manifest_digest:

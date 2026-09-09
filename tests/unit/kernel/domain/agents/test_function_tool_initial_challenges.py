@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import unittest
 from copy import deepcopy
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
@@ -16,6 +17,7 @@ from branespace.kernel.domain.agent_tools.authority import (
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
     validate_function_tool_turn_run_bound,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
@@ -129,6 +131,97 @@ def turn_run_binding_payload(profile=FUNCTION_TOOLS_PROFILE):
 
 
 class FunctionToolInitialChallengeTests(unittest.TestCase):
+    def test_finite_typed_read_variant_binds_complete_requests_and_preserves_old_variant(self):
+        descriptor, request, plan = payloads()
+        typed = typed_binding_payload()
+        typed["effective_policy"]["operation_approval_class"] = "run_delegated"
+        bindings = SavedToolBindingSet((SavedToolBinding(typed),))
+        entries = [
+            {
+                "binding_id": typed["binding_id"],
+                "maximum_call_count": 2,
+                "requests": [{"schema_version": 1, "document_id": "approved-document"}],
+            }
+        ]
+        request.update(
+            schema_id=FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS["prepare_request"],
+            function_tool_binding_set_digest=bindings.digest,
+            function_tool_delegations=entries,
+        )
+        plan.update(
+            schema_id=FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS["plan"],
+            function_tool_binding_set_digest=bindings.digest,
+            function_tool_bindings=[to_json_compatible(item.payload) for item in bindings.bindings],
+            function_tool_delegations=[{**entries[0], "destination": "exact-local-reader"}],
+            function_tool_delegation_deadline=(
+                datetime.fromisoformat(plan["issued_at"])
+                + timedelta(seconds=plan["delegation_lifetime_seconds"])
+            ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        packet = new_sequential_run_challenge_packet(
+            challenge_id=plan["challenge_id"],
+            safe_computer_resource_descriptor=descriptor,
+            prepare_request=SequentialRunPrepareRequest(request),
+            challenge_token=SequentialRunChallengeToken.generate(),
+        )
+        result = build_sequential_run_prepare_result(packet, SequentialRunDisplayedPlan(plan))
+        self.assertEqual(
+            result.schema_id, FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS["prepare_result"]
+        )
+        display, _ = render_sequential_run_initial_challenge(result)
+        self.assertIn(b"approved-document", display)
+        self.assertIn(b"exact-local-reader", display)
+        self.assertIn(b"maximum_call_count", display)
+        self.assertTrue(display.isascii())
+        changed = deepcopy(plan)
+        changed["function_tool_delegations"][0]["requests"][0]["document_id"] = "unapproved"
+        with self.assertRaises(ValueError):
+            build_sequential_run_prepare_result(packet, SequentialRunDisplayedPlan(changed))
+        for mutation in ("empty", "duplicate", "count", "binding", "deadline", "old"):
+            changed = deepcopy(plan)
+            entry = changed["function_tool_delegations"][0]
+            if mutation == "empty":
+                entry["requests"] = []
+            elif mutation == "duplicate":
+                entry["requests"] *= 2
+            elif mutation == "count":
+                entry["maximum_call_count"] = 33
+            elif mutation == "binding":
+                entry["binding_id"] = str(uuid4())
+            elif mutation == "deadline":
+                changed["function_tool_delegation_deadline"] = plan["issued_at"]
+            else:
+                changed["schema_id"] = f"agent.run.plan.{SUFFIX}"
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                SequentialRunDisplayedPlan(changed)
+
+    def test_bound_memory_pair_must_be_complete_and_correlate_with_the_plan(self):
+        descriptor, request, plan = payloads()
+        selected = dict(
+            memory_mode="bound",
+            memory_recall_provider_id="ai.fixture.memory.recall",
+            memory_observe_provider_id="ai.fixture.memory.observe",
+            memory_scope_id="fixture.memory.scope.v1",
+        )
+        request.update(selected)
+        plan.update(selected, memory_plugin_id="ai.fixture.memory")
+        packet = new_sequential_run_challenge_packet(
+            challenge_id=plan["challenge_id"],
+            safe_computer_resource_descriptor=descriptor,
+            prepare_request=SequentialRunPrepareRequest(request),
+            challenge_token=SequentialRunChallengeToken.from_transport_value(fixture._TOKEN_TEXT),
+        )
+        result = build_sequential_run_prepare_result(packet, SequentialRunDisplayedPlan(plan))
+        self.assertEqual(parse_sequential_run_prepare_result(result.to_transport_payload()), result)
+        for field in ("memory_recall_provider_id", "memory_observe_provider_id", "memory_scope_id"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                SequentialRunPrepareRequest(request | {field: None})
+        with self.assertRaises(ValueError):
+            build_sequential_run_prepare_result(
+                packet,
+                SequentialRunDisplayedPlan(plan | {"memory_scope_id": "fixture.memory.other.v1"}),
+            )
+
     def test_turn_run_binding_is_closed_content_free_metadata_for_exact_profiles(self):
         for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
             value = turn_run_binding_payload(profile)
@@ -253,14 +346,23 @@ class FunctionToolInitialChallengeTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 SequentialRunDisplayedPlan(plan)
 
-    def test_first_lane_refuses_unsealed_delegation_and_unimplemented_roles(self):
+    def test_native_selection_is_complete_and_does_not_enable_unsealed_delegation(self):
         _, request, plan = payloads()
         changed = deepcopy(request)
         changed["image_generation_provider_id"] = "image.example"
         changed["image_generation_provider_plugin_id"] = "plugin.image.example"
         changed["image_generation_model_id"] = "image-model"
-        with self.assertRaises(ValueError):
-            SequentialRunPrepareRequest(changed)
+        self.assertEqual(
+            SequentialRunPrepareRequest(changed).payload["image_generation_model_id"], "image-model"
+        )
+        for field in (
+            "image_generation_provider_id",
+            "image_generation_provider_plugin_id",
+            "image_generation_model_id",
+        ):
+            incomplete = changed | {field: None}
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                SequentialRunPrepareRequest(incomplete)
         changed = deepcopy(plan)
         changed["function_tool_bindings"][0]["effective_policy"]["operation_approval_class"] = (
             "run_delegated"

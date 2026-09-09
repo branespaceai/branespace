@@ -1,8 +1,8 @@
-"""Exact pre-Run grants for an already prepared MCP Profile.
+"""Exact pre-Run grants for an already prepared finite tool Profile.
 
 The host supplies actual Profile and computer preparation custody. Public
 commands accept opaque selectors only. This owner neither creates a Run nor
-approves an operation; typed capability-specific scope preparation is pending.
+approves an operation; each leaf retains its independent authority.
 """
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ from threading import Event, current_thread
 
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
     SequentialRunComputerResourcePreparation,
+)
+from branespace.app.services.agent_tools.function_tool_leaf_authority import (
+    prepared_function_tool_leaves,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     PreparedFunctionToolProfile,
@@ -47,6 +50,8 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
+from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
@@ -145,22 +150,24 @@ class FunctionToolProfileAuthority:
         *,
         profile: PreparedFunctionToolProfile,
         computer: SequentialRunComputerResourcePreparation,
+        memory=None,
         monotonic=time.monotonic,
     ) -> None:
         with _boundary():
             if (
                 type(profile) is not PreparedFunctionToolProfile
                 or type(computer) is not SequentialRunComputerResourcePreparation
-                or profile.projections
             ):
                 raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
             self._profile, self._computer = profile, computer
+            self._memory = memory
             self._clock = monotonic
             self._owner_thread = current_thread()
             self._closed = Event()
             self._busy = False
             self._snapshots: dict[str, _Snapshot] = {}
-            self._binding = profile.bind_memory_disabled(computer=computer)
+            self._binding = profile.bind(computer=computer, memory=memory)
+            self._memory_children = self._read_memory_children()
             self._requirements = self._derive()
 
     def inspect(self) -> FunctionToolGrantInspection:
@@ -424,9 +431,10 @@ class FunctionToolProfileAuthority:
             approval,
             *,
             authentication=None,
+            grant_caller=caller,
         ):
             grant = ScopedPermissionGrant(
-                caller, capability, risk, authority.schema_id, authority.digest
+                grant_caller, capability, risk, authority.schema_id, authority.digest
             )
             requirements.append(
                 _Requirement(
@@ -462,8 +470,8 @@ class FunctionToolProfileAuthority:
                 model.authority_scope.payload["data_egress"]["class"],
                 None,
             )
-        for remote in profile.remote_tools:
-            tool = remote.binding.payload
+        for saved, leaf_scope, leaf_risk, destination in prepared_function_tool_leaves(profile):
+            tool = saved.payload
             policy = tool["effective_policy"]
             authority = ToolUseAuthorityScope.from_binding_set(
                 execution_profile=binding["execution_profile"],
@@ -475,15 +483,13 @@ class FunctionToolProfileAuthority:
                 bindings=profile.record.document.function_tool_bindings,
                 binding_id=tool["binding_id"],
             )
-            observation = remote._catalog._binding_observation_at(tool["observed_catalog_revision"])
-            destination = observation.requirement.selection.endpoint_projection.payload["endpoint"]
             for role, capability, risk, scope in (
                 ("agent_use", "agent.run.tool_use", RiskClass.CRITICAL, authority),
                 (
                     "leaf_effect",
-                    "mcp.tool.invoke",
-                    remote._route._provider.risk_class,
-                    remote.authority_scope,
+                    tool["capability_name"],
+                    leaf_risk,
+                    leaf_scope,
                 ),
             ):
                 append(
@@ -498,12 +504,70 @@ class FunctionToolProfileAuthority:
                     policy["operation_approval_class"],
                     authentication=tool["authentication_class"],
                 )
+        for name in ("image_generation", "web_search"):
+            native = getattr(profile, name)
+            if native is not None:
+                value = native.binding.payload
+                append(
+                    "native_" + name,
+                    value["capability_name"],
+                    RiskClass.HIGH,
+                    native.authority_scope,
+                    None,
+                    value["provider_id"] + ":" + value["model_id"],
+                    name,
+                    value["data_egress_class"],
+                    None,
+                )
+        if self._memory_children is not None:
+            for child in self._memory_children.requirements:
+                scope_type = (
+                    ModelInferenceAuthorityScope
+                    if child.capability_name == "model.infer"
+                    else ModelEmbeddingAuthorityScope
+                )
+                append(
+                    child.kind,
+                    child.capability_name,
+                    child.risk_class,
+                    scope_type.from_payload(child.authority_scope),
+                    None,
+                    child.provider_id + ":" + child.model_id,
+                    child.kind,
+                    child.data_egress_class,
+                    None,
+                    grant_caller=child.caller_plugin_id,
+                )
         return tuple(requirements)
+
+    def _read_memory_children(self):
+        from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+            prepare_sequential_memory_child_authority,
+        )
+
+        if self._memory is None:
+            return None
+        profile = self._profile
+        return prepare_sequential_memory_child_authority(
+            app_home=profile.home,
+            source_roots=profile.source_roots,
+            runtime_snapshot=profile.agent.generation,
+            **{
+                key: self._binding.payload[key]
+                for key in (
+                    "memory_plugin_id",
+                    "memory_recall_provider_id",
+                    "memory_observe_provider_id",
+                    "memory_scope_id",
+                )
+            },
+        )
 
     def _require_current(self):
         if (
             self._closed.is_set()
-            or self._profile.bind_memory_disabled(computer=self._computer) != self._binding
+            or self._profile.bind(computer=self._computer, memory=self._memory) != self._binding
+            or self._read_memory_children() != self._memory_children
         ):
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
 

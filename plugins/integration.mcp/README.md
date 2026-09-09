@@ -10,8 +10,8 @@ OAuth type and the standard authorization profile. The adapter receives bounded
 public documents; it receives no connection object, credential or effect context.
 Core validates its callable's artifact provenance and preserves all supplied
 evidence when normalizing. Publication does not choose the adapter or authorize
-discovery. The explicit adapter-selection and discovery flow is still being
-implemented.
+discovery. Core's explicit adapter-selection and discovery flows are available
+through the CLI and Web Shell.
 No endpoint, token, gateway, default connection, or permission is supplied.
 Normal host connection commands enforce its 1 through 2048 character bound.
 The R&D host selection service offers an expiring compatible-client snapshot
@@ -68,17 +68,15 @@ registration or profile changes invalidate them. The saved selection remains
 inspectable after replacement or restart, and an uncertain result reports its
 selection id. Selection does not grant authorization or make OAuth tools ready.
 
-This R&D checkpoint includes local registration and selection. Core also has
-an internal event-backed first-approval journal with exclusive attempt leases,
-restart inspection and proven pre-exchange cancellation. Its dedicated metadata
-path joins the exact activated provider to direct-operator kernel policy, durable
-one-use dispatch and metadata-only terminal traces. The two-read budget survives
-restart and uncertain acknowledgements cannot replay an attempt. Its live parent
-participants still need the Connect presenter and discovery coordinator. The
-callback receiver, browser ceremony, token custody and OAuth tool readiness are
-still under implementation. The registration command itself does
-not start a receiver or contact the issuer.
-The sealed metadata HTTPS reader has been tested through the activated handler
-and separately with a disposable TLS server. The registry/policy/journal/handler
-path has also passed a disposable integrated test with explicit parent fixtures;
-this does not make a configured OAuth source ready for use.
+Core's CLI and Web Shell now provide Connect, reauthorization, inspection,
+reconciliation, and disconnect. The live flow owns the metadata review,
+provider selection, browser authorization, exact loopback callback, token
+exchange, protected credential custody, and subsequent tool readiness.
+Registration and selection alone do not connect an account or grant tool use.
+Uncertain token requests are not resent automatically; reconciliation only
+finishes already-proven local publication.
+
+See the [Agent tools and OAuth guide](../../docs/development/agent-tools-and-mcp.md)
+for setup, Profile permissions, remembered MCP consent, and recovery. These are
+source-development workflows with disposable integration evidence, not a
+qualified release or proof that a particular remote service is compatible.

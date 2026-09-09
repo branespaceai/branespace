@@ -90,10 +90,13 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         worker_initializer=None,
         session_initializer=None,
         static_bearer=False,
+        base=None,
     ):
-        self.base = remote_fixture.RemoteFunctionToolPreparationTests()
-        self.addCleanup(self.base.doCleanups)
-        self.base.setUp(remote_only=remote_only, static_bearer=static_bearer)
+        self.base = base
+        if self.base is None:
+            self.base = remote_fixture.RemoteFunctionToolPreparationTests()
+            self.addCleanup(self.base.doCleanups)
+            self.base.setUp(remote_only=remote_only, static_bearer=static_bearer)
         h = self.harness = self.base.harness
         prepared = prepare_function_tool_profile(**self.base.arguments())
         computer = profile_fixture.FunctionToolProfilePreparationTests.computer(self, h)

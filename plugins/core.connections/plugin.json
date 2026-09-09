@@ -451,12 +451,62 @@
             "contract_digest": "sha256:2fe7a48b49bb38d78f3b5628c749a00bed958f0cbde44a99760771d43f615fb5"
           }
         ]
+      },
+      {
+        "name": "connection.authorization.oauth.browser.launch",
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.connections",
+            "contract_id": "connection.authorization.oauth.browser.launch.v1",
+            "contract_digest": "sha256:743069bcdced2f28e1062f0a0b220191ce35bb11224c9bc783ac3cd7346236f8"
+          }
+        ]
+      },
+      {
+        "name": "connection.authorization.oauth.code.exchange",
+        "risk_class": "critical",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.connections",
+            "contract_id": "connection.authorization.oauth.code.exchange.v1",
+            "contract_digest": "sha256:851bbe70948e128fa54824aa17408c6ede1cfee01e309d3b09f677ff9ba93452"
+          }
+        ]
+      },
+      {
+        "name": "connection.authorization.oauth.token.refresh",
+        "risk_class": "critical",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.connections",
+            "contract_id": "connection.authorization.oauth.token.refresh.v1",
+            "contract_digest": "sha256:1ca3194716cf173a57e1d5e049b708091c019c821740f8f26b2c0ac56d2c8a93"
+          }
+        ]
       }
     ],
-    "requires": []
+    "requires": [
+      "connection.authorization.oauth.token.refresh"
+    ]
   },
-  "brane_types": ["connection.authorization.oauth.client_registration.v1", "connection.authorization.oauth.client_registration_selection.v1", "connection.authorization.oauth.record.v1", "connection.authorization.oauth.operation.v1", "connection.authorization.oauth.metadata_discovery_approval.v1", "connection.authorization.oauth.effect_invocation.v1"],
-  "relation_types": ["connection.authorization.oauth.client_registration.source.v1", "connection.authorization.oauth.client_registration_selection.registration.v1", "connection.authorization.oauth.connection.v1", "connection.authorization.oauth.operation.authorization.v1", "connection.authorization.oauth.effect.operation.v1"],
+  "brane_types": [
+    "connection.authorization.oauth.client_registration.v1",
+    "connection.authorization.oauth.client_registration_selection.v1",
+    "connection.authorization.oauth.record.v1",
+    "connection.authorization.oauth.operation.v1",
+    "connection.authorization.oauth.metadata_discovery_approval.v1",
+    "connection.authorization.oauth.effect_invocation.v1",
+    "connection.authorization.oauth.ceremony_approval.v1",
+    "connection.authorization.oauth.custody.v1"
+  ],
+  "relation_types": [
+    "connection.authorization.oauth.client_registration.source.v1",
+    "connection.authorization.oauth.client_registration_selection.registration.v1",
+    "connection.authorization.oauth.connection.v1",
+    "connection.authorization.oauth.operation.authorization.v1",
+    "connection.authorization.oauth.effect.operation.v1"
+  ],
   "event_types": [
     "kernel.connection_authorization.oauth.client_registration.published",
     "kernel.connection_authorization.oauth.client_registration.retired",
@@ -469,7 +519,13 @@
     "kernel.connection_authorization.oauth.lifecycle.transitioned",
     "kernel.connection_authorization.oauth.effect.reserved",
     "kernel.connection_authorization.oauth.effect.dispatched",
-    "kernel.connection_authorization.oauth.effect.traced"
+    "kernel.connection_authorization.oauth.effect.traced",
+    "kernel.connection_authorization.oauth.custody.reserved",
+    "kernel.connection_authorization.oauth.custody.observed",
+    "kernel.connection_authorization.oauth.credential_candidate.validated",
+    "kernel.connection_authorization.oauth.binding.published",
+    "kernel.connection_authorization.oauth.credential_pointer.published",
+    "kernel.connection_authorization.oauth.quarantine.recorded"
   ],
   "projections": [],
   "streams": [],

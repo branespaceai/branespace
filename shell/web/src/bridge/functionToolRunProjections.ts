@@ -119,15 +119,16 @@ export function parseFunctionToolInitial(
   );
   const fingerprint = matching(prepared.fingerprint, /^[0-9a-f]{16}$/);
   const challenge = uuid(packet.challenge_id);
+  const variant = `sequential_function_tools${selection.readRequests?.length ? "_delegated" : ""}${selection.responseOperators !== undefined ? "_constructed" : ""}_trusted_host.v1`;
   if (
     prepared.schema_id !==
-      "agent.run.prepare_result.sequential_function_tools_trusted_host.v1" ||
+      `agent.run.prepare_result.${variant}` ||
     prepared.schema_version !== 1 ||
     packet.schema_id !==
-      "agent.run.challenge_packet.sequential_function_tools_trusted_host.v1" ||
+      `agent.run.challenge_packet.${variant}` ||
     packet.schema_version !== 1 ||
     plan.schema_id !==
-      "agent.run.plan.sequential_function_tools_trusted_host.v1" ||
+      `agent.run.plan.${variant}` ||
     plan.schema_version !== 1 ||
     plan.command_origin !== "local.http" ||
     plan.challenge_id !== challenge ||
@@ -143,7 +144,7 @@ export function parseFunctionToolInitial(
     turn.conversation_id !== selection.sessionId ||
     turn.preset_id !== selection.presetId ||
     turn.preset_revision !== selection.presetRevision ||
-    plan.memory_mode !== "disabled" ||
+    !["disabled", "bound"].includes(plan.memory_mode as string) ||
     ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS].includes(
       plan.execution_profile as never,
     ) ||
@@ -151,7 +152,32 @@ export function parseFunctionToolInitial(
       commitment.slice("hmac-sha256:".length, "hmac-sha256:".length + 16)
   )
     throw invalid();
+  if (selection.readRequests?.length) {
+    const entries = plan.function_tool_delegations;
+    if (!Array.isArray(entries) || entries.length !== selection.readRequests.length || entries.some((value, index) => {
+      const entry = requireRecord(value, "Approved read set");
+      const selected = selection.readRequests![index]!;
+      return entry.binding_id !== selected.bindingId || entry.maximum_call_count !== selected.maximumCallCount || !Array.isArray(entry.requests) || entry.requests.length !== selected.arguments.length;
+    })) throw invalid();
+  }
   const issuedAt = timestamp(plan.issued_at);
+  if (selection.responseOperators !== undefined) {
+    const display = requireRecord(plan.response_construction, "Response filters");
+    const selected = requireRecord(display.selection, "Response-filter selection");
+    if (display.schema_id !== "agent.run.function_tools.response_construction.v1" || display.schema_version !== 1 ||
+      display.source_adapter_id !== "agent.run.function_tools.response_source.v1" ||
+      display.construction_port_id !== "agent.run.function_tools.response.before_conversation.v1" ||
+      display.gate_id !== "agent.run.function_tools.conversation_response_gate.v1" ||
+      display.sink_adapter_id !== "agent.run.function_tools.conversation_response_sink.v1" ||
+      display.disclosure_schema_id !== "agent.run.function_tools.conversation_disclosure.v1" ||
+      selected.schema_id !== "agent.run.sequential.response_construction_selection.v1" || selected.schema_version !== 1 ||
+      JSON.stringify(selected.operator_provider_ids) !== JSON.stringify(selection.responseOperators) ||
+      !Array.isArray(display.stages) || display.stages.length !== selection.responseOperators.length ||
+      display.stages.some((item, index) => { const stage = requireRecord(item, "Response filter");
+        return stage.provider_id !== selection.responseOperators![index] || stage.ordinal !== index + 1;
+      })) throw invalid();
+    matching(display.host_role_revision, /^sha256:[0-9a-f]{64}$/);
+  }
   const expiresAt = timestamp(plan.challenge_expires_at);
   requireLiveInterval(issuedAt, expiresAt, parent.issuedAt, parent.expiresAt);
   const rendering = trustedRendering(root.rendering, 8_388_608);
@@ -193,7 +219,8 @@ export async function parseFunctionToolOperation(
   observation: FunctionToolOperationObservation;
   material: OperationConsentMaterial | null;
 }> {
-  const root = requireExactRecord(copy(value, 524_288), [
+  const copied = copy(value, 524_288);
+  const root = requireExactRecord(copied, [
     "job_id",
     "presenter_session_id",
     "state",
@@ -201,6 +228,7 @@ export async function parseFunctionToolOperation(
     "approval_id",
     "approval",
     "rendering",
+    ...(Object.prototype.hasOwnProperty.call(copied, "remember_scopes") ? ["remember_scopes"] : []),
   ]);
   const state = oneOf(root.state, [
     "idle",
@@ -225,6 +253,11 @@ export async function parseFunctionToolOperation(
   if (root.approval === null)
     return { observation: { state, revision, review: null }, material: null };
   const approval = requireRecord(root.approval, "Tool approval");
+  const rememberScopes = root.remember_scopes ?? [];
+  if (!Array.isArray(rememberScopes) || rememberScopes.length > 2 ||
+      new Set(rememberScopes).size !== rememberScopes.length ||
+      rememberScopes.some((scope) => !["conversation", "profile"].includes(scope)) ||
+      (rememberScopes.length > 0 && approval.source_class !== "remote_mcp")) throw invalid();
   const approvalId = uuid(approval.approval_id);
   const rendering = trustedRendering(root.rendering, 393_216);
   const renderingDigest = await sha256(new TextEncoder().encode(rendering));
@@ -268,6 +301,7 @@ export async function parseFunctionToolOperation(
       revision,
       review: Object.freeze({
         reviewId: approvalId,
+        rememberScopes: Object.freeze(rememberScopes) as readonly ("conversation" | "profile")[],
         fingerprint,
         rendering,
         expiresAt,

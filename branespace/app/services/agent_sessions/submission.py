@@ -23,6 +23,7 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.agents.composition_presets import AgentRunCompositionPresetStatus
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
@@ -67,6 +68,8 @@ def submit_function_tool_cli_turn(
     text_blocks,
     generation_id,
     idempotency_key,
+    attachments=(),
+    attachment_egress_confirmed=False,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     """Accept and claim one exact prepared Profile on its foreground owner.
 
@@ -80,11 +83,21 @@ def submit_function_tool_cli_turn(
         text_blocks=text_blocks,
         generation_id=generation_id,
         idempotency_key=idempotency_key,
+        attachments=attachments,
+        attachment_egress_confirmed=attachment_egress_confirmed,
     )
 
 
 def submit_function_tool_web_turn(
-    *, service, roles, session_id, text_blocks, generation_id, idempotency_key
+    *,
+    service,
+    roles,
+    session_id,
+    text_blocks,
+    generation_id,
+    idempotency_key,
+    attachments=(),
+    attachment_egress_confirmed=False,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     """Accept and claim using the presenter's exact host-owned live preparation."""
     from branespace.app.services.agent_sessions.function_tool_preparation import (
@@ -108,6 +121,8 @@ def submit_function_tool_web_turn(
             generation_id=generation_id,
             idempotency_key=idempotency_key,
             web_roles=roles,
+            attachments=attachments,
+            attachment_egress_confirmed=attachment_egress_confirmed,
         )
     except FunctionToolRunRolesUnavailable:
         raise commands.AgentSessionConflict(
@@ -116,7 +131,16 @@ def submit_function_tool_web_turn(
 
 
 def _submit_function_tool_turn(
-    *, service, profile, session_id, text_blocks, generation_id, idempotency_key, web_roles=None
+    *,
+    service,
+    profile,
+    session_id,
+    text_blocks,
+    generation_id,
+    idempotency_key,
+    web_roles=None,
+    attachments=(),
+    attachment_egress_confirmed=False,
 ):
     from branespace.app.services.agent_tools.function_tool_profile_preparation import (
         FunctionToolProfileUnavailable,
@@ -138,6 +162,8 @@ def _submit_function_tool_turn(
                     preset_revision=profile.record.revision,
                     model_id=None,
                     text_blocks=text_blocks,
+                    attachments=attachments,
+                    attachment_egress_confirmed=attachment_egress_confirmed,
                     command_origin=(
                         LOCAL_CLI_COMMAND_ORIGIN if web_roles is None else LOCAL_HTTP_COMMAND_ORIGIN
                     ),
@@ -198,8 +224,6 @@ def _submit_turn(
                     web_presenter_session_id is not None or web_presenter_preacceptance is not None
                 )
             )
-            or attachments
-            or attachment_egress_confirmed
             or actor_id != commands.AGENT_SESSION_ACTOR_ID
         ):
             raise commands.AgentSessionConflict("function-tool turn selection is invalid.")
@@ -279,6 +303,10 @@ def _submit_turn(
     )
     if function_tools:
         execution_profile = _function_tool_profile.record.document.execution_profile
+        if (execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE) != bool(normalized_attachments):
+            raise commands.AgentSessionConflict(
+                "Attachments require the exact contextual tool Profile."
+            )
     try:
         stored_input = store_text_blocks_content(service._app_home, text_blocks)
     except MessageGraphWriteError as exc:

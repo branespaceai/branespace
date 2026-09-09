@@ -302,9 +302,17 @@ def register_admin_parsers(
         dest="connections_command",
         required=True,
     )
+    from branespace.app.cli.commands.oauth_authorizations import (
+        register_oauth_authorization_parsers,
+    )
     from branespace.app.cli.commands.oauth_clients import register_oauth_client_parsers
 
     register_oauth_client_parsers(
+        connection_subcommands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
+    register_oauth_authorization_parsers(
         connection_subcommands,
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,

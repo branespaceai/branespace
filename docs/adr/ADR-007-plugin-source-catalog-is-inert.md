@@ -11,6 +11,10 @@ Amended by ADR-130 on 2026-08-21: the Core repository's top-level
 first-party implementations use independent repositories, and conformance-only
 plugins use an explicitly supplied test-fixture catalog.
 
+Amended by ADR-160 on 2026-09-09: inert connection-authorization declarations
+are bounded manifest data. Discovery does not publish their catalog records;
+that requires host validation and successful exact activation.
+
 ## Context
 
 A filesystem may contain plugin source without the local node trusting,

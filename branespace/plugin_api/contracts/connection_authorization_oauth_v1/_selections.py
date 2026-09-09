@@ -110,6 +110,23 @@ def _slot(value):
     _invalid()
 
 
+def registration_selection_slot(value):
+    """The same closed consumer identity used by the immutable selection record."""
+    return value_digest(
+        "connection.authorization.oauth.client_registration_selection.slot.v1", _slot(value)
+    )
+
+
+def consumer_binding_digest(value):
+    """Preserve remote-source commitments; typed consumers commit their closed parent."""
+    _slot(value)
+    if value["consumer_class"] == "remote_mcp":
+        return value["consumer_binding"]["remote_source_binding_digest"]
+    return value_digest(
+        "connection.authorization.oauth.typed_consumer_binding.v1", value["consumer_binding"]
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class OAuthClientRegistrationSelection:
     """One immutable choice; its slot's current pointer and live parents are checked separately."""

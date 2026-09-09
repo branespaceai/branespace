@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import stat
 from contextlib import closing
@@ -13,6 +14,7 @@ from branespace.app.services.agent_sessions.commands import (
 )
 from branespace.app.services.agent_sessions.operation_workspace import (
     AgentSessionOperationWorkspace,
+    _regular_file_snapshot,
 )
 from branespace.app.services.agent_sessions.turn_context import (
     conversation_context,
@@ -54,17 +56,36 @@ class FunctionToolTurnContextOutcomeUnknown(RuntimeError):
         super().__init__("function_tool_turn_context_outcome_unknown")
 
 
-def prepare_function_tool_cli_turn(*, profile, computer, claimed, computer_predicates):
+def prepare_function_tool_cli_turn(
+    *,
+    profile,
+    computer,
+    claimed,
+    computer_predicates,
+    memory=None,
+    read_requests=(),
+    response_construction=None,
+):
     """Construct the request from one canonical turn; never accept supplied history.
 
-    This text-input slice admits no attachment or optional retained role that
-    its coordinator cannot yet execute. It creates no initial challenge or Run.
+    Attachments retain their exact accepted artifact identity and private model
+    custody. This step creates no initial challenge or Run.
     A selected-context event or workspace is never silently reused on retry.
     """
-    return _prepare_function_tool_turn(profile, computer, claimed, computer_predicates)
+    return _prepare_function_tool_turn(
+        profile,
+        computer,
+        claimed,
+        computer_predicates,
+        memory=memory,
+        read_requests=read_requests,
+        response_construction=response_construction,
+    )
 
 
-def prepare_function_tool_web_turn(*, roles, claimed, computer_predicates):
+def prepare_function_tool_web_turn(
+    *, roles, claimed, computer_predicates, read_requests=(), response_construction=None
+):
     """Read canonical context only for the exact accepted Web presenter and roles."""
     from branespace.app.services.agent_sessions.function_tool_preparation import (
         PreparedFunctionToolRunRoles,
@@ -73,18 +94,42 @@ def prepare_function_tool_web_turn(*, roles, claimed, computer_predicates):
     if type(roles) is not PreparedFunctionToolRunRoles:
         raise FunctionToolTurnContextUnavailable()
     return _prepare_function_tool_turn(
-        roles.profile, roles.computer, claimed, computer_predicates, web_roles=roles
+        roles.profile,
+        roles.computer,
+        claimed,
+        computer_predicates,
+        web_roles=roles,
+        memory=roles.memory,
+        read_requests=read_requests,
+        response_construction=response_construction,
     )
 
 
-def _prepare_function_tool_turn(profile, computer, claimed, computer_predicates, *, web_roles=None):
+def _prepare_function_tool_turn(
+    profile,
+    computer,
+    claimed,
+    computer_predicates,
+    *,
+    web_roles=None,
+    memory=None,
+    read_requests=(),
+    response_construction=None,
+):
     try:
         if web_roles is not None:
             web_roles.require_current()
         with profile.mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
                 lambda: _prepare(
-                    profile, computer, claimed, computer_predicates, web_roles=web_roles
+                    profile,
+                    computer,
+                    claimed,
+                    computer_predicates,
+                    web_roles=web_roles,
+                    memory=memory,
+                    read_requests=read_requests,
+                    response_construction=response_construction,
                 )
             )
     except TransactionOutcomeUnknownError:
@@ -93,7 +138,20 @@ def _prepare_function_tool_turn(profile, computer, claimed, computer_predicates,
         raise FunctionToolTurnContextUnavailable() from None
 
 
-def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
+def _prepare(
+    profile,
+    computer,
+    claimed,
+    computer_predicates,
+    *,
+    web_roles,
+    memory,
+    read_requests=(),
+    response_construction=None,
+):
+    from branespace.app.services.agent_runs.function_tools.delegation_preparation import (
+        materialize_function_tool_read_requests,
+    )
     from branespace.app.services.agent_runs.function_tools.initial_preparation import (
         prepare_function_tool_initial_consent,
         prepare_function_tool_web_initial_consent,
@@ -103,7 +161,7 @@ def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
         require_unbound_function_tool_turn,
     )
 
-    binding = profile.bind_memory_disabled(computer=computer)
+    binding = profile.bind(computer=computer, memory=memory)
     presenter = computer._web_presenter_context_for_operation_approval()
     origin = "local.cli" if web_roles is None else "local.http"
     presenter_id = None if presenter is None else presenter.session.presenter_session_id
@@ -111,10 +169,6 @@ def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
         (presenter is not None) != (web_roles is not None)
         or claimed.command_origin != origin
         or claimed.web_presenter_session_id != presenter_id
-        or claimed.attachments
-        or profile.record.document.memory_mode.value != "disabled"
-        or profile.image_generation is not None
-        or profile.web_search is not None
     ):
         raise ValueError
     sessions = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
@@ -127,6 +181,17 @@ def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
             require_function_tool_context_authority(connection, profile=profile, binding=binding)
             blocks = sessions.read_submitted_text_blocks(
                 claimed=claimed, generation_id=claimed.claimed_generation_id
+            )
+            artifact_inputs = (
+                ()
+                if not claimed.attachments
+                else tuple(
+                    block
+                    for block in sessions.read_submitted_request_blocks(
+                        claimed=claimed, generation_id=claimed.claimed_generation_id
+                    )
+                    if block["type"] == "artifact"
+                )
             )
             _require_submitted_input(
                 connection, home=profile.home, turn=claimed, text_blocks=blocks
@@ -142,7 +207,7 @@ def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
             if web_roles is not None:
                 web_roles.require_current()
     workspace = AgentSessionOperationWorkspace.prepare(
-        home=profile.home, turn_id=claimed.turn_id, attachments=()
+        home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
     )
     request = {
         "schema_version": 1,
@@ -165,13 +230,22 @@ def _prepare(profile, computer, claimed, computer_predicates, *, web_roles):
         computer_cwd=str(workspace.work),
         computer_predicates=computer_predicates,
         operation_workspace=workspace,
+        memory=memory,
+        artifact_inputs=artifact_inputs,
+        function_tool_delegations=materialize_function_tool_read_requests(profile, read_requests),
+        response_construction=response_construction,
     )
-    with (
-        closing(connect_existing_database(database_path(profile.home))) as connection,
-        SQLiteUnitOfWork(connection).transaction(),
-    ):
-        if require_unbound_function_tool_turn(connection, consent=prepared) != claimed:
-            raise ValueError
+    try:
+        with (
+            closing(connect_existing_database(database_path(profile.home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            if require_unbound_function_tool_turn(connection, consent=prepared) != claimed:
+                raise ValueError
+    except BaseException:
+        if prepared.memory_owner is not None:
+            prepared.memory_owner.revoke()
+        raise
     return prepared
 
 
@@ -199,8 +273,7 @@ def require_function_tool_turn_context(connection, *, consent, rows):
     turn, profile = rows.turn, consent.profile
     require_function_tool_context_authority(connection, profile=profile, binding=consent.binding)
     if (
-        turn.attachments
-        or turn.conversation_authority_agent_provider_id
+        turn.conversation_authority_agent_provider_id
         != consent.binding.payload["agent_provider_id"]
         or turn.conversation_authority_agent_provider_plugin_id
         != consent.binding.payload["agent_provider_plugin_id"]
@@ -239,8 +312,20 @@ def require_function_tool_turn_context(connection, *, consent, rows):
             or metadata.st_mode & 0o077
         ):
             raise ValueError
-    if workspace.inspect_output_budget().names or any(workspace.inputs.iterdir()):
+    artifacts = (
+        ()
+        if not turn.attachments
+        else tuple(
+            block
+            for block in AgentSessionService(
+                app_home=profile.home, plugin_source_roots=profile.source_roots
+            ).read_submitted_request_blocks(claimed=turn, generation_id=turn.claimed_generation_id)
+            if block["type"] == "artifact"
+        )
+    )
+    if artifacts != consent.artifact_inputs or workspace.inspect_output_budget().names:
         raise ValueError
+    _require_input_files(workspace.inputs, turn.attachments, artifacts)
     plan = consent.prepare_result.plan.payload
     if plan["computer_cwd"] != str(workspace.work) or plan["request"]["metadata"] != {
         "branespace.conversation_turn.v1": turn_binding(turn),
@@ -248,6 +333,40 @@ def require_function_tool_turn_context(connection, *, consent, rows):
         "branespace.operation_workspace.v1": operation_workspace(workspace),
     }:
         raise ValueError
+
+
+def _require_input_files(directory, attachments, artifacts):
+    """Prove the initial local copies before computer or model custody transfers."""
+    expected = {
+        f"{attachment.position:02d}-{attachment.display_name}": artifact
+        for attachment, artifact in zip(attachments, artifacts, strict=True)
+    }
+    names = tuple(directory.iterdir())
+    if len(names) != len(expected) or {path.name for path in names} != set(expected):
+        raise ValueError
+    for path in names:
+        artifact = expected[path.name]
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            metadata = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_nlink != 1
+                or metadata.st_uid != os.geteuid()
+                or metadata.st_mode & 0o077
+                or metadata.st_size != artifact["size_bytes"]
+            ):
+                raise ValueError
+            with os.fdopen(os.dup(descriptor), "rb") as stream:
+                content = stream.read(artifact["size_bytes"] + 1)
+            if (
+                content != base64.b64decode(artifact["data"], validate=True)
+                or _regular_file_snapshot(os.fstat(descriptor)) != _regular_file_snapshot(metadata)
+                or _regular_file_snapshot(path.lstat()) != _regular_file_snapshot(metadata)
+            ):
+                raise ValueError
+        finally:
+            os.close(descriptor)
 
 
 def _require_selection(connection, profile, binding, claimed, origin, presenter_id):

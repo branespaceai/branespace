@@ -45,6 +45,61 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_conversation_construction_matches_its_exact_consented_host_roles(self):
+        from branespace.kernel.domain.agent_tools.response_construction import (
+            construction_display,
+            validate_construction_display,
+        )
+
+        section = companion(159).split("### Explicit conversation response construction", 1)[1]
+        preimage = json.loads(re.search(r"```json\n(.*?)\n```", section, re.DOTALL).group(1))
+        display = construction_display(
+            selection={
+                "schema_id": "agent.run.sequential.response_construction_selection.v1",
+                "schema_version": 1,
+                "operator_provider_ids": [],
+            },
+            stages=[],
+        )
+        self.assertEqual(
+            display["host_role_revision"],
+            "sha256:" + hashlib.sha256(canonical_json_bytes(preimage)).hexdigest(),
+        )
+        for field in (
+            "source_adapter_id",
+            "construction_port_id",
+            "gate_id",
+            "sink_adapter_id",
+            "disclosure_schema_id",
+        ):
+            self.assertIn(display[field], preimage["roles"])
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_construction_display({**display, field: "substituted.v1"})
+        with self.assertRaises(ValueError):
+            validate_construction_display({**display, "host_role_revision": "sha256:" + "0" * 64})
+
+    def test_remembered_mcp_consent_amendment_closes_record_and_authenticated_scope(self):
+        from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
+            TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID,
+        )
+        from branespace.kernel.domain.agent_tools.remembered_approvals import (
+            _FIELDS,
+            REMEMBERED_TOOL_APPROVAL_SCHEMA,
+        )
+
+        text = (
+            companion(159)
+            .split("#### Explicit remembered MCP consent", 1)[1]
+            .split("The plan envelope", 1)[0]
+        )
+        for name in _FIELDS:
+            self.assertIn("`" + name + "`", text)
+        self.assertIn(REMEMBERED_TOOL_APPROVAL_SCHEMA, text)
+        self.assertIn(TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID, text)
+        self.assertIn("`conversation | profile`", text)
+        self.assertIn("preserves\nearlier effect evidence", text)
+        self.assertIn("owner-approved amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_authorization_replay_events_retain_the_metadata_they_introduce(self):
         text = companion(160)
         for kind, record_name, digest_name in (

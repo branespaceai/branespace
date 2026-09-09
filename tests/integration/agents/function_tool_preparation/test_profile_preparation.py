@@ -64,7 +64,14 @@ from tools.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolProfilePreparationTests(unittest.TestCase):
-    def harness(self, *, native=False, profile=FUNCTION_TOOLS_PROFILE):
+    def harness(
+        self,
+        *,
+        native=False,
+        profile=FUNCTION_TOOLS_PROFILE,
+        construction=False,
+        construction_fails=False,
+    ):
         harness = fixture.FunctionToolModelMoveTests()
         self.addCleanup(harness.doCleanups)
         artifacts = (
@@ -98,7 +105,30 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         for plugin_id in ("ai.branespace.core.computer_resources", COMPUTER_PLUGIN_ID):
             install_enable_activate_plugin(harness.home, plugin_id, harness.root)
         if native:
-            self.install_native(harness)
+            FunctionToolProfilePreparationTests.install_native(self, harness)
+        if construction:
+            from tests.support.agents.sequential_runtime import (
+                RESPONSE_CONSTRUCTION_PLUGIN_ID,
+                _copy_response_construction_provider,
+            )
+
+            _copy_response_construction_provider(harness.root)
+            if construction_fails:
+                handler = (
+                    harness.root
+                    / "provider_public_text_link_filter"
+                    / "public_text_link_filter_provider.py"
+                )
+                handler.write_text(
+                    handler.read_text().replace(
+                        '    try:\n        payload = object.__getattribute__(request, "payload")',
+                        '    raise RuntimeError("private filter failure")\n'
+                        '    try:\n        payload = object.__getattribute__(request, "payload")',
+                    )
+                )
+            install_enable_activate_plugin(
+                harness.home, RESPONSE_CONSTRUCTION_PLUGIN_ID, harness.root
+            )
         asyncio.run(harness.mounted.stop())
         harness.mounted = mount_plugin_runtime(
             home=harness.home,
@@ -143,7 +173,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         ).record
         return harness
 
-    def install_native(self, harness):
+    def install_native(self, harness, *, handler_source=None):
         shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.tools", harness.root / "core.tools")
         install_enable_activate_plugin(harness.home, "ai.branespace.core.tools", harness.root)
         claims = {
@@ -173,6 +203,10 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         harness.native_control = harness.home / "fixture-native-availability"
         manifest["runtime_artifacts"] = ["runtime.py"]
         harness.native_control.write_text("available")
+        handler_source = handler_source or (
+            "def handler(request, context):\n"
+            '    raise AssertionError("Native effects must not run during preparation")\n'
+        )
         options_fixture._install(
             harness.root,
             harness.home,
@@ -180,8 +214,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
             manifest,
             f"""
 from pathlib import Path
-def handler(request, context):
-    raise AssertionError("Native effects must not run during preparation")
+{handler_source}
 def resolver(capability, provider):
     def options(query, context):
         return {{"schema_id": "agent.tool.provider_options.v1", "schema_version": 1,

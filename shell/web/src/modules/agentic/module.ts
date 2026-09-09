@@ -28,7 +28,7 @@ import type {
   SequentialCompositionPreset,
   SequentialCompositionPresetList,
 } from "../../contracts/onboarding";
-import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../contracts/functionTools";
+import { CONTEXTUAL_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../contracts/functionTools";
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "./functionToolProfiles";
 import { FunctionToolRunControls } from "./functionToolControls";
 import {
@@ -3393,8 +3393,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       return;
     }
     const sequentialPreset = profile.preset;
-    if (toolProfile && this.#attachments.length > 0) {
-      renderNotice(elements.result, "Remove attached files to send a text message with this tool Profile.", "warning");
+    if (toolProfile && (toolProfile.executionProfile === CONTEXTUAL_FUNCTION_TOOLS) !== (this.submissionAttachments().length > 0)) {
+      renderNotice(elements.result, toolProfile.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
+        ? "Attach a file for this contextual tool Profile."
+        : "Choose a contextual tool Profile to include attached files.", "warning");
       return;
     }
     const goal = elements.goal.value;
@@ -3436,7 +3438,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     try {
       let submission: AgentSessionTurnSubmissionOutcome;
       if (toolProfile && toolOperations && toolSelection) {
-        submission = await toolOperations.submit({ ...toolSelection, sessionId: session.summary.sessionId, goalTextBlocks: [goal], signal: request.signal });
+        submission = await toolOperations.submit({ ...toolSelection, sessionId: session.summary.sessionId, goalTextBlocks: [goal], attachments: submittedAttachments, attachmentEgressConfirmed: submittedAttachments.length > 0, signal: request.signal });
       } else {
         if (companion === undefined) throw new Error("Conversation Profile is unavailable.");
         submission = await operations.submitAgentSessionTurn({
@@ -3510,8 +3512,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   private async importFiles(files: readonly File[]): Promise<void> {
     const elements = this.#elements;
     const operations = this.#operations;
-    if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY) {
-      if (elements) renderNotice(elements.result, "This tool Profile currently accepts text messages. Choose another Profile to attach files.", "warning");
+    if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY && this.#selectedProfile.preset.executionProfile !== CONTEXTUAL_FUNCTION_TOOLS) {
+      if (elements) renderNotice(elements.result, "Choose a contextual tool Profile to attach files.", "warning");
       return;
     }
     if (
@@ -3819,7 +3821,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       locked || !authorityAvailable || !sessionsAvailable || !presetSelected || sessionActive;
     elements.attachments.disabled =
       locked ||
-      functionProfile ||
+      (functionProfile && this.#selectedProfile?.preset.executionProfile !== CONTEXTUAL_FUNCTION_TOOLS) ||
       !authorityAvailable ||
       this.#attachments.length >= MAX_COMPOSED_ARTIFACTS;
     for (const remove of elements.attachmentList.querySelectorAll("button")) {
@@ -3837,7 +3839,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       !modelSelected ||
       !sequentialReady ||
       !authorityActive ||
-      (functionProfile && this.#attachments.length > 0) ||
+      (functionProfile && (this.#selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS) !== (this.submissionAttachments().length > 0)) ||
       sessionActive ||
       elements.goal.value.trim().length === 0;
     setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable

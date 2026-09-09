@@ -205,6 +205,19 @@ def _prepare_untyped_capability_provider_invocation(
     mounted_runtime = runtime_loading_result
     if mounted_runtime is None and preparation.preflight is not None:
         mounted_runtime = getattr(preparation.preflight, "runtime_loading_result", None)
+    oauth_admission = None
+    if (
+        preparation.preparation_state == "ready"
+        and mounted_runtime is not None
+        and any(
+            facet.descriptor.payload["provider_id"]
+            == preparation.request_envelope.selected_provider_id
+            for facet in mounted_runtime.authorization_resources
+        )
+    ):
+        from .oauth_admission import DirectOAuthAdmission
+
+        oauth_admission = DirectOAuthAdmission(preparation.request_envelope, mounted_runtime)
     return PreparedCapabilityProviderInvocation(
         preparation=preparation,
         request_envelope=preparation.request_envelope,
@@ -212,6 +225,7 @@ def _prepare_untyped_capability_provider_invocation(
         plugin_source_roots=source_roots,
         vault=vault,
         runtime_loading_result=mounted_runtime,
+        _oauth_admission=oauth_admission,
     )
 
 
@@ -351,6 +365,17 @@ def _invoke_untyped_prepared_capability_provider(
     )
     if handler_ref is None:
         return handler_missing_result(preparation=preparation)
+
+    from .oauth import invoke_oauth_provider_if_selected
+
+    oauth_result = invoke_oauth_provider_if_selected(
+        prepared=prepared,
+        runtime=runtime,
+        handler=handler_ref,
+        pre_handler_check=pre_handler_check,
+    )
+    if oauth_result is not None:
+        return oauth_result
 
     return invoke_provider_handler(
         preparation=preparation,

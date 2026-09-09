@@ -16,12 +16,18 @@ from branespace.app.services.agent_tools.function_tool_profile_preparation impor
     prepare_function_tool_profile,
 )
 from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
+from branespace.app.services.connections.remote_catalog_authority import (
+    RemoteCatalogAuthority,
+    RemoteCatalogAuthorityUnavailable,
+)
 from branespace.app.services.connections.remote_catalog_bindings import (
     RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.remote_catalog_discovery import (
+    RemoteCatalogDiscovery,
+    RemoteCatalogDiscoveryUnavailable,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -30,6 +36,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
@@ -156,15 +163,21 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             remote_catalog=self.catalog,
         )
         self.addCleanup(options.close)
+        model_query = QUERY | {
+            "model_contract_id": "model.infer.contextual_tools.v1"
+            if harness.preset.document.execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+            else "model.infer.tools.v1"
+        }
         snapshot = options.issue(
-            **QUERY, remote_catalog_operation_ids=(self.observation.operation_id,)
+            **model_query,
+            remote_catalog_operation_ids=(self.observation.operation_id,),
         )
         typed = [
             item.binding_id for item in snapshot.options if item.source_class == "typed_capability"
         ]
         remote = [item.binding_id for item in snapshot.options if item.source_class == "remote_mcp"]
         bindings = options.resolve(
-            **QUERY,
+            **model_query,
             tool_options_snapshot_id=snapshot.tool_options_snapshot_id,
             binding_ids=[*(() if remote_only else (typed[0],)), *reversed(remote)],
         )
@@ -213,15 +226,24 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
-    def test_missing_expired_or_restarted_custody_cannot_refresh_the_saved_profile(self):
+    def test_saved_definitions_survive_discovery_custody_loss_without_refresh_or_renewal(self):
         prepared = prepare_function_tool_profile(**self.arguments())
         restarted = RemoteCatalogDiscovery(authority=self.authority)
         self.addCleanup(restarted.close)
         before = self.harness.events.list_events()
         with patch("socket.getaddrinfo", side_effect=AssertionError("Preparation rediscovered")):
-            for owner in (None, restarted):
-                with self.subTest(owner=owner), self.assertRaises(FunctionToolProfileUnavailable):
-                    prepare_function_tool_profile(**(self.arguments() | {"remote_catalog": owner}))
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                prepare_function_tool_profile(**(self.arguments() | {"remote_catalog": None}))
+            recovered = prepare_function_tool_profile(
+                **(self.arguments() | {"remote_catalog": restarted})
+            )
+            self.assertEqual(
+                tuple(item.binding for item in recovered.remote_tools),
+                tuple(item.binding for item in prepared.remote_tools),
+            )
+            recovered.require_current()
+            with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
+                restarted.observation(operation_id=self.observation.operation_id)
             with (
                 ThreadPoolExecutor(max_workers=1) as pool,
                 self.assertRaises(FunctionToolProfileUnavailable),
@@ -231,8 +253,14 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             self.catalog._observations[self.observation.operation_id] = replace(
                 item, cutoff_ns=time.monotonic_ns() - 1
             )
-            with self.assertRaises(FunctionToolProfileUnavailable):
-                prepared.require_current()
+            prepared.require_current()
+            with (
+                patch(
+                    "time.time_ns", return_value=self.observation.expires_at_epoch_ms * 1_000_000
+                ),
+                self.assertRaises(FunctionToolProfileUnavailable),
+            ):
+                prepare_function_tool_profile(**(self.arguments() | {"remote_catalog": restarted}))
             self.assertEqual(
                 restarted.inspect_operation(operation_id=self.observation.operation_id).status,
                 "observed",
@@ -254,6 +282,50 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 prepared.remote_tools[0].require_current()
         self.assertEqual(self.harness.events.list_events(), before)
+
+    def test_saved_static_recipient_is_revalidated_without_browser_custody_or_secret_reads(self):
+        fixture = RemoteFunctionToolPreparationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp(remote_only=True, static_bearer=True)
+        harness = fixture.harness
+        authority = RemoteCatalogAuthority(
+            home=harness.home, plugin_source_roots=(harness.root,), mounted_runtime=harness.mounted
+        )
+        self.addCleanup(authority.close)
+        catalog = RemoteCatalogDiscovery(authority=authority, vault=fixture.vault)
+        self.addCleanup(catalog.close)
+        fixture.catalog.close()
+        before = harness.events.list_events()
+        with (
+            patch(
+                "socket.getaddrinfo",
+                side_effect=AssertionError("Metadata revalidation used networking"),
+            ),
+            patch.object(
+                type(fixture.vault),
+                "read_secret",
+                side_effect=AssertionError("Metadata revalidation read a secret"),
+            ),
+        ):
+            prepared = prepare_remote_function_tools(
+                catalog=catalog,
+                bindings=harness.preset.document.function_tool_bindings,
+                home=harness.home,
+                roots=(harness.root,),
+                mounted=harness.mounted,
+            )
+            self.assertEqual(len(prepared), 2)
+            for item in prepared:
+                item.require_current()
+            # Existing acceptance can support invocation metadata. A new catalog
+            # grant still requires its original trusted recipient-review surface.
+            selected = catalog._saved_binding_observation_at(
+                prepared[0].binding.payload["observed_catalog_revision"],
+                prepared[0].binding.payload["remote_client_options_snapshot_id"],
+            )
+            with self.assertRaises(RemoteCatalogAuthorityUnavailable):
+                authority._derive_authority(selected.selection, selected.generation)
+        self.assertEqual(harness.events.list_events(), before)
 
     def test_changed_invoke_callable_invalidates_the_retained_route(self):
         prepared = prepare_function_tool_profile(**self.arguments())

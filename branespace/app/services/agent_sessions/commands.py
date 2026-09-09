@@ -1522,6 +1522,7 @@ class AgentSessionService:
         agent_run_invocation_id: str,
         artifacts: AgentRunArtifactPublication | None = None,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+        _constructed_output=None,
     ) -> AgentSessionTurnRecord:
         """Publish one freshly proven ADR-123 terminal result into its conversation."""
 
@@ -1554,10 +1555,22 @@ class AgentSessionService:
             artifact_drafts = artifacts.artifacts
         else:
             raise AgentSessionConflict("sequential Agent Run artifact output is invalid.")
+        construction_provenance = None
+        output_blocks = response.payload["output"]
+        if _constructed_output is not None:
+            from branespace.app.services.agent_runs.function_tools.construction_execution import (
+                ConstructedFunctionToolOutput,
+            )
+
+            if type(_constructed_output) is not ConstructedFunctionToolOutput:
+                raise AgentSessionConflict("constructed output custody is invalid.")
+            output_blocks, construction_provenance = _constructed_output.claim(
+                response=response, turn=claimed
+            )
         try:
             stored_output = store_text_blocks_content(
                 self._app_home,
-                tuple(block["text"] for block in response.payload["output"]),
+                tuple(block["text"] for block in output_blocks),
             )
         except MessageGraphWriteError as exc:
             raise AgentSessionUnavailable(
@@ -1628,6 +1641,20 @@ class AgentSessionService:
                         move_id=move_id,
                         actor_id=actor_id,
                     )
+                    if construction_provenance is not None:
+                        from branespace.kernel.domain.agent_tools.response_construction import (
+                            CONSTRUCTION_EVENT,
+                        )
+
+                        events.append(
+                            event_type=CONSTRUCTION_EVENT,
+                            actor_id=actor_id,
+                            source=AGENT_SESSION_TURN_EVENT_SOURCE,
+                            payload={
+                                **construction_provenance,
+                                "output_message_id": output.message_id,
+                            },
+                        )
                     event = events.append(
                         event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
                         actor_id=actor_id,

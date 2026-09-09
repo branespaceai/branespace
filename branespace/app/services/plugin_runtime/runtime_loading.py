@@ -320,6 +320,12 @@ def load_plugin_runtime_providers(
             if result.plugin_id in loaded_plugin_ids
             for item in result._authorization_metadata_adapters
         ),
+        authorization_resources=tuple(
+            item
+            for result in plugin_results
+            if result.plugin_id in loaded_plugin_ids
+            for item in result._authorization_resources
+        ),
         domain_record_external_authorities=domain_record_external_authorities,
         agent_tool_provider_option_resolvers=agent_tool_provider_option_resolvers,
         model_provider_option_resolvers=model_provider_option_resolvers,

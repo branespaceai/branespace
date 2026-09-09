@@ -52,14 +52,14 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       "conversation_context",
       "agent_use",
       "leaf_effect",
+      "native_image_generation",
+      "native_web_search",
+      "memory_retention",
+      "memory_embedding",
     ]),
     grant: {
       callerPluginId: string(g.caller_plugin_id),
-      capabilityName: oneOf(g.capability_name, [
-        "model.infer",
-        "agent.run.tool_use",
-        "mcp.tool.invoke",
-      ]),
+      capabilityName: requirePattern(g.capability_name, /^[a-z][a-z0-9_.-]{0,254}$/, "Capability name"),
       riskClass: oneOf(g.risk_class, ["low", "medium", "high", "critical"]),
       authorityScopeSchemaId: oneOf(g.authority_scope_schema_id, [
         "model.infer.tools.authority_scope.v1",
@@ -67,6 +67,11 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
         "agent.run.conversation_context_egress_authority_scope.v3",
         "agent.run.tool_use.authority_scope.v1",
         "mcp.tool.invoke.authority_scope.v1",
+        "agent.tool.read.authority_scope.v1",
+        "image.generate.authority_scope.v2",
+        "web.search.authority_scope.v1",
+        "model.infer.authority_scope.v1",
+        "model.embed.authority_scope.v1",
       ]),
       authorityScopeDigest: digest(g.authority_scope_digest),
     },
@@ -83,12 +88,12 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
     operationApprovalClass:
       r.operation_approval_class === null
         ? null
-        : oneOf(r.operation_approval_class, ["per_operation"]),
+        : oneOf(r.operation_approval_class, ["per_operation", "run_delegated"]),
     revocationScope: oneOf(r.revocation_scope, ["all_exact_grant_dependents"]),
     authenticationClass:
       r.authentication_class === null
         ? null
-        : oneOf(r.authentication_class, ["none", "static_bearer"]),
+        : oneOf(r.authentication_class, ["none", "static_bearer", "oauth_bearer"]),
   };
   if ((item.grantStatus === "missing") !== (item.grantRevision === null))
     invalid();
@@ -110,17 +115,34 @@ function requirement(value: unknown): FunctionToolGrantRequirement {
       item.effectClass !== "model_inference"
     )
       invalid();
+  } else if (item.role === "native_image_generation" || item.role === "native_web_search") {
+    const image = item.role === "native_image_generation";
+    if (item.grant.capabilityName !== (image ? "image.generate" : "web.search") ||
+        scope !== (image ? "image.generate.authority_scope.v2" : "web.search.authority_scope.v1") ||
+        item.grant.riskClass !== "high" || item.toolBindingId !== null ||
+        item.operationApprovalClass !== null || item.authenticationClass !== null ||
+        item.effectClass !== (image ? "image_generation" : "web_search")) invalid();
+  } else if (item.role === "memory_retention" || item.role === "memory_embedding") {
+    const capability = item.role === "memory_retention" ? "model.infer" : "model.embed";
+    if (item.grant.capabilityName !== capability || scope !== `${capability}.authority_scope.v1` ||
+        item.grant.riskClass !== "high" || item.toolBindingId !== null ||
+        item.operationApprovalClass !== null || item.authenticationClass !== null ||
+        item.effectClass !== item.role) invalid();
   } else {
-    const capability =
-      item.role === "agent_use" ? "agent.run.tool_use" : "mcp.tool.invoke";
+    const typed = item.effectClass === "read_only";
+    const use = item.role === "agent_use";
+    const capability = use ? "agent.run.tool_use" : "mcp.tool.invoke";
+    const expectedScope = typed && !use ? "agent.tool.read.authority_scope.v1" : `${capability}.authority_scope.v1`;
     if (
-      item.grant.capabilityName !== capability ||
-      scope !== `${capability}.authority_scope.v1` ||
-      item.grant.riskClass !== "critical" ||
+      ((!typed || use) && item.grant.capabilityName !== capability) ||
+      scope !== expectedScope ||
+      ((!typed || use) && item.grant.riskClass !== "critical") ||
       item.toolBindingId === null ||
-      item.operationApprovalClass !== "per_operation" ||
+      !(typed ? ["per_operation", "run_delegated"] : ["per_operation"]).includes(item.operationApprovalClass ?? "") ||
       item.authenticationClass === null ||
-      item.effectClass !== "unclassified_external"
+      (!typed && item.effectClass !== "unclassified_external") ||
+      (typed && item.authenticationClass === "static_bearer") ||
+      item.dataEgressClass !== (typed && item.authenticationClass === "none" ? "none" : "external_provider")
     )
       invalid();
   }
@@ -146,13 +168,18 @@ export function parseFunctionToolGrantReview(
     "predicate_count",
     "computer_approval_class",
   ]);
-  const requirements = array(r.requirements, 66).map(requirement);
-  if (requirements.length < 2 || requirements.length % 2 !== 0) invalid();
+  const requirements = array(r.requirements, 70).map(requirement);
+  if (requirements.length < 2) invalid();
   unique(requirements.map((item) => item.requirementId));
   const [model, context] = requirements as [
     FunctionToolGrantRequirement,
     FunctionToolGrantRequirement,
   ];
+  const memoryRoles = ["memory_retention", "memory_embedding"];
+  const memories = requirements.filter((item) => memoryRoles.includes(item.role));
+  if (memories.length && (memories.length !== 2 ||
+      memories[0]!.grant.callerPluginId !== memories[1]!.grant.callerPluginId ||
+      memories[0]!.grant.callerPluginId === model.grant.callerPluginId)) invalid();
   if (
     model.role !== "model_tools" ||
     context.role !== "conversation_context" ||
@@ -160,17 +187,26 @@ export function parseFunctionToolGrantReview(
     model.dataEgressClass !== context.dataEgressClass ||
     model.grant.riskClass !== context.grant.riskClass ||
     requirements.some(
-      (item) => item.grant.callerPluginId !== model.grant.callerPluginId,
+      (item) => !memoryRoles.includes(item.role) && item.grant.callerPluginId !== model.grant.callerPluginId,
     )
   )
     invalid();
   const bindings: string[] = [];
-  for (let i = 2; i < requirements.length; i += 2) {
-    const use = requirements[i]!;
-    const leaf = requirements[i + 1]!;
+  const tools = requirements.slice(2).filter((item) => item.role === "agent_use" || item.role === "leaf_effect");
+  const natives = requirements.slice(2 + tools.length);
+  const nativeOrder = ["native_image_generation", "native_web_search", "memory_retention", "memory_embedding"];
+  const nativeRoles = natives.map((item) => item.role);
+  if (tools.length % 2 !== 0 ||
+      [...tools, ...natives].some((item, index) => item !== requirements[index + 2]) ||
+      JSON.stringify(nativeRoles) !== JSON.stringify(nativeOrder.filter((role) => nativeRoles.includes(role as FunctionToolGrantRequirement["role"])))) invalid();
+  for (let i = 0; i < tools.length; i += 2) {
+    const use = tools[i]!;
+    const leaf = tools[i + 1]!;
     if (
       use.role !== "agent_use" ||
       leaf.role !== "leaf_effect" ||
+      use.effectClass !== leaf.effectClass ||
+      use.operationApprovalClass !== leaf.operationApprovalClass ||
       use.toolBindingId !== leaf.toolBindingId ||
       use.destination !== leaf.destination ||
       use.authenticationClass !== leaf.authenticationClass ||

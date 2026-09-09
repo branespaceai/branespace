@@ -38,11 +38,22 @@ Branespace is currently a local-first, same-user, trusted-host system:
   acceptance alone does not claim those features are implemented or qualified.
   A model-authored tool call needs the exact Profile binding, Agent and leaf
   grants, live provider/connection authority, and informed argument approval.
+  MCP users may explicitly remember consent for future arguments to the exact
+  tool and connection in a conversation or selected Profile. This is separate
+  from ordinary grants, revocable, and invalidated by relevant binding changes;
+  it does not lower registered risk or authorize replay of uncertain effects.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
   unconfirmed tool effect remains `outcome_unknown` and is never replayed.
   Job-specific tool-signing keys derive from the private parent presenter key;
   HTTP returns only public derivation metadata. A command bearer cannot fetch
   that signing key or substitute for argument consent.
+- Explicit response filters for function-tool conversations use a separate,
+  initially approved construction stack. They receive final text after model
+  and Memory processing; generated artifacts keep their own publication rules.
+  Only gated text and content-free provenance become canonical conversation
+  output. A required filter failure withholds text and preserves Run truth;
+  restart or duplicate submission does not replay construction. This is not a
+  sanitizer or a retroactive confidentiality guarantee.
 - Bearer-authenticated MCP and OAuth typed resources join the credential-
   confidentiality TCB: the user and host policy must accept the exact recipient
   as trusted not to reflect the credential. Its returned content remains

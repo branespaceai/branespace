@@ -659,7 +659,7 @@ def _require_function_tool_consent(value, *, binding_digest, physical_resource_l
     from branespace.app.services.agent_runs.function_tools.initial_preparation import (
         PreparedFunctionToolInitialConsent,
     )
-    from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_PLAN_SCHEMA_ID
+    from branespace.kernel.domain.agent_tools.initial_consent import is_function_tool_variant
 
     if (
         type(value) is not PreparedFunctionToolInitialConsent
@@ -667,7 +667,7 @@ def _require_function_tool_consent(value, *, binding_digest, physical_resource_l
         or value.binding.digest != binding_digest
         or value.binding.payload["schema_id"] != "agent.run.sequential.binding.v2"
         or value.computer.physical_resource_lock_id != physical_resource_lock_id
-        or value.prepare_result.plan.payload["schema_id"] != FUNCTION_TOOL_PLAN_SCHEMA_ID
+        or not is_function_tool_variant(value.prepare_result.plan.payload, "plan")
     ):
         raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
     return value

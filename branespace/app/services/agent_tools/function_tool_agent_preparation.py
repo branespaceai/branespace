@@ -73,6 +73,7 @@ class PreparedFunctionToolAgent:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         document: SequentialAgentRunFunctionToolPresetDocument,
+        _fresh_runtime: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         if mounted_runtime is not self.mounted_runtime:
             raise FunctionToolAgentUnavailable("function_tool_agent_stale")
@@ -82,6 +83,7 @@ class PreparedFunctionToolAgent:
             mounted_runtime=mounted_runtime,
             document=document,
             model=self.model,
+            _fresh_runtime=_fresh_runtime,
         )
         if (
             current != self
@@ -102,6 +104,7 @@ def prepare_function_tool_agent(
     mounted_runtime: MountedPluginRuntime,
     document: SequentialAgentRunFunctionToolPresetDocument,
     model: PreparedFunctionToolModel,
+    _fresh_runtime: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedFunctionToolAgent:
     """Retain one actual mounted launch recipe after source and package inspection."""
     try:
@@ -120,15 +123,21 @@ def prepare_function_tool_agent(
         roots = tuple(root.resolve() for root in plugin_source_roots)
         with mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
-                lambda: _prepare(home, roots, mounted_runtime, document, model)
+                lambda: _prepare(home, roots, mounted_runtime, document, model, _fresh_runtime)
             )
     except Exception:
         raise FunctionToolAgentUnavailable("function_tool_agent_unavailable") from None
 
 
-def _prepare(home, roots, mounted, document, model):
+def _prepare(home, roots, mounted, document, model, fresh_runtime=None):
+    if fresh_runtime is None:
+        fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
     model.require_current(
-        home=home, plugin_source_roots=roots, mounted_runtime=mounted, document=document
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted,
+        document=document,
+        _fresh_runtime=fresh_runtime,
     )
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if generation is not model.generation:
@@ -144,7 +153,6 @@ def _prepare(home, roots, mounted, document, model):
         ),
     )
     role, activation, declaration = _resolve(generation, source, document)
-    fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
     fresh_role, fresh_activation, fresh_declaration = _resolve(fresh_runtime, source, document)
     if (
         role != fresh_role

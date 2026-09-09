@@ -3,6 +3,7 @@ import {
   type FunctionToolGrantOperations,
 } from "../contracts/functionToolGrants";
 import { ApiClientError } from "./apiClient";
+import { createRememberedToolConsentOperations } from "./rememberedToolConsentClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 import {
   functionToolInteger as integer,
@@ -87,6 +88,7 @@ export function createFunctionToolGrantOperations(
     }
   }
   return Object.freeze({
+    ...createRememberedToolConsentOperations(client, currentPresenterId),
     async inspectFunctionToolGrants(
       options: Options<"inspectFunctionToolGrants">,
     ) {

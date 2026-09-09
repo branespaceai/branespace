@@ -6,6 +6,7 @@ import type {
 import type { FunctionToolProfile } from "../contracts/functionTools";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
 import { UiAlert } from "./UiPrimitives";
+import { RememberedToolConsents } from "./RememberedToolConsents";
 
 export function FunctionToolGrantPanel(props: {
   readonly profile: FunctionToolProfile;
@@ -27,6 +28,14 @@ export function FunctionToolGrantPanel(props: {
         return `${name} · Agent use`;
       case "leaf_effect":
         return `${name} · MCP invocation`;
+      case "native_image_generation":
+        return "Native image generation";
+      case "native_web_search":
+        return "Native Web search";
+      case "memory_retention":
+        return "Memory retention model";
+      case "memory_embedding":
+        return "Memory embedding model";
     }
   };
   return (
@@ -36,10 +45,11 @@ export function FunctionToolGrantPanel(props: {
       aria-busy={controller.reading() || controller.mutating()}
     >
       <h5>Profile permissions</h5>
+      <RememberedToolConsents profileId={props.profile.presetId} operations={props.operations} onBusyChange={props.onBusyChange} />
       <p class="system-muted">
-        Review model, conversation context, and selected MCP permissions for
-        these computer limits. Each computer operation and MCP invocation still
-        needs its own approval.
+        Review model, conversation context, and selected tool permissions for
+        these computer limits. MCP calls use your explicit operation or remembered
+        approval choices.
       </p>
       <div class="profile-editor-fields function-tool-grants__policy">
         <label>
@@ -140,7 +150,7 @@ export function FunctionToolGrantPanel(props: {
                     </div>
                     <p>Destination: {requirement.destination}</p>
                     <Show
-                      when={requirement.authenticationClass === "static_bearer"}
+                      when={requirement.authenticationClass === "static_bearer" || requirement.authenticationClass === "oauth_bearer"}
                     >
                       <p>
                         This destination receives the connection's bearer
@@ -163,7 +173,7 @@ export function FunctionToolGrantPanel(props: {
                         requirement.operationApprovalClass === "per_operation"
                       }
                     >
-                      <p>Approval required for each invocation.</p>
+                      <p>Each invocation requires approval unless you explicitly remember consent for this MCP tool and connection.</p>
                     </Show>
                     <details>
                       <summary>Exact permission identity</summary>

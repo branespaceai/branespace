@@ -123,10 +123,22 @@ def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
             "trace event source does not match expected source."
         )
 
-    payload = parse_capability_invocation_trace_payload_union(event.payload)
+    if event.payload.get("schema_version") == 3:
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._direct_invocations import (
+            parse_direct_resource_trace,
+        )
+
+        try:
+            payload = parse_direct_resource_trace(event.payload)
+        except ValueError:
+            raise CapabilityInvocationTraceValidationError(
+                "protected-resource trace is invalid."
+            ) from None
+    else:
+        payload = parse_capability_invocation_trace_payload_union(event.payload)
     expected_actor = (
         payload["caller_plugin_id"]
-        if payload["schema_version"] == 1
+        if payload["schema_version"] != 2
         else payload["initiator"]["actor_id"]
     )
     if event.actor_id != expected_actor:
@@ -158,6 +170,7 @@ def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
         response_error=payload["response_error"],
         payload_persisted=payload["payload_persisted"],
         response_data_persisted=payload["response_data_persisted"],
+        protected_resource_invocation=payload.get("protected_resource_invocation"),
     )
 
 

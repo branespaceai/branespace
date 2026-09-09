@@ -171,6 +171,36 @@ class CeremonyJournalTests(unittest.TestCase):
                 scope=scope, expected_operation=operation, diagnostic_code=diagnostic
             )
 
+    def test_replay_reuse_ends_on_writes_and_never_caches_live_approval_expiry(self):
+        self.prepare()
+        with (
+            self.transactions.transaction() as scope,
+            self.store.coherent_reads(scope),
+            patch.object(self.store, "_replay", wraps=self.store._replay) as replay,
+        ):
+            before = self.store.get_authorization(uid(2))
+            self.assertEqual(self.store.get_authorization(uid(2)), before)
+            self.assertEqual(replay.call_count, 1)
+            approved = self.store.decide(scope=scope, expected=self.approval, successor="approved")
+            self.assertEqual(self.store.get_authorization(uid(2)), approved)
+            self.assertEqual(replay.call_count, 2)
+            self.clock.return_value = (EPOCH + 121_000) * 1_000_000
+            with self.assertRaises(AuthorizationCeremonyConflict):
+                self.store.consume(scope=scope, expected=approved.approvals[0])
+        self.assertEqual(self.store.get_authorization(uid(2)), approved)
+        with (
+            closing(connect_existing_database(self.path)) as other,
+            SQLiteUnitOfWork(other).transaction(),
+        ):
+            SQLiteEventStore(other).append(
+                event_type=OPERATION_RESERVED_EVENT,
+                source=OPERATION_EVENT_SOURCE,
+                actor_id="forged.actor",
+                payload=operation_reserved_event(self.operation),
+            )
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
+            self.store.get_authorization(uid(2))
+
     def test_restart_retains_prepared_approved_consumed_and_exact_predecessor(self):
         prepared = self.prepare()
         self.assertEqual(self.count(), 3)

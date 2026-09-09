@@ -1,8 +1,9 @@
-"""Introducing and subsequent first-phase review facts, independently replayed."""
+"""Introducing and subsequent facts for the two non-interchangeable reviews."""
 
 from __future__ import annotations
 
 from ._approvals import OAuthMetadataDiscoveryApproval
+from ._ceremony_approvals import CEREMONY_MAX_BYTES, OAuthCeremonyApproval
 from ._values import OAuthContractValidationError, bounded_value, identity, record
 
 APPROVAL_EVENT_SOURCE = "kernel.connection_authorizations.oauth"
@@ -31,8 +32,8 @@ def _invalid():
 
 
 def approval_event(current, replacement):
-    if type(replacement) is not OAuthMetadataDiscoveryApproval or (
-        current is not None and type(current) is not OAuthMetadataDiscoveryApproval
+    if type(replacement) not in (OAuthMetadataDiscoveryApproval, OAuthCeremonyApproval) or (
+        current is not None and type(current) is not type(replacement)
     ):
         _invalid()
     value = replacement.payload
@@ -57,17 +58,28 @@ def approval_event(current, replacement):
         "record_digest": replacement.digest,
     }
     replay_approval_event(current, APPROVAL_TRANSITIONED_EVENT, payload)
-    return bounded_value(payload, maximum_bytes=65536)
+    return bounded_value(payload, maximum_bytes=CEREMONY_MAX_BYTES + 16384)
 
 
 def replay_approval_event(current, event_type, payload):
     if event_type != APPROVAL_TRANSITIONED_EVENT or (
-        current is not None and type(current) is not OAuthMetadataDiscoveryApproval
+        current is not None
+        and type(current) not in (OAuthMetadataDiscoveryApproval, OAuthCeremonyApproval)
     ):
         _invalid()
-    value = record(bounded_value(payload, maximum_bytes=65536), APPROVAL_EVENT_FIELDS)
+    value = record(
+        bounded_value(payload, maximum_bytes=CEREMONY_MAX_BYTES + 16384), APPROVAL_EVENT_FIELDS
+    )
     identity(value["subject_id"])
-    incoming = OAuthMetadataDiscoveryApproval(value["approval_record"])
+    approval_type = {
+        "metadata_discovery": OAuthMetadataDiscoveryApproval,
+        "browser_ceremony": OAuthCeremonyApproval,
+    }.get(value["phase"])
+    if approval_type is None or (current is not None and type(current) is not approval_type):
+        _invalid()
+    if approval_type is OAuthMetadataDiscoveryApproval:
+        bounded_value(payload, maximum_bytes=65536)
+    incoming = approval_type(value["approval_record"])
     if (
         type(value["schema_version"]) is not int
         or value["schema_version"] != 1

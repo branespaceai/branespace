@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from threading import RLock, current_thread
 
+from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+    SequentialBoundMemoryRunCustody,
+)
 from branespace.app.services.agent_runs.sequential.session_initialization import (
     InitializedSequentialAgentSessionCustody,
 )
@@ -27,13 +30,35 @@ class FunctionToolInitialLaunchCustody:
     terminal outcome for a Run whose initialization already committed.
     """
 
-    def __init__(self, *, guard, prepared, token, session, authority, runtime_scope):
+    def __init__(
+        self,
+        *,
+        guard,
+        prepared,
+        token,
+        session,
+        authority,
+        runtime_scope,
+        memory=None,
+        initial_proof_digest=None,
+    ):
         if guard is not _GUARD or type(session) is not InitializedSequentialAgentSessionCustody:
             raise RuntimeError(_UNAVAILABLE)
         session._require_exact_consumed_challenge(
             challenge=token.challenge, binding=prepared.binding, authority_scope=authority
         )
         if token.prepare_result is not prepared.prepare_result:
+            raise RuntimeError(_UNAVAILABLE)
+        if prepared.binding.payload["memory_mode"] == "bound":
+            if (
+                type(memory) is not SequentialBoundMemoryRunCustody
+                or memory._binding is not prepared.binding
+                or memory._authority_scope is not authority
+                or memory._session_custody is not session
+                or memory._consumed_claim is not token
+            ):
+                raise RuntimeError(_UNAVAILABLE)
+        elif memory is not None:
             raise RuntimeError(_UNAVAILABLE)
         self._computer_plan = AgentRunSequentialComputerPlan(
             {
@@ -44,6 +69,8 @@ class FunctionToolInitialLaunchCustody:
         self._prepared, self._token, self._session = prepared, token, session
         self._turn = read_bound_function_tool_turn(consent=prepared, challenge=token.challenge)
         self._runtime_scope = runtime_scope
+        self._memory = memory
+        self._initial_proof_digest = initial_proof_digest
         self._thread, self._lock = current_thread(), RLock()
         self._claimed = self._closed = False
 
@@ -60,7 +87,8 @@ class FunctionToolInitialLaunchCustody:
     def _claim(self):
         prepared = self._prepared
         if (
-            prepared.profile.bind_memory_disabled(computer=prepared.computer) != prepared.binding
+            prepared.profile.bind(computer=prepared.computer, memory=prepared.memory)
+            != prepared.binding
             or datetime.now(UTC)
             >= datetime.fromisoformat(self._computer_plan.payload["delegation_expires_at"])
             or prepared.computer._challenge_token_for_currentness()
@@ -85,11 +113,14 @@ class FunctionToolInitialLaunchCustody:
                 return
             self._claimed = True
             try:
+                if self._memory is not None:
+                    self._memory.revoke_before_runtime_transfer()
                 self._prepared.computer._revoke_initial_challenge_preparation()
             finally:
                 self._runtime_scope.revoke()
             self._closed = True
             self._prepared = self._token = self._session = self._computer_plan = None
+            self._memory = None
             self._turn = None
 
     def __repr__(self):

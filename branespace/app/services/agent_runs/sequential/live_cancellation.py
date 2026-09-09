@@ -275,21 +275,41 @@ class _SequentialAgentRunLiveCancellationControl:
     ) -> None:
         if _guard is not _CONTROL_GUARD:
             raise TypeError("live cancellation control must be coordinator-minted.")
+        from branespace.app.services.agent_runs.function_tools.currentness import (
+            FunctionToolRunCurrentness,
+        )
+        from branespace.app.services.agent_runs.function_tools.host_session import (
+            FunctionToolWorkerHostSession,
+        )
+
+        function_tools = type(currentness) is FunctionToolRunCurrentness
         home = resolve_home(app_home)
         if (
-            type(host_session) is not SequentialAgentWorkerHostSession
-            or type(currentness) is not SequentialAgentExecutionCurrentnessCustody
+            type(host_session)
+            is not (
+                FunctionToolWorkerHostSession
+                if function_tools
+                else SequentialAgentWorkerHostSession
+            )
+            or not function_tools
+            and type(currentness) is not SequentialAgentExecutionCurrentnessCustody
             or type(delegation) is not SequentialRunDelegation
+            or function_tools
+            and host_session._currentness is not currentness
         ):
             raise TypeError("live cancellation control affinity is invalid.")
         try:
-            captured_home = object.__getattribute__(currentness, "_app_home")
+            captured_home = (
+                currentness._profile.home
+                if function_tools
+                else object.__getattribute__(currentness, "_app_home")
+            )
             captured_job = object.__getattribute__(currentness, "_job")
             captured_run = object.__getattribute__(currentness, "_run")
             captured_delegation = object.__getattribute__(currentness, "_delegation")
             captured_worker_generation = object.__getattribute__(
                 currentness,
-                "_worker_generation_id",
+                "_worker_generation" if function_tools else "_worker_generation_id",
             )
         except Exception:
             raise TypeError("live cancellation control affinity is invalid.") from None
@@ -300,7 +320,12 @@ class _SequentialAgentRunLiveCancellationControl:
             or captured_job.id != delegation.scope.job_id
             or captured_run.id != delegation.scope.run_id
             or host_session.run_id != captured_run.id
-            or host_session.host_generation_id != currentness.host_generation_id
+            or host_session.host_generation_id
+            != (
+                currentness._binding.payload["host_generation_id"]
+                if function_tools
+                else currentness.host_generation_id
+            )
             or host_session.worker_generation_id != captured_worker_generation
             or host_session.worker_session.worker_generation_id != captured_worker_generation
         ):
@@ -378,9 +403,20 @@ class _SequentialAgentRunLiveCancellationControl:
                     or latest.delegation_scope_digest != self._delegation.delegation_scope_digest
                 ):
                     raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+                from branespace.app.services.agent_runs.function_tools.currentness import (
+                    FunctionToolRunCurrentness,
+                )
+
+                inspection = (
+                    self._currentness._for_live_cancellation(
+                        connection, host=self._host_session, reservation=reservation
+                    )
+                    if type(self._currentness) is FunctionToolRunCurrentness
+                    else self._currentness
+                )
                 cancellation = _compose_sequential_agent_run_cancellation(
                     connection=connection,
-                    currentness=self._currentness,
+                    currentness=inspection,
                 )
                 timestamp = _now()
                 begin_dispatched = True
@@ -464,14 +500,19 @@ def _compose_sequential_agent_run_cancellation(
 
     from branespace.app.services.agent_runs.function_tools.currentness import (
         FunctionToolRunCurrentness,
+        _FunctionToolLiveCancellationCurrentness,
     )
 
     if type(currentness) not in {
         SequentialAgentExecutionCurrentnessCustody,
         FunctionToolRunCurrentness,
+        _FunctionToolLiveCancellationCurrentness,
     }:
         raise TypeError("sequential cancellation composition is invalid.")
-    function_tools = type(currentness) is FunctionToolRunCurrentness
+    function_tools = type(currentness) in {
+        FunctionToolRunCurrentness,
+        _FunctionToolLiveCancellationCurrentness,
+    }
     if function_tools and connection is not currentness._connection:
         raise TypeError("function-tool cancellation requires its exact owner connection.")
     runtime_store = SQLiteRuntimeStore(connection)
@@ -491,20 +532,24 @@ def _compose_sequential_agent_run_cancellation(
         events=events,
         transactions=transactions,
     )
-    terminalizer = SequentialAgentRunTerminalizer(
-        runtime_store=runtime_store,
-        runtime=runtime,
-        events=events,
-        delegations=delegations,
-        transactions=transactions,
-        fence=SequentialAgentRunTerminalIntegrityFence(
-            transactions=transactions,
+    terminalizer = (
+        None
+        if type(currentness) is _FunctionToolLiveCancellationCurrentness
+        else SequentialAgentRunTerminalizer(
+            runtime_store=runtime_store,
+            runtime=runtime,
             events=events,
-            relations=relations,
-            computer_operations=SQLiteSequentialRunComputerExecutionStore(connection),
-            computer_approvals=approvals,
-            currentness=currentness,
-        ),
+            delegations=delegations,
+            transactions=transactions,
+            fence=SequentialAgentRunTerminalIntegrityFence(
+                transactions=transactions,
+                events=events,
+                relations=relations,
+                computer_operations=SQLiteSequentialRunComputerExecutionStore(connection),
+                computer_approvals=approvals,
+                currentness=currentness,
+            ),
+        )
     )
     return SequentialAgentRunCancellationCoordinator(
         runtime_store=runtime_store,

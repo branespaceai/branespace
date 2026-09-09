@@ -27,8 +27,8 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     AgentRunSequentialMoveMetadata,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -159,7 +159,7 @@ class SequentialComputerCallbackIdentity:
             _require_digest(field_name, getattr(self, field_name))
         if type(self.computer_plan) is not AgentRunSequentialComputerPlan:
             raise TypeError("computer_plan must be an exact sequential computer plan.")
-        if self.execution_profile not in AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES:
+        if self.execution_profile not in AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES:
             raise ValueError("execution_profile is not a supported sequential profile.")
 
     def __repr__(self) -> str:

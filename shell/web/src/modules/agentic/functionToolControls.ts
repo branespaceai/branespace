@@ -16,6 +16,8 @@ export class FunctionToolRunControls {
   readonly #request = document.createElement("pre");
   readonly #status = document.createElement("p");
   readonly #approve = document.createElement("button");
+  readonly #conversation = document.createElement("button");
+  readonly #profile = document.createElement("button");
   readonly #deny = document.createElement("button");
   readonly #refresh = document.createElement("button");
   readonly #stopApproving = document.createElement("button");
@@ -56,6 +58,8 @@ export class FunctionToolRunControls {
     actions.className = "agentic-tool-consent__actions";
     for (const [button, text] of [
       [this.#approve, "Approve"],
+      [this.#conversation, "Allow for this conversation"],
+      [this.#profile, "Remember for this Profile"],
       [this.#deny, "Deny"],
       [this.#refresh, "Refresh status"],
       [this.#stopApproving, "Stop approving tools"],
@@ -67,6 +71,9 @@ export class FunctionToolRunControls {
       actions.append(button);
     }
     this.#approve.addEventListener("click", () => void this.decide("approve"));
+    this.#conversation.hidden = this.#profile.hidden = true;
+    this.#conversation.addEventListener("click", () => void this.decide("approve", "conversation"));
+    this.#profile.addEventListener("click", () => void this.decide("approve", "profile"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
     this.#refresh.addEventListener("click", () => this.resume());
     this.#stopApproving.hidden = this.#close.hidden = true;
@@ -255,8 +262,10 @@ export class FunctionToolRunControls {
       stage === "initial" ? "Allow this Run?" : "Allow this tool request?";
     this.#copy.textContent =
       stage === "initial"
-        ? "Review the selected model, tools, destinations and limits. Each tool request will ask for its own approval."
-        : "Review the complete request and destination. Approval applies once to these exact arguments.";
+        ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
+        : value.rememberScopes?.length
+          ? "Review the complete request. You can allow it once, or allow future arguments to this exact tool and connection. Remembered approval can be revoked."
+          : "Review the complete request and destination. Approval applies once to these exact arguments.";
     this.#fingerprint.textContent = `Fingerprint ${value.fingerprint} · Expires ${value.expiresAt}`;
     this.#request.textContent = value.rendering;
     this.#request.hidden = false;
@@ -264,6 +273,10 @@ export class FunctionToolRunControls {
     this.#status.textContent = "";
     this.#approve.hidden = this.#deny.hidden = false;
     this.#approve.disabled = this.#deny.disabled = false;
+    this.#approve.textContent = stage === "operation" ? "Allow once" : "Approve";
+    this.#conversation.hidden = stage !== "operation" || !value.rememberScopes?.includes("conversation");
+    this.#profile.hidden = stage !== "operation" || !value.rememberScopes?.includes("profile");
+    this.#conversation.disabled = this.#profile.disabled = false;
     this.#refresh.hidden = true;
     this.#refresh.disabled = false;
     this.#stopApproving.hidden = stage !== "operation";
@@ -283,10 +296,11 @@ export class FunctionToolRunControls {
     );
   }
 
-  private async decide(decision: "approve" | "deny"): Promise<void> {
+  private async decide(decision: "approve" | "deny", rememberScope?: "conversation" | "profile"): Promise<void> {
     const review = this.#review;
     if (
       !review ||
+      (rememberScope !== undefined && (review.stage !== "operation" || !review.value.rememberScopes?.includes(rememberScope))) ||
       this.#deciding ||
       !this.#active ||
       this.#disposed ||
@@ -298,6 +312,7 @@ export class FunctionToolRunControls {
       turnId = this.#turnId;
     this.#deciding = true;
     this.#approve.disabled = this.#deny.disabled = true;
+    this.#conversation.disabled = this.#profile.disabled = true;
     this.#stopApproving.disabled = true;
     this.#status.textContent = "Submitting your decision…";
     clearTimeout(this.#expiry);
@@ -311,6 +326,7 @@ export class FunctionToolRunControls {
         ...this.coordinates(),
         reviewId: review.value.reviewId,
         decision,
+        ...(rememberScope === undefined ? {} : { rememberScope }),
         signal: boundedSignal(signal, 40_000),
       });
     } catch {
@@ -421,6 +437,8 @@ export class FunctionToolRunControls {
     this.#request.textContent = "";
     this.#fingerprint.textContent = "";
     this.#approve.disabled = this.#deny.disabled = true;
+    this.#conversation.hidden = this.#profile.hidden = true;
+    this.#conversation.disabled = this.#profile.disabled = true;
     this.attention(false);
   }
   private coordinates() {

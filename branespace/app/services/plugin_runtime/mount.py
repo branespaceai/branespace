@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import NoReturn
 
+from branespace.app.services.authorizations.refresh_coordinator import OAuthRefreshCoordinator
 from branespace.bootstrap.home.paths import resolve_home
 
 from .computer_mounts import (
@@ -133,6 +134,12 @@ class MountedPluginRuntime:
         compare=False,
     )
     _observation_recorder: PluginRuntimeObservationRecorder | None = None
+    _oauth_refresh_coordinator: OAuthRefreshCoordinator = field(
+        default_factory=OAuthRefreshCoordinator,
+        init=False,
+        repr=False,
+        compare=False,
+    )
     _app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryResult | None = field(
         default=None,
         init=False,

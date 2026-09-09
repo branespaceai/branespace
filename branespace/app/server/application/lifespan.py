@@ -116,6 +116,7 @@ class AppServerLifespan:
         runtime_ready_reconciliation: Callable[[], None] | None = None,
         function_tool_presets_close: Callable[[], None] | None = None,
         function_tool_runs_close: Callable[[], None] | None = None,
+        oauth_setup_close: Callable[[], None] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -149,12 +150,14 @@ class AppServerLifespan:
         self._runtime_ready_reconciliation = runtime_ready_reconciliation
         self._function_tool_presets_close = function_tool_presets_close
         self._function_tool_runs_close = function_tool_runs_close
+        self._oauth_setup_close = oauth_setup_close
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self._shutdown_started = False
         self._shutdown_completed = False
         self._function_tool_presets_closed = function_tool_presets_close is None
         self._function_tool_runs_closed = function_tool_runs_close is None
+        self._oauth_setup_closed = oauth_setup_close is None
         self._sequential_admission_fenced = sequential_http_challenge_custody is None
         self._reattachment_registry_closed = web_shell_reattachment_registry is None
         self._presenter_registry_closed = web_shell_presenter_registry is None
@@ -227,6 +230,13 @@ class AppServerLifespan:
 
         if admission_fence_error is not None:
             _raise_stage_error(error=admission_fence_error, cancellation=cancellation)
+
+        if not self._oauth_setup_closed:
+            try:
+                await asyncio.to_thread(self._oauth_setup_close)
+            except Exception:
+                raise RuntimeError("OAuth setup shutdown is unavailable.") from None
+            self._oauth_setup_closed = True
 
         if not self._function_tool_runs_closed:
             try:

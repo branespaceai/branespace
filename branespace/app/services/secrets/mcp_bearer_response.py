@@ -1,4 +1,4 @@
-"""Private static-MCP bearer custody; neither a vault nor disclosure authority.
+"""Private bearer custody for MCP and typed OAuth; no disclosure authority.
 
 The owning operation must supply exact currentness, an acknowledged dispatch
 fence, and durable recipient invalidation. This object never grants, dispatches,
@@ -26,6 +26,12 @@ from branespace.kernel.domain.substrate.secrets import SecretValue
 MCP_RAW_RESPONSE_LIMIT = 1_048_576
 MCP_NORMALIZED_RESPONSE_LIMIT = 6 * MAX_CATALOG_BYTES + 4096
 MCP_BEARER_ADMISSION_PROTOCOL = "agent.tool.mcp_bearer_response_admission.v1"
+OAUTH_MCP_BEARER_ADMISSION_PROTOCOL = (
+    "connection.authorization.oauth.mcp_bearer_response_admission.v1"
+)
+OAUTH_TYPED_BEARER_ADMISSION_PROTOCOL = (
+    "connection.authorization.oauth.typed_bearer_response_admission.v1"
+)
 
 
 class _RawAdmission:
@@ -66,9 +72,24 @@ class McpBearerResponseCustody:
         require_current: Callable[[], None],
         read_bearer: Callable[[], SecretValue],
         invalidate_recipient: Callable[[], None],
+        credential_revision: int | None = None,
+        credential_use_fence_digest: str | None = None,
+        access_token_release_seal_digest: str | None = None,
+        protected_resource_dispatch_digest: str | None = None,
     ):
         try:
             require_correlation_id(operation_id)
+            if credential_revision is not None:
+                require_digest(credential_use_fence_digest)
+                require_digest(access_token_release_seal_digest)
+                if protected_resource_dispatch_digest is not None:
+                    require_digest(protected_resource_dispatch_digest)
+            elif (
+                credential_use_fence_digest is not None
+                or access_token_release_seal_digest is not None
+                or protected_resource_dispatch_digest is not None
+            ):
+                raise ValueError
             for value in (
                 source_binding_digest,
                 recipient_acceptance_digest,
@@ -77,6 +98,8 @@ class McpBearerResponseCustody:
                 require_digest(value)
             if (
                 type(normalized_limit) is not int
+                or credential_revision is not None
+                and (type(credential_revision) is not int or not 1 <= credential_revision < 2**63)
                 or not 1 <= normalized_limit <= MCP_NORMALIZED_RESPONSE_LIMIT
                 or not all(
                     callable(item) for item in (require_current, read_bearer, invalidate_recipient)
@@ -91,8 +114,31 @@ class McpBearerResponseCustody:
             "recipient_confidentiality_acceptance_digest": recipient_acceptance_digest,
             "bearer_response_guard_digest": BEARER_RESPONSE_GUARD_DIGEST,
             "dispatch_fence_digest": dispatch_fence_digest,
-            "credential_revision": None,
+            "credential_revision": credential_revision,
         }
+        if credential_revision is not None:
+            self._join.update(
+                credential_use_fence_digest=credential_use_fence_digest,
+                access_token_release_seal_digest=access_token_release_seal_digest,
+            )
+        self._protocol = (
+            MCP_BEARER_ADMISSION_PROTOCOL
+            if credential_revision is None
+            else OAUTH_MCP_BEARER_ADMISSION_PROTOCOL
+        )
+        if protected_resource_dispatch_digest is not None:
+            self._protocol = OAUTH_TYPED_BEARER_ADMISSION_PROTOCOL
+            self._join.update(
+                protected_resource_dispatch_digest=protected_resource_dispatch_digest,
+                access_token_release_seal_digest=tool_value_digest(
+                    "connection.authorization.oauth.access_token_release.operation_seal.v1",
+                    {
+                        "base_access_token_release_seal_digest": access_token_release_seal_digest,
+                        "protected_resource_dispatch_digest": protected_resource_dispatch_digest,
+                        "dispatch_fence_digest": dispatch_fence_digest,
+                    },
+                ),
+            )
         self._limit, self._thread = normalized_limit, current_thread()
         self._current, self._read, self._invalidate = (
             require_current,
@@ -108,13 +154,25 @@ class McpBearerResponseCustody:
         return self._reflection_blocked
 
     def release_static_bearer(self, requirement_name: str) -> str:
+        if (
+            type(requirement_name) is not str
+            or requirement_name != "bearer_token"
+            or self._join["credential_revision"] is not None
+        ):
+            self.close()
+            raise CredentialResponseUnavailable
+        return self._release_bearer()
+
+    def release_oauth_access_token(self) -> str:
+        if self._join["credential_revision"] is None:
+            self.close()
+            raise CredentialResponseUnavailable
+        return self._release_bearer()
+
+    def _release_bearer(self) -> str:
         try:
             self._require_live()
-            if (
-                type(requirement_name) is not str
-                or requirement_name != "bearer_token"
-                or self._released
-            ):
+            if self._released:
                 raise ValueError
             self._released = True
             secret = self._read()
@@ -157,7 +215,7 @@ class McpBearerResponseCustody:
             self._scan(response, self._limit)
             self._require_live()
             admitted = tool_value_digest(
-                MCP_BEARER_ADMISSION_PROTOCOL,
+                self._protocol,
                 self._join
                 | {
                     "raw_response_digest": self._raw_digest,

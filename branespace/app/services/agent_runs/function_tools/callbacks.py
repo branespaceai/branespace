@@ -25,7 +25,9 @@ from branespace.app.services.agent_runs.sequential.model_callback_contracts impo
 )
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolAdmissionError
 from branespace.app.services.agent_tools.function_tool_local_execution import (
+    LocalFunctionToolExecutor,
     ToolInvocationOutcomeUnknown,
+    ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agent_tools.function_tool_model_moves import FunctionToolModelMoves
 from branespace.app.services.agent_tools.function_tool_operation_approval import (
@@ -71,12 +73,14 @@ class FunctionToolWorkerCallbackUnavailable(RuntimeError):
 
 
 class FunctionToolWorkerCallbacks:
-    """One live callback owner for a finite public or static-Bearer remote-tool Run."""
+    """One live callback owner for a finite, admitted remote-tool Run."""
 
-    def __init__(self, *, model_moves, remote_executor, presenter):
+    def __init__(self, *, model_moves, remote_executor, presenter, local_executor=None):
         if (
             type(model_moves) is not FunctionToolModelMoves
             or type(remote_executor) is not RemoteFunctionToolExecutor
+            or local_executor is not None
+            and type(local_executor) is not LocalFunctionToolExecutor
             or type(presenter)
             not in (FunctionToolOperationPresenter, FunctionToolCliOperationPresenter)
         ):
@@ -96,17 +100,25 @@ class FunctionToolWorkerCallbacks:
             or custody._worker_callbacks_attached
             or remote_executor._closed.is_set()
             or presenter._closed
-            or not custody._bindings.bindings
-            or any(
-                binding.payload["source_class"] != "remote_mcp"
-                or binding.payload["authentication_class"] not in {"none", "static_bearer"}
-                for binding in custody._bindings.bindings
+            or (local_executor is None)
+            != (
+                not any(
+                    binding.payload["source_class"] == "typed_capability"
+                    for binding in custody._bindings.bindings
+                )
+            )
+            or local_executor is not None
+            and (
+                local_executor._journal is not remote_executor._journal
+                or local_executor._custody is not custody
+                or local_executor._closed
             )
         ):
             raise FunctionToolWorkerCallbackUnavailable("function_tool_callback_binding_invalid")
         owner._check()
         custody._check()
         self._model, self._executor, self._presenter = model_moves, remote_executor, presenter
+        self._local_executor = local_executor
         self._custody = custody
         self._definitions = custody.worker_definitions()
         self._protocol = FunctionToolProtocolState(
@@ -346,7 +358,19 @@ class FunctionToolWorkerCallbacks:
             decision = self._presenter.present(**command)
             if type(decision) is ToolOperationApproval:
                 self._check()
-                result = self._executor.invoke(**command, approval=decision)
+                executor = (
+                    self._local_executor
+                    if binding.payload["source_class"] == "typed_capability"
+                    else self._executor
+                )
+                try:
+                    result = executor.invoke(**command, approval=decision)
+                except ToolOAuthPreparationUnavailable as error:
+                    decision = self._presenter._owner.invalidate_approved_authorization(
+                        decision,
+                        diagnostic=error.diagnostic_code,
+                    )
+                    result = decision
             elif type(decision) is ToolInvocationResult:
                 result = decision
             else:
@@ -437,6 +461,8 @@ class FunctionToolWorkerCallbacks:
         self._rejections.close()
         self._presenter.close()
         self._executor.close()
+        if self._local_executor is not None:
+            self._local_executor.close()
         self._model.close()
         if current_thread() is self._thread:
             self._pending = None

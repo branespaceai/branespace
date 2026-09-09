@@ -251,15 +251,27 @@ class CapabilityInvocationTraceV2Response(_CapabilityInvocationTraceResponseBase
     initiator: dict[str, Any]
 
 
+class CapabilityInvocationTraceV3Response(_CapabilityInvocationTraceResponseBase):
+    schema_version: Literal[3]
+    caller_plugin_id: str
+    protected_resource_invocation: dict[str, Any]
+
+
 CapabilityInvocationTraceResponse = Annotated[
-    CapabilityInvocationTraceV1Response | CapabilityInvocationTraceV2Response,
+    CapabilityInvocationTraceV1Response
+    | CapabilityInvocationTraceV2Response
+    | CapabilityInvocationTraceV3Response,
     Field(discriminator="schema_version"),
 ]
 
 
 def capability_invocation_trace_response_from_projection(
     projection: CapabilityInvocationTraceProjection,
-) -> CapabilityInvocationTraceV1Response | CapabilityInvocationTraceV2Response:
+) -> (
+    CapabilityInvocationTraceV1Response
+    | CapabilityInvocationTraceV2Response
+    | CapabilityInvocationTraceV3Response
+):
     common = {
         "sequence": projection.sequence,
         "event_id": projection.event_id,
@@ -297,6 +309,21 @@ def capability_invocation_trace_response_from_projection(
         return CapabilityInvocationTraceV2Response(
             schema_version=2,
             initiator=dict(projection.initiator),
+            **common,
+        )
+    if projection.schema_version == 3:
+        if (
+            projection.caller_plugin_id is None
+            or projection.initiator is not None
+            or projection.protected_resource_invocation is None
+        ):
+            raise ValueError("trace caller identity does not match schema_version.")
+        return CapabilityInvocationTraceV3Response(
+            schema_version=3,
+            caller_plugin_id=projection.caller_plugin_id,
+            protected_resource_invocation=to_json_compatible(
+                projection.protected_resource_invocation
+            ),
             **common,
         )
     raise ValueError("trace schema_version is unsupported.")

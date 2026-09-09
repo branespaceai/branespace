@@ -18,6 +18,12 @@ from branespace.app.services.agent_sessions.function_tool_web import (
     FunctionToolWebTurnOutcomeUnknown,
     FunctionToolWebTurnUnavailable,
 )
+from branespace.app.services.agent_tools.remembered_consent_management import (
+    RememberedConsentManagementOutcomeUnknown,
+    RememberedConsentManagementUnavailable,
+    list_remembered_tool_consents,
+    revoke_remembered_tool_consent,
+)
 from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterProof
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolPresenterUnavailable,
@@ -61,6 +67,7 @@ class AppFunctionToolWebEndpoint:
         remote_catalog,
         presenter_registry,
         shell_origin,
+        computer_process_gates,
         activity_hub=None,
     ):
         self._home = resolve_home(app_home)
@@ -72,6 +79,7 @@ class AppFunctionToolWebEndpoint:
             mounted_runtime=mounted_runtime,
             remote_catalog=remote_catalog,
             presenter_registry=presenter_registry,
+            computer_process_gates=computer_process_gates,
             activity_hub=activity_hub,
         )
         self._lock, self._closed = RLock(), False
@@ -118,6 +126,10 @@ class AppFunctionToolWebEndpoint:
         computer_allowance,
         delegation_lifetime_seconds,
         idempotency_key,
+        attachments=(),
+        attachment_egress_confirmed=False,
+        read_requests=(),
+        response_construction=None,
         **surface,
     ):
         with _errors():
@@ -128,6 +140,14 @@ class AppFunctionToolWebEndpoint:
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 text_blocks=list(text_blocks),
+                attachments=[dict(item) for item in attachments],
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                read_requests=read_requests,
+                **(
+                    {"response_construction": response_construction}
+                    if response_construction is not None
+                    else {}
+                ),
                 computer_allowance=computer_allowance,
                 delegation_lifetime_seconds=delegation_lifetime_seconds,
                 idempotency_key=key,
@@ -253,6 +273,7 @@ class AppFunctionToolWebEndpoint:
                 approval_id=snapshot.approval_id,
                 approval=None if review is None else to_json_compatible(review.approval.payload),
                 rendering=None if review is None else review.rendering,
+                remember_scopes=[] if review is None else list(review.remember_scopes),
             )
 
     def decide_tool(
@@ -294,6 +315,37 @@ class AppFunctionToolWebEndpoint:
             raise FunctionToolWebEndpointUnavailable()
         return presenter
 
+    def notify_durable_cancellation_request(self, *, session_id, turn_id):
+        with self._lock:
+            owners = tuple(owner for _, owner in self._owners.values())
+        for owner in owners:
+            session, turn, _, finished = owner.control_identity()
+            if (session, turn) == (session_id, turn_id) and not finished:
+                owner.notify_durable_cancellation_request()
+                return
+
+    def computer_presenter_for_challenge(self, challenge_id):
+        require_correlation_id(challenge_id)
+        with self._lock:
+            if self._closed:
+                return None
+            for _, owner in self._owners.values():
+                presenter = owner.computer_presentation()
+                if presenter is not None and presenter.challenge_id == challenge_id:
+                    return presenter
+        return None
+
+    def challenge_id_for_turn(self, *, turn_id):
+        require_correlation_id(turn_id)
+        with self._lock:
+            if self._closed:
+                return None
+            for _, owner in self._owners.values():
+                if owner.control_identity()[1] == turn_id:
+                    presenter = owner.computer_presentation()
+                    return None if presenter is None else presenter.challenge_id
+        return None
+
     def _owner(self, *, session_id=None, turn_id=None, job_id=None):
         for identity in (session_id, turn_id, job_id):
             if identity is not None:
@@ -331,14 +383,38 @@ class AppFunctionToolWebEndpoint:
         with self._lock:
             self._owners.clear()
 
+    def remembered_consents(self, *, profile_id, after_id=None, **surface):
+        with _errors():
+            self.require_surface(**surface)
+            return list_remembered_tool_consents(
+                home=self._home, profile_id=profile_id, after_id=after_id
+            )
+
+    def revoke_remembered_consent(self, *, profile_id, consent_id, expected_revision, **surface):
+        with _errors():
+            self.require_surface(**surface)
+            return revoke_remembered_tool_consent(
+                home=self._home,
+                profile_id=profile_id,
+                consent_id=consent_id,
+                expected_revision=expected_revision,
+                command_origin="local.http",
+            )
+
 
 @contextmanager
 def _errors():
     try:
         yield
-    except FunctionToolWebTurnOutcomeUnknown:
+    except FunctionToolWebTurnOutcomeUnknown, RememberedConsentManagementOutcomeUnknown:
         raise FunctionToolWebEndpointOutcomeUnknown() from None
     except FunctionToolWebTurnDecisionConflict:
         raise FunctionToolWebEndpointConflict() from None
-    except FunctionToolWebTurnUnavailable, FunctionToolPresenterUnavailable, ValueError, TypeError:
+    except (
+        FunctionToolWebTurnUnavailable,
+        FunctionToolPresenterUnavailable,
+        RememberedConsentManagementUnavailable,
+        ValueError,
+        TypeError,
+    ):
         raise FunctionToolWebEndpointUnavailable() from None

@@ -23,6 +23,8 @@ afterEach(() => {
 });
 function fixture() {
   const operations = {
+    listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
+    revokeRememberedToolConsent: vi.fn(),
     inspectFunctionToolGrants: vi
       .fn<FunctionToolGrantOperations["inspectFunctionToolGrants"]>()
       .mockResolvedValue(GRANT_REVIEW),
@@ -135,7 +137,7 @@ describe("Profile permission review", () => {
     );
     expect(host.textContent).toContain("critical risk");
     expect(host.textContent).toContain(
-      "Each computer operation and MCP invocation still needs its own approval.",
+      "MCP calls use your explicit operation or remembered approval choices.",
     );
     authorizeButton(host).click();
     expect(busy).toHaveBeenLastCalledWith(true);

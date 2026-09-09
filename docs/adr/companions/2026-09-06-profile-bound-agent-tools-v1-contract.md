@@ -110,6 +110,31 @@ exact request but cannot mint or widen its leaf grant. Missing or ambiguous
 authority makes the projection unavailable. Markdown and field-name heuristics
 cannot establish eligibility.
 
+Under ADR-159's 2026-09-09 read-only amendment, a generic typed package with no
+separately governed capability authority derives
+`agent.tool.read.authority_scope.v1` from its exact saved binding. This closed
+scope contains `schema_version=1`, `capability_name`, `projection_id`,
+`provider_id`, `provider_plugin_id`, `activated_manifest_digest`,
+`runtime_artifact_revision`, `contract_steward_plugin_id`, `contract_id`,
+`contract_digest`, `steward_activated_manifest_digest`,
+`steward_runtime_artifact_revision`, `request_projection_digest`,
+`response_projection_digest`, `agent_tool_contract_policy_digest`,
+`agent_tool_policy_digest`, `effective_policy`, `authentication_class`, and every
+closed connection-commitment field of the saved binding, including explicit
+nulls. It grants schema-valid reads against that exact provider/resource;
+business identifiers may vary only under separately approved exact requests.
+The registered risk remains authoritative. Only effective `read_only`,
+`contract_typed`, `typed_private`, `bounded_closed_json` packages are eligible,
+with secretless/no-egress or exact OAuth/external-provider contexts. Capability
+families excluded from ordinary generic invocation retain their dedicated
+authority and cannot enter through this scope. The scope includes no Agent,
+model, tool-set, alias, display text, option snapshot, request or grant identity.
+Changing any included authority coordinate requires a new exact leaf grant.
+For this ordinary read lane, a complete schema-valid provider response proves
+read completion; only steward-selected response fields may leave host custody.
+A business-status field is result data, never host-inferred effect evidence.
+Missing, malformed or unacknowledged post-dispatch evidence remains unknown.
+
 Result egress independently requires one contract-steward-authored
 `agent.tool.response_projection.v1` sidecar. It binds the exact contract and
 response-schema digests, a complete ordered set of model-disclosable top-level
@@ -570,8 +595,8 @@ profile/tool binding, destination, effect and egress classes, complete rendered
 requests and their digests, maximum call count, presenter, deadline, and nonce.
 Any proposal outside that set has no delegated authority. All other typed tools
 use `per_operation`, and the trusted presenter must approve the exact canonical
-request commitment before Move creation or dispatch. Arbitrary MCP is always
-`per_operation`: its remote schema and
+request commitment before Move creation or dispatch. Arbitrary MCP defaults to
+`per_operation`, with the explicit remembered-consent amendment below. Its remote schema and
 annotations cannot prove that an operation is harmless. The presenter warns
 that the unclassified server may cause destructive, financial, or physical
 effects. This lane nevertheless grants no recognized physical-resource or
@@ -581,7 +606,7 @@ with its stricter resource, principal, locking, limit, and approval semantics.
 Branespace does not claim that it can detect a dishonest remote server's hidden
 effects.
 
-Every `per_operation` lane uses one exact host-owned, content-free
+Each ordinary per-operation ceremony uses one exact host-owned, content-free
 `agent.run.tool_operation_approval.v1` record. Its closed states are
 `prepared | approved | consumed | denied | expired | invalidated`; only
 `prepared -> approved -> consumed`, `prepared -> denied`, and
@@ -775,6 +800,73 @@ applicable—artifact-custody roles. They add the finite function-tool set rathe
 than forcing a choice between generic integrations and existing specialized
 tools. Every retained role keeps its own exact contract, grant, callback, Move,
 and failure semantics.
+
+### Explicit conversation response construction
+
+The 2026-09-09 amendment admits one surrounding operation for either new
+function-tool conversation profile. It reuses ADR-124 and ADR-125's unchanged
+public-text package, subject, ordered required local operators, empty stage
+configuration, and no-mediated-nested-effect rule. The original ADR-125
+operation, host-role revision, and CLI/HTTP v2 family remain unchanged.
+
+An optional per-turn `response_construction` input contains the existing
+`agent.run.sequential.response_construction_selection.v1` envelope. Omission
+preserves the unselected operation; an explicit empty stack selects the gate
+and sink. At most 32 exact providers are resolved before consent, preserving
+order and repetition. No default, installed plugin, saved answer, or model
+proposal selects construction.
+
+All five initial envelope kinds use suffix
+`sequential_function_tools_constructed_trusted_host.v1`, or
+`sequential_function_tools_delegated_constructed_trusted_host.v1` with finite
+reads. Each uses `schema_version: 1`. The request adds `response_construction`;
+the plan adds that field as `agent.run.function_tools.response_construction.v1`.
+Packet, plan, commitment, rendering, approval, and launch must match exactly.
+That display has only `schema_id`, `schema_version`, `selection`, `stages`,
+`source_adapter_id`, `construction_port_id`, `gate_id`, `sink_adapter_id`,
+`disclosure_schema_id`, and `host_role_revision`. Stages are exact ADR-125 stage
+displays matching the selected providers and consecutive ordinals; canonical
+display bytes are bounded at 131,072.
+
+The new source, port, gate, sink, disclosure, and explicit-profile identities
+are `agent.run.function_tools.response_source.v1`,
+`agent.run.function_tools.response.before_conversation.v1`,
+`agent.run.function_tools.conversation_response_gate.v1`,
+`agent.run.function_tools.conversation_response_sink.v1`,
+`agent.run.function_tools.conversation_disclosure.v1`, and
+`agent.run.function_tools.response_construction.explicit.v1`. Their shared
+revision is `sha256:` plus canonical-JSON SHA-256 over exactly:
+
+```json
+{
+  "schema_version": 1,
+  "roles": ["agent.run.function_tools.conversation_disclosure.v1", "agent.run.function_tools.conversation_response_gate.v1", "agent.run.function_tools.conversation_response_sink.v1", "agent.run.function_tools.response.before_conversation.v1", "agent.run.function_tools.response_construction.explicit.v1", "agent.run.function_tools.response_source.v1"],
+  "source": "first_live_successful_function_tool_turn_after_terminal_and_memory_readback",
+  "operators": "explicit_required_local_public_text_0_to_32",
+  "sink": "one_canonical_conversation_output_with_content_free_provenance",
+  "failure": "withhold_without_fallback_retry_or_replay"
+}
+```
+
+Authority and operator identities retain the exact ADR-125 identities. The
+sole source adopts one unclaimed live launch and admits its fresh successful
+response only after terminal, consumed-consent, turn, and Memory observation
+readback. Every reveal and gate revalidates routes and authority. Candidates
+and their commitments remain transient; the original response retains its
+schema and lifecycle. Filters do not retroactively restrict model or Memory
+processing and do not transform generated artifacts.
+
+The sink publishes gated text through the existing canonical message/turn
+transaction and `kernel.conversation.turn.response_constructed` provenance.
+That record has only the disclosure `schema_id` and `schema_version`,
+`turn_id`, `conversation_id`, `agent_run_invocation_id`, `job_id`, `run_id`,
+`initial_challenge_id`, `initial_plan_commitment`, `construction_display`, and
+`output_message_id`. It has no candidate text or candidate commitment. Filter
+withholding fails the turn as `function_tool_response_withheld` while retaining
+completed Run truth. Uncertain publication stays uncertain. Lost custody,
+refresh, restart, and duplicate submission cannot reconstruct or replay the flow.
+
+### Worker context
 
 Provider context v2 exposes the finite tool definitions and only two new
 operations: tool-aware inference over exact live handles, and invocation of one
@@ -3904,14 +3996,130 @@ match the exact current `agent.run.sequential.binding.v2`. Computer identity,
 policy, limits, presenter, output flow and predicates retain their existing
 exact correlation checks. Client labels never replace these evidence joins.
 
-This first exact transient variant has disabled Memory, absent native image/Web
-selections, and only `per_operation` function-tool selections. It grants no
+The exact transient variant carries disabled Memory or the existing correlated
+same-plugin, same-scope Recall/Observe pair and complete optional native image/Web
+selections. Its closed fields and packet/plan correlation stay exact. Before Run
+consumption, bound Memory requires the existing active-generation pin, admitted
+pair, exact scoped grants and challenge-affine initial owner; runtime transfer,
+Recall handles and post-terminal Observe retain ADR-121/ADR-123 custody and facts.
+Native roles retain their independent exact bindings, grants and effect owners.
+These are retained-role selections, not function-tool grants. The original variant
+permits only `per_operation` function-tool selections. It grants no
 `agent.run.tool_delegation_allowance.v1`. A typed `run_delegated` selection is
 rejected unless a separately closed initial variant displays and seals the
 complete materialized request set described above. Neither contextual profile
 carries inline attachment bytes in these packets; contextual artifact custody
 retains the existing separate host boundary. No unsupported role is silently
 dropped or converted to another profile.
+
+The additive `sequential_function_tools_delegated_trusted_host.v1` initial
+variant (clarified 2026-09-09) uses the same five `agent.run.*` schema prefixes
+as the original variant. Its prepare request adds `function_tool_delegations`;
+its plan adds that field and `function_tool_delegation_deadline`. Each request
+entry contains exactly `binding_id`, `maximum_call_count`, and `requests`.
+Each plan entry additionally contains the host-derived `destination`. Requests
+are complete materialized typed request objects, including the fixed schema
+version. The current exact projection must reproduce each object without
+coercion. Entries follow saved binding order and cover every `run_delegated`
+binding exactly once, with no other binding. Both total requests and total
+maximum calls are at most 32, positive per entry; request commitments are unique
+within each entry. All existing packet, plan, presenter, currentness and HMAC
+joins apply. The fixed UTC deadline is after issuance and no later than issuance
+plus the displayed delegation lifetime. The presenter displays every request,
+destination, effect/egress class, maximum count and deadline before consumption.
+Neither an empty set, missing entry, stale projection nor unapproved packet can
+start this variant. Original variants and their bytes remain unchanged.
+
+The consumed initial challenge authorizes only the exact resulting
+`agent.run.tool_delegation_allowance.v1` records. Their request commitments use
+the saved binding's existing request protocol. Each rendered-request digest is
+`H("agent.run.tool_delegation_request_rendering.v1", {binding_digest,
+destination, request})`, where the exact full request and destination occur in
+the authenticated displayed plan. Canonical allowance publication records the
+exact consumed challenge, plan commitment, Run and binding; replay grants no
+live custody. Each matching proposal derives a distinct closed
+`agent.run.tool_delegated_operation_approval.v1` record, retaining ordinary
+operation coordinates plus `delegation_allowance_id` and `delegation_allowance_digest`. Its
+`approved` state records derivation from initial consent, not another human
+decision. Reservation consumes that record atomically with the allowance count,
+Run budget, Move and existing invocation intent, whose `allowance_digest` is
+non-null. No proposal may substitute a request, exceed the count, extend the
+deadline, or reuse this authority in another Run. Missing or exhausted allowance
+disables the tool before its Move; it never falls back to a new blanket grant.
+
+#### Explicit remembered MCP consent (amended 2026-09-09)
+
+The owner-approved choices are **Allow once**, **Allow for this conversation**,
+and **Remember for this Profile**. The default remains once. Broader choices
+permit future, still validated model-authored arguments only for the exact MCP
+tool and connection, subject to ordinary Run bounds, grants, active presenter,
+currentness, dispatch fences and settlement rules. They do not apply to typed
+tools, OAuth ceremonies, other tools, other connections or other Profiles.
+Conversation consent also commits the selected Profile; Profile consent may
+apply in other conversations using that Profile. No server annotation selects
+or broadens consent. Revocation prevents subsequent admission and preserves
+earlier effect evidence. There is no automatic replay or automatic regrant.
+
+The closed `agent.tool.remembered_approval.v1` record contains exactly
+`schema_id`, `schema_version` (integer 1), `consent_id` (UUID), `revision`,
+`state`, `scope`, `profile_id`, `conversation_id`, `tool_identity_digest`,
+`tool_name`, `source_id`, `source_approval`, `issued_at`, and `updated_at`.
+`scope` is `conversation | profile`; `conversation_id` is a UUID for the former
+and null for the latter. Profile identities retain `preset_` plus 32 hex digits.
+Tool/source labels are bounded nonempty text, at most 1024 UTF-8 bytes each.
+The record is at most 16384 canonical bytes. Its only states are active/revision
+1 and revoked/revision 2. Revocation changes only state, revision and updated
+time. Its UUID is never reactivated. Both times are fixed UTC seconds; issuance
+equals the source approval transition time and precedes its operation deadline.
+The source is the exact ordinary approved `agent.run.tool_operation_approval.v1`
+snapshot, including the actual Web proof digest or controlling-terminal origin.
+It retains no raw arguments, credential material or signing key.
+
+The subject brane has that record's schema identity. Canonical
+`kernel.agent_tool.remembered_approval.transitioned` events, source
+`kernel.agent_tools`, contain exactly integer `schema_version=1`, `consent_id`,
+`record_digest=H(record.schema_id, record)`, and `record`. First publication
+commits atomically with the source operation's verified approved transition.
+Readback joins that canonical source transition and the subject's first event.
+A lost acknowledgement grants no in-memory authority. Listing and withdrawal
+need no live tool preparation. Withdrawal is an exact local command for the
+consent id, Profile and observed revision; repeating it acknowledges revocation
+of that same immutable identity without affecting a later consent.
+
+The tool identity is `H("agent.tool.remembered_identity.v1", {tool, model,
+model_scope_schema_id, agent})`. `tool` is the full saved binding except
+`binding_id`, `ordinal`, `observed_catalog_digest`, `observed_catalog_revision`,
+`remote_client_options_snapshot_id`, `tool_options_snapshot_id`, and
+`model_options_observation_digest`. `model` contains exactly the current model
+scope's `provider`, `model`, `data_egress`, and `connection`. `agent` contains
+`execution_profile`, `agent_provider_id`, `agent_provider_plugin_id`, and
+`agent_runtime_artifact_revision`. Freshness-only observations grant no consent
+and cannot change its recipient. Every retained identity coordinate must still
+match. A fresh catalog is required even when remembered consent applies.
+
+Web broader choices use the additive closed
+`agent.run.web_shell_tool_operation_presenter_proof.v2`: the v1 fields with
+integer `schema_version=1` and exactly one added `remember_scope` equal to
+`conversation | profile`; `decision` must be `approve`. Its MAC preimage uses
+its own schema id plus NUL and canonical unsigned fields. The proof digest uses
+that schema id plus `.digest`. The complete host rendering identifies the
+conversation/Profile and explains future-argument consent. The usual Origin,
+session, rendering, request, nonce, deadline and MAC joins remain mandatory.
+CLI uses one of four exact visible terminal phrases: `APPROVE TOOL <digest>`,
+`CONVERSATION TOOL <digest>`, `PROFILE TOOL <digest>`, or `DENY TOOL <digest>`.
+It has no noninteractive switch for creating remembered consent.
+
+Subsequent calls derive `agent.run.tool_remembered_operation_approval.v1`,
+containing the ordinary operation fields plus `remembered_approval_id`,
+`remembered_approval_revision` (integer 1), and `remembered_approval_digest`.
+Its initial state is approved/revision 2, followed only by consumed, expired or
+invalidated/revision 3. It requires source class `remote_mcp` and null
+`presenter_decision_proof_digest`: the remembered record is the consent basis,
+not a fabricated new human decision. Canonical historical reads join the
+record's approved revision even after revocation. Creation and atomic invocation
+reservation additionally require its current active revision and the host's
+exact conversation/Profile/tool identity. Existing operation durations, Run
+budgets, Move/intent/seal atomicity, and conservative outcome handling apply.
 
 The plan envelope contains exactly `canonical_json_protocol`, `digest_protocol`
 and `plan`. Its canonical JSON protocol remains `branespace.canonical_json.v1`;
@@ -4197,8 +4405,9 @@ payload before adding `dispatch_fence_digest`. Its host `dispatched_at` is withi
 the reserved deadline. `credential_use_fence_digest` equals the reserved OAuth
 fence, or null. A known settlement advances the current revision by one and
 records `result_bytes` and host `settled_at` in addition to its closed axes.
-Failed settlement has zero result bytes. A bearer success requires its exact
-response-admission digest; other settlements have null. A pre-dispatch
+Failed settlement has zero result bytes. Every dispatched bearer response,
+including a known typed failure, requires its exact response-admission digest;
+pre-dispatch and non-bearer settlements have null. A pre-dispatch
 settlement can only be failed/no-effect. A dispatched unclassified MCP failure
 has no known settlement. A read-only policy cannot claim a confirmed effect.
 The settlement event and completed Move atomically form the receipt projection;
@@ -4327,6 +4536,17 @@ so proof creation and catalog scope derivation have no circular preimage.
 `kernel.agent_tool.recipient_acceptance.accepted` appends the full record and
 record digest with the trusted-presenter origin (`cli_tty | web_shell`) and
 verified presenter-decision-proof digest and exact `catalog_grant_event_id`.
+For the controlling-terminal branch, the host renders the exact recipient
+review and requires `ACCEPT RECIPIENT ` followed by its fingerprint. It checks
+the original review expiry before and after the terminal decision and current
+source, selection, grant and recipient evidence before the atomic write. The
+private decision has schema `agent.tool.static_mcp_recipient_cli_decision.v1`
+and exactly `schema_id`, `schema_version` (1), `presenter_origin` (`cli_tty`),
+`decision` (`approve`), fresh UUID `nonce`, and the review's
+`authority_requirement_id`, `acceptance_digest`, `canonical_request_digest`,
+`trusted_rendering_digest`, `issued_at` and `expires_at`. Its decision digest
+is H under that schema. Only the host can construct it after the actual terminal
+decision; no CLI flag or application argument supplies an acceptance digest.
 That causal UUID identifies the earlier canonical granted event whose closed
 catalog authority commits this acceptance digest, source, gateway, connection
 binding and guard. The host verifies the actual proof
@@ -4387,7 +4607,7 @@ publishes neither a partial event nor a usable seal.
 | kernel.agent_tool.catalog.rejected | operation_id, source_binding_digest, client_binding_digest, diagnostic_code | one terminal catalog outcome; no rejected content or content digest |
 | kernel.agent_tool.operation_approval.transitioned | approval_id, expected_revision, from_state, to_state, record_digest, record, run_id, source_model_move_id, transitioned_at | closed approval graph; initial prepared revision=1 has expected_revision=0/from_state=null |
 | kernel.agent_tool.invocation.reserved | invocation_id, run_id, move_id, source_model_move_id, binding_digest, request_commitment_digest, approval_record_digest, allowance_digest, leaf_requirement_digest, operation_seal_digest, call_ordinal, record, record_digest | exactly one approval/allowance digest nonnull; complete content-free reservation record; atomic budget/Move/intent/consumption |
-| kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest, dispatched_at | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth |
+| kernel.agent_tool.invocation.dispatch_started | invocation_id, run_id, move_id, expected_revision, dispatch_fence_digest, credential_use_fence_digest, dispatched_at; protected_resource_dispatch only for typed OAuth | one-use exact revision/currentness; fence committed before credential or bytes; credential fence null iff no OAuth; ADR-160's closed typed resource commitment is required for that variant |
 | kernel.agent_tool.invocation.settled | invocation_id, run_id, move_id, expected_revision, settlement, failure_kind, effect_certainty, stage, recovery, diagnostic_code, response_admission_digest, result_bytes, settled_at | known only; exact Move completion and receipt in same transaction; unknown has no settlement event |
 | kernel.agent_tool.proposal.rejected | run_id, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code | completed source model Move; no tool Move; unknown alias uses binding_digest=null |
 | kernel.agent_tool.recipient_acceptance.accepted | acceptance_id, source_binding_digest, acceptance_digest, expected_revision, record, presenter_origin, presenter_decision_proof_digest, catalog_grant_event_id | exact null-or-current predecessor; verified disclosure/proof/policy; atomic exact catalog grant and brane/connection-event relation |
@@ -4451,6 +4671,9 @@ complete validated definitions remain bounded transient custody for at most
 owner close or custody loss never reconstructs those definitions from a digest
 or automatically rediscovers them. Explicit Discover is required again. Saved
 Profiles later own their independently admitted complete selected definitions.
+Run preparation may join those saved definitions to current durable catalog
+metadata after restart, within the same bounded observation readiness window.
+That join restores neither discovery contents nor operation authority.
 Rebuilding these operation brane/relation projections never changes a prefix,
 settles it, dispatches, or creates usable context authority.
 

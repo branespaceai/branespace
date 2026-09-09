@@ -127,6 +127,7 @@ class AppSequentialAgentRunsHttpEndpoint:
         ) = None,
         execution_lanes: SequentialHttpServerExecutionLanes,
         shell_origin: str | None,
+        function_tool_control=None,
     ) -> None:
         if type(execution_lanes) is not SequentialHttpServerExecutionLanes:
             raise TypeError("sequential HTTP execution lanes are unavailable.")
@@ -139,6 +140,7 @@ class AppSequentialAgentRunsHttpEndpoint:
         self._response_construction_command_coordinator = response_construction_command_coordinator
         self._execution_lanes = execution_lanes
         self._shell_origin = shell_origin
+        self._function_tool_control = function_tool_control
         self._live_inspector = SQLiteSequentialHttpLiveInspector(app_home=app_home)
 
     async def composition_options(
@@ -606,6 +608,13 @@ class AppSequentialAgentRunsHttpEndpoint:
         challenge_id: str,
         presenter_session_id: str,
     ) -> SequentialComputerOperationApprovalQueryProjection:
+        challenge_id = canonical_uuid("challenge_id", challenge_id)
+        presenter_session_id = canonical_uuid("presenter_session_id", presenter_session_id)
+        presenter = self._function_tool_computer_presenter(challenge_id)
+        if presenter is not None:
+            return _operation_query_projection_from_result(
+                presenter.get_computer_operation_approval(presenter_session_id=presenter_session_id)
+            )
         result = self._challenge_custody.get_computer_operation_approval(
             challenge_id=canonical_uuid("challenge_id", challenge_id),
             presenter_session_id=canonical_uuid(
@@ -646,18 +655,27 @@ class AppSequentialAgentRunsHttpEndpoint:
             or not _constant_time_text_equal(proof.shell_origin, shell_origin)
         ):
             raise ValueError("computer-operation approval correlation failed.")
-        result = self._challenge_custody.decide_computer_operation_approval(
-            challenge_id=exact_challenge_id,
-            command=SequentialHttpOperationApprovalDecisionCommand(
-                schema_id=payload["schema_id"],
-                schema_version=payload["schema_version"],
-                approval_id=payload["approval_id"],
-                approval_plan_commitment=payload["approval_plan_commitment"],
-                decision=SequentialRunApprovalDecisionValue(payload["decision"]),
-                presenter_proof=proof,
-            ),
+        command = SequentialHttpOperationApprovalDecisionCommand(
+            schema_id=payload["schema_id"],
+            schema_version=payload["schema_version"],
+            approval_id=payload["approval_id"],
+            approval_plan_commitment=payload["approval_plan_commitment"],
+            decision=SequentialRunApprovalDecisionValue(payload["decision"]),
+            presenter_proof=proof,
+        )
+        presenter = self._function_tool_computer_presenter(exact_challenge_id)
+        result = (
+            self._challenge_custody.decide_computer_operation_approval(
+                challenge_id=exact_challenge_id, command=command
+            )
+            if presenter is None
+            else presenter.decide_computer_operation_approval(command)
         )
         return _operation_decision_projection_from_result(result)
+
+    def _function_tool_computer_presenter(self, challenge_id):
+        control = self._function_tool_control
+        return None if control is None else control.computer_presenter_for_challenge(challenge_id)
 
     def _cancel_sync(
         self,

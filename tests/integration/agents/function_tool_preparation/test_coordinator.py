@@ -68,7 +68,7 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.presenter = self.session = None
         self.hosts = []
 
-    def execute(self, *, decision="approve", behavior=None):
+    def execute(self, *, decision="approve", behavior=None, remember_scope=None):
         attached = Event()
         original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
 
@@ -109,7 +109,18 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
                     worker_generation=approval["worker_generation"],
                     approval_id=snapshot.approval_id,
                     approval_revision=snapshot.approval_revision,
-                    proof=signer.proof(snapshot.review, decision=decision),
+                    proof=signer.proof(
+                        snapshot.review,
+                        decision=decision,
+                        **(
+                            {
+                                "schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
+                                "remember_scope": remember_scope,
+                            }
+                            if remember_scope is not None
+                            else {}
+                        ),
+                    ),
                     idempotency_key=str(uuid4()),
                     wait_ms=30_000,
                 )
@@ -287,6 +298,14 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             return original(host, **values)
 
         class Terminal:
+            def present_and_select_exact(self, **values):
+                displays.append(values["display_bytes"])
+                return (
+                    ("once", "conversation", "profile", "deny").index(decision)
+                    if type(decision) is str
+                    else (0 if decision else 3)
+                )
+
             def present_and_confirm_prepared(self, **values):
                 displays.append(values["display_bytes"])
                 return decision

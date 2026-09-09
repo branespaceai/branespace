@@ -1,4 +1,5 @@
 .agentic-function-profile[hidden],
+.agentic-function-profile__reads[hidden],
 .product-shell .agentic-authority-management-action[hidden],
 .product-shell .agentic-card.agentic-tool-consent[hidden],
 .product-shell .agentic-card.agentic-tool-consent [hidden],
@@ -14,6 +15,32 @@
   flex-wrap: wrap;
   gap: 12px;
 }
+.agentic-function-profile__reads {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--shell-border);
+  border-radius: 6px;
+}
+.agentic-function-profile__reads label {
+  display: grid;
+  gap: 5px;
+}
+.agentic-function-profile__reads input,
+.agentic-function-profile__reads textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: var(--shell-text);
+  background: var(--shell-panel);
+  border: 1px solid var(--shell-border);
+  border-radius: 6px;
+  padding: 7px;
+}
+.agentic-function-profile__reads input { max-width: 10rem; }
+.agentic-function-profile__reads textarea { resize: vertical; }
 .agentic-function-profile__limits label {
   display: grid;
   gap: 5px;

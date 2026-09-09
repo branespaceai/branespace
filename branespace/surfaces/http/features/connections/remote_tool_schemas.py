@@ -101,7 +101,7 @@ class RemoteCatalogGrantResponse(BaseModel):
     connection_id: ConnectionId
     client_id: str = Field(min_length=1, max_length=255)
     endpoint: str = Field(min_length=1, max_length=2048)
-    authentication_class: Literal["none", "static_bearer"]
+    authentication_class: Literal["none", "static_bearer", "oauth_bearer"]
     recipient_review: StaticMcpRecipientReviewResponse | None = None
     selection_revision: int = Field(ge=1, lt=2**63)
     grant_revision: int | None = Field(ge=1, lt=2**63)
