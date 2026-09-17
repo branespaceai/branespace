@@ -198,7 +198,7 @@ class RemoteSourceHttpTests(unittest.TestCase):
                 {"connection_type_declaration_digest": "fixture-private"},
                 {"source_id": str(uuid4())},
                 {"command_origin": "local.cli"},
-                {"authentication_class": "oauth_bearer"},
+                {"authentication_class": "unsupported"},
             ):
                 response = self.client.post(PATH, json=self.body | fields)
                 self.assertEqual(response.status_code, 422, response.text)

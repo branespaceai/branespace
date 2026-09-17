@@ -564,6 +564,20 @@ class RelevanceContributionRouteResponse(_ClosedHttpModel):
     request_route_digest: Sha256Digest
 
 
+def _require_source_lineage(
+    target: RelevanceBraneReferenceResponse,
+    parent: RelevanceBraneReferenceResponse,
+    lineage: list[RelevanceSourceLineageResponse],
+) -> None:
+    # Immutable branes represent their own version and presentable source.
+    if not lineage and not (
+        target == parent
+        and target.brane_id == target.version_brane_id
+        and target.brane_type_id == target.version_brane_type_id
+    ):
+        raise ValueError("versioned or derived relevance targets require source lineage.")
+
+
 class RelevanceFederationContributionResponse(_ClosedHttpModel):
     route: RelevanceContributionRouteResponse
     provider: RelevanceContributionProviderResponse
@@ -572,11 +586,15 @@ class RelevanceFederationContributionResponse(_ClosedHttpModel):
     facet: RelevanceFacetResponse
     presentable_parent: RelevanceBraneReferenceResponse
     source_lineage: list[RelevanceSourceLineageResponse] = Field(
-        min_length=1,
         max_length=MAX_RELEVANCE_QUERY_LINEAGE_ITEMS,
     )
     evidence: RelevanceEvidenceResponse
     basis: RelevanceBasisResponse
+
+    @model_validator(mode="after")
+    def require_source_lineage(self) -> Self:
+        _require_source_lineage(self.target, self.presentable_parent, self.source_lineage)
+        return self
 
 
 class RelevanceFederationResultResponse(_ClosedHttpModel):
@@ -585,7 +603,6 @@ class RelevanceFederationResultResponse(_ClosedHttpModel):
     facet: RelevanceFacetResponse
     presentable_parent: RelevanceBraneReferenceResponse
     source_lineage: list[RelevanceSourceLineageResponse] = Field(
-        min_length=1,
         max_length=MAX_RELEVANCE_QUERY_LINEAGE_ITEMS,
     )
     contributions: list[RelevanceFederationContributionResponse] = Field(
@@ -593,8 +610,14 @@ class RelevanceFederationResultResponse(_ClosedHttpModel):
         max_length=MAX_RELEVANCE_FEDERATION_HTTP_CONTRIBUTIONS,
     )
 
+    @model_validator(mode="after")
+    def require_source_lineage(self) -> Self:
+        _require_source_lineage(self.target, self.presentable_parent, self.source_lineage)
+        return self
+
 
 class RelevanceFederationResponse(_ClosedHttpModel):
+    focus_version_id: str | None = Field(default=None, max_length=512)
     schema_id: Literal["relevance.federation.v1"]
     schema_version: Literal[1]
     algorithm: RelevanceFederationAlgorithmResponse
@@ -685,7 +708,12 @@ class RelevanceFederationResponse(_ClosedHttpModel):
     ) -> RelevanceFederationResponse:
         if type(projection) is not RelevanceFederationEndpointProjection:
             raise TypeError("projection must be an exact relevance federation projection.")
-        return cls.model_validate(to_json_compatible(projection.payload))
+        return cls.model_validate(
+            {
+                **to_json_compatible(projection.payload),
+                "focus_version_id": projection.focus_version_id,
+            }
+        )
 
 
 __all__ = (

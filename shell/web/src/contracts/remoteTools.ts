@@ -125,7 +125,7 @@ export interface RemoteSourceCreate extends RemoteRequest {
   readonly connectionId: string;
   readonly publicName: string;
   readonly endpointSettingField: string;
-  readonly authenticationClass: "none" | "static_bearer";
+  readonly authenticationClass: RemoteAuthenticationClass;
   readonly idempotencyKey: string;
 }
 

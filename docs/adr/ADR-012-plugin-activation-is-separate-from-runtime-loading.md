@@ -6,6 +6,10 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Amended by ADR-160 on 2026-09-09: host-validated inert authorization declarations
 may publish immutable catalog records after successful exact activation, including
 for connection-only releases. Publication does not require runtime loading and

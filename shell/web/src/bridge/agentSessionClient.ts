@@ -1,4 +1,5 @@
 import type { TrustedRouteClient } from "./trustedRouteClient";
+import type { AgenticRunDefaults } from "../contracts/agenticRunDefaults";
 import { ApiClientError } from "./apiClient";
 import type {
   AgentSessionAttachment,
@@ -68,6 +69,7 @@ const PROVIDER_FAILURE_CODES = new Set<ProviderFailureCode>([
 const ACTIVITY_KINDS = new Set<AgentSessionActivityKind>([
   "status",
   "output_text_delta",
+  "output_text_snapshot",
   "reasoning_summary",
   "tool_started",
   "tool_progress",
@@ -385,6 +387,7 @@ export async function streamAgentSession(
     `/api/v1/agent-sessions/${encodeURIComponent(sessionId)}/stream?${query.toString()}`,
     {
       signal: options.signal,
+      headers: { "X-Branespace-Activity-Features": "output_text_snapshot" },
       maxEventBytes: 4_194_304,
       onEvent(event) {
         if (event.event === "unavailable") {
@@ -448,11 +451,13 @@ function parseAgentSessionActivity(
   const requiredSourceClass =
     kind === "output_text_delta"
       ? "model"
-      : kind === "reasoning_summary"
-        ? "agent"
-        : kind.startsWith("tool_")
-          ? "tool"
-          : undefined;
+      : kind === "output_text_snapshot"
+        ? "core"
+        : kind === "reasoning_summary"
+          ? "agent"
+          : kind.startsWith("tool_")
+            ? "tool"
+            : undefined;
   if (requiredSourceClass !== undefined && sourceClass !== requiredSourceClass) {
     throw new TypeError("Agent activity source class does not match its kind.");
   }
@@ -475,6 +480,19 @@ function parseActivityPayload(
   kind: AgentSessionActivityKind,
   value: unknown,
 ): Readonly<Record<string, unknown>> {
+  if (kind === "output_text_snapshot") {
+    const payload = requireExactRecord(value, ["text_blocks"]);
+    const blocks = requireArray(payload.text_blocks, "Agent output snapshot").map(
+      (block) => requireBoundedText(block, 16_384, "Agent output snapshot block"),
+    );
+    if (
+      !blocks.some((block) => block.length > 0) ||
+      new TextEncoder().encode(JSON.stringify(payload)).length > 16_384
+    ) {
+      throw new TypeError("Agent output snapshot is invalid.");
+    }
+    return { text_blocks: blocks };
+  }
   if (kind === "status") {
     const payload = requireExactRecord(value, ["message"]);
     return {
@@ -554,6 +572,7 @@ type AgentSessionTurnSubmitOptions = {
   presetRevision: string;
   sequentialPresetId?: string;
   sequentialPresetRevision?: string;
+  runDefaults?: AgenticRunDefaults;
   modelId?: string;
   goalTextBlocks: readonly string[];
   attachments?: readonly ImportedLocalArtifact[];
@@ -646,6 +665,10 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
   if ((sequentialPresetId === undefined) !== (sequentialPresetRevision === undefined)) {
     throw new TypeError("Autonomous profile selection is incomplete.");
   }
+  const runDefaults = options.runDefaults === undefined ? undefined : buildOrdinaryRunDefaults(options.runDefaults);
+  if (runDefaults !== undefined && sequentialPresetId === undefined) {
+    throw new TypeError("Run limits require an Agent profile.");
+  }
   const modelId =
     options.modelId === undefined
       ? undefined
@@ -677,9 +700,22 @@ function buildAgentSessionTurnRequest(options: AgentSessionTurnSubmitOptions) {
       sequential_preset_revision: sequentialPresetRevision,
       model_id: modelId,
       goal,
+      ...(runDefaults === undefined ? {} : { run_defaults: runDefaults }),
       ...buildAgentSessionAttachmentRequest(options),
     },
   };
+}
+
+function buildOrdinaryRunDefaults(value: AgenticRunDefaults) {
+  const fields = requireExactRecord(value, ["computerAllowance", "delegationLifetimeSeconds", "responseOperators"]);
+  const computer = fields.computerAllowance;
+  const lifetime = fields.delegationLifetimeSeconds;
+  if (typeof computer !== "number" || !Number.isSafeInteger(computer) || computer < 1 || computer > 16 ||
+    typeof lifetime !== "number" || !Number.isSafeInteger(lifetime) || lifetime < 1 || lifetime > 3600) {
+    throw new TypeError("Agent run limits are invalid.");
+  }
+  if (fields.responseOperators !== null) throw new TypeError("Response filters are not supported for this Agent profile.");
+  return { computer_allowance: computer, delegation_lifetime_seconds: lifetime, response_operators: null };
 }
 
 export function buildAgentSessionAttachmentRequest(

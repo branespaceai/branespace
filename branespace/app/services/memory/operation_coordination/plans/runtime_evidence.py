@@ -5,6 +5,7 @@ from dataclasses import (
     dataclass,
     field,
 )
+from inspect import getattr_static
 from pathlib import Path
 
 from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
@@ -796,3 +797,16 @@ def _require_exact_contract_reference(
     ):
         raise _plan_unavailable()
     return reference
+
+
+def _static_profile_identity(value: object, fields: tuple[str, ...]) -> tuple[str, ...] | None:
+    identity: list[str] = []
+    for field_name in fields:
+        try:
+            field_value = getattr_static(value, field_name)
+        except Exception:
+            return None
+        if type(field_value) is not str:
+            return None
+        identity.append(field_value)
+    return tuple(identity)

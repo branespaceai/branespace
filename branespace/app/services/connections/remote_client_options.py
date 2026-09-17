@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import islice
@@ -20,10 +20,19 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
 from branespace.app.services.connections.contract_resolution import (
     resolve_activated_connection_type,
 )
+from branespace.app.services.connections.remote_catalog_runtime_observation import (
+    _CatalogRuntimeObservation,
+)
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.agent_tool_facets import materialize_remote_sources
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _borrow_published_runtime_sources,
+    _MountedRuntimeNamespaceChanged,
+    _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
@@ -73,6 +82,8 @@ from branespace.kernel.domain.remote_tools.client_selections import (
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
 MAX_OPTIONS = 256
 MAX_SNAPSHOTS = 16
@@ -167,6 +178,7 @@ class RemoteToolClientOptionsCatalog:
         self._clock = monotonic
         self._lock = threading.RLock()
         self._snapshots: dict[str, _RemoteClientSnapshot] = {}
+        self._published_declarations = None
         self._closed = False
 
     def issue(self, *, source_id: str, connection_id: str) -> RemoteToolClientOptionsResult:
@@ -190,6 +202,7 @@ class RemoteToolClientOptionsCatalog:
         option_id: str,
         source_id: str,
         connection_id: str,
+        _runtime_observation=None,
     ) -> RemoteToolClientSelection:
         with self._lock:
             self._expire()
@@ -209,7 +222,10 @@ class RemoteToolClientOptionsCatalog:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_conflict") from None
             try:
                 _, _, generation, digest = self._capture(
-                    remote_client_options_snapshot_id, source_id, connection_id
+                    remote_client_options_snapshot_id,
+                    source_id,
+                    connection_id,
+                    _runtime_observation=_runtime_observation,
                 )
             except RemoteToolClientOptionsUnavailable:
                 self._snapshots.pop(remote_client_options_snapshot_id, None)
@@ -496,26 +512,61 @@ class RemoteToolClientOptionsCatalog:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_conflict")
             return snapshot.deadline
 
-    def _capture(self, identity, source_id, connection_id):
+    def _capture(self, identity, source_id, connection_id, *, _runtime_observation=None):
         try:
             validate_connection_id(connection_id)
             if type(self._mounted) is not MountedPluginRuntime:
                 raise ValueError
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
-                    lambda: self._capture_active(identity, source_id, connection_id)
+                    lambda: self._capture_active(
+                        identity, source_id, connection_id, _runtime_observation
+                    )
                 )
         except Exception:
             raise RemoteToolClientOptionsUnavailable("remote_client_options_unavailable") from None
 
-    def _capture_active(self, identity, source_id, connection_id):
+    def _capture_active(self, identity, source_id, connection_id, runtime_observation=None):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
         if generation is None:
             raise ValueError
-        fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
-        discovery = discover_source_plugins(self._roots)
+        sources = (
+            _borrow_published_runtime_sources(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                runtime=generation,
+            )
+            if runtime_observation is None
+            else nullcontext(None)
+        )
+        with sources as published_inputs:
+            return self._capture_inputs(
+                identity,
+                source_id,
+                connection_id,
+                generation,
+                runtime_observation,
+                published_inputs,
+            )
+
+    def _capture_inputs(
+        self, identity, source_id, connection_id, generation, runtime_observation, published_inputs
+    ):
+        fresh = None
+        if runtime_observation is not None:
+            if type(runtime_observation) is not _CatalogRuntimeObservation:
+                raise ValueError
+            fresh = runtime_observation.fresh(
+                home=self._home, roots=self._roots, mounted=self._mounted, generation=generation
+            )
+        discovery, activation_candidates = (
+            (None, None) if published_inputs is None else published_inputs
+        )
+        if discovery is None:
+            discovery = discover_source_plugins(self._roots)
         if discovery.errors or discovery.conflicts:
             raise ValueError
         manifests = {record.manifest.id: record.manifest for record in discovery.records}
@@ -534,15 +585,11 @@ class RemoteToolClientOptionsCatalog:
                 ).get(source_id)
                 if custom_source is None:
                     raise ValueError
-        declaration = resolve_activated_connection_type(
-            self._home, self._roots, connection.connection_type_id
-        )
-        source = resolve_remote_tool_source(
-            fresh,
-            source_id=source_id,
-            connection=connection,
-            declaration=declaration,
-            custom_source=custom_source,
+        declaration = self._connection_declaration(
+            generation if published_inputs is not None else None,
+            connection.connection_type_id,
+            discovery,
+            activation_candidates,
         )
         mounted_source = resolve_remote_tool_source(
             generation,
@@ -551,13 +598,27 @@ class RemoteToolClientOptionsCatalog:
             declaration=declaration,
             custom_source=custom_source,
         )
-        if source != mounted_source:
-            raise ValueError
+        if runtime_observation is None:
+            fresh = self._independent_runtime_if_needed(
+                generation, mounted_source, connection.connection_type_id, discovery
+            )
+        source = mounted_source
+        if fresh is not None:
+            source = resolve_remote_tool_source(
+                fresh,
+                source_id=source_id,
+                connection=connection,
+                declaration=declaration,
+                custom_source=custom_source,
+            )
+            if source != mounted_source:
+                raise ValueError
+        observed = generation if fresh is None else fresh
         identifiers = sorted(
             islice(
                 (
                     facet.payload["client_id"]
-                    for owner in fresh.function_tool_contributions
+                    for owner in observed.function_tool_contributions
                     for facet in owner.remote_clients
                     if connection.connection_type_id in facet.payload["connection_type_ids"]
                 ),
@@ -569,13 +630,19 @@ class RemoteToolClientOptionsCatalog:
         selections, options = [], []
         for client_id in identifiers:
             client = resolve_remote_tool_client(
-                fresh, client_id=client_id, connection_type_id=connection.connection_type_id
+                observed, client_id=client_id, connection_type_id=connection.connection_type_id
             )
-            mounted_client = resolve_remote_tool_client(
-                generation, client_id=client_id, connection_type_id=connection.connection_type_id
-            )
-            if client.binding != mounted_client.binding:
-                raise ValueError
+            if fresh is not None:
+                mounted_client = resolve_remote_tool_client(
+                    generation,
+                    client_id=client_id,
+                    connection_type_id=connection.connection_type_id,
+                )
+                if client.binding != mounted_client.binding:
+                    raise ValueError
+                if runtime_observation is not None:
+                    runtime_observation.retain_client(fresh, client)
+                    runtime_observation.retain_client(generation, mounted_client)
             option_id = str(uuid.uuid5(uuid.UUID(identity), client_id))
             options.append(
                 RemoteToolClientOption(
@@ -624,6 +691,103 @@ class RemoteToolClientOptionsCatalog:
         digest = tool_value_digest("agent.tool.remote_client_options_snapshot.v1", observation)
         return result, tuple(selections), generation, digest
 
+    def _published_inputs(self, generation):
+        """Existing catalog-authority join, with its own later namespace fence."""
+        with self._lock:
+            self._expire()
+            with _borrow_published_runtime_sources(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                runtime=generation,
+            ) as inputs:
+                return inputs
+
+    def _connection_declaration(self, generation, connection_type_id, discovery, candidates):
+        """Private declaration facts; every reuse is inside the strict release borrow."""
+        with self._lock:
+            self._expire()
+            if generation is not None:
+                publication = generation._publication_metadata
+                if self._published_declarations is None:
+                    self._published_declarations = (generation, publication, {})
+                retained = self._published_declarations
+                if retained[0] is not generation or retained[1] is not publication:
+                    raise ValueError("remote_client_published_source_changed")
+                if connection_type_id in retained[2]:
+                    return retained[2][connection_type_id]
+            declaration = resolve_activated_connection_type(
+                self._home,
+                self._roots,
+                connection_type_id,
+                _source_discovery=discovery,
+                _activation_candidates=candidates,
+            )
+            if generation is not None:
+                self._published_declarations[2][connection_type_id] = declaration
+            return declaration
+
+    def _independent_runtime_if_needed(self, generation, source, connection_type_id, discovery):
+        """Observe the mounted catalog's inputs; retain full loading for namespace changes."""
+        selected = tuple(
+            dict.fromkeys(
+                owner.plugin_id
+                for owner in generation.function_tool_contributions
+                if owner is source.owner
+                or any(
+                    connection_type_id in facet.payload["connection_type_ids"]
+                    for facet in owner.remote_clients
+                )
+            )
+        )
+        if selected:
+            try:
+                current = _require_mounted_runtime_current(
+                    home=self._home,
+                    plugin_source_roots=self._roots,
+                    mounted_runtime=self._mounted,
+                    selected_plugin_ids=selected,
+                    require_unchanged_activation_namespace=True,
+                    _source_discovery=discovery,
+                )
+            except _MountedRuntimeNamespaceChanged:
+                if generation._publication_metadata is not None:
+                    # The published release cannot silently acquire a newly
+                    # imported namespace during saved-catalog currentness.
+                    raise
+            else:
+                if current is not generation:
+                    raise ValueError
+                if source.owner is not None:
+                    owner = source.owner
+                    record = next(
+                        item for item in discovery.records if item.manifest.id == owner.plugin_id
+                    )
+                    manifest = record.manifest
+                    digest = manifest_contract_digest(manifest)
+                    if digest != owner.activated_manifest_digest:
+                        raise ValueError
+                    # Rejoin source fields, including OAuth declarations, to
+                    # the independent captured release (or fresh legacy input).
+                    # Canonical eligibility was checked above.
+                    materialize_remote_sources(
+                        ActivatedPluginManifest(
+                            plugin_id=owner.plugin_id,
+                            name=manifest.name,
+                            version=manifest.version,
+                            manifest_path=str(record.manifest_path),
+                            manifest_digest=digest,
+                            manifest=manifest,
+                            runtime_artifact_revision=owner.runtime_artifact_revision,
+                        ),
+                        owner.remote_sources,
+                    )
+                return None
+        # A changed/loose/failed runtime can introduce another compatible
+        # client or a global provider collision. Keep the complete original
+        # loader in those cases, including an empty custom-source catalog.
+        return load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
+
     def _expire(self):
         if self._closed:
             raise RemoteToolClientOptionsUnavailable("remote_client_options_closed")
@@ -636,6 +800,7 @@ class RemoteToolClientOptionsCatalog:
         with self._lock:
             self._closed = True
             self._snapshots.clear()
+            self._published_declarations = None
 
 
 def _require_remote_catalog_packages(manifests):

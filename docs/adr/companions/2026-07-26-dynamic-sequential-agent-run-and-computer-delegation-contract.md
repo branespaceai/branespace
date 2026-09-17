@@ -20,6 +20,17 @@ consent, finite computer delegation, typed callback behavior, per-Move effect
 ordering, worker custody, CLI/HTTP mapping, restart classification, and
 conformance remain profile-correlated.
 
+ADR-159's 2026-09-16 optional-attachment amendment admits its additive
+`agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2`
+profile with request `agent.run.request.sequential_conversation_contextual.v4`.
+That closed request retains goal/metadata and no inline artifact bytes, while
+Core-private current-turn custody may contain zero to eight accepted artifacts.
+It pairs only with `model.infer.contextual_tools.v2`, retains the existing v2
+worker and flat/optional composed callbacks, and adds no grant conversion.
+The nonempty-artifact rule and package bytes for all earlier contextual profiles
+in this companion remain unchanged. ADR-159's exact companion owns the new
+identities, package data and bounded replacement mechanics.
+
 ADR-163 amends the governing ADR only for the non-authorizing composition
 projection: options v1 remains an exact historical identity outside current
 registration, while current options v2 adds the opaque restart-stable computer
@@ -948,6 +959,48 @@ filesystem access, or make cwd a sandbox.
 
 ### 5.2 Transport DTOs
 
+#### Ordinary conversation captured limits (ADR-147, 2026-09-13)
+
+The ordinary conversation submission may include one `run_defaults` object
+containing exactly `computer_allowance` (integer 1–16),
+`delegation_lifetime_seconds` (integer 1–3600), and `response_operators` (null or
+an ordered list of at most 32 bounded provider identifiers). All fields are
+required when the object is present; booleans and an explicit null object are
+invalid. Omission preserves the legacy request and its fixed 16/1800 behavior.
+This path accepts only `response_operators=null`; every selected stack, including
+`[]`, rejects before input-content storage, idempotency reservation or acceptance.
+The request value is captured for explicit Send, not resolved from mutable
+settings during later execution. It confers no grant or consent authority.
+
+Only explicitly captured ordinary submissions append
+`kernel.conversation.turn.accepted` from `kernel.conversation.runtime` with
+`schema_version=2`. The payload retains all current accepted-event identity,
+selection, attachment and origin fields and adds exactly `run_limits`, an object
+containing the two numeric fields above. It adds no `schema_id` or operator
+selection. Legacy submissions and their accepted-event version 1 remain
+byte-shape compatible; other lifecycle event versions do not change.
+
+The idempotency digest includes `run_defaults` only when explicitly supplied;
+legacy omission never inserts default-valued keys into the existing digest.
+The same explicit snapshot replays the existing acceptance before new presenter
+preacceptance; changed values under the same key conflict. Defaults-setting
+revisions are neither Run authority nor mutable references retained by a turn.
+
+Execution reads the snapshot through the turn's exact accepted event id and
+sequence, verifying event source/type, turn/conversation, profile and sealed
+selection. A valid version-1 fact without `run_limits` yields only 16/1800.
+A version-2 fact requires the exact bounded two-field object; missing facts,
+wrong joins, unsupported versions and malformed snapshots fail closed. No
+projection migration or historical backfill is required. Initial presenter
+preacceptance, later presenter resolution, preparation and transactional turn
+revalidation use the same captured lifetime and allowance. The presenter must
+retain the existing strict challenge-expiry-plus-delegation runway. Changing
+defaults never changes queued intent, prepared deadlines or an active Run.
+
+This surrounds the unchanged current text-v4/contextual-v5 Agent packages and
+preparation envelope. It does not add response construction to those packages,
+change the sole current-turn goal, mutate a Profile or approve a computer effect.
+
 `agent.run.prepare_request.sequential_trusted_host.v1` contains exactly:
 
 ```text
@@ -1363,6 +1416,15 @@ state unchanged. Exact Deny, a wrong CLI phrase, or a valid proof bound to
 `decision=deny` invalidates with `presenter_denied`. Only exact approval
 compare-and-swaps `prepared -> approved`; it does not consume the challenge,
 create a lifecycle, or launch a worker.
+
+ADR-147's ordinary-conversation exception and ADR-159's 2026-09-14
+no-additional-effect initiation amendment permit the existing internal implicit
+transition only for their closed already accepted Shell-turn cases. ADR-159
+limits that exception to its original undelegated, unconstructed variant with
+per-operation computer and function-tool approval. It grants no additional
+effect consent, creates no remembered consent and retains every one-use
+consumption/private-owner fence. Direct CLI/HTTP initial endpoints keep the
+explicit ceremony above; no deadline or uncertain attempt is renewed.
 
 Consumption is the one challenge-affine launch claim. Exactly one transaction
 may change `approved -> consumed`, create and start the Job and Run with
@@ -1979,6 +2041,12 @@ provider/model/route fields, and other overrides reject.
 
 The parent maps handles to exact blocks, records content-free selection
 lineage, injects the bound model id, and invokes only the bound leaf provider.
+The 2026-09-16 ordered-text composition amendment of ADR-159 adds a distinct
+optional callback only for its two function-tool profiles. That callback admits
+the original ordered handles and completed Recall provenance before joining text
+with exactly two newlines; it records selection v2 with
+`text_composition=ordered_text.v1` and appends admitted artifacts unchanged.
+It does not change this flat callback, its selection v1, or any public package.
 A known validated success returns a recursively immutable
 `agent.run.sequential.model_callback_result.v1` mapping containing exactly
 `schema_id`, `schema_version=1`, the provider-free validated `output`
@@ -2261,6 +2329,14 @@ provider-native item id, or handle is persisted.
 
 Disabled mode forbids `kind=memory` and requires null
 `memory_recall_move_id`. Bound mode retains the rule above.
+
+ADR-159's optional composed tool-model callback instead records
+`agent.run.sequential.model_input_selection.v2`, `schema_version=2`, with the
+same exact identity and original layout fields plus the closed literal
+`text_composition=ordered_text.v1`. Only its two function-tool profiles admit
+that version. The existing intent's `model_input_selection_event_id` still
+links the exact selection event; v1 never implies composed materialization.
+No prompt text, synthetic replacement handle or new effect authority is added.
 
 `agent.run.sequential.model_inference_intent.v1` contains exactly:
 

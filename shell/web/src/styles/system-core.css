@@ -128,7 +128,7 @@
   outline-offset: 3px;
 }
 
-.system-action:disabled {
+.system-action:disabled:not([aria-busy="true"]) {
   color: var(--shell-disabled-text);
   border-color: var(--shell-disabled-border);
   background: var(--shell-disabled-bg);

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import branespace.app.services.memory.revectorizations.commands as start_commands
 from branespace.app.services.memory.revectorizations.commands import (
     _start_memory_revectorization_from_local_http,
+    preview_memory_revectorization,
     start_memory_revectorization_from_local_operator,
 )
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
@@ -49,6 +50,79 @@ class MemoryRevectorizationStartCommandTests(unittest.TestCase):
         self.addCleanup(temporary_directory.cleanup)
         self.fixture = _build_fixture(Path(temporary_directory.name))
         self.addCleanup(lambda: asyncio.run(self.fixture.mounted_runtime.stop()))
+
+    def test_cloud_preview_is_read_only_and_approval_is_collection_specific(self) -> None:
+        fixture = self.fixture
+        binding = replace(
+            fixture.target_binding,
+            provider_class="cloud_api",
+            data_egress_class="external_provider",
+        )
+        fixture = replace(
+            fixture,
+            target_binding=binding,
+            target_scope=start_commands._target_scope_from_binding(binding),
+            eligibility=replace(
+                fixture.eligibility,
+                provider_class="cloud_api",
+                data_egress_class="external_provider",
+            ),
+        )
+        _insert_active_generation(fixture)
+        _insert_active_generation(fixture, scope_id=OTHER_MEMORY_SCOPE_ID)
+        args = dict(
+            home=fixture.app_home,
+            mounted_runtime=fixture.mounted_runtime,
+            memory_provider_id=MEMORY_PROVIDER_ID,
+            memory_scope_id=MEMORY_SCOPE_ID,
+            expected_settings_revision=fixture.settings_revision,
+            plugin_source_roots=(fixture.source_root,),
+        )
+        before = _core_counts(fixture)
+        with _patched_target(fixture):
+            preview = preview_memory_revectorization(**args)
+            denied = start_memory_revectorization_from_local_operator(**args)
+            wrong_collection = start_memory_revectorization_from_local_operator(
+                **(args | {"memory_scope_id": OTHER_MEMORY_SCOPE_ID}),
+                approved_rebuild_digest=preview.approval_digest,
+            )
+            self.assertEqual(preview.result_state, "ready")
+            self.assertTrue(preview.external_egress)
+            self.assertEqual(denied.result_state, "consent_required")
+            self.assertEqual(wrong_collection.result_state, "consent_required")
+            self.assertEqual(_core_counts(fixture), before)
+            approved = start_memory_revectorization_from_local_operator(
+                **args,
+                approved_rebuild_digest=preview.approval_digest,
+            )
+            self.assertEqual(approved.result_state, "queued")
+            start_commands._require_active_child_grant(
+                app_home=fixture.app_home,
+                grant=start_commands._child_grant(
+                    caller_plugin_id=MEMORY_PLUGIN_ID, target_scope=fixture.target_scope
+                ),
+                target_scope=fixture.target_scope,
+            )
+            refreshed = preview_memory_revectorization(**args)
+            self.assertEqual(refreshed.latest_job_id, approved.job_id)
+        self._assert_provider_handlers_untouched()
+
+    def test_compatible_preview_creates_no_job(self) -> None:
+        fixture = self.fixture
+        _insert_active_generation(fixture, same_as_target=True)
+        before = _core_counts(fixture)
+        with _patched_target(fixture):
+            result = preview_memory_revectorization(
+                home=fixture.app_home,
+                mounted_runtime=fixture.mounted_runtime,
+                memory_provider_id=MEMORY_PROVIDER_ID,
+                memory_scope_id=MEMORY_SCOPE_ID,
+                expected_settings_revision=fixture.settings_revision,
+                plugin_source_roots=(fixture.source_root,),
+            )
+        self.assertEqual(result.result_state, "compatible")
+        self.assertEqual(_core_counts(fixture), before)
+        self._assert_provider_handlers_untouched()
 
     def test_http_empty_generation_creates_no_job_event_or_idempotency_row(self) -> None:
         fixture = self.fixture

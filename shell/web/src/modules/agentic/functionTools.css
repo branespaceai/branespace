@@ -8,12 +8,29 @@
 }
 .agentic-function-profile {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
-.agentic-function-profile__limits {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+.agentic-function-profile > p {
+  margin: 0;
+}
+.agentic-function-profile__review {
+  font-weight: 700;
+}
+.product-shell[data-theme] .agentic-run-details.agentic-run-details--tool-ready,
+.agentic-run-details.agentic-run-details--tool-ready {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.product-shell[data-theme] .agentic-run-details.agentic-run-details--tool-ready > summary,
+.agentic-run-details.agentic-run-details--tool-ready > summary {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--agentic-muted);
+  font-weight: 500;
 }
 .agentic-function-profile__reads {
   display: grid;
@@ -41,18 +58,6 @@
 }
 .agentic-function-profile__reads input { max-width: 10rem; }
 .agentic-function-profile__reads textarea { resize: vertical; }
-.agentic-function-profile__limits label {
-  display: grid;
-  gap: 5px;
-}
-.agentic-function-profile__limits input {
-  max-width: 10rem;
-  color: var(--shell-text);
-  background: var(--shell-panel);
-  border: 1px solid var(--shell-border);
-  border-radius: 6px;
-  padding: 7px;
-}
 .agentic-operation-approval-dock:has(> .agentic-tool-consent:not([hidden])) {
   pointer-events: auto;
   background: color-mix(in srgb, var(--shell-bg) 52%, transparent);

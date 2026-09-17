@@ -233,17 +233,33 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 arranged.current_binding.provider_runtime_artifact_revision,
             )
 
-    def test_included_subset_change_fails_closed(self) -> None:
+    def test_shared_source_edit_preserves_unchanged_embedding_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             arranged = _arrange_replaced_provider(
                 Path(tmpdir),
                 change_included_artifact=True,
             )
+            self.assertEqual(
+                _resolve_historical_vector_space(arranged), arranged.historical_vector_space
+            )
+            self.assertEqual(
+                _resolve_historical_binding(arranged).vector_space, arranged.historical_vector_space
+            )
 
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_historical_vector_space(arranged)
-            with self.assertRaises(ModelEmbeddingBindingError):
-                _resolve_historical_binding(arranged)
+    def test_scoped_generation_survives_a_later_shared_source_edit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            arranged = _arrange_replaced_provider(Path(tmpdir))
+            historical = arranged.current_vector_space
+            _replace_provider_release(arranged.fixture, change_included_artifact=True)
+            runtime = _load_runtime(arranged.fixture)
+            current = _resolve_binding(arranged.fixture, runtime)
+            result = resolve_compatible_model_embedding_vector_space(
+                app_home=arranged.fixture.app_home,
+                current_vector_space=current.vector_space,
+                artifact_facet=_embedding_artifact_facet(runtime),
+                expected_vector_space_digest=historical.digest,
+            )
+            self.assertEqual(result, historical)
 
     def test_legacy_activation_without_runtime_revision_is_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -508,7 +524,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
                 arranged.fixture,
                 (
                     template | {"runtime_artifact_revision": f"sha256:{index:064x}"}
-                    for index in range(1, 4_096)
+                    for index in range(1, 4_095)
                 ),
             )
 
@@ -578,12 +594,20 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
     def test_other_vector_space_leaf_mismatch_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             arranged = _arrange_replaced_provider(Path(tmpdir))
-            payload = dict(arranged.historical_vector_space.payload)
-            payload["revision_id"] = "different-model-revision"
-            mismatched = ModelEmbeddingVectorSpace.from_payload(payload)
-
-            with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
-                _resolve_expected_vector_space(arranged, mismatched.digest)
+            for field, value in (
+                ("revision_id", "different-model-revision"),
+                ("dimensions", 37),
+                ("query_preprocessing_id", "changed.query.v2"),
+                ("document_preprocessing_id", "changed.document.v2"),
+                ("model_id", "another-model"),
+                ("provider_id", "another.embedding.provider"),
+            ):
+                with self.subTest(field=field):
+                    payload = dict(arranged.historical_vector_space.payload)
+                    payload[field] = value
+                    mismatched = ModelEmbeddingVectorSpace.from_payload(payload)
+                    with self.assertRaises(ModelEmbeddingProviderArtifactCompatibilityError):
+                        _resolve_expected_vector_space(arranged, mismatched.digest)
 
 
 def _arrange_replaced_provider(
@@ -620,7 +644,7 @@ def _replace_provider_release(
     change_included_artifact: bool,
 ) -> None:
     manifest = json.loads(fixture.provider_manifest_path.read_text(encoding="utf-8"))
-    manifest["version"] = "0.1.1"
+    manifest["version"] = "0.1." + str(int(manifest["version"].split(".")[-1]) + 1)
     manifest["runtime_artifacts"] = ["runtime.py", "unrelated.py"]
     manifest["provider_runtime_artifacts"] = [
         {

@@ -24,6 +24,7 @@ import { LocalUiCommandRegistry } from "../composition/localUiCommandRegistry";
 import { FrontendModuleRuntimeManager } from "../composition/moduleRuntime";
 import { PresentationRegistry } from "../composition/presentationRegistry";
 import type { BundledSystemModuleRegistration } from "../composition/systemModules";
+import type { SystemModuleOpenRequest } from "../composition/systemModules";
 import type {
   BundledSystemModuleHostActions,
   HostDestructiveConfirmationRequest,
@@ -43,6 +44,8 @@ interface SystemModuleHostProps {
   readonly safeMode: boolean;
   readonly onRequestCloseMenu: () => void;
   readonly onRequestRestoreFocus: () => void;
+  readonly moduleRequest?: SystemModuleOpenRequest;
+  readonly onModuleRequestUnavailable?: () => void;
 }
 
 interface OpenSystemModule {
@@ -106,6 +109,7 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
   let confirmationSequence = 0;
   let safeModeObserved = props.safeMode;
   let lifecycle = Promise.resolve();
+  let previousModuleRequestId = 0;
 
   const menuEntries = createMemo<readonly ModuleMenuEntry[]>(() => {
     const inventory = props.inventory;
@@ -157,6 +161,19 @@ export function SystemModuleHost(props: SystemModuleHostProps) {
   const visibleEntries = createMemo(() =>
     menuEntries().filter((entry) => entry.visible),
   );
+  createEffect(() => {
+    const request = props.moduleRequest;
+    if (
+      !request || request.id === previousModuleRequestId || props.inventoryLoading
+    ) return;
+    previousModuleRequestId = request.id;
+    const entry = menuEntries().find(
+      (candidate) => candidate.descriptor.moduleId === request.moduleId &&
+        candidate.descriptor.id === request.contributionId,
+    );
+    if (entry?.ready) openSystemModule(entry);
+    else props.onModuleRequestUnavailable?.();
+  });
   const openSnapshot = createMemo(() => {
     const current = openModule();
     return current === undefined ? undefined : viewSnapshots().get(current.viewId);

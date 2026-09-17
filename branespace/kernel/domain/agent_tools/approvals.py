@@ -9,6 +9,8 @@ from typing import Any
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     RESULT_DISCLOSURE_CLASS,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
@@ -189,6 +191,7 @@ def _common(value: Mapping[str, Any], schema_id: str) -> None:
     if value["execution_profile"] not in (
         FUNCTION_TOOLS_PROFILE,
         CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     ):
         _invalid()
     for field, item in value.items():
@@ -287,11 +290,11 @@ class ToolOperationApproval:
         model_id = bounded_text(model["model_id"], 255, minimum=1)
         if model_id != model_id.strip():
             _invalid()
-        expected_scope = (
-            "model.infer.tools.authority_scope.v1"
-            if value["execution_profile"] == FUNCTION_TOOLS_PROFILE
-            else "model.infer.contextual_tools.authority_scope.v1"
-        )
+        expected_scope = {
+            FUNCTION_TOOLS_PROFILE: "model.infer.tools.authority_scope.v1",
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.authority_scope.v1",
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+        }[value["execution_profile"]]
         if model["authority_scope_schema_id"] != expected_scope:
             _invalid()
         require_digest(model["authority_scope_digest"])

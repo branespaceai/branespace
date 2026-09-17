@@ -28,7 +28,6 @@ from branespace.app.services.relevance.preparation import (
     RelevanceCompletedFocus,
     _DiscoveredRoute,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
@@ -43,10 +42,6 @@ from branespace.data_layer.sqlite.domain_records.store import (
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
-    SpatialSemanticCandidateRecord,
-    SpatialSemanticFocusPage,
-)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -60,9 +55,6 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_RESPONSE_SCHEMA_ID,
     RelevanceQueryRequest,
     RelevanceQueryResponse,
-)
-from branespace.kernel.domain.substrate.message_content import (
-    message_content_bytes_from_text,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record,
@@ -223,7 +215,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                 return_value=(activated,),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.resolve_domain_record_authority",
+                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
@@ -275,64 +267,26 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         )
         self.assertIsNotNone(second.routes[0].matching_active_grant)
 
-    def test_completed_focus_uses_only_exact_content_addressed_completed_messages(self) -> None:
-        (self._home / "objects").mkdir(parents=True)
-        objects = LocalObjectStore(root=self._home / "objects")
-        submitted = objects.put(message_content_bytes_from_text("submitted material"))
-        output = objects.put(message_content_bytes_from_text("completed output"))
-        record = SpatialSemanticCandidateRecord(
-            session_id=_id(10),
-            session_title="Focus",
-            session_updated_at="2026-09-04T10:00:00.000Z",
-            turn_id=_id(11),
-            submitted_message_id=_id(12),
-            submitted_content_object_id=submitted.object_id.value,
-            output_message_id=_id(13),
-            output_content_object_id=output.object_id.value,
-            submitted_at="2026-09-04T10:00:00.000Z",
-            output_at="2026-09-04T10:00:01.000Z",
-            accepted_event_sequence=20,
-            completed_event_sequence=21,
-        )
-        page = SpatialSemanticFocusPage(
-            focus_session_id=_id(10),
-            focus_turn_id=None,
-            corpus_revision=17,
-            focus_archived=False,
-            focus_title="Focus",
-            records=(record,),
-            next_cursor=None,
-        )
-
+    def test_retained_focus_seals_membership_without_copying_transcript(self) -> None:
         with (
             patch(
-                "branespace.app.services.relevance.focus_preparation."
-                "read_agent_session_corpus_revision",
-                return_value=17,
-            ),
+                "branespace.app.services.relevance.focus_preparation.SQLiteMessageRelevanceSource"
+            ) as source,
             patch(
-                "branespace.app.services.relevance.focus_preparation."
-                "read_spatial_semantic_focus_page",
-                return_value=page,
-            ),
+                "branespace.app.services.relevance.focus_preparation.SQLiteFeedbackStore"
+            ) as feedback,
         ):
+            source.return_value.focus_revision.return_value = (300, 501)
+            feedback.return_value.context_revision.return_value = 502
             focus = self._service._read_completed_focus(
-                focus_session_id=_id(10),
-                focus_turn_id=None,
+                focus_session_id=_id(10), focus_turn_id=None
             )
-
         self.assertEqual(
-            tuple(item["text"] for item in focus.authority_query["items"]),
-            ("submitted material", "completed output"),
+            dict(focus.authority_query["snapshot"]),
+            {"message_count": 300, "feedback_revision": 502},
         )
-        self.assertEqual(
-            tuple(item["content_version_brane_id"] for item in focus.authority_query["items"]),
-            (
-                f"object:{submitted.object_id.value}",
-                f"object:{output.object_id.value}",
-            ),
-        )
-        self.assertEqual(focus.context_focus["completed_content_revision"], 21)
+        self.assertNotIn("items", focus.authority_query)
+        self.assertEqual(focus.context_focus["completed_content_revision"], 501)
         with self.assertRaises(TypeError):
             focus.context_focus["untrusted"] = "mutation"
 
@@ -348,14 +302,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             authority_query={
                 "mode": "authority_query",
                 "modality": "text",
-                "material_class": "conversation.completed_content",
-                "items": [
-                    {
-                        "content_brane_id": _id(32),
-                        "content_version_brane_id": _id(33),
-                        "text": "focus",
-                    }
-                ],
+                "material_class": "conversation.message_references",
+                "snapshot": {"message_count": 1, "feedback_revision": 0},
             },
             focus_digest=_sha("b"),
             focus_session_id=_id(30),
@@ -415,14 +363,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             authority_query={
                 "mode": "authority_query",
                 "modality": "text",
-                "material_class": "conversation.completed_content",
-                "items": [
-                    {
-                        "content_brane_id": _id(42),
-                        "content_version_brane_id": _id(43),
-                        "text": "focus",
-                    }
-                ],
+                "material_class": "conversation.message_references",
+                "snapshot": {"message_count": 1, "feedback_revision": 0},
             },
             focus_digest=_sha("b"),
             focus_session_id=_id(40),
@@ -431,7 +373,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.catalog.resolve_domain_record_authority",
+                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
@@ -457,7 +399,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             )
         with (
             patch(
-                "branespace.app.services.relevance.catalog.resolve_domain_record_authority",
+                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
@@ -811,7 +753,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     "source_lineage": ({"source": references[2]},),
                 }
                 with patch(
-                    "branespace.app.services.relevance.preparation."
+                    "branespace.app.services.relevance.canonical_sources."
                     "list_activated_domain_record_types",
                     return_value=(activated,),
                 ):
@@ -843,7 +785,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     )
 
                 with patch(
-                    "branespace.app.services.relevance.preparation."
+                    "branespace.app.services.relevance.canonical_sources."
                     "list_activated_domain_record_types",
                     return_value=(activated,),
                 ):

@@ -101,26 +101,34 @@
 }
 
 .spatial-status {
-  color: var(--spatial-muted);
-  font-size: 0.62rem;
-  white-space: nowrap;
+  position: absolute;
+  z-index: 130;
+  top: 64px;
+  left: 24px;
+  right: 24px;
+  max-width: 34rem;
+  pointer-events: auto;
 }
 
-.spatial-status[hidden] {
+.spatial-status[hidden],
+.spatial-semantic-loading[hidden] {
   display: none !important;
 }
 
 .spatial-semantic-loading {
   position: absolute;
-  z-index: 145;
-  top: 0;
-  right: 0;
-  left: 0;
-  width: 100%;
+  z-index: 3;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-content: start;
+  gap: 24px;
+  padding: 24px;
+  overflow: hidden;
   pointer-events: none;
 }
 
-.spatial-semantic-loading .ui-loading-indicator__label {
+.spatial-semantic-loading__label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -129,9 +137,56 @@
   white-space: nowrap;
 }
 
-.spatial-semantic-loading.ui-loading-indicator--linear .ui-loading-indicator__graphic {
-  height: 2px;
-  border-radius: 0;
+/* Compact readers have no separate particles panel. Never cover the
+   conversation with placeholders when only the ambient overlay is available. */
+@media (max-width: 1039px) {
+  .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-semantic-loading {
+    display: none;
+  }
+}
+
+.spatial-particle-skeleton {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 168px;
+  padding: 18px;
+  overflow: hidden;
+  border: 1px solid var(--shell-border);
+  border-radius: 14px;
+  background: var(--shell-panel-subtle);
+}
+
+.spatial-particle-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 15%, color-mix(in srgb, var(--shell-text) 9%, transparent) 50%, transparent 85%);
+  transform: translateX(-100%);
+  animation: spatial-particle-shimmer 1.6s ease-in-out infinite;
+}
+
+.spatial-particle-skeleton > span {
+  display: block;
+  flex-shrink: 0;
+  height: 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--shell-text) 12%, transparent);
+}
+
+.spatial-particle-skeleton > .spatial-particle-skeleton__source { width: 32%; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__title { width: 76%; height: 14px; margin: 5px 0; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__line--short { width: 64%; }
+.spatial-particle-skeleton > .spatial-particle-skeleton__footer { width: 42%; margin-top: auto; }
+
+@keyframes spatial-particle-shimmer {
+  to { transform: translateX(100%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spatial-particle-skeleton::after { animation: none; display: none; }
 }
 
 .spatial-field {
@@ -227,6 +282,29 @@
   --spatial-reader-y: var(--spatial-reader-expanded-y);
   --spatial-reader-rotation: var(--spatial-reader-expanded-rotation);
 }
+
+.spatial-reader-semantic-card__open {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.spatial-feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
+.spatial-feedback[hidden] { display: none; }
+.spatial-feedback button, .spatial-feedback select {
+  min-height: 28px; padding: 3px 6px; border: 1px solid currentColor;
+  border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 11px;
+}
+.spatial-feedback button[aria-pressed="true"] { background: color-mix(in srgb, var(--shell-pass) 28%, transparent); }
+.spatial-feedback__status { flex-basis: 100%; font-size: 11px; }
+.spatial-feedback__status:empty { display: none; }
 
 .spatial-reader-semantic-card:hover,
 .spatial-reader-semantic-card:focus-visible {
@@ -1114,29 +1192,6 @@
   opacity: 1;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-status {
-  display: none;
-  max-width: 260px;
-  overflow: hidden;
-  padding: 7px 9px;
-  border: 1px solid color-mix(in srgb, var(--shell-warn) 42%, var(--shell-border));
-  border-radius: 9px;
-  color: var(--shell-warn);
-  background: var(--shell-warn-bg);
-  text-overflow: ellipsis;
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.22);
-  backdrop-filter: blur(14px);
-}
-
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-status[data-semantic-state="degraded"],
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-status[data-semantic-state="unavailable"] {
-  display: inline-flex;
-}
-
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-status[data-renderer-state="reader-only"] {
-  display: inline-flex;
-}
-
 .product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-field {
   inset: 0;
 }
@@ -1158,7 +1213,7 @@
 @media (min-width: 1040px) {
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     background: transparent;
   }
 
@@ -1214,13 +1269,15 @@
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-status {
-    grid-row: 1;
-    grid-column: 3;
-    justify-self: end;
+    position: static;
+    grid-row: 2;
+    max-width: none;
+    margin: 0 24px;
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-field {
     position: relative;
+    grid-row: 3;
     inset: auto;
     min-width: 0;
     min-height: 0;

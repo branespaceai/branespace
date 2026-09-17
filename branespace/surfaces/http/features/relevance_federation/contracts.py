@@ -17,6 +17,10 @@ class RelevanceFederationEndpointPermissionNeeded(RelevanceFederationEndpointErr
     """Raised when every enabled route lacks its exact query grant."""
 
 
+class RelevanceFederationEndpointNeedsAttention(RelevanceFederationEndpointError):
+    """Raised when unresolved indexing prevents a usable federation."""
+
+
 class RelevanceFederationEndpointUnavailable(RelevanceFederationEndpointError):
     """Raised when no enabled route can produce a usable federation."""
 
@@ -42,6 +46,7 @@ class RelevanceFederationEndpointProjection:
     """Public-safe, already federated ``relevance.federation.v1`` payload."""
 
     payload: Mapping[str, Any] = field(repr=False)
+    focus_version_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.payload, Mapping):
@@ -162,6 +167,7 @@ __all__ = (
     "RelevanceAuthorizationRouteProjection",
     "RelevanceFederationEndpoint",
     "RelevanceFederationEndpointError",
+    "RelevanceFederationEndpointNeedsAttention",
     "RelevanceFederationEndpointNoEnabledRoutes",
     "RelevanceFederationEndpointPermissionNeeded",
     "RelevanceFederationEndpointProjection",

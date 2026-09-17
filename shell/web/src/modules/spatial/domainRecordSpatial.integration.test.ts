@@ -123,6 +123,8 @@ describe("generic record spatial projection", () => {
     readerRoot.append(oldMessage, message);
     document.body.append(readerRoot, composerRoot);
     let turnId = "turn-1";
+    let hasFocus = false;
+    let messageFreshness: "refreshing" | "current" = "refreshing";
     let resolveOldLineage = true;
     let notifySpatialChange: (() => void) | undefined;
     const loadMoreMessages = vi.fn(async () => {
@@ -165,7 +167,7 @@ describe("generic record spatial projection", () => {
         conversationWatermark: 2,
         providerId: "ai.branespace.spatial.local_lexical.neighborhood_v2",
         providerPluginId: "ai.branespace.spatial.local_lexical",
-        providerCapabilityName: "spatial.semantic_neighborhood.rank",
+        providerCapabilityName: "relevance.query",
         candidateSnapshotTruncated: false,
         nextCursor: "message-page-2",
         nodes: [{
@@ -207,11 +209,11 @@ describe("generic record spatial projection", () => {
           rank: 1,
         }],
       }),
-      getSemanticNeighborhoodFreshness: () => "current",
-      getSemanticFocus: () => ({
+      getSemanticNeighborhoodFreshness: () => messageFreshness,
+      getSemanticFocus: () => hasFocus ? ({
         sessionId: "session-1",
         turnId,
-      }),
+      }) : undefined,
       loadMoreSemanticNeighborhood: loadMoreMessages,
       resolveMessagePresentation: async () => ({ files: [], media: [] }),
       navigateToTarget: async () => false,
@@ -232,6 +234,16 @@ describe("generic record spatial projection", () => {
     });
     if (mounted !== undefined) disposables.push(mounted);
 
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-semantic-loading")?.hidden).toBe(true);
+    hasFocus = true;
+    notifySpatialChange?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).not.toHaveBeenCalled();
+    messageFreshness = "current";
+    notifySpatialChange?.();
     await waitFor(() =>
       semanticRecords.queryPagedSpatialSemanticRecordNeighborhood.mock.calls
         .length === 1
@@ -281,7 +293,7 @@ describe("generic record spatial projection", () => {
       )?.hidden,
     ).toBe(false);
     expect(
-      container.querySelector<HTMLButtonElement>(
+      container.querySelector<HTMLElement>(
         ".spatial-reader-domain-record-card",
       )?.hidden,
     ).toBe(false);
@@ -329,7 +341,7 @@ describe("generic record spatial projection", () => {
     const card = container.querySelector<HTMLButtonElement>(
       ".spatial-reader-domain-record-card",
     );
-    expect(card?.disabled).toBe(false);
+    expect(card?.inert).toBe(false);
     expect(card?.textContent).toContain("Example record");
     expect(container.querySelector(".spatial-alternative")?.textContent)
       .toContain("Example record");
@@ -379,10 +391,11 @@ describe("generic record spatial projection", () => {
         .domainRecordRelevanceState === "partial"
     );
     expect(
-      container.querySelector<HTMLButtonElement>(
+      container.querySelector<HTMLElement>(
         ".spatial-reader-domain-record-card",
-      )?.disabled,
+      )?.inert,
     ).toBe(false);
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
 
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockRejectedValue(new SpatialRelevanceQueryError(
@@ -400,7 +413,7 @@ describe("generic record spatial projection", () => {
         .domainRecordRelevanceState === "permission_needed"
     );
     expect(container.querySelector(".spatial-status")?.textContent)
-      .toContain("related-object relevance permission needed");
+      .toContain("Settings → Permissions");
     const permissionsButton = container.querySelector<HTMLButtonElement>(
       ".spatial-relevance-permissions",
     );
@@ -420,6 +433,49 @@ describe("generic record spatial projection", () => {
         .domainRecordRelevanceState === "complete"
     );
     expect(permissionsButton?.hidden).toBe(true);
+
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError("no_routes", "No sources configured."));
+    turnId = "turn-5";
+    notifySpatialChange?.();
+    await waitFor(() => container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+      .domainRecordRelevanceState === "idle");
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError("unavailable", "Source unavailable."));
+    turnId = "turn-6";
+    messageFreshness = "refreshing";
+    notifySpatialChange?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(7);
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    messageFreshness = "current";
+    notifySpatialChange?.();
+    await waitFor(() => container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+      .domainRecordRelevanceState === "unavailable");
+    expect(container.querySelector(".spatial-status")?.textContent)
+      .toContain("Related records could not be checked.");
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockResolvedValueOnce(relevanceProjection("complete"));
+    container.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();
+    await waitFor(() => container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+      .domainRecordRelevanceState === "complete");
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(9);
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+
+    semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
+      .mockRejectedValueOnce(new SpatialRelevanceQueryError(
+        "indexing_needs_attention", "Indexing paused.",
+      ));
+    turnId = "turn-7";
+    notifySpatialChange?.();
+    await waitFor(() => container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
+      .domainRecordRelevanceState === "indexing_needs_attention");
+    expect(container.querySelector(".spatial-status")?.textContent)
+      .toContain("Indexing needs recovery");
+    expect(container.querySelector(".spatial-retrieval-retry")).toBeNull();
+    expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(10);
 
     if (originalShowModal === undefined) {
       Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");

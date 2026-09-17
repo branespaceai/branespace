@@ -57,6 +57,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
 )
+from branespace.kernel.domain.agents.session_run_limits import SequentialConversationRunLimits
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
@@ -129,6 +130,11 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             return_value=(),
         )
         self.quarantine_snapshot.start()
+        limits_patch = patch.object(
+            self.runner, "_run_limits", return_value=SequentialConversationRunLimits()
+        )
+        self.run_limits = limits_patch.start()
+        self.addCleanup(limits_patch.stop)
 
     def tearDown(self) -> None:
         self.quarantine_snapshot.stop()
@@ -160,6 +166,48 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             ),
             successor.presenter_session_id,
         )
+
+    def test_presenter_runway_uses_the_captured_delegation_lifetime(self) -> None:
+        self.clock.value = datetime(2026, 8, 28, 17, 0, 1, tzinfo=UTC)
+        selection = dict(
+            web_presenter_session_id=PRESENTER_SESSION_ID,
+            shell_origin=SHELL_ORIGIN,
+            authority_scope=AUTHORITY_SCOPE,
+        )
+        self.assertIsNone(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                **selection, delegation_lifetime_seconds=3600
+            )
+        )
+        self.assertEqual(
+            self.runner.resolve_presenter_session_for_turn_submission(
+                **selection, delegation_lifetime_seconds=900
+            ),
+            PRESENTER_SESSION_ID,
+        )
+
+    def test_worker_uses_only_canonical_captured_limits(self) -> None:
+        self.run_limits.return_value = SequentialConversationRunLimits(4, 900)
+        custody = _CapturePreparationCustody()
+        self.runner._challenge_custody = custody
+        claimed = _claimed_turn()
+        with TemporaryDirectory() as temporary_directory, patch.object(
+            self.runner,
+            "_current_preset",
+            return_value=SimpleNamespace(document=_preset_document_v5()),
+        ):
+            self.runner.invoke(
+                claimed=claimed,
+                goal_text_blocks=("Hello.",),
+                artifact_blocks=(),
+                conversation_history=AgentRunConversationHistorySource(
+                    messages=(), truncated=False
+                ),
+                workspace=_workspace(Path(temporary_directory)),
+                activity_sink=lambda *_args: None,
+            )
+        self.assertEqual(custody.request.payload["computer_allowance"], 4)
+        self.assertEqual(custody.request.payload["delegation_lifetime_seconds"], 900)
 
     def test_submission_preflight_rejects_wrong_context_or_insufficient_runway(self) -> None:
         self.assertIsNone(
@@ -635,6 +683,18 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     conversation_history=history,
                     workspace=workspace,
                 )
+                self.run_limits.return_value = SequentialConversationRunLimits(1, 900)
+                with self.assertRaisesRegex(
+                    RuntimeError, "durable conversation turn selection changed"
+                ):
+                    self.runner._revalidate_turn(
+                        object(),
+                        claimed=claimed,
+                        prepare_request=custody.request,
+                        conversation_history=history,
+                        workspace=workspace,
+                    )
+                self.run_limits.return_value = SequentialConversationRunLimits()
                 self.runner._computer_resources = _ChangedComputerResources()
                 with self.assertRaisesRegex(
                     RuntimeError,

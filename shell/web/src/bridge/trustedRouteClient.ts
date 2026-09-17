@@ -3,6 +3,7 @@ export interface TrustedRouteRequestOptions {
   headers?: Record<string, string>;
   acceptedStatuses?: readonly number[];
   maxResponseBytes?: number;
+  errorDetails?: Readonly<Record<number, readonly string[]>>;
 }
 
 export interface TrustedRoutePostOptions extends TrustedRouteRequestOptions {

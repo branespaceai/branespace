@@ -1,8 +1,9 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { OAuthAuthorizationStatus, OAuthReview, OAuthSetupView } from "../contracts/oauthConnections";
+import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../contracts/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
+import { OAuthApprovalContent } from "./OAuthApprovalContent";
 
 const CONNECTION = `conn_${"a".repeat(32)}`;
 const OTHER = `conn_${"b".repeat(32)}`;
@@ -23,7 +24,7 @@ function host() { const element = document.createElement("div"); document.body.a
 function view(step: OAuthSetupView["step"], phase: OAuthReview["phase"] = "metadata_discovery"): OAuthSetupView {
   const id = "11111111-1111-4111-8111-111111111111";
   return {
-    connectionId: CONNECTION, requestId: step === "idle" ? null : id, step,
+    connectionId: CONNECTION, requestId: step === "idle" || step === "registration_required" ? null : id, step,
     options: step === "options" ? { expiresAtEpochMs: Date.now() + 60_000,
       items: [{ optionId: id, adapterId: "standard.metadata" }] } : null,
     review: step === "review" ? {
@@ -39,12 +40,172 @@ function view(step: OAuthSetupView["step"], phase: OAuthReview["phase"] = "metad
 }
 
 function button(element: HTMLElement, text: string): HTMLButtonElement {
-  const found = Array.from(element.querySelectorAll("button")).find((item) => item.textContent === text);
+  const found = Array.from(element.querySelectorAll("button")).find((item) => item.textContent === text &&
+    item.closest("details:not([open])") === null);
   if (found === undefined) throw new Error("Missing action: " + text);
   return found;
 }
 
 describe("OAuth sign-in status", () => {
+  test("shows progress on the clicked action and clears it after success or failure", async () => {
+    let finishPrepare!: (value: OAuthSetupView) => void;
+    let failSelect!: (error: Error) => void;
+    const prepare = vi.fn(() => new Promise<OAuthSetupView>(resolve => { finishPrepare = resolve; }));
+    const select = vi.fn(() => new Promise<OAuthSetupView>((_, reject) => { failSelect = reject; }));
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), prepareOAuthSetup: prepare, selectOAuthSetup: select }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    const connect = button(element, "Connect");
+    connect.click(); connect.click();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(connect.getAttribute("aria-busy")).toBe("true");
+    expect(connect.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(element.querySelectorAll('button[aria-busy="true"]')).toHaveLength(1);
+    finishPrepare(view("options"));
+    await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
+    expect(element.querySelectorAll('button[aria-busy="true"]')).toHaveLength(0);
+    const checkbox = element.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox.labels?.[0].textContent).toBe("Allow automatic credential refresh after sign-in");
+    checkbox.click();
+    const review = button(element, "Review connection");
+    review.click();
+    expect(select).toHaveBeenCalledWith(expect.objectContaining({ allowRefresh: true }));
+    expect(review.getAttribute("aria-busy")).toBe("true");
+    failSelect(new Error("Fixture request failed"));
+    await vi.waitFor(() => expect(element.textContent).toContain("This step could not be confirmed"));
+    await vi.waitFor(() => expect(review.getAttribute("aria-busy")).toBe("false"));
+    expect(review.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(true);
+  });
+
+  test("a background focus read does not swallow the user's sign-in action", async () => {
+    let finishRead!: (value: OAuthAuthorizationStatus) => void;
+    const inspect = vi.fn().mockResolvedValue(status());
+    const prepare = vi.fn().mockResolvedValue(view("options"));
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: inspect, prepareOAuthSetup: prepare }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    inspect.mockImplementationOnce(() => new Promise<OAuthAuthorizationStatus>((resolve) => { finishRead = resolve; }));
+    window.dispatchEvent(new Event("focus"));
+    const backgroundSignal = inspect.mock.calls[1][0].signal;
+    expect(button(element, "Connect").disabled).toBe(false);
+    button(element, "Connect").click();
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    expect(backgroundSignal.aborted).toBe(true);
+    finishRead({ ...status(), lifecycleState: "disconnected" });
+    await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
+    expect(element.textContent).not.toContain("Disconnected");
+  });
+
+  test("an unrecovered sign-in offers one explicit restart without replaying the old exchange", async () => {
+    const unknown = { ...status(), lifecycleState: "outcome_unknown" as const,
+      authorizationId: "11111111-1111-4111-8111-111111111111", operationId: "22222222-2222-4222-8222-222222222222" };
+    const inspect = vi.fn().mockResolvedValue(unknown), recover = vi.fn().mockResolvedValue(unknown);
+    const prepare = vi.fn().mockResolvedValue(view("options")), decide = vi.fn(), disconnect = vi.fn();
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: inspect, inspectOAuthSetup: vi.fn().mockResolvedValue(view("idle")),
+        reconcileOAuth: recover, prepareOAuthSetup: prepare, decideOAuthSetup: decide, disconnectOAuth: disconnect }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Check sign-in result").disabled).toBe(false));
+    expect(element.textContent).toContain("could not confirm the local sign-in");
+    expect(() => button(element, "Sign in again")).toThrow();
+    expect(() => button(element, "Disconnect")).toThrow();
+    expect(() => button(element, "Refresh sign-in status")).toThrow();
+    button(element, "Check sign-in result").click();
+    await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
+    expect(element.textContent).toContain("No completed sign-in was recovered");
+    expect(recover).toHaveBeenCalledWith(expect.objectContaining({ operationId: unknown.operationId }));
+    expect(prepare).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
+    expect(recover).toHaveBeenCalledTimes(1);
+    button(element, "Sign in again").click();
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+    expect(prepare.mock.calls[0][0].replaceExisting).toBe(true);
+    expect(decide).not.toHaveBeenCalled(); expect(disconnect).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
+    inspect.mockResolvedValue({ ...unknown, operationId: "33333333-3333-4333-8333-333333333333" });
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(button(element, "Check sign-in result").disabled).toBe(false));
+    expect(element.textContent).not.toContain("No completed sign-in was recovered");
+    expect(() => button(element, "Sign in again")).toThrow();
+  });
+
+  test("expired sign-in offers the next action outside advanced options", async () => {
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue({ ...status(), lifecycleState: "ready", expiresAtEpochMs: Date.now() - 1 }),
+        prepareOAuthSetup: vi.fn() }} refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
+    expect(element.textContent).toContain("Sign-in expired");
+  });
+
+  test("shows readable service permissions while retaining the exact signed review in details", () => {
+    const review = view("review", "browser_ceremony").review!;
+    const document = { schema_id: review.rendering_schema_id, schema_version: 1,
+      review: { approval_id: review.approval_id, operation_id: review.operation_id, phase: review.phase },
+      connection_name: "My service", operation_kind: "reauthorize", requested_scopes: [], allow_refresh: false,
+      registration_record: { issuer: "https://issuer.example", protected_resource: "https://resource.example/mcp",
+        client_id: "registered-client", callback_uri: "http://127.0.0.1:8774/api/v1/oauth/callback" },
+      network_binding: { endpoints: { authorization_endpoint: { uri: "https://issuer.example/authorize" }, token_endpoint: { uri: "https://issuer.example/token" } } },
+    };
+    const exact = { ...review, display_text: "Review this connection.\n\n" + JSON.stringify(document, null, 2) + "\n\nType CONNECT in the terminal." };
+    const element = host();
+    dispose.push(render(() => <OAuthApprovalContent review={exact} />, element));
+    expect(element.querySelector("dl")?.textContent).toContain("https://issuer.example/authorize");
+    expect(element.querySelector("dl")?.textContent).toContain("Choose permissions on the service’s sign-in page.");
+    expect(element.querySelector("dl")?.textContent).toContain("Automatic refreshOff");
+    expect(element.querySelector("details")?.open).toBe(false);
+    expect(element.querySelector("details pre")?.textContent).toBe(exact.display_text);
+    expect(element.textContent).toContain("replaces the previous sign-in");
+  });
+  test("presents registration reviews and requires account sign-in after registering", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const setup = (state: OAuthClientSetupView["state"]): OAuthSetupView => ({ ...view("client_setup"), clientSetup: {
+      operation_id: id, state, record_digest: "sha256:" + "a".repeat(64), display_text: "Exact public registration recipient.",
+      rendering_digest: "sha256:" + "b".repeat(64), presenter_session_id: id, host_generation_id: id, nonce: "c".repeat(64),
+      issued_at_epoch_ms: Date.now() - 100, expires_at_epoch_ms: Date.now() + 60000, reason: null,
+    } });
+    let saved = view("idle");
+    const prepare = vi.fn().mockImplementation(async () => saved = setup("metadata_review"));
+    const decide = vi.fn().mockImplementation(async () => saved = setup(saved.clientSetup?.state === "metadata_review" ? "registration_review" : "ready"));
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), inspectOAuthSetup: vi.fn().mockImplementation(async () => saved),
+        prepareOAuthSetup: prepare, decideOAuthSetup: decide }} refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    button(element, "Connect").click();
+    await vi.waitFor(() => expect(button(element, "Read sign-in settings").disabled).toBe(false));
+    expect(decide).not.toHaveBeenCalled();
+    button(element, "Read sign-in settings").click();
+    await vi.waitFor(() => expect(button(element, "Confirm client setup").disabled).toBe(false));
+    expect(decide.mock.calls[0][0].review.state).toBe("metadata_review");
+    button(element, "Confirm client setup").click();
+    await vi.waitFor(() => expect(button(element, "Continue to sign-in").disabled).toBe(false));
+    expect(decide.mock.calls[1][0].review.state).toBe("registration_review");
+    expect(element.textContent).toContain("Not signed in");
+    expect(prepare).toHaveBeenCalledTimes(1);
+  });
+  test("explains a missing client registration without offering an empty choice or implying sign-in succeeded", async () => {
+    const prepare = vi.fn().mockResolvedValue(view("registration_required")), select = vi.fn();
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), inspectOAuthSetup: vi.fn().mockResolvedValue(view("idle")), prepareOAuthSetup: prepare, selectOAuthSetup: select }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    button(element, "Connect").click();
+    await vi.waitFor(() => expect(element.textContent).toContain("Sign-in cannot start yet"));
+    expect(element.querySelector('select[aria-label="OAuth client registration"]')).toBeNull();
+    expect(prepare).toHaveBeenCalledTimes(1); expect(select).not.toHaveBeenCalled();
+    expect(element.textContent).toContain("Not signed in");
+    expect(button(element, "Check registration again").disabled).toBe(false);
+  });
+
   test("requires an explicit client choice for a plugin source before presenting adapter options", async () => {
     const id = "22222222-2222-4222-8222-222222222222";
     let saved = view("idle");
@@ -132,6 +293,7 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION}
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(current), disconnectOAuth: disconnect }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    element.querySelector("details")!.open = true;
     await vi.waitFor(() => expect(button(element, "Disconnect").disabled).toBe(false));
     expect(disconnect).not.toHaveBeenCalled();
     button(element, "Disconnect").click();
@@ -165,6 +327,30 @@ describe("OAuth sign-in status", () => {
     await vi.waitFor(() => expect(element.textContent).not.toContain("saved review is unavailable"));
   });
 
+  test("an unavailable review never blocks explicit recovery of the saved operation", async () => {
+    const current = { ...status(), lifecycleState: "outcome_unknown" as const,
+      operationId: "11111111-1111-4111-8111-111111111111", operationStage: "settled" as const,
+      operationDeadlineEpochMs: Date.now() - 1_000 };
+    const reconcile = vi.fn().mockResolvedValue(current);
+    const prepare = vi.fn();
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(current),
+        inspectOAuthSetup: vi.fn().mockRejectedValue(new Error("Presenter unavailable")),
+        reconcileOAuth: reconcile, prepareOAuthSetup: prepare }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(element.textContent).toContain("saved review is unavailable"));
+    expect(button(element, "Check sign-in result").disabled).toBe(false);
+    button(element, "Check sign-in result").click();
+    await vi.waitFor(() => expect(element.textContent).toContain("No completed sign-in was recovered"));
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({
+      connectionId: CONNECTION, operationId: current.operationId,
+    }));
+    await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
   test("ignores a late response from a previously selected connection", async () => {
     let complete!: (value: OAuthAuthorizationStatus) => void;
     const inspect = vi.fn().mockImplementation(({ connectionId }) => connectionId === CONNECTION
@@ -194,7 +380,8 @@ describe("OAuth sign-in status", () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(element.textContent).toContain("Sign-in needs recovery");
-    (element.querySelector("button") as HTMLButtonElement).click();
+    element.querySelector("details")!.open = true;
+    button(element, "Refresh sign-in status").click();
     await Promise.resolve();
     expect(inspect).toHaveBeenCalledTimes(2);
   });

@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+from branespace.kernel.domain.agent_tools.facets import ModelToolContractCompatibility
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    parse_capability_contract_packages,
+)
+from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.models.model_inference import ModelInferenceRequest
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
@@ -21,6 +29,16 @@ from branespace.plugin_api.contracts.model_infer_tools_v1 import (
     ModelToolProposal,
     ModelToolResultFrame,
     validate_tool_exchange,
+)
+from branespace.plugin_api.contracts.models.infer_contextual_tools_v2 import (
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_SEMANTIC_PROFILE_ID,
+    ContextualModelInferenceToolsRequestV2,
+)
+from branespace.plugin_api.contracts.models.infer_contextual_tools_v2 import (
+    ModelInferenceToolsResponse as OptionalContextToolsResponse,
 )
 
 CALL = "00000000-0000-4000-8000-000000000001"
@@ -229,6 +247,174 @@ class ToolAwareModelContractTests(unittest.TestCase):
         artifact["content_object_id"] = "0" * 64
         with self.assertRaises(AgentToolContractValidationError):
             ContextualModelInferenceToolsRequest(payload)
+
+
+class OptionalContextToolContractTests(unittest.TestCase):
+    @staticmethod
+    def artifact():
+        content = b"hello"
+        return {
+            "type": "artifact",
+            "artifact_id": CALL,
+            "artifact_version_id": NEXT,
+            "content_object_id": hashlib.sha256(content).hexdigest(),
+            "display_name": "hello.txt",
+            "media_type": "text/plain",
+            "size_bytes": len(content),
+            "encoding": "base64",
+            "data": base64.b64encode(content).decode(),
+        }
+
+    def test_one_exact_v2_accepts_text_only_and_real_artifacts_in_order(self):
+        for count in (0, 1, 8):
+            payload = request([proposal(), success()]) | {"schema_version": 2}
+            payload["input"] = [self.artifact() for _ in range(count)] + payload["input"]
+            parsed = ContextualModelInferenceToolsRequestV2.from_payload(payload)
+            self.assertEqual([dict(block) for block in parsed.payload["input"]], payload["input"])
+            self.assertEqual(parsed.payload["schema_version"], 2)
+            self.assertEqual(parsed.payload["tool_exchange"][1]["text_content"], "hello")
+            payload["input"][-1]["text"] = "mutated"
+            payload["tool_exchange"][1]["text_content"] = "mutated"
+            self.assertEqual(parsed.payload["input"][-1]["text"], "Echo hello")
+            self.assertEqual(parsed.payload["tool_exchange"][1]["text_content"], "hello")
+            with self.assertRaises(TypeError):
+                parsed.payload["input"][-1]["text"] = "mutated"
+        full = request() | {"schema_version": 2, "input": [{"type": "text", "text": "x"}] * 16}
+        self.assertEqual(len(ContextualModelInferenceToolsRequestV2(full).payload["input"]), 16)
+        self.assertIs(OptionalContextToolsResponse, ModelInferenceToolsResponse)
+
+    def test_old_contract_stays_artifact_required_and_versions_do_not_alias(self):
+        with self.assertRaises(AgentToolContractValidationError):
+            ContextualModelInferenceToolsRequest(request())
+        old = request()
+        old["input"].append(self.artifact())
+        ContextualModelInferenceToolsRequest(old)
+        with self.assertRaises(AgentToolContractValidationError):
+            ContextualModelInferenceToolsRequest(old | {"schema_version": 2})
+        with self.assertRaises(AgentToolContractValidationError):
+            ContextualModelInferenceToolsRequestV2(old)
+        ModelInferenceToolsRequest(request())
+
+    def test_v2_retains_closed_fields_text_limits_tools_and_transcript_validation(self):
+        valid = request() | {"schema_version": 2}
+        cases = [
+            valid | {"schema_version": True},
+            valid | {"schema_version": 1},
+            valid | {"input": []},
+            valid | {"input": [self.artifact()]},
+            valid | {"input": [{"type": "text", "text": ""}]},
+            valid | {"input": [{"type": "text", "text": "\ud800"}]},
+            valid | {"input": [{"type": "text", "text": "x"}] * 17},
+            valid | {"input": valid["input"] + [self.artifact()] * 9},
+            valid | {"metadata": {"private": "not allowed"}},
+            valid | {"generation": {"temperature": 1}},
+            valid | {"generation": {"max_output_tokens": True}},
+            valid | {"generation": {"max_output_tokens": 262145}},
+            valid | {"model": {"requested_model_id": "x" * 256}},
+            valid | {"tools": []},
+            valid | {"tool_exchange": [proposal()]},
+            valid | {"tool_definition_set_digest": "invalid"},
+        ]
+        for field in ("tool_definitions", "tool_definition_set_digest", "tool_exchange"):
+            cases.append({key: value for key, value in valid.items() if key != field})
+        for index, case in enumerate(cases):
+            with self.subTest(index=index), self.assertRaises(AgentToolContractValidationError):
+                ContextualModelInferenceToolsRequestV2(case)
+
+    def test_v2_uses_existing_artifact_integrity_and_custody_bounds(self):
+        artifact = self.artifact()
+        changes = [
+            {"artifact_id": "not-a-uuid"},
+            {"artifact_version_id": "not-a-uuid"},
+            {"content_object_id": "0" * 64},
+            {"data": "!not-base64"},
+            {"data": ""},
+            {"size_bytes": 4},
+            {"size_bytes": True},
+            {"size_bytes": 16 * 1024 * 1024 + 1},
+            {"display_name": "x" * 256},
+            {"media_type": "x" * 128},
+            {"encoding": "url"},
+            {"url": "https://invalid.example/private"},
+        ]
+        for index, changed in enumerate(changes):
+            payload = request() | {"schema_version": 2}
+            payload["input"].append(artifact | changed)
+            with self.subTest(index=index), self.assertRaises(AgentToolContractValidationError):
+                ContextualModelInferenceToolsRequestV2(payload)
+        payload = request() | {"schema_version": 2}
+        payload["input"] += [artifact, artifact]
+        with (
+            patch(
+                "branespace.kernel.domain.models.model_inference_contextual.MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES",
+                9,
+            ),
+            self.assertRaises(AgentToolContractValidationError),
+        ):
+            ContextualModelInferenceToolsRequestV2(payload)
+
+    def test_new_package_and_compatibility_are_exact_and_old_packages_unchanged(self):
+        source = Path(__file__).resolve().parents[3] / "plugins/core.models/plugin.json"
+        manifest = json.loads(source.read_text())
+        packages = parse_capability_contract_packages(manifest["capabilities"]["contracts"])
+        digests = {
+            item.contract_id: capability_contract_digest(
+                steward_plugin_id=manifest["id"], package=item
+            )
+            for item in packages
+        }
+        expected_old = {
+            "model.infer.v1": "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+            "model.infer.contextual.v1": "sha256:6cadc1b2f7db6451593a402008fe328fcd31ca18c38fe78d6fbdb3d21d07e397",
+            "model.embed.v1": "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33",
+            "model.embed.multimodal.v1": "sha256:0d0e524be9811adab9319ec9f0f7623afc15563aca24199e486edfb12aabe0cb",
+            "model.infer.tools.v1": "sha256:cf4eb3448dec1a4c23c96311733add8a2a9dc3a6394f871d246eb3f6e7c52556",
+            "model.infer.contextual_tools.v1": (
+                "sha256:9c55a29be9de091c987d096ae9e27c4912dfbe85f786b15ba4bb1e25131f7abd"
+            ),
+            "model.infer.structured.v1": "sha256:2c5d1b99ef9d226fbaeb719efacbc54fdc8b8e38b7f28b095417c531cd8b854d",
+        }
+        self.assertEqual({key: digests[key] for key in expected_old}, expected_old)
+        self.assertEqual(
+            digests[MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID],
+            MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+        )
+        raw = next(
+            item
+            for item in manifest["capabilities"]["contracts"]
+            if item["contract_id"] == MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID
+        )
+        old = next(
+            item
+            for item in manifest["capabilities"]["contracts"]
+            if item["contract_id"] == "model.infer.contextual_tools.v1"
+        )
+        self.assertEqual(raw["response_schema"], old["response_schema"])
+        self.assertEqual(
+            raw["request_schema"]["schema_id"], MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID
+        )
+        self.assertEqual(
+            raw["semantic_profile"]["profile_id"],
+            MODEL_INFER_CONTEXTUAL_TOOLS_V2_SEMANTIC_PROFILE_ID,
+        )
+        self.assertEqual(
+            raw["request_schema"]["schema"]["properties"]["schema_version"]["const"], 2
+        )
+        self.assertEqual(raw["request_schema"]["schema"]["properties"]["input"]["minItems"], 1)
+        compatible = {
+            "schema_id": "model.infer.tool_contract_compatibility.v1",
+            "schema_version": 1,
+            "provider_id": "ai.example.models",
+            "model_id": "example-model",
+            "contract_steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
+            "contract_digest": MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+        }
+        ModelToolContractCompatibility(compatible)
+        with self.assertRaises(AgentToolContractValidationError):
+            ModelToolContractCompatibility(
+                compatible | {"contract_digest": expected_old["model.infer.contextual_tools.v1"]}
+            )
 
 
 class ToolExchangeTests(unittest.TestCase):

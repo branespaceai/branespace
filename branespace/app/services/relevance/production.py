@@ -91,6 +91,7 @@ from branespace.kernel.services.plugins.activation import manifest_contract_dige
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 from .authorization_ceremony import RelevanceAuthorizationCeremony
+from .canonical_sources import canonical_source_changes, is_message_source
 from .host_local_execution import (
     RelevanceHostLocalExecutionUnavailable,
     prepare_relevance_host_local_query_execution_binding,
@@ -423,6 +424,9 @@ class _ProductionRelevanceResolver:
         activated_records: tuple[ActivatedDomainRecordType, ...],
         source_coordinate: RelevanceHostLocalSourceCoordinate,
     ) -> int:
+        if is_message_source(source):
+            with self._database_sessions.readonly() as connection:
+                return canonical_source_changes(connection, source).count()
         if (
             type(source) is not ActivatedRelevanceSource
             or type(activated_records) is not tuple
@@ -456,11 +460,7 @@ class _ProductionRelevanceResolver:
             )
         upper_bound = sum(
             count * multiplicities[identity]
-            for identity, count in zip(
-                identities,
-                active_record_counts,
-                strict=True,
-            )
+            for identity, count in zip(identities, active_record_counts, strict=True)
         )
         if upper_bound > MAX_RELEVANCE_HOST_PROJECTION_SOURCE_ITEMS:
             raise ValueError

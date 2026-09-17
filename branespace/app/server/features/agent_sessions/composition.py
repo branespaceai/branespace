@@ -40,11 +40,13 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     agent_run_execution_profile_is_live_sequential,
     agent_run_execution_profile_is_sequential,
 )
+from branespace.kernel.domain.agents.session_run_limits import captured_run_limits
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,
+    AgentSessionTurnValidationError,
 )
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_none,
@@ -135,7 +137,8 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
     "memory_active_generation_vector_space_mismatch": (
         "Memory's active vector generation no longer matches its embedding provider. "
         "Core stopped before dispatch; no model or tool ran, and stored memories remain "
-        "unchanged. Select Memory Off or create a profile with a new Memory scope, then retry."
+        "unchanged. Open System → Settings → Profiles → Memory collections, rebuild the "
+        "collection for this profile, then retry."
     ),
 }
 
@@ -1046,6 +1049,7 @@ class AppAgentSessionEndpoint:
         preset_revision: str,
         sequential_preset_id: str | None = None,
         sequential_preset_revision: str | None = None,
+        run_defaults: Mapping[str, Any] | None = None,
         model_id: str | None,
         text_blocks: tuple[str, ...],
         attachments: tuple[AgentSessionAttachmentSelection, ...] = (),
@@ -1055,6 +1059,12 @@ class AppAgentSessionEndpoint:
         authority_scope: str,
         idempotency_key: str,
     ) -> AgentSessionTurnSubmissionProjection:
+        try:
+            run_limits = None if run_defaults is None else captured_run_limits(run_defaults)
+            if run_limits is not None and sequential_preset_id is None:
+                raise AgentSessionTurnValidationError("Captured Run limits require an Agent turn.")
+        except AgentSessionTurnValidationError as exc:
+            raise AgentSessionEndpointRejected(str(exc)) from None
         sealed_web_presenter_session_id: str | None = None
         web_presenter_preacceptance: Callable[[], None] | None = None
         if sequential_preset_id is not None:
@@ -1075,12 +1085,15 @@ class AppAgentSessionEndpoint:
                 if control is None:
                     raise AgentSessionUnavailable(_WEB_PRESENTER_SUBMISSION_UNAVAILABLE)
                 try:
-                    verified_web_presenter_session_id = (
-                        control.resolve_presenter_session_for_turn_submission(
-                            web_presenter_session_id=selected_web_presenter_session_id,
-                            shell_origin=selected_shell_origin,
-                            authority_scope=authority_scope,
-                        )
+                    verified_web_presenter_session_id = control.resolve_presenter_session_for_turn_submission(
+                        web_presenter_session_id=selected_web_presenter_session_id,
+                        shell_origin=selected_shell_origin,
+                        authority_scope=authority_scope,
+                        **(
+                            {"delegation_lifetime_seconds": run_limits.delegation_lifetime_seconds}
+                            if run_limits is not None
+                            else {}
+                        ),
                     )
                 except Exception:
                     raise AgentSessionUnavailable(_WEB_PRESENTER_SUBMISSION_UNAVAILABLE) from None
@@ -1099,6 +1112,7 @@ class AppAgentSessionEndpoint:
                 preset_revision=preset_revision,
                 sequential_preset_id=sequential_preset_id,
                 sequential_preset_revision=sequential_preset_revision,
+                run_defaults=None if run_limits is None else run_limits.request_defaults(),
                 web_presenter_session_id=sealed_web_presenter_session_id,
                 web_presenter_preacceptance=web_presenter_preacceptance,
                 model_id=model_id,

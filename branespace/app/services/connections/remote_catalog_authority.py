@@ -35,6 +35,9 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _require_mounted_runtime_current,
+)
 from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
@@ -226,6 +229,9 @@ class RemoteCatalogAuthority:
             with self._mounted.open_operation_scope() as operation:
                 requirement = operation._run_while_active(
                     lambda: self._derive(
+                        # A local catalog review may precede an approved proactive refresh.
+                        # Discovery still requires a fresh credential before dispatch.
+                        maintenance=True,
                         source_id=source_id,
                         connection_id=connection_id,
                         remote_client_options_snapshot_id=remote_client_options_snapshot_id,
@@ -470,7 +476,7 @@ class RemoteCatalogAuthority:
                             "remote_catalog_grant_revision_conflict"
                         )
                     if action == "authorize":
-                        self._require_current(requirement)
+                        self._require_current(requirement, maintenance=True)
                         result = service.grant_in_current_transaction(
                             scope=scope,
                             **asdict(requirement.grant),
@@ -486,7 +492,7 @@ class RemoteCatalogAuthority:
                                 proof_digest=proof_digest,
                                 presenter_origin=presenter_origin,
                             )
-                        self._require_current(requirement)
+                        self._require_current(requirement, maintenance=True)
                     else:
                         result = service.revoke_in_current_transaction(
                             scope=scope,
@@ -541,14 +547,17 @@ class RemoteCatalogAuthority:
             duplicate,
         )
 
-    def _derive(self, *, maintenance=False, **query):
+    def _derive(self, *, maintenance=False, _runtime_observation=None, **query):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
-        selection = self._options.resolve(**query)
+        selection = self._options.resolve(**query, _runtime_observation=_runtime_observation)
         saved_selection = self._options._require_saved_selection(selection)
         authority, grant, recipient = self._derive_authority(
-            selection, generation, maintenance=maintenance
+            selection,
+            generation,
+            maintenance=maintenance,
+            _runtime_observation=_runtime_observation,
         )
         deadline = min(
             self._clock() + SNAPSHOT_LIFETIME_SECONDS,
@@ -570,7 +579,9 @@ class RemoteCatalogAuthority:
             ),
         )
 
-    def _derive_authority(self, selection, generation, *, admission=True, maintenance=False):
+    def _derive_authority(
+        self, selection, generation, *, admission=True, maintenance=False, _runtime_observation=None
+    ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
             authentication == "static_bearer"
@@ -584,8 +595,37 @@ class RemoteCatalogAuthority:
             if authentication == "oauth_bearer"
             else None
         )
-        fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
-        discovery = discover_source_plugins(self._roots)
+        participants = self._prepare_catalog_participants(
+            selection, generation, _runtime_observation=_runtime_observation
+        )
+        recipient = (
+            None
+            if authentication != "static_bearer"
+            else prepare_static_recipient(
+                home=self._home, selection=selection, effective=participants[3]
+            )
+        )
+        return self._catalog_scope_from_participants(
+            selection, generation, participants, oauth=oauth, recipient=recipient
+        )
+
+    def _prepare_catalog_participants(self, selection, generation, *, _runtime_observation=None):
+        """Materialize current caller and client facts before a credential read."""
+        published_inputs = (
+            self._options._published_inputs(generation) if _runtime_observation is None else None
+        )
+        published = published_inputs is not None
+        discovery = published_inputs[0] if published else None
+        if not published:
+            fresh = load_plugin_runtime_providers(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                included_plugin_ids=(CATALOG_CALLER,),
+            )
+            discovery = discover_source_plugins(self._roots)
+            runtimes = (generation, fresh)
+        else:
+            runtimes = (generation,)
         if discovery.errors or discovery.conflicts:
             raise ValueError
         callers = [
@@ -593,7 +633,7 @@ class RemoteCatalogAuthority:
         ]
         if len(callers) != 1:
             raise ValueError
-        for runtime in (generation, fresh):
+        for runtime in runtimes:
             _require_catalog_caller(runtime, callers[0])
         client = resolve_remote_tool_client(
             generation,
@@ -602,6 +642,19 @@ class RemoteCatalogAuthority:
         )
         if client.binding != selection.client_binding:
             raise ValueError
+        if published:
+            # The providerless caller is validated above against its captured
+            # activation. Strict namespace currentness includes its canonical
+            # lifecycle changes even though it has no executable participant.
+            current = _require_mounted_runtime_current(
+                home=self._home,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+                selected_plugin_ids=(client.owner.plugin_id,),
+                require_unchanged_activation_namespace=True,
+            )
+            if current is not generation:
+                raise ValueError
         value = client.binding.payload
         provider = next(
             item
@@ -616,11 +669,13 @@ class RemoteCatalogAuthority:
         effective = combine_agent_tool_policy(
             policy, active_provider_risk=provider.risk_class, contract=None
         )
-        recipient = (
-            None
-            if authentication != "static_bearer"
-            else prepare_static_recipient(home=self._home, selection=selection, effective=effective)
-        )
+        return client, provider, policy, effective
+
+    def _catalog_scope_from_participants(
+        self, selection, generation, participants, *, oauth, recipient
+    ):
+        client, provider, policy, effective = participants
+        value = client.binding.payload
         authority = McpAuthorityScope(
             CATALOG_SCOPE_ID,
             {
@@ -686,7 +741,7 @@ class RemoteCatalogAuthority:
             maintenance=maintenance,
         )
 
-    def _require_current(self, requirement, *, maintenance=False):
+    def _require_current(self, requirement, *, maintenance=False, _runtime_observation=None):
         selected = requirement.selection
         current = self._derive(
             source_id=requirement.authority.payload["remote_source_id"],
@@ -694,7 +749,10 @@ class RemoteCatalogAuthority:
             remote_client_options_snapshot_id=selected.remote_client_options_snapshot_id,
             option_id=selected.option_id,
             maintenance=maintenance,
+            _runtime_observation=_runtime_observation,
         )
+        if _runtime_observation is not None:
+            _runtime_observation.require_current()
         if (
             current.selection != selected
             or current.saved_selection != requirement.saved_selection

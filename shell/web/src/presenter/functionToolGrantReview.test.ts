@@ -1,9 +1,53 @@
 import { describe, expect, test } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../test-support/functionToolGrants";
 import type { FunctionToolGrantRequirement } from "../contracts/functionToolGrants";
+import {
+  CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS,
+  type FunctionToolProfile,
+} from "../contracts/functionTools";
 import { functionToolGrantReviewMatchesProfile as matches } from "./functionToolGrantReview";
 
 describe("Profile permission readiness", () => {
+  const profileScopes = [
+    [TEXT_FUNCTION_TOOLS, "model.infer.tools.authority_scope.v1"],
+    [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v1"],
+    [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v2"],
+  ] as const;
+
+  test.each(profileScopes)("requires the exact model authority scope for %s", (executionProfile, expectedScope) => {
+    const profile = { ...GRANT_PROFILE, executionProfile };
+    for (const [, authorityScopeSchemaId] of profileScopes) {
+      const review = {
+        ...GRANT_REVIEW,
+        requirements: GRANT_REVIEW.requirements.map((item, index) => index === 0
+          ? { ...item, grant: { ...item.grant, authorityScopeSchemaId } }
+          : item),
+      };
+      expect(matches(review, profile, 16, 1800)).toBe(authorityScopeSchemaId === expectedScope);
+    }
+  });
+
+  test("rejects unknown execution profiles instead of inferring an authority scope", () => {
+    for (const executionProfile of [
+      "agent.run.sequential.future.v1",
+      "agent.run.sequential.future_contextual_tools.v1",
+      `${OPTIONAL_CONTEXT_FUNCTION_TOOLS}.future`,
+    ]) {
+      const profile = { ...GRANT_PROFILE, executionProfile } as FunctionToolProfile;
+      for (const [, authorityScopeSchemaId] of profileScopes) {
+        const review = {
+          ...GRANT_REVIEW,
+          requirements: GRANT_REVIEW.requirements.map((item, index) => index === 0
+            ? { ...item, grant: { ...item.grant, authorityScopeSchemaId } }
+            : item),
+        };
+        expect(matches(review, profile, 16, 1800)).toBe(false);
+      }
+    }
+  });
+
   test("matches the saved tool-only selection and its requested allowance", () => {
     expect(matches(GRANT_REVIEW, GRANT_PROFILE, 16, 1800)).toBe(true);
     expect(matches(GRANT_REVIEW, GRANT_PROFILE, 8, 1800)).toBe(false);

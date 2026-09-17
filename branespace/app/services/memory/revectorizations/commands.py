@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,10 +19,12 @@ from branespace.app.services.memory.operation_coordination.active_generation.pro
     _read_memory_revectorization_start_source_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
+    ModelEmbeddingBindingError,
     ModelEmbeddingOperationBindingContext,
+    _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
@@ -30,6 +32,7 @@ from branespace.data_layer.sqlite.command_idempotency import (
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_existing_database,
+    connect_readonly_database,
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -93,6 +96,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.kernel.services.runtime.service import RuntimeService
 
 from .dtos import MemoryRevectorizationStartResult
@@ -182,6 +186,7 @@ class _PreparedMemoryRevectorizationStart:
     idempotency_scope: CommandIdempotencyScope | None = field(repr=False)
     idempotency_key: str | None = field(repr=False)
     same_target: bool
+    approve_target_grant: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -207,6 +212,7 @@ def start_memory_revectorization_from_local_operator(
     expected_settings_revision: str,
     plugin_source_roots: Iterable[Path],
     actor_id: str | None = None,
+    approved_rebuild_digest: str | None = None,
 ) -> MemoryRevectorizationStartResult:
     """Admit one trusted local-CLI start without command-idempotency state."""
 
@@ -218,6 +224,7 @@ def start_memory_revectorization_from_local_operator(
         expected_settings_revision=expected_settings_revision,
         plugin_source_roots=plugin_source_roots,
         actor_id=actor_id,
+        approved_rebuild_digest=approved_rebuild_digest,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         verified_http_authority_scope=None,
         idempotency_key=None,
@@ -235,6 +242,7 @@ def _start_memory_revectorization_from_local_http(
     verified_authority_scope: str,
     idempotency_key: str,
     actor_id: str | None = None,
+    approved_rebuild_digest: str | None = None,
 ) -> MemoryRevectorizationStartResult:
     """Host-only HTTP admission after bearer verification by the surface."""
 
@@ -246,10 +254,53 @@ def _start_memory_revectorization_from_local_http(
         expected_settings_revision=expected_settings_revision,
         plugin_source_roots=plugin_source_roots,
         actor_id=actor_id,
+        approved_rebuild_digest=approved_rebuild_digest,
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         verified_http_authority_scope=verified_authority_scope,
         idempotency_key=idempotency_key,
     )
+
+
+def preview_memory_revectorization(
+    *,
+    home: Path | None,
+    mounted_runtime: MountedPluginRuntime,
+    memory_provider_id: str,
+    memory_scope_id: str,
+    expected_settings_revision: str,
+    plugin_source_roots: Iterable[Path],
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    verified_http_authority_scope: str | None = None,
+) -> MemoryRevectorizationStartResult:
+    """Inspect the exact rebuild without granting authority, creating Jobs or embedding."""
+    result = _start_memory_revectorization(
+        home=home,
+        mounted_runtime=mounted_runtime,
+        memory_provider_id=memory_provider_id,
+        memory_scope_id=memory_scope_id,
+        expected_settings_revision=expected_settings_revision,
+        plugin_source_roots=plugin_source_roots,
+        actor_id=None,
+        command_origin=command_origin,
+        verified_http_authority_scope=verified_http_authority_scope,
+        idempotency_key="memory-rebuild-preview"
+        if command_origin == LOCAL_HTTP_COMMAND_ORIGIN
+        else None,
+        preview_only=True,
+    )
+    if result.result_state != "input_invalid":
+        try:
+            with closing(
+                connect_readonly_database(database_path(resolve_home(home)))
+            ) as connection:
+                latest = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).latest_job_id(
+                    provider_id=memory_provider_id,
+                    memory_scope_id=memory_scope_id,
+                )
+            result = replace(result, latest_job_id=latest)
+        except Exception:
+            return replace(result, result_state="unavailable", result_reason=UNAVAILABLE_REASON)
+    return result
 
 
 def _start_memory_revectorization(
@@ -264,6 +315,8 @@ def _start_memory_revectorization(
     command_origin: str,
     verified_http_authority_scope: str | None,
     idempotency_key: str | None,
+    approved_rebuild_digest: str | None = None,
+    preview_only: bool = False,
 ) -> MemoryRevectorizationStartResult:
     app_home: Path | None = None
     safe_provider_id = _safe_output_text(memory_provider_id)
@@ -397,11 +450,6 @@ def _start_memory_revectorization(
             caller_plugin_id=start_source.provider.provider_plugin_id,
             target_scope=target_scope,
         )
-        _require_active_child_grant(
-            app_home=app_home,
-            grant=child_grant,
-            target_scope=target_scope,
-        )
         binding = MemoryRevectorizeBinding.from_parts(
             provider_id=start_source.provider.provider_id,
             provider_plugin_id=start_source.provider.provider_plugin_id,
@@ -421,6 +469,45 @@ def _start_memory_revectorization(
             target_connection_type_digest=eligibility.connection_type_digest,
             desired_settings_revision=normalized_revision,
         )
+        same_target = _source_matches_compatible_target(
+            app_home=app_home,
+            runtime=mounted_runtime.loading_result,
+            source=start_source.source,
+            target=target_binding,
+        )
+        approved = approved_rebuild_digest == binding.digest
+        external = target_binding.data_egress_class not in {"none", "local_process"}
+        if preview_only or (external and not same_target and not approved):
+            state = (
+                ("compatible" if same_target else "ready") if preview_only else "consent_required"
+            )
+            reason = {
+                "compatible": "This Memory collection already uses compatible embeddings.",
+                "ready": "Memory collection rebuild is ready for approval.",
+                "consent_required": "Approve this collection and exact embedding target before rebuilding.",
+            }[state]
+            return replace(
+                _result(
+                    app_home=app_home,
+                    command_origin=decision.origin,
+                    provider_id=normalized_provider_id,
+                    memory_scope_id=scope_profile.memory_scope_id,
+                    expected_revision=normalized_revision,
+                    state=state,
+                    reason=reason,
+                ),
+                approval_digest=binding.digest,
+                source_model_id=start_source.source.embedding_model_id,
+                target_provider_id=target_binding.provider_id,
+                target_model_id=target_binding.model_id,
+                external_egress=external,
+            )
+        if not approved:
+            _require_active_child_grant(
+                app_home=app_home,
+                grant=child_grant,
+                target_scope=target_scope,
+            )
         authority_scope = MemoryRevectorizeAuthorityScope.from_binding(binding)
         idempotency_scope = _idempotency_scope(
             command_origin=decision.origin,
@@ -439,10 +526,6 @@ def _start_memory_revectorization(
             idempotency_request_digest=request_digest,
             binding=binding,
             authority_scope=authority_scope,
-        )
-        same_target = _source_matches_target(
-            source=start_source.source,
-            target=target_binding,
         )
         prepared = _PreparedMemoryRevectorizationStart(
             app_home=app_home,
@@ -463,6 +546,7 @@ def _start_memory_revectorization(
             ),
             idempotency_key=normalized_key,
             same_target=same_target,
+            approve_target_grant=approved,
         )
     except _MemoryRevectorizationTargetAuthorityDenied:
         return _result(
@@ -607,6 +691,32 @@ def _source_matches_target(
     )
 
 
+def _source_matches_compatible_target(
+    *,
+    app_home: Path,
+    runtime: PluginRuntimeLoadingResult,
+    source: _MemoryRevectorizationSourceFingerprint,
+    target: ModelEmbeddingOperationBindingContext,
+) -> bool:
+    if _source_matches_target(source=source, target=target):
+        return True
+    if (source.embedding_provider_id, source.embedding_model_id) != (
+        target.provider_id,
+        target.model_id,
+    ):
+        return False
+    try:
+        compatible = _resolve_compatible_model_embedding_operation_binding(
+            home=app_home,
+            runtime_snapshot=runtime,
+            binding=target,
+            expected_vector_space_digest=source.vector_space_digest,
+        )
+    except ModelEmbeddingBindingError:
+        return False
+    return _source_matches_target(source=source, target=compatible)
+
+
 def _persist_start(
     prepared: _PreparedMemoryRevectorizationStart,
 ) -> _MemoryRevectorizationPersistenceResult:
@@ -630,6 +740,22 @@ def _persist_start(
                         store=SQLitePluginSettingsStore(connection),
                         desired_target=prepared.desired_target,
                     )
+                    if prepared.approve_target_grant:
+                        grant = prepared.child_grant
+                        ScopedPermissionGrantService(
+                            grants=SQLiteScopedPermissionGrantStore(connection),
+                            events=SQLiteEventStore(connection),
+                            transactions=transactions,
+                        ).grant_in_current_transaction(
+                            scope=transaction_scope,
+                            caller_plugin_id=grant.caller_plugin_id,
+                            capability_name=grant.capability_name,
+                            risk_class=grant.risk_class,
+                            authority_scope_schema_id=grant.authority_scope_schema_id,
+                            authority_scope=prepared.target_scope.payload,
+                            authority_scope_digest=grant.authority_scope_digest,
+                            actor_id=prepared.actor_id,
+                        )
                     _revalidate_child_grant_in_current_transaction(
                         store=SQLiteScopedPermissionGrantStore(connection),
                         grant=prepared.child_grant,

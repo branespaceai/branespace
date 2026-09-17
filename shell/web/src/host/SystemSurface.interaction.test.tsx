@@ -28,6 +28,10 @@ import type {
 import type { OnboardingOperations } from "../contracts/onboarding";
 import type { PluginInventory } from "../contracts/pluginSystem";
 import { SystemSurface } from "./SystemSurface";
+import type { SystemSectionRequest } from "./SystemSurface";
+import type { FunctionToolProfileOperations } from "../contracts/functionTools";
+import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
+import { GRANT_PROFILE } from "../../test-support/functionToolGrants";
 
 const PLUGIN_ID = "ai.branespace.example";
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -59,6 +63,42 @@ describe("SystemSurface Core projection boundary", () => {
     }
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  test("routes a composer request through Profiles to exact Details without checking permissions", async () => {
+    const profiles = {
+      inspectFunctionToolProfile: vi.fn().mockResolvedValue(GRANT_PROFILE),
+      listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets: [], limit: 50, returnedCount: 0, nextAfterPresetId: null }),
+      listFunctionToolLeafDependents: vi.fn(), createFunctionToolProfile: vi.fn(),
+      replaceFunctionToolProfile: vi.fn(), deleteFunctionToolProfile: vi.fn(),
+      listFunctionToolCompositionOptions: vi.fn(), listFunctionToolOptions: vi.fn(),
+    } satisfies FunctionToolProfileOperations;
+    const grants = {
+      refreshFunctionToolCatalogs: vi.fn(), inspectFunctionToolGrants: vi.fn(),
+      authorizeFunctionToolGrants: vi.fn(), revokeFunctionToolGrant: vi.fn(),
+      listRememberedToolConsents: vi.fn(), revokeRememberedToolConsent: vi.fn(),
+    } satisfies FunctionToolGrantOperations;
+    const [request, setRequest] = createSignal<SystemSectionRequest>();
+    const onClose = vi.fn(() => setRequest(undefined));
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined}
+      pluginSettings={undefined} functionToolProfiles={profiles} functionToolGrants={grants}
+      sectionRequest={request()} onClose={onClose} />, host));
+    setRequest({ id: 1, section: "profiles", profileDetails: {
+      presetId: GRANT_PROFILE.presetId, expectedRevision: GRANT_PROFILE.revision,
+      computerAllowance: 3, delegationLifetimeSeconds: 420,
+    } });
+    await waitFor(() => document.body.querySelector(".profile-details") !== null);
+    expect(host.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.textContent).toContain("3 computer actions over 420 seconds");
+    expect(profiles.inspectFunctionToolProfile).toHaveBeenCalledExactlyOnceWith({
+      presetId: GRANT_PROFILE.presetId, signal: expect.any(AbortSignal),
+    });
+    for (const operation of Object.values(grants)) expect(operation).not.toHaveBeenCalled();
+    clickButton(document.body, "Back to conversation");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.body.querySelector(".profile-details")).toBeNull();
   });
 
   test("renders backend lifecycle phases separately and profiles as inspection only", async () => {
@@ -189,6 +229,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(Array.from(category.options, (option) => option.textContent)).toEqual([
       "Run profiles · 0",
       "Embedding profiles · 0",
+      "Memory collections · 0",
       "Capability contracts · 1",
     ]);
     selectProfileCategory(host, "contracts");
@@ -233,12 +274,12 @@ describe("SystemSurface Core projection boundary", () => {
       ? document.getElementById(createDescriptionId)
       : null;
     createProfile.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await waitFor(() => createTooltip?.textContent?.includes("Agent with tools"));
+    await waitFor(() => createTooltip?.textContent?.includes("Basic Inference or Agent"));
     expect(
       host.querySelector('button[aria-label="About run profiles"]'),
     ).toBeNull();
     expect(createTooltip?.textContent).toContain(
-      "Tool profiles are selected explicitly per Run",
+      "Add MCP connections and tools to any Agent profile",
     );
 
     selectProfileCategory(host, "embedding");
@@ -547,7 +588,7 @@ describe("SystemSurface Core projection boundary", () => {
     const indicator = editor?.querySelector<HTMLElement>(
       '.ui-loading-indicator[role="status"]',
     );
-    expect(indicator?.textContent).toBe("Fetching available inference models…");
+    expect(indicator?.textContent).toBe("Loading compatible choices…");
     expect(indicator?.getAttribute("aria-live")).toBe("polite");
     expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
       true,
@@ -575,6 +616,34 @@ describe("SystemSurface Core projection boundary", () => {
         'select[aria-label="Inference model ID"]',
       )?.value,
     ).toBe("gpt-5.6");
+  });
+
+  test.each(["run", "embedding"] as const)("preserves the selected %s model when refreshing its catalog", async (kind) => {
+    const read = vi.fn(async (providerId: string) => ({
+      state: "ready", reason: null, requestedProviderId: providerId,
+      providerId, providerPluginId: "ai.branespace.provider.openai",
+      capabilityName: kind === "run" ? "model.infer" : "model.embed",
+      providerClass: "remote_service", dataEgressClass: "external",
+      connectionTypeId: "openai-api-key", providerArtifactDigest: DIGEST,
+      options: [{ modelId: "catalog-first", availability: "available", dimensions: 1536, vectorSpaceDigest: DIGEST }],
+    }));
+    const agenticHost: AgenticHostOperations = {
+      sessionWorkspace: {} as AgenticHostOperations["sessionWorkspace"],
+      bindAgenticView: () => ({ listModelOptions: read, listEmbeddingModelOptions: read }) as unknown as ReturnType<AgenticHostOperations["bindAgenticView"]>,
+    };
+    const { host } = renderSystem(undefined, undefined, onboardingOperations({}), agenticHost);
+    clickButton(host, "Profiles");
+    await waitFor(() => !buttonByLabel(host, "Create profile").disabled);
+    if (kind === "embedding") selectProfileCategory(host, "embedding");
+    clickButton(host, kind === "run" ? "Create profile" : "Create embedding target");
+    const label = kind === "run" ? "Inference model ID" : "Embedding model ID";
+    setInputValue(await waitForElement<HTMLInputElement>(host, `input[aria-label="${label}"]`), "chosen-model");
+    clickButton(host, kind === "run" ? "Load available models" : "Discover models");
+    await waitFor(() => read.mock.calls.length === 1);
+    const select = await waitForElement<HTMLSelectElement>(host, `select[aria-label="${label}"]`);
+    expect(select.value).toBe("chosen-model");
+    expect(select.selectedOptions[0]?.textContent).toContain("Not in the latest list");
+    expect([...select.options].some((item) => item.value === "catalog-first")).toBe(true);
   });
 
   test("keeps profile creation progress inside the owning editor dialog", async () => {
@@ -620,7 +689,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Visible progress",
     );
     const dialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(dialog, "Create profile");
+    finishProfileWizard(dialog).click();
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
     const editor = dialog.querySelector<HTMLFormElement>(
@@ -630,7 +699,7 @@ describe("SystemSurface Core projection boundary", () => {
       '.ui-loading-indicator[role="status"]',
     );
     expect(indicator?.textContent).toBe(
-      "Creating quick single-step profile…",
+      "Saving profile…",
     );
     expect(indicator?.classList.contains("ui-loading-indicator--linear")).toBe(
       true,
@@ -1780,7 +1849,7 @@ describe("SystemSurface Core projection boundary", () => {
     const editMessage = "That embedding target revision is no longer current.";
     const deleteMessage = "That embedding target cannot be deleted.";
     const refreshMessage =
-      "Core could not refresh embedding targets after creation.";
+      "Change saved, but profiles could not be refreshed. Refresh profiles to inspect the saved state.";
     const listEmbeddingTargetPresets = vi
       .fn<OnboardingOperations["listEmbeddingTargetPresets"]>()
       .mockResolvedValue(embeddingPresetList());
@@ -1851,7 +1920,7 @@ describe("SystemSurface Core projection boundary", () => {
       ),
       "Duplicate embeddings",
     );
-    clickButton(createDialog, "Create and set default");
+    finishProfileWizard(createDialog).click();
 
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 3);
     await expectOwnedDialogAlert(createDialog, createMessage);
@@ -1868,7 +1937,7 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(host, "Edit Organization embeddings");
     const editDialog = await waitForElement<HTMLElement>(host, '[role="dialog"]');
     expect(editDialog.querySelector('[role="alert"]')).toBeNull();
-    clickButton(editDialog, "Save changes");
+    finishProfileWizard(editDialog).click();
 
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 4);
     await expectOwnedDialogAlert(editDialog, editMessage);
@@ -1893,7 +1962,7 @@ describe("SystemSurface Core projection boundary", () => {
         alertsWithMessage(deleteMessage).length === 0,
     );
 
-    listEmbeddingTargetPresets.mockRejectedValueOnce(new Error(refreshMessage));
+    listEmbeddingTargetPresets.mockRejectedValueOnce(new Error("Fixture read unavailable"));
     createEmbeddingTargetPreset.mockResolvedValueOnce(
       embeddingPresetList().presets[0]!,
     );
@@ -1916,7 +1985,7 @@ describe("SystemSurface Core projection boundary", () => {
       ),
       "New embeddings",
     );
-    clickButton(successfulCreateDialog, "Create and set default");
+    finishProfileWizard(successfulCreateDialog).click();
     await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 6);
     await waitFor(
       () =>
@@ -1934,11 +2003,12 @@ describe("SystemSurface Core projection boundary", () => {
 
   test("creates an Agentic profile and preserves a failed post-create refresh", async () => {
     const onRunProfilesChanged = vi.fn();
-    const refreshMessage = "Core could not refresh run profiles after creation.";
+    const refreshMessage =
+      "Change saved, but profiles could not be refreshed. Refresh profiles to inspect the saved state.";
     const listCompositionPresets = vi
       .fn<OnboardingOperations["listCompositionPresets"]>()
       .mockResolvedValueOnce({ defaultPresetId: null, presets: [] })
-      .mockRejectedValueOnce(new Error(refreshMessage));
+      .mockRejectedValueOnce(new Error("Fixture read unavailable"));
     const createCompositionPreset = vi
       .fn<OnboardingOperations["createCompositionPreset"]>()
       .mockResolvedValue(compositionPreset());
@@ -1978,18 +2048,18 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const familyPicker = await waitForElement<HTMLFieldSetElement>(
       host,
-      ".profile-family-picker",
+      ".profile-type-cards",
     );
     expect(
       Array.from(
         familyPicker.form?.querySelectorAll(
-          'input[aria-label="Profile name"], .profile-family-picker',
+          'input[aria-label="Profile name"], .profile-type-cards',
         ) ?? [],
       ),
     ).toEqual([nameInput, familyPicker]);
     setInputValue(nameInput, "Research preset");
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(editor, "Create profile");
+    finishProfileWizard(editor).click();
 
     await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
@@ -2067,7 +2137,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Duplicate profile",
     );
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(editor, "Create profile");
+    finishProfileWizard(editor).click();
 
     await waitFor(() => listCompositionPresets.mock.calls.length === 2);
     const alert = await waitForElement<HTMLElement>(editor, '[role="alert"]');
@@ -2146,7 +2216,7 @@ describe("SystemSurface Core projection boundary", () => {
       );
       setInputValue(nameInput, "OpenAI research");
       const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-      clickButton(editor, "Create profile");
+      finishProfileWizard(editor).click();
 
       await waitFor(() => setDefaultCompositionPreset.mock.calls.length === 1);
       await waitFor(() => listCompositionPresets.mock.calls.length === 2);
@@ -2219,7 +2289,7 @@ describe("SystemSurface Core projection boundary", () => {
       `[data-profile-id="${broken.presetId}"]`,
     );
     expect(healthyRow?.textContent).toContain("OpenAI research");
-    expect(healthyRow?.textContent).toContain("Default for quick runs");
+    expect(healthyRow?.textContent).toContain("Default for Basic Inference");
     expect(brokenRow?.textContent).toContain("Old broken profile");
     expect(brokenRow?.textContent).toContain("Unavailable");
 
@@ -2299,7 +2369,7 @@ describe("SystemSurface Core projection boundary", () => {
     setInputValue(name, "Primary research");
     setInputValue(model, "gpt-5.6");
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(editor, "Save changes");
+    finishProfileWizard(editor).click();
 
     await waitFor(() => replaceCompositionPreset.mock.calls.length === 1);
     expect(replaceCompositionPreset).toHaveBeenCalledWith({
@@ -2410,7 +2480,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     setInputValue(name, "Research workstation");
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
-    clickButton(editor, "Create profile");
+    finishProfileWizard(editor).click();
 
     await waitFor(() => setDefaultSequentialCompositionPreset.mock.calls.length === 1);
     expect(onRunProfilesChanged).not.toHaveBeenCalled();
@@ -2426,7 +2496,7 @@ describe("SystemSurface Core projection boundary", () => {
       '.ui-loading-indicator[role="status"]',
     );
     expect(indicator?.textContent).toBe(
-      "Creating autonomous workspace profile…",
+      "Saving profile…",
     );
     expect(editor.querySelector(".profile-editor-form")?.getAttribute(
       "aria-busy",
@@ -2497,7 +2567,7 @@ describe("SystemSurface Core projection boundary", () => {
     clickButton(row, `Edit ${preset.displayName}`);
     const editor = await waitForElement<HTMLElement>(host, '[role="dialog"]');
     await waitFor(() => editor.textContent?.includes("This Mac"));
-    clickButton(editor, "Save changes");
+    finishProfileWizard(editor).click();
 
     await waitFor(() => replaceSequentialCompositionPreset.mock.calls.length === 1);
     expect(replaceSequentialCompositionPreset).toHaveBeenCalledWith(
@@ -2571,12 +2641,12 @@ describe("SystemSurface Core projection boundary", () => {
       'select[aria-label="Computer resource"]',
     );
     expect(computer.value).toBe("");
-    expect(buttonByLabel(editor, "Save changes").disabled).toBe(true);
+    expect(finishProfileWizard(editor).disabled).toBe(true);
 
     computer.value = alternateSelectionId;
     computer.dispatchEvent(new Event("change", { bubbles: true }));
-    expect(buttonByLabel(editor, "Save changes").disabled).toBe(false);
-    clickButton(editor, "Save changes");
+    expect(finishProfileWizard(editor).disabled).toBe(false);
+    finishProfileWizard(editor).click();
 
     await waitFor(() => replaceSequentialCompositionPreset.mock.calls.length === 1);
     expect(replaceSequentialCompositionPreset).toHaveBeenCalledWith(
@@ -3200,4 +3270,9 @@ function deferred<T>() {
     resolve = settle;
   });
   return { promise, resolve };
+}
+
+function finishProfileWizard(host: HTMLElement) {
+  buttonByLabel(host, "Review").click();
+  return buttonByLabel(host, "Finish");
 }

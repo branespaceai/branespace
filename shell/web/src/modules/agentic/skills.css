@@ -1,0 +1,23 @@
+.agentic-skill-suggestions {
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--shell-menu-border);
+  border-radius: 0.5rem;
+  color: var(--shell-menu-text);
+  background: var(--shell-menu-bg);
+  font-size: 0.85rem;
+}
+.agentic-skill-suggestions button {
+  display: block;
+  width: 100%;
+  padding: 0.55rem;
+  text-align: left;
+  border: 0;
+  color: inherit;
+  background: transparent;
+}
+.agentic-skill-suggestions button[aria-selected="true"] {
+  color: var(--shell-menu-hover-text);
+  background: var(--shell-menu-hover-bg);
+}

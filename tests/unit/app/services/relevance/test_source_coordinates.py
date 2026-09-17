@@ -14,6 +14,7 @@ from branespace.app.services.relevance.source_coordinates import (
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
+    RelevanceSourceScopeFacts,
     resolve_core_local_domain_record_relevance_source_coordinate,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -32,10 +33,34 @@ from tests.unit.app.services.relevance._route_fixtures import (
     selection,
     source,
 )
+from tests.unit.app.services.relevance.host_projection.test_planner_protocol import (
+    _select_request,
+)
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
 class RelevanceSourceCoordinateTests(unittest.TestCase):
+    def test_plugin_qualified_authority_survives_query_and_maintenance_preparation(self):
+        facts = RelevanceSourceScopeFacts(
+            source_authority_id="ai.branespace.core.conversations/local",
+            source_corpus_id="core.conversation.messages",
+            authority_binding_digest="sha256:" + "a" * 64,
+            privacy_scope_digest="sha256:" + "b" * 64,
+            tenant_scope_digest="sha256:" + "c" * 64,
+            connection_binding_digest=None,
+        )
+        for scope in (facts, _select_request(), _scope()):
+            with self.subTest(scope=type(scope).__name__):
+                prepared = replace(scope, source_authority_id=facts.source_authority_id)
+                self.assertEqual(prepared.source_authority_id, facts.source_authority_id)
+                for invalid in (
+                    "ai..conversations/local",
+                    "ai.branespace.core.conversations/local/extra",
+                    "ai.branespace.core.conversations/",
+                ):
+                    with self.assertRaises(ValueError):
+                        replace(scope, source_authority_id=invalid)
+
     def test_core_local_coordinate_names_global_feed_and_revision_is_not_identity(self) -> None:
         with tempfile.TemporaryDirectory() as raw_home:
             home = Path(raw_home)

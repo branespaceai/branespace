@@ -38,6 +38,7 @@ from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, Pl
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
 )
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
@@ -151,6 +152,10 @@ def register(context):
                 ("model.infer.v1", MODEL_INFER_CONTRACT_DIGEST),
                 ("model.infer.tools.v1", MODEL_INFER_TOOLS_CONTRACT_DIGEST),
                 ("model.infer.contextual_tools.v1", MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST),
+                (
+                    "model.infer.contextual_tools.v2",
+                    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+                ),
             )
         ]
         model_manifest = base_manifest_data(
@@ -269,6 +274,49 @@ def register(context):
             ).record
             self.assertEqual(store.get(PRESET), record)
             self.assertEqual(len(events.list_events()), len(before) + 1)
+
+    def test_editor_comparisons_preserve_freshness_and_order_but_detect_definition_and_account_changes(
+        self,
+    ):
+        from branespace.app.services.agent_tools.function_tool_selection import (
+            tool_selection_metadata,
+        )
+
+        first = self.catalog.issue(**QUERY)
+        selected = self.resolve(first, [item.binding_id for item in reversed(first.options)])
+        refreshed = self.catalog.issue(**QUERY)
+        self.assertNotEqual(first.tool_options_snapshot_id, refreshed.tool_options_snapshot_id)
+        for saved in selected.bindings:
+            current = next(
+                item
+                for item in refreshed.options
+                if item.projection_id == saved.payload["projection_id"]
+            )
+            metadata = tool_selection_metadata(saved.payload)
+            self.assertNotEqual(saved.payload["binding_id"], current.binding_id)
+            self.assertEqual(
+                metadata,
+                {"selection_key": current.selection_key, "review_digest": current.review_digest},
+            )
+        value = dict(selected.bindings[0].payload)
+        original = tool_selection_metadata(value)
+        for field, changed in (
+            ("public_description", "Changed behavior"),
+            ("arguments_schema_digest", "sha256:" + "b" * 64),
+            ("runtime_artifact_revision", "sha256:" + "b" * 64),
+            ("authorization_binding_digest", "sha256:" + "b" * 64),
+            ("model_tool_compatibility_digest", "sha256:" + "b" * 64),
+            ("effective_policy", {**value["effective_policy"], "risk_floor": "critical"}),
+        ):
+            with self.subTest(field=field):
+                metadata = tool_selection_metadata({**value, field: changed})
+                self.assertEqual(metadata["selection_key"], original["selection_key"])
+                self.assertNotEqual(metadata["review_digest"], original["review_digest"])
+        other_account = tool_selection_metadata(
+            {**value, "connection_binding_digest": "sha256:" + "c" * 64}
+        )
+        self.assertNotEqual(other_account["selection_key"], original["selection_key"])
+        self.assertNotEqual(other_account["review_digest"], original["review_digest"])
 
     def test_empty_selection_unknown_ids_duplicates_and_model_or_profile_mismatch(self):
         snapshot = self.catalog.issue(**QUERY)

@@ -499,9 +499,15 @@ reference. Exact mismatch is denial with no fallback or substitution.
 A token response's scope field is evidence, never authority. For code exchange,
 Core defines the effective returned set as the canonical response scope set, or
 the presenter-approved requested set when the standard response omits scope;
-that effective set must be a subset of the exact presenter-approved requested
-set. A valid subset becomes the exact granted set, and any later maintenance
-grant is derived only for that set. For refresh, the effective returned set is
+when the request names scopes, that effective set must be a subset of the exact
+presenter-approved requested set. The 2026-09-11 sign-in repair amendment gives
+an unnamed request its standard provider-consent meaning: the local review says
+the user chooses permissions at the provider, and the returned set becomes the
+exact granted set for this generation. This does not permit a named request to
+expand, nor does it reinterpret a settled unknown attempt as success. The
+consumed browser approval and all exchange/publication evidence remain required.
+Any later maintenance grant is derived only for the actual granted set.
+For refresh, the effective returned set is
 the canonical response set, or the prior exact granted set when the standard
 response omits scope; it must be a subset of the prior set, and only exact
 equality is eligible for same-generation publication. V1 does not silently
@@ -509,7 +515,7 @@ publish a refresh-time reduction or mint a new generation or maintenance grant
 for it.
 
 A known, complete code-exchange response whose effective scope set is not a
-subset of the approved request (that is, it contains any unapproved scope), or
+subset of a named approved request (that is, it contains any unapproved scope), or
 a refresh response whose set is not exactly equal to the prior granted set, is
 never ready, published as current, or released to a consumer. Core writes the
 complete candidate only to the private
@@ -732,7 +738,9 @@ ceiling makes the registration unavailable.
 
 The local-operator registration ceremony is restricted to the controlling-
 terminal CLI or an equivalently accepted future admin presenter; ordinary
-Shell and HTTP routes are inspection-only for registrations. It accepts only
+Shell and HTTP routes cannot publish caller-supplied registrations. The
+2026-09-11 reviewed public-client onboarding extension below is the sole
+exception for host-validated RFC 7591 results. It accepts only
 the bounded public registration fields and a named host-vault requirement,
 never a secret value, token, arbitrary callback, remote registration document,
 or dynamic discovery result. Secret entry remains the separate trusted
@@ -745,7 +753,7 @@ secret value. Only the host coordinator resolves that exact requirement while
 constructing the registration-bound client-auth method. No plugin adapter
 receives the secret value or reference, a registration selector, or a vault.
 
-Automatic Dynamic Client Registration is not admitted. A custom OAuth server
+Unreviewed Dynamic Client Registration is not admitted. A custom OAuth server
 is honestly non-ready when no prevalidated registration matches its validated
 issuer, resource, profile, and callback. Discovery success, a client id offered
 by a server, or an OAuth-looking endpoint never makes that connection ready;
@@ -758,8 +766,8 @@ Every v1 registration record constrains one exact canonical issuer before any
 remote metadata is read. The mandatory protected-resource metadata adapter must
 return the complete bounded `authorization_servers` member and source-document
 digest; it cannot discard, reorder, rank, or select an entry. Core validates
-the raw member, rejects duplicates after canonicalization, sorts the complete
-canonical set for hashing, and creates
+the raw member, rejects literal duplicate issuer identities, sorts the complete
+exact string set for hashing, and creates
 `connection.authorization.oauth.authorization_server_candidates.v1`. That
 value commits the configured canonical resource; deterministic protected-
 resource metadata candidate URIs and their complete success/absence evidence;
@@ -777,11 +785,11 @@ duplicate or malformed entries, more than one compatible normalized identity,
 multiple successful documents, conflicting documents, or stale evidence makes
 the authorization non-ready with a closed reason; Core does not fall back to a
 registration hint or ask an adapter to choose. It then reads authorization-
-server metadata only from the deterministic well-known candidate derived from
+server metadata from the bounded RFC 8414/OIDC candidate sequence derived from
 that issuer. The returned metadata must contain an `issuer` that equals the
-registration issuer under the profile's fixed RFC 3986 simple-string rule and
-must advertise
-`authorization_response_iss_parameter_supported=true`. Zero, multiple,
+registration issuer under RFC 3986 simple-string comparison. The authenticated
+`authorization_response_iss_parameter_supported` value controls whether a missing
+callback `iss` is rejected; any present `iss` must match literally. Zero, multiple,
 redirected, stale, or conflicting authorization-server documents fail closed.
 
 The standard-server clarification on 2026-09-08 fixes compatibility with the
@@ -797,11 +805,14 @@ and the existing fixed S256 profile.
 
 The resource may omit its bearer-method advertisement. An explicit list that
 excludes `header` is incompatible with the fixed Bearer-header transport.
-Requested scopes remain exactly the registration's canonical default set,
-already constrained by its local allowed set. Neither resource nor server
-scope advertisements select, widen or silently narrow that request: both may
-omit supported scopes, as described by RFC 8414 section 2 and
-[RFC 9728 sections 2 and 7.2](https://www.rfc-editor.org/rfc/rfc9728.html#section-7.2).
+The fresh browser review combines the operator's registration defaults with the
+current resource challenge's scopes, or resource `scopes_supported` when no scope
+challenge is present. Advertised supported scopes are not a ceiling on a challenge.
+Previously granted scopes from the same issuer and resource are retained during
+reauthorization. `offline_access` is added only with refresh opt-in and explicit
+server support. New reviews retain their exact protected-resource metadata record
+and previously granted scope set alongside the requested scopes. No metadata read
+grants these permissions: the user must approve the new browser review.
 Compatibility validates the full normalized documents and exact registration;
 it supplies no browser consent, credential use or refresh grant.
 
@@ -1110,8 +1121,10 @@ effectful even if socket transmission cannot be proved. The final marker CAS
 and a refresh current-pointer CAS are serialized. If refresh wins, the stale
 context fails before token release or dispatch. If the marker wins, it creates
 an exact operation/credential-revision use fence held through token release and
-that request's known settlement; refresh cannot advance the pointer until the
-fence is released. Crash or uncertain tool settlement preserves the fence until
+that request's known settlement or, for an OAuth MCP tool, the separately proved
+host-custody closure specified below; refresh cannot advance the pointer until
+the fence is released.
+Crash or uncertain tool settlement without that proof preserves the fence until
 the explicit uncertainty/reconciliation path resolves or supersedes it; timeout
 does not guess release. Plugins remain trusted
 same-user code with `containment=none`; these contract, currentness, and
@@ -1679,14 +1692,14 @@ them as ADR-159 function tools.
 
 The first implementation supports remote HTTPS authorization with a
 prevalidated client-registration record and explicit current selection,
-Authorization Code plus PKCE, exactly one RFC 8707 resource indicator, required
-RFC 9207 issuer responses, Bearer access tokens, proactive pre-dispatch refresh,
+Authorization Code plus PKCE, exactly one RFC 8707 resource indicator,
+metadata-conditional RFC 9207 response validation, Bearer access tokens, proactive pre-dispatch refresh,
 the strict public control-plane and typed/MCP data-plane policies above, and
 explicit reconnect.
 It excludes reactive refresh/replay, runtime scope step-up, local stdio MCP,
 device code, password grants, token
 exchange, provider token passthrough, arbitrary headers, custom redirects,
-automatic dynamic client registration, remote token revocation, background
+unreviewed or confidential dynamic client registration, remote token revocation, background
 account sync, private-network endpoints, and same-Run continuation after
 reauthorization.
 
@@ -2221,8 +2234,10 @@ identity; activated manifest and artifact coordinates are separate host joins.
           ],
           "optional": [
             "authorization_response_iss_parameter_supported",
+            "client_id_metadata_document_supported",
             "code_challenge_methods_supported",
             "grant_types_supported",
+            "registration_endpoint",
             "scopes_supported",
             "token_endpoint_auth_methods_supported"
           ]
@@ -2233,7 +2248,7 @@ identity; activated manifest and artifact coordinates are separate host joins.
     "maximum_depth": 16,
     "maximum_nodes": 4096
   },
-  "request_schema_digest": "sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
+  "request_schema_digest": "sha256:cd0c28b71f73531948071451f7730d02d4d65afa3d897e0029b2220a9b00c064",
   "result_schema": {
     "schema_id": "connection.authorization.oauth.public_metadata.result.v1",
     "schema_version": 1,
@@ -2285,8 +2300,10 @@ identity; activated manifest and artifact coordinates are separate host joins.
           ],
           "optional": [
             "authorization_response_iss_parameter_supported",
+            "client_id_metadata_document_supported",
             "code_challenge_methods_supported",
             "grant_types_supported",
+            "registration_endpoint",
             "scopes_supported",
             "token_endpoint_auth_methods_supported"
           ]
@@ -2297,17 +2314,17 @@ identity; activated manifest and artifact coordinates are separate host joins.
     "maximum_depth": 16,
     "maximum_nodes": 4096
   },
-  "result_schema_digest": "sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+  "result_schema_digest": "sha256:fa2d14bbfc95ff1d6b60f1798634a2e6f5b81cde6be54ab56296bc112f548312",
   "membrane": {
     "schema_id": "connection.authorization.oauth.public_metadata_membrane.v1",
     "revision": 1,
-    "request_schema_digest": "sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
-    "result_schema_digest": "sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+    "request_schema_digest": "sha256:cd0c28b71f73531948071451f7730d02d4d65afa3d897e0029b2220a9b00c064",
+    "result_schema_digest": "sha256:fa2d14bbfc95ff1d6b60f1798634a2e6f5b81cde6be54ab56296bc112f548312",
     "authorization_profile_digest": "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
     "document_validation": "standard_public_metadata_v1",
     "result_validation": "complete_supplied_evidence_equal_v1"
   },
-  "membrane_digest": "sha256:cca817501affdb6187577f62d4764d058e8377b87c9c831549de8971365443ce",
+  "membrane_digest": "sha256:a5f557e3746e3d750ef918b18312b60c9490845a05449472799210449814a094",
   "descriptor_fields": [
     "adapter_id",
     "adapter_plugin_id",
@@ -2325,8 +2342,8 @@ identity; activated manifest and artifact coordinates are separate host joins.
     "schema_id",
     "schema_version"
   ],
-  "example_descriptor_digest": "sha256:1dc1a41da86b551209b2dd1474200a93a6679b34c3a4b6903bbdd648022f0c5d",
-  "example_runtime_contribution_digest": "sha256:e3ecaad88a09c285f413b342d46e49e2ba4b8c39a9eac5b5f0bdcedc2b792c86"
+  "example_descriptor_digest": "sha256:e0883788e0e757fae49d0b6f611aeaf6dd390aab602b3fdc90d1649d5fcd399a",
+  "example_runtime_contribution_digest": "sha256:95cefadd90c913c78a432c013c2bc62664e56e8a787a6c00c8be5c3adccde6a4"
 }
 ```
 
@@ -2347,7 +2364,7 @@ packages; all reused request/response schema coordinates keep their exact bytes.
       "semantic_profile": {
         "profile_id": "connection.authorization.oauth.metadata.read.semantics.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# connection.authorization.oauth.metadata.read.semantics.v1\n\n- Effect: exactly one sealed metadata effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        "document": "# connection.authorization.oauth.metadata.read.semantics.v1\n\n- Effect: exactly one sealed metadata effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
       },
       "request_schema": {
         "schema_id": "connection.authorization.oauth.metadata.read.request.v1",
@@ -2448,10 +2465,10 @@ packages; all reused request/response schema coordinates keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:1090532c79c3772cc74dd3833d141923679610f0ceb64b40ab1dcac1416aa918",
+    "contract_digest": "sha256:53b9770a699c276036c2f15ea451ec0f10b753dc35452ea6cda48435e2c5719b",
+    "semantic_profile_digest": "sha256:fa0f0dc3a3eb8b1737ec2185cc474bd33aa494d9ddd2db11f8cd24e93fe4814a",
     "request_schema_digest": "sha256:268cf1461850d5a3d7d6352f09e6b87ae8981351c698d90631afa1fe51b5f22f",
-    "response_schema_digest": "sha256:141a6561642bb7508b28846397d70a01469802a0e73d2cd46d27cd5500f37cd1",
-    "contract_digest": "sha256:2fe7a48b49bb38d78f3b5628c749a00bed958f0cbde44a99760771d43f615fb5"
+    "response_schema_digest": "sha256:141a6561642bb7508b28846397d70a01469802a0e73d2cd46d27cd5500f37cd1"
   },
   {
     "steward_plugin_id": "ai.branespace.core.connections",
@@ -2461,7 +2478,7 @@ packages; all reused request/response schema coordinates keep their exact bytes.
       "semantic_profile": {
         "profile_id": "connection.authorization.oauth.browser.launch.semantics.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# connection.authorization.oauth.browser.launch.semantics.v1\n\n- Effect: exactly one sealed browser_launch effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        "document": "# connection.authorization.oauth.browser.launch.semantics.v1\n\n- Effect: exactly one sealed browser_launch effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
       },
       "request_schema": {
         "schema_id": "connection.authorization.oauth.browser.launch.request.v1",
@@ -2562,10 +2579,10 @@ packages; all reused request/response schema coordinates keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:834e379fd61f7ed1126ab60b5ac0405cafb5a707e43a86d8cf8ca34d932ed5aa",
+    "contract_digest": "sha256:cb765e31c9480b4741a79bd5f6c0df869cba47ed604f5758ca2497b39d39a709",
+    "semantic_profile_digest": "sha256:2a899ed3840750b3df939fbec954560ff1d9360ffec09ea73c3f1843d26da6a3",
     "request_schema_digest": "sha256:d1ab5f861bc501a2ea5ab0366f9e3cd84022b42cbca039d2018789cd93b9f9e6",
-    "response_schema_digest": "sha256:1611e687fe616ba20b6add1d44c499d59aa4c7f58b86e71f86b25e54b15847fe",
-    "contract_digest": "sha256:743069bcdced2f28e1062f0a0b220191ce35bb11224c9bc783ac3cd7346236f8"
+    "response_schema_digest": "sha256:1611e687fe616ba20b6add1d44c499d59aa4c7f58b86e71f86b25e54b15847fe"
   },
   {
     "steward_plugin_id": "ai.branespace.core.connections",
@@ -2575,7 +2592,7 @@ packages; all reused request/response schema coordinates keep their exact bytes.
       "semantic_profile": {
         "profile_id": "connection.authorization.oauth.code.exchange.semantics.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# connection.authorization.oauth.code.exchange.semantics.v1\n\n- Effect: exactly one sealed code_exchange effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        "document": "# connection.authorization.oauth.code.exchange.semantics.v1\n\n- Effect: exactly one sealed code_exchange effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
       },
       "request_schema": {
         "schema_id": "connection.authorization.oauth.code.exchange.request.v1",
@@ -2676,10 +2693,10 @@ packages; all reused request/response schema coordinates keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:4ba8a4184b6bad0ecc5c783f2263815553910594ea224506f6fea8a82e0a23e2",
+    "contract_digest": "sha256:094078a26ccbfb578334716c74f080d08b8a1c05bcdf47c0511756ceb0ebe6ee",
+    "semantic_profile_digest": "sha256:7e2cd6648773b1e81394b986d6e49b999e3d6951aa22a6e654c8a88a10982f65",
     "request_schema_digest": "sha256:041ba7d4fd0df9b14005e2dfd6a44bcd89e6d1eede235eb814ba70145ccb7083",
-    "response_schema_digest": "sha256:9f0b7c910995bb9b15cc4b5bdfea50267c2e9cc681f2214e837bb288625c0b92",
-    "contract_digest": "sha256:851bbe70948e128fa54824aa17408c6ede1cfee01e309d3b09f677ff9ba93452"
+    "response_schema_digest": "sha256:9f0b7c910995bb9b15cc4b5bdfea50267c2e9cc681f2214e837bb288625c0b92"
   },
   {
     "steward_plugin_id": "ai.branespace.core.connections",
@@ -2689,7 +2706,7 @@ packages; all reused request/response schema coordinates keep their exact bytes.
       "semantic_profile": {
         "profile_id": "connection.authorization.oauth.token.refresh.semantics.v1",
         "media_type": "text/markdown;charset=utf-8",
-        "document": "# connection.authorization.oauth.token.refresh.semantics.v1\n\n- Effect: exactly one sealed refresh effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: sole manifest-declared ai.branespace.core.connections caller and exact five-field refresh-maintenance grant. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        "document": "# connection.authorization.oauth.token.refresh.semantics.v1\n\n- Effect: exactly one sealed refresh effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: sole manifest-declared ai.branespace.core.connections caller and exact five-field refresh-maintenance grant. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
       },
       "request_schema": {
         "schema_id": "connection.authorization.oauth.token.refresh.request.v1",
@@ -2790,10 +2807,10 @@ packages; all reused request/response schema coordinates keep their exact bytes.
         }
       }
     },
-    "semantic_profile_digest": "sha256:20eea8c51958464d64b90179983aee6419f030b61d361a3ddb80783dc62efdb0",
+    "contract_digest": "sha256:63e2da8156ffa4a2528e44228a6214687076df46d1b8e798ea2cb063b2a08726",
+    "semantic_profile_digest": "sha256:19ac54d7a0af36847ecf0e1df023709e33a96d738d131d51c42578806ec0fd4a",
     "request_schema_digest": "sha256:9f433365c080e4d060829fcafe29b62cc01176e7e72c87b958f0800d329a0df8",
-    "response_schema_digest": "sha256:458d462d01b3b0a4681f17d6c77f07bec5b81c893a87b0269a8c5adf865e1688",
-    "contract_digest": "sha256:1ca3194716cf173a57e1d5e049b708091c019c821740f8f26b2c0ac56d2c8a93"
+    "response_schema_digest": "sha256:458d462d01b3b0a4681f17d6c77f07bec5b81c893a87b0269a8c5adf865e1688"
   }
 ]
 ```
@@ -2816,7 +2833,7 @@ remaining time and cannot extend an expiry after clock rollback.
 | One typed protected-resource raw response bytes | 1,048,576 |
 | Additional public-metadata chunk framing / one chunk-size line bytes | 16,384 / 128 |
 | Access token / refresh token / client secret bytes | 8,192 / 8,192 / 8,192 |
-| Authorization code bytes / scope tokens / one scope-token bytes | 8,192 / 64 / 128 |
+| Authorization code bytes / scope tokens / one scope-token bytes | 8,192 / 512 / 128 |
 | Client id bytes / registration records in one options snapshot | 1,024 / 128 |
 | Metadata approval / ceremony approval / options lifetime | 120 / 120 / 120 seconds |
 | Pending callback lifetime from browser admission | 600 seconds |
@@ -2851,8 +2868,9 @@ literal, alternate numeric-IP spelling, userinfo, query delimiter, or fragment
 delimiter. Unicode U-label input is rejected rather than mapped under a platform-
 dependent IDNA version. Explicit port 443 canonicalizes to omission; other ports
 must be canonical decimal 1..65535 without leading zeros. The issuer may retain
-an empty path; protected resources and data/control endpoints require a nonempty
-absolute path. Literal non-ASCII path characters reject; Unicode path data must
+an empty path, as may protected resources and data/control endpoints. An empty
+HTTP request path is serialized as `/` without changing the resource identity.
+Literal non-ASCII path characters reject; Unicode path data must
 be percent-encoded strict UTF-8. No NFC/NFKC normalization is applied.
 
 Percent escapes must be complete hex pairs, normalize to uppercase, and decode
@@ -2864,7 +2882,8 @@ matches an endpoint iff canonical origins (scheme, host, effective port) are
 identical and paths are equal or the endpoint starts with the resource path
 plus one slash (or the resource's existing final slash). `/a` never matches
 `/ab`; no query, prefix hostname, or alternate encoding expands a resource.
-Issuer comparison is exact canonical-string equality and never inferred from
+Issuer comparison retains the validated original string without case folding,
+default-port elision or percent normalization, and is never inferred from
 endpoint origin. These restrictions are Branespace compatibility limits, not
 claims that OAuth forbids other valid URIs.
 
@@ -3218,7 +3237,7 @@ identities and public commitments, and has no live authority.
     ]
   },
   "example_operation_digest": "sha256:ab8d033f3261a6843dd67dc2b7b333394997523df2959eb005eabb6505977172",
-  "example_prepared_approval_digest": "sha256:2bae4f67b04005e37689ef969116ae513d5072d6b2c88f1b6410a2b26204ad54"
+  "example_prepared_approval_digest": "sha256:e2062714cce011de890d39c000a90bc7cba6bccc2d92a600c3b956d4b583e9be"
 }
 ```
 
@@ -3447,10 +3466,10 @@ rebuilding the journal neither calls a normalizer nor repeats either read.
     "subject_id"
   ],
   "candidate_maximum_bytes": 196608,
-  "example_candidate_digest": "sha256:089764bced1476f2165dd66d322c929c49bbbf1de3e6f8af2fa4ae61f6f20d48",
-  "example_server_invocation_digest": "sha256:67a69cb31ef20a178527cd2d44b4c6b01e448c00b5716f72f63975a56faebd3f",
-  "example_server_scope_digest": "sha256:af09a70f8335b7fd155838e83d13b13c97f8418bde3ae6a1a3a57b3d47125087",
-  "example_server_seal_digest": "sha256:29a35a8ca9d1e25b699a160583142854f8bccbc6eaf9164169a8b037968567b5"
+  "example_candidate_digest": "sha256:345479c874df0b167c63e5f3f618556ea7b01a19c74b02b55bd473a76ce26447",
+  "example_server_invocation_digest": "sha256:6046acb4481f1d5bddc5de58af98c184bf7d1c960f14746761e40c81b251f38f",
+  "example_server_scope_digest": "sha256:bbab9e8e9b3ca8ea3693049b7b86d96e72b4d00d275670d90e5f9295fc10a39e",
+  "example_server_seal_digest": "sha256:d73a6b8ed4510358e977ff2106acceee5403ef2c0991e57adb2f021a205c1d8b"
 }
 ```
 
@@ -3536,7 +3555,7 @@ the proof or authorize a browser or credential operation.
     "schema_version"
   ],
   "proof_maximum_bytes": 163840,
-  "example_proof_digest": "sha256:ad081e47f3964d3f5eacbbfd8fdf4262c2b768c2f3c9ad4f3745ce1b52e368b2"
+  "example_proof_digest": "sha256:012dcccad9c083e14b1a106f2ccda2ff913161e5126a10b0e93cc3f6e3837acd"
 }
 ```
 
@@ -3642,14 +3661,15 @@ This fingerprint does not change the independent MCP data-plane policy.
       "chunked_without_extensions_or_trailers",
       "connection_close"
     ],
-    "header_rules": "ascii_without_duplicates_or_folding",
+    "header_rules": "ascii_no_folding_duplicates_only_for_www_authenticate",
     "redirects": false,
     "retries": false,
     "ambient_proxy": false,
     "ambient_credentials": false,
-    "cookie_jar": false
+    "cookie_jar": false,
+    "discovery": "mcp_2026_07_28_bounded_challenge_rfc8414_oidc"
   },
-  "digest": "sha256:08395b5ff2545c9c71a20b84d18db53d2ff74d54ff5b726663db2f821900c16c"
+  "digest": "sha256:ffaf9d5ef9d74be28ad1592c90e5fb3137520387f3651d3a2796c0e85f2033cc"
 }
 ```
 
@@ -3878,9 +3898,9 @@ The following inert fixture freezes inventories and example commitments:
       "trace_record_digest"
     ]
   },
-  "example_invocation_digest": "sha256:fe14f50f2d23eda03b5d7f2e2cbc36c4a1a5c05368756c32be3cf3cbfe24cdf4",
-  "example_seal_digest": "sha256:b890e8fe63b78b872d4cb3d35bc26b4face631899f88b929c3c6856b6ff763c6",
-  "example_scope_digest": "sha256:1b88fd5b2f1b528b454c9e824744700837bb2237fe97041712528eef0f41f36f"
+  "example_invocation_digest": "sha256:57c05c36f4579666ec04290ad2bf6b63ee2577a563327fd969619a638d5ffef2",
+  "example_seal_digest": "sha256:889dd6ad421d78cc229127c5ceb806d8081f18b46b6c34b587a6eac1de6215a1",
+  "example_scope_digest": "sha256:4e05731d4eebfaf2d72a5175bff21e2e8298c9820b1830f4a6342eb60018cad4"
 }
 ```
 
@@ -4082,8 +4102,87 @@ and the positive `credential_revision` from the pointer's bundle revision.
 The final resource marker rechecks these values against the current pointer in
 its writer transaction. An acknowledged marker activates the use fence; expiry
 alone never releases it. A catalog observation or known tool settlement proves
-completion. A dispatched catalog rejection or an invocation lacking known
-settlement remains held for explicit recovery/replacement.
+completion. Under the 2026-09-11 catalog terminal-rejection amendment, an
+ordinary canonical catalog rejection also releases credential use: the host
+must close the operation context and its bearer custody before publishing that
+rejection. This is local request completion, never evidence of no network
+request or external effect. The existing rejected outcome, dispatch fact,
+diagnostic, and command key remain unchanged, including on historical replay.
+No retry or refresh occurs merely because rejection is recorded.
+
+Catalog admission precedes any proactive refresh. That refresh keeps its own
+bounded mutation deadline. After it settles, Core revalidates the reviewed
+authority and issues the catalog operation with its separate 60-second
+deadline; it never extends a previously issued catalog record or dispatch.
+
+A dispatched catalog with no terminal fact remains held regardless of elapsed
+time or process restart. A `credential_reflection_blocked` rejection still
+retains its independent recipient fence until explicit replacement; it cannot
+be repaired by same-generation refresh. An OAuth MCP tool invocation lacking
+known settlement and exact closure evidence likewise remains held for explicit
+recovery/replacement. Other unknown resource-use rules remain unchanged.
+
+### Independent OAuth MCP tool custody closure amendment (2026-09-16)
+
+The existing invocation brane may receive one independent host-owned
+`kernel.agent_tool.invocation.custody_closed` event, with source
+`kernel.agent_tools` and actor `local.node.operator`. This is not a tool
+observation or settlement. It applies only to an acknowledged OAuth MCP tool
+dispatch with no settlement; direct typed capabilities and catalog operations
+retain their existing rules.
+
+The closed envelope contains exactly integer `schema_version=1`, `invocation_id`,
+`authorization_binding_digest`, `receipt_record`, and `receipt_digest`. The
+receipt contains exactly `schema_id`
+(`connection.authorization.oauth.tool_custody_closure.v1`), integer
+`schema_version=1`, `invocation_id`, `authorization_binding_digest`,
+`credential_revision`, `credential_use_fence_digest`, `dispatch_fence_digest`,
+and `closure_method` (`provider_call_ended | owner_reconciled`). The receipt is
+bounded to 4,096 bytes and its digest is H under that schema over the complete
+receipt; the envelope is bounded to 8,192 bytes. All original coordinates are
+recomputed from the canonical reservation and dispatch. Existing resource
+commitments and use-fence derivation remain unchanged.
+
+For `provider_call_ended`, the synchronous trusted gateway must actually have
+returned or unwound through transport cleanup, and the host must revoke its
+operation-affine protected context before recording closure. Closing a flag,
+requesting cancellation, reaching a deadline or recording an unknown Turn while
+the provider call may still run is insufficient. This local cleanup does not
+require termination of the entire Run or worker after an already completed
+synchronous call. For `owner_reconciled`, the explicit recovery proof below is
+required instead. Neither method can be supplied as authority by caller or
+provider JSON: a private host proof callback must validate the exact current
+operation. The receipt contains no credentials, arguments, responses or exception
+prose, and does not claim revocation of an arbitrarily copied bearer.
+
+The closure writer requires the expected canonical dispatch and exact owner
+proof in its active transaction. Refresh, reauthorization and disconnect consume
+only a unique, valid closure joined to that same operation/revision in their
+existing serialized fence checks. Inconsistent identity, conflicting duplicates,
+malformed history, stale proof or unproved cleanup fails closed. Repeating the
+same proven local closure is idempotent; it performs no network request or
+credential release. Closure of one operation cannot release a concurrent use or
+another credential revision. No second mutable use-lease registry is introduced.
+
+Explicit recovery of an orphan requires proved quiescence of its actual recorded
+owner generation, including effect-capable descendants, and exclusion of future
+use by that owner during the local write. Live sealed callback/termination
+custody or a cooperating ownership guard may supply proof only for the exact
+operation they actually covered. A guard first created after a legacy dispatch,
+a missing in-memory owner, generation change, restart or elapsed time does not
+retroactively prove closure. A legacy stopped-owner transition must establish
+that exact termination and exclusion through supported local evidence before
+writing; if it cannot, the orphan remains held with the missing evidence
+inspectable. Operator intent alone does not manufacture this proof.
+
+The external effect remains unknown and the original dispatch, missing or
+unknown settlement, and quarantined Job/Run/Move remain unchanged. This receipt
+neither starts a new Run nor resumes or retries the old operation. Later
+independently admitted work performs all current grant, connection, recipient,
+provider and credential checks. Credential reflection independently retains its
+recipient fence until explicit replacement, even if local custody is closed.
+Unknown token exchange or refresh mutation is outside this resource-use rule
+and retains the existing credential-writer reconciliation restrictions.
 
 ### Direct typed capability dispatch clarification (2026-09-09)
 
@@ -4172,10 +4271,12 @@ lifecycle truth unchanged, and requires the full new authorization ceremony.
 Every credential-changing writer checks the resource journals in the same
 transaction that reserves its lease. An explicit Reauthorize command can
 supersede a finished host rejection: a canonical rejected catalog operation,
-or the exact tool recipient-rejection receipt below. It cannot supersede a
-live resource dispatch without such evidence. The old resource result remains
-rejected and its external outcome remains unknown; it is never replayed. The
-new generation's approval, publication and new grants replace its authority.
+or the exact tool recipient-rejection receipt below. Independently, the exact
+OAuth MCP custody-closure receipt above may release an ordinary use fence.
+Neither path can supersede a live resource dispatch without its required proof.
+The original rejected or unknown resource outcome remains unchanged and is
+never replayed. The new generation's approval, publication and new grants
+replace its authority.
 
 For an OAuth tool invocation whose external outcome remains unknown, the host
 records its response rejection using the existing
@@ -4341,7 +4442,7 @@ operation cannot upgrade, regenerate, or invent a candidate-validation fact.
 ## Protocol sources and deliberate restrictions
 
 The single-resource requirement is Branespace's narrower profile of
-[RFC 8707](https://www.rfc-editor.org/info/rfc8707/). Required issuer responses
+[RFC 8707](https://www.rfc-editor.org/info/rfc8707/). Issuer response validation
 use [RFC 9207](https://www.rfc-editor.org/info/rfc9207/). Protected-resource
 metadata discovery follows [RFC 9728](https://www.rfc-editor.org/info/rfc9728/),
 retaining complete candidates before local deterministic issuer selection.
@@ -4483,5 +4584,290 @@ operations preserve the original uncertainty and custody evidence.
       "outcome": "clear"
     }
   ]
+}
+```
+
+
+### Reviewed Public-Client URL Onboarding (2026-09-11)
+
+The standards amendment supersedes the earlier single-GET, pre-registration-only,
+mandatory-wire-issuer and fixed-default-scope restrictions. The profile label
+`rfc9207_required` means mandatory RFC 9207 validation according to authenticated
+server metadata. The `default` scope policy now means the reviewed standard scope
+selection described above; neither label grants permissions without fresh consent.
+
+The fixed critical `connection.authorization.oauth.client.setup.v1` capability
+precedes account sign-in. Its event-backed setup brane retains source/connection
+ancestry, runtime and profile coordinates, public discovery evidence, selected
+issuer/client method/scopes, signed reviews, ordered dispatch facts and outcome.
+Raw response bodies, credentials, authorization codes and callback state are not
+serialized in these facts. Each network step revalidates its live source, runtime,
+exclusive writer, consumed approval and registered one-shot policy before I/O.
+
+The initial signed review authorizes finite public discovery. A fixed unauthenticated
+`tools/list` POST to the saved MCP endpoint may return a Bearer challenge. Its
+`resource_metadata` URL has priority; otherwise resource-path and root well-known
+GETs are tried in order. Only a 404 advances a fallback. For an issuer with a path,
+RFC 8414 metadata is followed by OIDC well-known path insertion and OIDC suffix
+locations; a root issuer has two distinct candidates. Metadata must bind the
+saved resource and the selected exact issuer. Malformed, conflicting or wrong-issuer
+200 responses stop discovery. No redirect, proxy, cookie or ambient credential is
+used. Public-address DNS rechecks, TLS identity and existing byte/time bounds apply.
+The two logical metadata effects permit at most six wire requests in total; each
+winning document preserves the exact URI, ordered attempt/status evidence and only
+the whitelisted public challenge fields. Repeated WWW-Authenticate header fields
+are combined using HTTP list syntax; ambiguous Bearer challenges reject.
+
+Multiple advertised issuers enter `issuer_selection`; no first-item choice is
+made. Metadata then enters `client_configuration`. Existing issuer-bound client
+registrations remain preferred. Where advertised, Client ID Metadata Documents
+are offered before native public dynamic registration; a supplied public client ID
+is also supported. Configuration and issuer choice may be cancelled locally.
+A fresh signed `registration_review` confirms the exact selection and callback.
+CIMD reads and validates the selected public HTTPS document; DCR sends one reviewed
+RFC 7591 POST with native application type, public `none` authentication, code
+response, authorization-code grant and refresh grant when advertised. Manual IDs
+require no registration POST. Empty scope is omitted from the registration body.
+No confidential-client or registration-management secret is retained.
+
+The default CIMD URL is `https://branespace.ai/oauth/client-metadata.json`.
+Its client_id must exactly equal that URL and its native redirect metadata must
+admit the host-selected loopback callback. Native loopback port variation follows
+RFC 8252. This is public app identity, not a callback relay. The provider redirects
+the user's browser directly to the local listener; state and PKCE bind that attempt.
+Hosting/deploying the document is separate from private local sign-in.
+
+`metadata_review -> reading_metadata -> [issuer_selection -> reading_metadata] ->
+client_configuration -> registration_review -> registering` ends in `ready`,
+`declined`, `failed_no_effect`, or `outcome_unknown`. Each of the two metadata roles
+has one append-only effect; a third effect is either a CIMD GET or a DCR POST.
+Only the last dispatched effect can acquire its independently validated result.
+A lost DCR response remains uncertain across retries, expiry and restart. No
+unresolved registration dispatch is replayed. A missing/invalid CIMD document
+reports `client_metadata_unavailable` without creating a client or starting sign-in.
+
+Successful setup and the immutable registration publish atomically through the
+existing slot CAS. Explicit Change client setup may replace an existing client or
+scope choice after the same reviews; old client IDs are never reused for a new
+issuer. Account authorization, PKCE callback, vault storage, token refresh and MCP
+capability/consent checks still follow. No same-Run resumption or tool replay occurs.
+
+Proofs bind presenter, host generation, exact record/rendering digests, nonce,
+decision, origin and time window through HMAC-SHA256. Historical records retain
+canonical bytes. The exact earlier schema pair, four effect contract identities
+and two-read budget remain decodable for existing journals; new runtime facets
+require current schemas and live dispatch requires the current package/manifest.
+Historical decoding cannot renew consent, authorize a fallback or release a token.
+
+## Frozen reviewed client setup package
+
+The standards amendment updates this package and the four fixed effect semantic declarations together.
+The registration transport accepts bounded JSON responses with status 200 or 201;
+it sends only the reviewed JSON body and the exact policy headers below.
+
+```json
+{
+  "provider_id": "ai.branespace.core.connections.oauth_client_setup",
+  "contract_digest": "sha256:c35a9a9b97aab8005f40b2eb53cf0b1b4a9f838b8ac021821fd402d51f48ac23",
+  "package": {
+    "contract_id": "connection.authorization.oauth.client.setup.v1",
+    "capability_name": "connection.authorization.oauth.client.setup",
+    "semantic_profile": {
+      "profile_id": "connection.authorization.oauth.client.setup.semantics.v1",
+      "media_type": "text/markdown;charset=utf-8",
+      "document": "# OAuth public-client setup\n\nOne fixed first-party provider performs bounded MCP challenge and RFC 8414/OIDC discovery, a public Client ID Metadata Document GET or an RFC 7591 native-client POST for one event-backed setup operation. Two signed operator reviews separately authorize discovery and exact client identity metadata; manual public IDs use no POST. Multiple issuers require an explicit choice and never share client registrations. The one-shot policy, live source/runtime and durable dispatch precede I/O. No generic invocation, credentials, redirects, reactive replay, or private endpoints. Only bounded independently validated public fields leave private response custody. An unresolved registration remains uncertain without automatic retry."
+    },
+    "request_schema": {
+      "schema_id": "connection.authorization.oauth.client.setup.request.v1",
+      "schema_language": "branespace.closed_json_schema.v1",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "operation_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36
+          },
+          "effect_kind": {
+            "type": "string",
+            "enum": [
+              "client_setup"
+            ]
+          },
+          "authority_scope_digest": {
+            "type": "string",
+            "minLength": 71,
+            "maxLength": 71
+          },
+          "operation_seal_digest": {
+            "type": "string",
+            "minLength": 71,
+            "maxLength": 71
+          },
+          "deadline_epoch_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9223372036854775807
+          },
+          "nonce": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "schema_version",
+          "operation_id",
+          "effect_kind",
+          "authority_scope_digest",
+          "operation_seal_digest",
+          "deadline_epoch_ms",
+          "nonce"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "response_schema": {
+      "schema_id": "connection.authorization.oauth.client.setup.response.v1",
+      "schema_language": "branespace.closed_json_schema.v1",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "operation_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed_no_effect",
+              "action_required",
+              "outcome_unknown"
+            ]
+          },
+          "private_result_commitment_digest": {
+            "type": "string",
+            "minLength": 71,
+            "maxLength": 71
+          },
+          "private_payload_serialized": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "operation_id",
+          "outcome",
+          "private_result_commitment_digest",
+          "private_payload_serialized"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "registration_network_policy": {
+    "schema_version": 1,
+    "address_rules": {
+      "classifier": "python_ipaddress_global_nonreserved",
+      "reject_flags": [
+        "is_reserved",
+        "is_multicast",
+        "is_unspecified",
+        "is_loopback",
+        "is_link_local"
+      ],
+      "reject_scoped_ipv6": true,
+      "allowed_ipv6_network": "2000::/3",
+      "denied_networks": [
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.88.99.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "168.63.129.16/32",
+        "2001::/23",
+        "2001:db8::/32",
+        "2002::/16",
+        "3fff::/20"
+      ]
+    },
+    "maximum_dns_answers": 32,
+    "maximum_outstanding_resolvers": 4,
+    "dns_deadline_ms": 5000,
+    "connect_tls_deadline_ms": 10000,
+    "io_deadline_ms": 10000,
+    "operation_deadline_ms": 60000,
+    "maximum_document_bytes": 131072,
+    "maximum_header_bytes": 16384,
+    "maximum_chunk_framing_bytes": 16384,
+    "maximum_chunk_size_line_bytes": 128,
+    "receive_chunk_bytes": 8192,
+    "dns_rechecks": [
+      "before_connect",
+      "before_result_release"
+    ],
+    "address_choice": "first_sorted_only",
+    "tls_minimum": "1.2",
+    "tls_identity": "native_ca_and_exact_hostname",
+    "tls_alpn": "http/1.1",
+    "allow_no_alpn": true,
+    "tls_key_logging": false,
+    "method": "POST",
+    "http_versions": [
+      "HTTP/1.0",
+      "HTTP/1.1"
+    ],
+    "request_headers": {
+      "Accept": "application/json",
+      "Accept-Encoding": "identity",
+      "Connection": "close",
+      "Host": "exact_canonical_authority",
+      "Content-Type": "application/json",
+      "Content-Length": "exact_bounded_json_length"
+    },
+    "response_statuses": [
+      200,
+      201,
+      400,
+      401
+    ],
+    "success_content_type": "application/json",
+    "accepted_charset": "utf-8",
+    "response_framing": [
+      "content_length",
+      "chunked_without_extensions_or_trailers",
+      "connection_close"
+    ],
+    "header_rules": "ascii_no_folding_duplicates_only_for_www_authenticate",
+    "redirects": false,
+    "retries": false,
+    "ambient_proxy": false,
+    "ambient_credentials": false,
+    "cookie_jar": false,
+    "discovery": "mcp_2026_07_28_bounded_challenge_rfc8414_oidc",
+    "maximum_request_bytes": 16384
+  },
+  "registration_network_policy_digest": "sha256:14f0ed9e851786dc7355f6276a9d968960fece2e39168f3477e1dbdedade412f"
 }
 ```

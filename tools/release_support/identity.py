@@ -130,6 +130,7 @@ PLATFORM_WHEELS: Final = {
     "ruff": "macosx_11_0_arm64",
 }
 SERVER_REQUIREMENTS: Final = (
+    "PyYAML>=6.0.2,<7",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "pydantic>=2.13.4,<2.14.0",
@@ -137,6 +138,7 @@ SERVER_REQUIREMENTS: Final = (
     "uvicorn>=0.49.0,<0.50.0",
 )
 DEV_REQUIREMENTS: Final = (
+    "PyYAML>=6.0.2,<7",
     "build>=1.5.0,<1.6.0",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",

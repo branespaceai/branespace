@@ -24,6 +24,7 @@ from .contracts import (
     RelevanceAuthorizationEndpointRejected,
     RelevanceAuthorizationEndpointUnavailable,
     RelevanceFederationEndpoint,
+    RelevanceFederationEndpointNeedsAttention,
     RelevanceFederationEndpointNoEnabledRoutes,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointUnavailable,
@@ -221,6 +222,11 @@ async def post_relevance_federation_query(
         raise_http_error(409, "No relevance-federation routes are enabled.")
     except RelevanceFederationEndpointPermissionNeeded:
         raise_http_error(403, "Relevance-federation query permission is needed.")
+    except RelevanceFederationEndpointNeedsAttention:
+        raise_http_error(
+            423,
+            "Related-item indexing needs attention. A previous indexing request has an unconfirmed outcome.",
+        )
     except RelevanceFederationEndpointUnavailable:
         raise_http_error(503, "Relevance-federation query service is unavailable.")
     try:

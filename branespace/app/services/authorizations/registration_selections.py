@@ -12,6 +12,7 @@ from uuid import uuid4
 from branespace.app.runtime.oauth_registration_terminal import select_oauth_client_registration
 from branespace.app.services.authorizations.client_registrations import oauth_callback_uri
 from branespace.app.services.authorizations.source_admission import (
+    OAuthSourceRegistrationRequired,
     oauth_selection_parents,
     resolve_oauth_source_registration,
 )
@@ -59,6 +60,10 @@ _OPTIONS_ID = "connection.authorization.oauth.client_registration_options.v1"
 class ClientSelectionUnavailable(RuntimeError):
     def __init__(self):
         super().__init__("client_registration_selection_unavailable")
+
+
+class ClientRegistrationRequired(ClientSelectionUnavailable):
+    """No registered client is available for this admitted custom source."""
 
 
 class ClientSelectionDeclined(RuntimeError):
@@ -371,5 +376,7 @@ def _boundary():
         yield
     except ClientSelectionUnavailable, ClientSelectionDeclined, ClientSelectionOutcomeUnknown:
         raise
+    except OAuthSourceRegistrationRequired:
+        raise ClientRegistrationRequired from None
     except Exception:
         raise ClientSelectionUnavailable from None

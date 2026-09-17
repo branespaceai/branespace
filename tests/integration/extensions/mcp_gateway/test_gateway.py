@@ -4,12 +4,14 @@ import json
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import McpCatalogReadRequest
 from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
+    McpToolInvokeResponse,
     validate_mcp_tool_invoke_response_for_request,
 )
 from tests.contract.tools.test_mcp_contracts import request
@@ -34,6 +36,77 @@ class McpGatewayTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
+
+    def test_catalog_projects_standard_mcp_metadata_into_bounded_host_definitions(self):
+        from branespace.plugin_api.contracts.agent_tools_v1 import AgentToolArgumentsSchema
+
+        remote = tool() | {
+            "description": "é" * 1100,
+            "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Text", "minLength": 2},
+                },
+                "required": ["message"],
+            },
+            "outputSchema": {"type": "object", "properties": {"answer": {"type": "number"}}},
+        }
+        with fault_server(self.http, lambda body, _: reply(body, {"tools": [remote]})):
+            context = Context("oauth_bearer", McpCatalogReadRequest({"schema_version": 1}).digest)
+            result = self.handlers["mcp.catalog.read"]({"schema_version": 1}, context)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(context.calls, ["mark", "oauth", "admit"])
+        definition = json.loads(result["catalog_canonical_json"])[0]
+        schema = AgentToolArgumentsSchema.from_canonical_json(
+            definition["arguments_schema_canonical_json"]
+        )
+        expected = AgentToolArgumentsSchema(
+            {
+                "type": "object",
+                "properties": {"message": {"type": "string", "minLength": 2}},
+                "required": ["message"],
+                "additionalProperties": False,
+            }
+        )
+        self.assertEqual(schema.canonical_json, expected.canonical_json)
+        self.assertEqual(definition["arguments_schema_digest"], expected.digest)
+        self.assertLessEqual(len(definition["public_description"].encode()), 2048)
+        self.assertTrue(definition["public_description"].endswith(" [truncated]"))
+        # Output metadata neither widens the contract nor enters its identity.
+        projected, _ = self.wire.catalog_page({"tools": [remote | {"outputSchema": {}}]})
+        self.assertEqual(projected[0]["arguments_schema_digest"], expected.digest)
+        self.assertNotIn("outputSchema", definition)
+        self.assertNotIn("result_schema_digest", definition)
+
+    def test_schema_projection_preserves_nested_constraints_and_closes_objects(self):
+        remote = tool() | {
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": True,
+                "properties": {
+                    "rows": {
+                        "type": "array",
+                        "title": "Rows",
+                        "maxItems": 3,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "title": "Name", "enum": ["a", "b"]},
+                            },
+                        },
+                    },
+                },
+            }
+        }
+        definitions, _ = self.wire.catalog_page({"tools": [remote]})
+        schema = json.loads(definitions[0]["arguments_schema_canonical_json"])
+        self.assertIs(schema["additionalProperties"], False)
+        self.assertEqual(schema["required"], [])
+        rows = schema["properties"]["rows"]
+        self.assertEqual(rows["maxItems"], 3)
+        self.assertIs(rows["items"]["additionalProperties"], False)
+        self.assertEqual(rows["items"]["properties"]["name"]["enum"], ["a", "b"])
 
     def test_actual_staged_provider_discovers_pages_then_invokes_exact_text_and_json(self):
         def behavior(body, headers):
@@ -162,6 +235,22 @@ class McpGatewayTests(unittest.TestCase):
                 self.assertEqual(seen[0][1]["Authorization"], "Bearer " + TOKEN)
                 self.assertIn(b"HTTP/1.1 200", context.responses[0])
                 self.assertNotIn(TOKEN, repr(result))
+
+    def test_opaque_oauth_token_reaches_the_server_unchanged(self):
+        opaque = "fixture-user:fixture-grant:fixture-secret"
+        with (
+            patch("tests.support.extensions.mcp_gateway.TOKEN", opaque),
+            fault_server(
+                self.http,
+                lambda body, _: reply(body, {"content": [{"type": "text", "text": "ok"}]}),
+            ) as seen,
+        ):
+            context = Context("oauth_bearer")
+            result = self.handlers["mcp.tool.invoke"](request(), context)
+            self.assertEqual(result["status"], "succeeded")
+            self.assertEqual(seen[0][1]["Authorization"], "Bearer " + opaque)
+            self.assertEqual(context.calls, ["schema", "mark", "oauth", "admit"])
+            self.assertNotIn(opaque, repr(result))
 
     def test_response_admission_refusal_never_releases_catalog_or_tool_results(self):
         with fault_server(
@@ -314,7 +403,7 @@ class McpGatewayTests(unittest.TestCase):
                     ]
                 },
             ),
-            "float": lambda body, _: reply(body, {"content": [], "structuredContent": 1.5}),
+            "nonfinite": lambda body, _: reply(body, {"content": [], "structuredContent": 1e309}),
             "oversized_result": lambda body, _: reply(
                 body, {"content": [{"type": "text", "text": "x" * 65_537}]}
             ),
@@ -455,7 +544,24 @@ class McpGatewayTests(unittest.TestCase):
                 body, {"tools": [tool(str(i)) for i in range(129)]}
             ),
             "unsupported_schema": lambda body, _: reply(
-                body, {"tools": [tool() | {"inputSchema": {"type": "object"}}]}
+                body,
+                {
+                    "tools": [
+                        tool()
+                        | {
+                            "inputSchema": {
+                                "type": "object",
+                                "properties": {
+                                    "value": {
+                                        "type": "string",
+                                        "description": "Text",
+                                        "pattern": "^x",
+                                    },
+                                },
+                            }
+                        }
+                    ]
+                },
             ),
             "header_extension": lambda body, _: reply(
                 body,
@@ -469,8 +575,39 @@ class McpGatewayTests(unittest.TestCase):
                     ]
                 },
             ),
-            "uncommitted_output_schema": lambda body, _: reply(
-                body, {"tools": [tool() | {"outputSchema": {"type": "object"}}]}
+            "malformed_output_schema": lambda body, _: reply(
+                body, {"tools": [tool() | {"outputSchema": False}]}
+            ),
+            "unknown_schema_dialect": lambda body, _: reply(
+                body,
+                {
+                    "tools": [
+                        tool()
+                        | {
+                            "inputSchema": {
+                                "type": "object",
+                                "$schema": "https://example.invalid/schema",
+                            }
+                        }
+                    ]
+                },
+            ),
+            "schema_valued_additional_properties": lambda body, _: reply(
+                body,
+                {
+                    "tools": [
+                        tool()
+                        | {
+                            "inputSchema": {
+                                "type": "object",
+                                "additionalProperties": {"type": "string"},
+                            }
+                        }
+                    ]
+                },
+            ),
+            "malformed_annotation": lambda body, _: reply(
+                body, {"tools": [tool() | {"inputSchema": {"type": "object", "title": 3}}]}
             ),
         }
         for name, behavior in cases.items():
@@ -509,6 +646,165 @@ class McpGatewayTests(unittest.TestCase):
             )
             self.assertEqual(invoke.payload["risk_floor"], "critical")
             self.assertEqual(invoke.payload["effect_floor"], "unclassified_external")
+
+    @contextmanager
+    def _structured_response(
+        self, raw_value, *, text="Synthetic text", transport="application/json"
+    ):
+        """Actual staged handler/parser, with no sockets or production authority."""
+        context, posts = Context("oauth_bearer"), []
+
+        @contextmanager
+        def post(endpoint, body, headers, budget, before_connect, *, observed_raw):
+            before_connect()
+            sent = json.loads(body)
+            self.assertEqual(sent["method"], "tools/call")
+            posts.append(sent["method"])
+            content = json.dumps([{"type": "text", "text": text}], ensure_ascii=False)
+            result = '{"content":' + content + ',"structuredContent":' + raw_value + "}"
+            raw = (
+                '{"jsonrpc":"2.0","id":' + json.dumps(sent["id"]) + ',"result":' + result + "}"
+            ).encode()
+            if transport == "text/event-stream":
+                raw = b"event: message\ndata: " + raw + b"\n\n"
+            observed_raw.extend(raw)
+
+            class Response:
+                status = 200
+                content_type = transport
+
+                def body(self):
+                    for offset in range(0, len(raw), 17):
+                        yield raw[offset : offset + 17]
+
+            yield Response()
+
+        with (
+            patch.object(self.http, "prepare_endpoint", return_value=object()),
+            patch.object(self.http, "post", post),
+        ):
+            yield context, posts
+        self.assertEqual(posts, ["tools/call"])
+        self.assertEqual(context.calls, ["schema", "mark", "oauth", "admit"])
+
+    def test_decimal_structured_results_preserve_exact_tokens_in_json_and_sse(self):
+        values = (
+            '{"results":[{"similarity":1.234567890123456789,"exponent":1E+02,"zero":-0.0,"tiny":1e-9999,"literal":"1.2"}]}',
+            '[0.875,{"score":1.2500},"quoted \\"value\\"",true,null]',
+            "-0.0",
+            "1.5",
+        )
+        for transport in ("application/json", "text/event-stream"):
+            for raw_value in values:
+                with (
+                    self.subTest(transport=transport, value=raw_value),
+                    self._structured_response(raw_value, transport=transport) as (context, _),
+                ):
+                    result = self.handlers["mcp.tool.invoke"](request(), context)
+                    self.assertEqual(result["status"], "succeeded")
+                    self.assertEqual(
+                        result["result_text"],
+                        "Synthetic text\n\nMCP structured content (JSON):\n" + raw_value,
+                    )
+                    self.assertNotIn("result_canonical_json", result)
+                    validate_mcp_tool_invoke_response_for_request(result, request())
+
+    def test_canonical_structured_results_keep_existing_bytes_for_all_json_roots(self):
+        for value in ({"z": "\n\x00é", "a": 1}, [1, True, None, "text"], "text", 1, True, None):
+            with (
+                self.subTest(value=value),
+                self._structured_response(json.dumps(value, ensure_ascii=False)) as (context, _),
+            ):
+                result = self.handlers["mcp.tool.invoke"](request(), context)
+                expected = McpToolInvokeResponse.from_result(
+                    request(), result_text="Synthetic text", result_json_value=value
+                ).payload
+                self.assertEqual(result, expected)
+
+    def test_decimal_text_keeps_structured_limits_and_rejects_invalid_wire_values(self):
+        valid_depth = "[" * 15 + "0.5" + "]" * 15
+        with self._structured_response(valid_depth) as (context, _):
+            result = self.handlers["mcp.tool.invoke"](request(), context)
+        self.assertTrue(result["result_text"].endswith(valid_depth))
+        invalid_values = (
+            '{"n":1e309}',
+            '{"n":NaN}',
+            '{"n":Infinity}',
+            '{"n":-Infinity}',
+            '{"n":0.5,"n":1}',
+            '{"n":0.5,"bad":-0}',
+            '{"n":0.5,"bad":9223372036854775808}',
+            '{"n":0.5,"bad":"\\ud800"}',
+            "[" * 16 + "0.5" + "]" * 16,
+            "[" + ",".join(["0.5"] * 257) + "]",
+            "[" + ",".join("[" + ",".join(["0.5"] * 256) + "]" for _ in range(16)) + "]",
+            '{"n":0.5,}',
+        )
+        for raw_value in invalid_values:
+            with (
+                self.subTest(value=raw_value[:80]),
+                self._structured_response(raw_value) as (context, _),
+                self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"),
+            ):
+                self.handlers["mcp.tool.invoke"](request(), context)
+
+    def test_decimal_text_aggregate_utf8_limit_includes_label_and_existing_text(self):
+        prefix = "Synthetic text\n\nMCP structured content (JSON):\n"
+        fixed = '{"n":0.5,"text":""}'
+        available = 65_536 - len((prefix + fixed).encode())
+        payload_text = "é" * (available // 2) + "x" * (available % 2)
+        raw_value = '{"n":0.5,"text":' + json.dumps(payload_text, ensure_ascii=False) + "}"
+        with self._structured_response(raw_value) as (context, _):
+            result = self.handlers["mcp.tool.invoke"](request(), context)
+        self.assertEqual(len(result["result_text"].encode()), 65_536)
+        with (
+            self._structured_response(raw_value[:-2] + 'x"}') as (context, _),
+            self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"),
+        ):
+            self.handlers["mcp.tool.invoke"](request(), context)
+
+    def test_decimal_text_does_not_satisfy_a_sealed_result_schema(self):
+        with self._structured_response('{"score":0.875}', text="") as (context, _):
+            result = self.handlers["mcp.tool.invoke"](request(), context)
+        self.assertEqual(result["result_text"], 'MCP structured content (JSON):\n{"score":0.875}')
+        schema = {"type": "object", "properties": {}, "required": [], "additionalProperties": False}
+        with self.assertRaisesRegex(ValueError, "^result_schema_digest_mismatch$"):
+            validate_mcp_tool_invoke_response_for_request(result, request(), result_schema=schema)
+
+    def test_decimal_text_preserves_raw_and_normalized_bearer_reflection_guards(self):
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.governance.credential_response_policy import (
+            CredentialReflectionBlocked,
+            require_unreflected_credential_response,
+        )
+
+        raw_value = '{"score":0.5,"reflected":' + json.dumps(TOKEN) + "}"
+        with (
+            self._structured_response(raw_value) as (context, _),
+            self.assertRaisesRegex(RuntimeError, "^mcp_outcome_unknown$"),
+        ):
+            self.handlers["mcp.tool.invoke"](request(), context)
+        self.assertEqual(context.responses, [])
+
+        original = self.wire.invocation_result
+
+        def reflected(value, sent):
+            return dict(original(value, sent)) | {"result_text": TOKEN}
+
+        with (
+            self._structured_response('{"score":0.5}') as (context, _),
+            patch.object(self.wire, "invocation_result", side_effect=reflected),
+        ):
+            candidate = self.handlers["mcp.tool.invoke"](request(), context)
+        require_unreflected_credential_response(
+            private_value=TOKEN.encode(), response=context.responses[0], maximum_bytes=1_048_576
+        )
+        with self.assertRaises(CredentialReflectionBlocked):
+            require_unreflected_credential_response(
+                private_value=TOKEN.encode(),
+                response=canonical_json_bytes(candidate),
+                maximum_bytes=65_536,
+            )
 
 
 if __name__ == "__main__":

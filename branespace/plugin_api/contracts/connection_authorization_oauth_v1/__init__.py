@@ -15,6 +15,13 @@ from ._adapters import (
     oauth_metadata_runtime_contribution_digest,
 )
 from ._approvals import OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID, OAuthMetadataDiscoveryApproval
+from ._client_setup import (
+    OAUTH_CLIENT_SETUP,
+    OAuthClientSetup,
+    OAuthClientSetupProof,
+    OAuthClientSetupRequest,
+    OAuthClientSetupResponse,
+)
 from ._effects import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,
@@ -75,6 +82,11 @@ from ._values import OAuthContractValidationError
 from ._web_proof import OAUTH_WEB_PROOF_SCHEMA_ID, OAuthWebPresenterProof
 
 __all__ = (
+    "OAUTH_CLIENT_SETUP",
+    "OAuthClientSetup",
+    "OAuthClientSetupProof",
+    "OAuthClientSetupRequest",
+    "OAuthClientSetupResponse",
     "OAuthEndpointProjection",
     "OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID",
     "OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL",

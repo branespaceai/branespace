@@ -3,11 +3,17 @@ from __future__ import annotations
 import unittest
 
 from branespace.bootstrap.adapters.secrets.empty import EmptySecretVault
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
 from branespace.kernel.domain.substrate.secrets import (
+    SECRET_KEY_COMPACT_SUFFIXES,
+    SECRET_KEY_SUFFIXES,
+    SECRET_REFERENCE_COMPACT_KEYS,
+    SECRET_REFERENCE_KEYS,
     SecretRef,
     SecretRefValidationError,
     SecretValueValidationError,
     is_secret_key,
+    normalize_secret_key,
     validate_no_raw_secret_values,
 )
 from branespace.kernel.services.secrets.service import SecretService
@@ -114,6 +120,129 @@ class SecretRefTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertFalse(is_secret_key(key))
 
+    def test_native_matching_preserves_the_previous_suffix_predicates(self) -> None:
+        # Keep the previous predicate as a differential oracle for the native
+        # matching optimization; normalization and classifications are unchanged.
+        cases = {
+            "",
+            "_",
+            "token_budget",
+            "tokens_used",
+            "secretary_contact",
+            "credentialed_profile",
+            "provider_secret_ref",
+            "secret_ref_extra",
+            "\ud800token",
+            "token\udfff",
+            "t\u0301oken",
+            "\u202etoken",
+            "\x00authorization\x00",
+            "x" * 4096,
+            "x" * 4096 + "token",
+        }
+        for suffix in SECRET_KEY_SUFFIXES | SECRET_KEY_COMPACT_SUFFIXES:
+            for prefix in ("", "provider", "URL", "9"):
+                for separator in ("", "_", "__", "-", ".", " ", "\u200b", "😀"):
+                    for spelling in (suffix, suffix.upper(), suffix.title()):
+                        for ending in ("", "_extra", "ed"):
+                            cases.add(prefix + separator + spelling + ending)
+        for key in sorted(cases):
+            with self.subTest(key=key):
+                self.assertEqual(is_secret_key(key), previous_secret_key_predicate(key))
+
+    def test_secret_reference_exemptions_require_the_exact_original_spelling(self) -> None:
+        for key in ("secret_ref", "secret_refs"):
+            self.assertFalse(is_secret_key(key))
+        for key in (
+            "SecretRef",
+            "SecretRefs",
+            "SECRET_REF",
+            "SECRET_REFS",
+            "secret-ref",
+            "secret refs",
+            "secretref",
+            "secretrefs",
+            " secret_ref",
+            "secret_ref_",
+            "\u200bsecret_ref",
+            "secret_refs😀",
+        ):
+            with self.subTest(key=key):
+                self.assertTrue(is_secret_key(key))
+
+    def test_native_matching_preserves_invalid_and_subclass_input_behavior(self) -> None:
+        class UnhashableString(str):
+            __hash__ = None
+
+        class HostileString(str):
+            def __hash__(self):
+                raise RuntimeError("string_hash")
+
+            def endswith(self, *_):
+                raise RuntimeError("string_method")
+
+            replace = strip = lower = endswith
+
+        class HostileEquality(str):
+            __hash__ = str.__hash__
+
+            def __eq__(self, _):
+                raise RuntimeError("string_equality")
+
+        def result(function, value):
+            try:
+                return function(value)
+            except Exception as exc:
+                return type(exc), str(exc)
+
+        values = [None, b"token", 3, True, [], {}]
+        for subtype in (UnhashableString, HostileString, HostileEquality):
+            values.extend(
+                subtype(key) for key in ("token", "token_budget", "secret_ref", "SecretRef")
+            )
+        for index, value in enumerate(values):
+            with self.subTest(index=index):
+                self.assertEqual(
+                    result(is_secret_key, value), result(previous_secret_key_predicate, value)
+                )
+
+    def test_event_payloads_keep_recursive_secret_and_metadata_validation(self) -> None:
+        def event(payload):
+            return Event(
+                sequence=1,
+                id="secret-key-test",
+                event_type="test.settings",
+                actor_id="local.operator",
+                source="test.secret-keys",
+                payload=payload,
+                created_at="2026-09-14T00:00:00.000Z",
+            )
+
+        reference = {"secret_ref": "local:test-key"}
+        for key in ("openaiApiKey", "providerAuthorization", "SecretRef", "secret-ref"):
+            with self.subTest(key=key):
+                payload = {"outer": [{"settings": {key: reference}}]}
+                self.assertEqual(event(payload).payload, payload)
+                with self.assertRaisesRegex(EventValidationError, "raw secret values"):
+                    event({"outer": [{"settings": {key: "opaque-material"}}]})
+        for key, value in (("max_tokens", 512), ("allow_cookies", False), ("available_secrets", 0)):
+            with self.subTest(key=key):
+                payload = {"outer": [{key: value}]}
+                self.assertEqual(event(payload).payload, payload)
+                with self.assertRaisesRegex(EventValidationError, "raw secret values"):
+                    event({"outer": [{key: "opaque-material"}]})
+        payload = {"outer": [reference, {"secret_refs": {"api_key": "local:test-key"}}]}
+        self.assertEqual(event(payload).payload, payload)
+        for invalid_reference in (
+            {"secret_ref": ""},
+            {"secret_ref": "local:test-key", "extra": True},
+        ):
+            with (
+                self.subTest(invalid_reference=invalid_reference),
+                self.assertRaisesRegex(EventValidationError, "raw secret values"),
+            ):
+                event({"outer": [invalid_reference]})
+
     def test_recursive_secret_fields_require_secret_references(self) -> None:
         for key in (
             "openai_api_key",
@@ -176,6 +305,22 @@ class SecretRefTests(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaises(SecretValueValidationError):
                 validate_no_raw_secret_values({key: "opaque-secret-material"})
+
+
+def previous_secret_key_predicate(key):
+    normalized_key = normalize_secret_key(key)
+    compact_key = normalized_key.replace("_", "")
+    if normalized_key in SECRET_REFERENCE_KEYS or compact_key in SECRET_REFERENCE_COMPACT_KEYS:
+        return key not in SECRET_REFERENCE_KEYS
+    if any(
+        normalized_key == suffix or normalized_key.endswith(f"_{suffix}")
+        for suffix in SECRET_KEY_SUFFIXES
+    ):
+        return True
+    return any(
+        compact_key == suffix or compact_key.endswith(suffix)
+        for suffix in SECRET_KEY_COMPACT_SUFFIXES
+    )
 
 
 class SecretServiceTests(unittest.TestCase):

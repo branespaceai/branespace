@@ -22,6 +22,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
 )
+from branespace.kernel.ports.relevance_sources import RelevanceQuerySourceReader
 
 RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID = "branespace.relevance_query.operation_binding.v1"
 RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID = (
@@ -328,7 +329,7 @@ class _RelevanceProviderExecutionContext:
         except Exception:
             raise RuntimeConnectionResolutionError(_PROJECTION_CONTEXT_UNAVAILABLE) from None
 
-    def embed_query(self) -> Any:
+    def embed_query(self, *, text_inputs: tuple[str, ...] | None = None) -> Any:
         self.__require_authority()
         with self.__lock:
             self.__require_active()
@@ -337,7 +338,11 @@ class _RelevanceProviderExecutionContext:
                 raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         try:
             self.__require_authority()
-            return callback()
+            if text_inputs is None:
+                return callback()
+            if not _valid_query_inputs(text_inputs):
+                raise ValueError(_CONTEXT_UNAVAILABLE)
+            return callback(text_inputs=text_inputs)
         except Exception:
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
 
@@ -443,7 +448,7 @@ class RelevanceQueryLocalExecutionBinding:
     ) -> _RelevanceProviderExecutionContext:
         if (
             type(operation_binding) is not RelevanceQueryOperationBindingContext
-            or not _valid_query_inputs(query_text_inputs)
+            or (query_text_inputs != () and not _valid_query_inputs(query_text_inputs))
             or not callable(operation_authority_guard)
         ):
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
@@ -476,9 +481,9 @@ class RelevanceQueryLocalExecutionBinding:
             operation_binding_context=operation_binding,
             provider_database=database,
             vector_space=self.vector_space,
-            embed_query=lambda: self.embed_query(
+            embed_query=lambda text_inputs=None: self.embed_query(
                 operation_binding,
-                query_text_inputs,
+                query_text_inputs if text_inputs is None else text_inputs,
                 operation_authority_guard,
             ),
             operation_authority_guard=operation_authority_guard,
@@ -495,6 +500,7 @@ class RelevanceQueryProviderContext:
         "__owner_thread_id",
         "__require_default_connection",
         "__local_execution",
+        "__source_access",
     )
 
     def __init__(
@@ -503,6 +509,7 @@ class RelevanceQueryProviderContext:
         operation_binding_context: RelevanceQueryOperationBindingContext,
         generic_context: ProviderInvocationContext,
         local_execution: _RelevanceProviderExecutionContext | None = None,
+        source_access: RelevanceQuerySourceReader | None = None,
         _guard: object,
     ) -> None:
         if (
@@ -522,6 +529,7 @@ class RelevanceQueryProviderContext:
         self.__owner_thread_id = get_ident()
         self.__require_default_connection = generic_context.require_default_connection
         self.__local_execution = local_execution
+        self.__source_access = source_access
 
     @property
     def operation_binding_context(self) -> RelevanceQueryOperationBindingContext:
@@ -576,12 +584,45 @@ class RelevanceQueryProviderContext:
             raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE) from None
         return execution.embed_query()
 
+    def embed_focus_page(self, *, after: str = "", limit: int = 16):
+        if type(limit) is not int or not 1 <= limit <= MAX_RELEVANCE_QUERY_TEXT_ITEMS:
+            raise ValueError(_CONTEXT_UNAVAILABLE)
+        page = self.read_focus_page(after=after, limit=limit, include_text=True)
+        with self.__lock:
+            self.__require_active()
+            execution = self.__local_execution
+        if execution is None or not page["items"]:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE)
+        response = execution.embed_query(text_inputs=tuple(item["text"] for item in page["items"]))
+        return {
+            "items": [{"reference": item["reference"]} for item in page["items"]],
+            "embedding_response": response,
+            "next_cursor": page["next_cursor"],
+        }
+
+    def read_focus_page(self, *, after: str = "", limit: int = 128, include_text: bool = False):
+        with self.__lock:
+            self.__require_active()
+            source = self.__source_access
+        if source is None:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE)
+        return source.read_focus_page(after=after, limit=limit, include_text=include_text)
+
+    def read_feedback_page(self, *, after: str = "", limit: int = 256):
+        with self.__lock:
+            self.__require_active()
+            source = self.__source_access
+        if source is None:
+            raise RuntimeConnectionResolutionError(_CONTEXT_UNAVAILABLE)
+        return source.read_feedback_page(after=after, limit=limit)
+
     def _revoke(self) -> None:
         with self.__lock:
             self.__active = False
             self.__require_default_connection = None
             execution = self.__local_execution
             self.__local_execution = None
+            self.__source_access = None
         if execution is not None:
             execution._revoke()
 
@@ -595,11 +636,13 @@ def _seal_relevance_query_provider_context(
     operation_binding_context: RelevanceQueryOperationBindingContext,
     generic_context: ProviderInvocationContext,
     local_execution: _RelevanceProviderExecutionContext | None = None,
+    source_access: RelevanceQuerySourceReader | None = None,
 ) -> RelevanceQueryProviderContext:
     return RelevanceQueryProviderContext(
         operation_binding_context=operation_binding_context,
         generic_context=generic_context,
         local_execution=local_execution,
+        source_access=source_access,
         _guard=_PROVIDER_CONTEXT_GUARD,
     )
 

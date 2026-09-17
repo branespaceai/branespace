@@ -8,20 +8,39 @@ import json
 import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
     prepare_sequential_run_computer_resource,
 )
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    prepare_function_tool_web_roles,
+)
+from branespace.app.services.agent_tools import function_tool_profile_preparation as profile_module
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
+from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolAuthorityUnavailable,
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
+    FunctionToolGrantReviews,
 )
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
@@ -42,6 +61,7 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import SequentialRunChallengeToken
 from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.tools.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
@@ -329,22 +349,49 @@ def register(context):
             current.require_current()
         self.assertEqual(harness.requests(), [])
 
+    @staticmethod
+    def replace_worker_settings(harness, activation):
+        from branespace.kernel.domain.extensions.plugin_settings import (
+            PluginSettingsSchemaArtifact,
+            validate_plugin_settings_document,
+        )
+        from branespace.kernel.services.plugin_settings.service import PluginSettingsService
+
+        schema = {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        }
+        artifact = PluginSettingsSchemaArtifact(
+            plugin_id=activation.plugin_id,
+            plugin_version=activation.version,
+            manifest_digest=activation.manifest_digest,
+            schema=schema,
+        )
+        store = SQLitePluginSettingsStore(harness.connection)
+        previous = store.get(plugin_id=activation.plugin_id)
+        return PluginSettingsService(
+            settings=store, events=harness.events, transactions=harness.transactions
+        ).replace(
+            schema_artifact=artifact,
+            document=validate_plugin_settings_document(settings={}, schema=schema),
+            expected_revision=previous.revision if previous else None,
+            actor_id="fixture-settings-user",
+            current_schema_artifact=lambda: artifact,
+        )
+
     def test_worker_settings_revision_drift_invalidates_the_original_preparation(self):
         harness = self.harness()
         prepared = prepare_function_tool_profile(**self.arguments(harness))
         activation = prepared.agent.caller_activation
-        with harness.transactions.transaction():
-            SQLitePluginSettingsStore(harness.connection).upsert(
-                plugin_id=activation.plugin_id,
-                plugin_version=activation.version,
-                manifest_digest=activation.manifest_digest,
-                revision=str(uuid4()),
-                settings={},
-            )
+        self.replace_worker_settings(harness, activation)
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
         current = prepare_function_tool_profile(**self.arguments(harness))
         self.assertNotEqual(current.worker_settings, prepared.worker_settings)
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            prepared.require_current()
         self.assertEqual(harness.requests(), [])
 
     def test_unselected_computer_and_unavailable_native_roles_are_not_dropped(self):
@@ -366,7 +413,7 @@ def register(context):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
-    def test_revoked_computer_preparation_and_changed_computer_source_cannot_bind(self):
+    def test_computer_revocation_and_disable_reject_but_source_edits_retain_loaded_release(self):
         harness = self.harness()
         prepared = prepare_function_tool_profile(**self.arguments(harness))
         computer = self.computer(harness)
@@ -382,17 +429,36 @@ def register(context):
         path.write_text(
             json.dumps(json.loads(path.read_text()) | {"name": "Changed computer source"})
         )
+        binding = prepared.bind_memory_disabled(computer=computer)
+        self.assertEqual(binding.payload["computer_binding"], computer.binding)
+        disable_plugin(
+            home=harness.home,
+            plugin_id=COMPUTER_PLUGIN_ID,
+            plugin_source_roots=(harness.root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.bind_memory_disabled(computer=computer)
         self.assertFalse(harness.computer_calls.exists())
 
-    def test_tool_source_drift_invalidates_saved_projection_without_disclosure(self):
+    def test_tool_source_edits_retain_projection_until_canonical_disable_without_disclosure(self):
         harness = self.harness()
         prepared = prepare_function_tool_profile(**self.arguments(harness))
         path = harness.root / options_fixture.PROVIDER_PLUGIN / "plugin.json"
         path.write_text(json.dumps(json.loads(path.read_text()) | {"name": "Changed tool source"}))
+        prepared.require_current()
+        current = prepare_function_tool_profile(**self.arguments(harness))
+        self.assertEqual(current.projections, prepared.projections)
+        disable_plugin(
+            home=harness.home,
+            plugin_id=options_fixture.PROVIDER_PLUGIN,
+            plugin_source_roots=(harness.root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            current.require_current()
         self.assertEqual(harness.requests(), [])
 
     def test_explicit_bound_memory_is_unavailable_in_this_lane_without_downgrade(self):
@@ -421,6 +487,9 @@ def register(context):
         from branespace.app.services.agent_tools import function_tool_profile_preparation as module
 
         original = module._projections
+        # A retained configuration performs no projection callback. Move to an
+        # uncached saved revision so the mutation races actual cold publication.
+        self.replace_profile(harness, display_name="Start a fresh compilation")
 
         def changed(*args, **values):
             value = original(*args, **values)
@@ -428,29 +497,46 @@ def register(context):
             return value
 
         with (
-            patch.object(module, "_projections", side_effect=changed),
+            patch.object(module, "_projections", side_effect=changed) as projections,
             self.assertRaises(FunctionToolProfileUnavailable),
         ):
+            prepare_function_tool_profile(**self.arguments(harness))
+        self.assertEqual(projections.call_count, 1)
+        with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
         self.assertEqual(harness.requests(), [])
 
-    def test_selected_native_image_and_search_keep_exact_bindings_and_option_currentness(self):
+    def test_native_options_are_retained_until_settings_change_and_disable_invalidates(self):
         harness = self.harness(native=True)
         prepared = prepare_function_tool_profile(**self.arguments(harness))
         binding = prepared.bind_memory_disabled(computer=self.computer(harness))
         self.assertEqual(binding.image_generation_binding, prepared.image_generation.binding)
         self.assertEqual(binding.web_search_binding, prepared.web_search.binding)
         harness.native_control.write_text("unavailable")
+        prepared.require_current()
+        self.replace_worker_settings(harness, prepared.agent.caller_activation)
         with self.assertRaises(FunctionToolProfileUnavailable):
             prepared.require_current()
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            prepare_function_tool_profile(**self.arguments(harness))
         harness.native_control.write_text("available")
-        prepared.require_current()
+        current = prepare_function_tool_profile(**self.arguments(harness))
+        current.require_current()
+        with self.assertRaises(FunctionToolProfileUnavailable):
+            prepared.require_current()
         path = harness.root / "ai.fixture.native" / "plugin.json"
         path.write_text(
             json.dumps(json.loads(path.read_text()) | {"name": "Changed native source"})
         )
+        current.require_current()
+        disable_plugin(
+            home=harness.home,
+            plugin_id="ai.fixture.native",
+            plugin_source_roots=(harness.root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
         with self.assertRaises(FunctionToolProfileUnavailable):
-            prepared.require_current()
+            current.require_current()
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
 
@@ -466,3 +552,247 @@ def register(context):
             binding.payload["function_tool_binding_set_digest"], SavedToolBindingSet(()).digest
         )
         self.assertEqual(harness.requests(), [])
+
+    def web_review(self, harness):
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{harness.home}"
+        generation = harness.mounted.computer_resources.host_generation_id
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+        )
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+            host_generation_id=generation,
+        )
+        service = FunctionToolGrantReviews(
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
+            remote_catalog=None,
+            presenter_registry=registry,
+            shell_origin=origin,
+            monotonic=lambda: 100.0,
+        )
+        self.addCleanup(service.close)
+        selectors = self.arguments(harness) | dict(
+            predicate_count=1,
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+            verified_authority_scope=scope,
+            shell_origin=origin,
+            presenter_registry=registry,
+            presenter_session_id=session.presenter_session_id,
+        )
+        request = {
+            key: selectors[key]
+            for key in (
+                "preset_id",
+                "expected_revision",
+                "computer_allowance",
+                "delegation_lifetime_seconds",
+                "shell_origin",
+                "presenter_session_id",
+            )
+        } | {"authority_scope": scope}
+        return registry, service, selectors, request
+
+    def test_hosted_review_compiles_configuration_once_without_effects_or_resource_leaks(self):
+        harness = self.harness()
+        _, service, _, request = self.web_review(harness)
+        before = harness.events.list_events()
+        resources = harness.mounted.computer_resources
+        preparations = set(resources._preparations)
+        with (
+            patch.object(profile_module, "_prepare", wraps=profile_module._prepare) as prepare,
+            patch.object(
+                profile_module,
+                "_compile_configuration",
+                wraps=profile_module._compile_configuration,
+            ) as compile_configuration,
+            patch("socket.getaddrinfo", side_effect=AssertionError("Review performed DNS")),
+        ):
+            review = service.inspect(**request)
+        self.assertEqual(prepare.call_count, 1)
+        self.assertEqual(compile_configuration.call_count, 1)
+        self.assertEqual(review.inspection.preset_revision, harness.preset.revision)
+        self.assertEqual(review.inspection.expires_in_seconds, 60)
+        self.assertEqual(
+            {item.role for item in review.inspection.requirements},
+            {"model_tools", "conversation_context", "agent_use", "leaf_effect"},
+        )
+        self.assertEqual(review.computer_resource_reference, harness.computer_reference)
+        self.assertEqual(review.computer_allowance, 1)
+        self.assertEqual(review.delegation_lifetime_seconds, 600)
+        self.assertEqual(set(service._reviews), {review.inspection.grant_requirements_snapshot_id})
+        service.close()
+        self.assertEqual(set(resources._preparations), preparations)
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_prepared_authority_preserves_normal_constructor_public_role_and_grant_content(self):
+        harness = self.harness(native=True)
+        _, _, selectors, _ = self.web_review(harness)
+        before = harness.events.list_events()
+
+        def public_content(inspection):
+            return replace(
+                inspection,
+                grant_requirements_snapshot_id="",
+                requirements=tuple(
+                    replace(item, requirement_id="") for item in inspection.requirements
+                ),
+            )
+
+        with (
+            prepare_function_tool_web_roles(**selectors) as roles,
+            closing(
+                FunctionToolProfileAuthority.from_prepared_roles(roles, monotonic=lambda: 100.0)
+            ) as reused,
+            closing(
+                FunctionToolProfileAuthority(
+                    profile=roles.profile,
+                    computer=roles.computer,
+                    memory=roles.memory,
+                    monotonic=lambda: 100.0,
+                )
+            ) as normal,
+        ):
+            self.assertIs(reused._binding, roles.binding)
+            reused_view, normal_view = reused.inspect(), normal.inspect()
+            self.assertEqual(public_content(reused_view), public_content(normal_view))
+            self.assertEqual(
+                {item.role for item in reused_view.requirements},
+                {
+                    "model_tools",
+                    "conversation_context",
+                    "agent_use",
+                    "leaf_effect",
+                    "native_image_generation",
+                    "native_web_search",
+                },
+            )
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_prepared_authority_refuses_invalid_custody_before_deriving_requirements(self):
+        harness = self.harness()
+        registry, _, selectors, _ = self.web_review(harness)
+        before = harness.events.list_events()
+        with patch.object(
+            FunctionToolProfileAuthority,
+            "_derive",
+            side_effect=AssertionError("Invalid role custody reached grant derivation"),
+        ) as derive:
+            with prepare_function_tool_web_roles(**selectors) as roles:
+                expired = replace(
+                    roles, _challenge_expires=datetime.now(UTC) - timedelta(seconds=1)
+                )
+                for value in (object(), expired):
+                    with (
+                        self.subTest(kind=type(value).__name__),
+                        self.assertRaises(FunctionToolAuthorityUnavailable),
+                    ):
+                        FunctionToolProfileAuthority.from_prepared_roles(value)
+                with (
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                    self.assertRaises(FunctionToolAuthorityUnavailable),
+                ):
+                    pool.submit(FunctionToolProfileAuthority.from_prepared_roles, roles).result(
+                        timeout=10
+                    )
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                FunctionToolProfileAuthority.from_prepared_roles(roles)
+            with prepare_function_tool_web_roles(**selectors) as roles:
+                registry.close()
+                with self.assertRaises(FunctionToolAuthorityUnavailable):
+                    FunctionToolProfileAuthority.from_prepared_roles(roles)
+            derive.assert_not_called()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_substituted_prepared_binding_is_rejected_by_final_inspection(self):
+        harness = self.harness()
+        _, _, selectors, _ = self.web_review(harness)
+        before = harness.events.list_events()
+        with (
+            prepare_function_tool_web_roles(**selectors) as roles,
+            prepare_function_tool_web_roles(**(selectors | {"computer_allowance": 2})) as other,
+        ):
+            self.assertNotEqual(roles.binding, other.binding)
+            with closing(
+                FunctionToolProfileAuthority.from_prepared_roles(
+                    replace(roles, binding=other.binding)
+                )
+            ) as authority:
+                with self.assertRaises(FunctionToolAuthorityUnavailable):
+                    authority.inspect()
+                self.assertEqual(authority._snapshots, {})
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_profile_or_provider_drift_after_factory_prevents_review_publication(self):
+        factory = FunctionToolProfileAuthority.from_prepared_roles
+        for changed in ("profile", "provider"):
+            with self.subTest(changed=changed):
+                harness = self.harness()
+                _, service, _, request = self.web_review(harness)
+                prepared, proceed = Event(), Event()
+                authorities = []
+                resources = harness.mounted.computer_resources
+                preparations = set(resources._preparations)
+
+                def paused_factory(
+                    roles, *, authorities=authorities, prepared=prepared, proceed=proceed, **values
+                ):
+                    authority = factory(roles, **values)
+                    authorities.append(authority)
+                    prepared.set()
+                    if not proceed.wait(15):
+                        authority.close()
+                        raise AssertionError("Fixture mutation did not release review")
+                    return authority
+
+                with (
+                    patch.object(
+                        FunctionToolProfileAuthority,
+                        "from_prepared_roles",
+                        side_effect=paused_factory,
+                    ),
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                ):
+                    pending = pool.submit(service.inspect, **request)
+                    try:
+                        self.assertTrue(prepared.wait(15), "Review did not prepare its roles")
+                        if changed == "profile":
+                            self.replace_profile(harness, display_name="Changed before review")
+                        else:
+                            disable_plugin(
+                                home=harness.home,
+                                plugin_id=options_fixture.PROVIDER_PLUGIN,
+                                plugin_source_roots=(harness.root,),
+                                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                            )
+                        after_change = harness.events.list_events()
+                    finally:
+                        proceed.set()
+                    with self.assertRaises(FunctionToolAuthorityUnavailable):
+                        pending.result(timeout=15)
+                self.assertEqual(len(authorities), 1)
+                self.assertEqual(authorities[0]._snapshots, {})
+                self.assertTrue(authorities[0]._closed.is_set())
+                self.assertEqual(service._reviews, {})
+                self.assertEqual(set(resources._preparations), preparations)
+                self.assertEqual(harness.events.list_events(), after_change)
+                self.assertEqual(harness.requests(), [])
+                self.assertFalse(harness.computer_calls.exists())
+                service.close()

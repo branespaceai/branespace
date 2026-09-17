@@ -265,6 +265,91 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
         self.assertFalse(rejected.dispatched)
         self.assertEqual(rejected.revision, 2)
 
+    def test_readiness_rejects_foreign_lineage_and_corruption_without_fallback(self):
+        response = McpCatalogReadResponse.from_definitions([])
+        original = self.mutate(
+            "observe",
+            expected=self.dispatch(self.reserve()),
+            response=response,
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
+        revision = last_event_sequence(self.home)
+        foreign = CatalogOperationPersistenceTests()
+        self.addCleanup(foreign.doCleanups)
+        foreign.setUp()
+        foreign.mutate(
+            "observe",
+            expected=foreign.dispatch(foreign.reserve()),
+            response=response,
+            observed_at_epoch_ms=1_000_002,
+            response_admission_digest=None,
+        )
+        foreign_revision = last_event_sequence(self.home)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            statements = []
+            database.set_trace_callback(statements.append)
+            try:
+                result = store.saved_observation_with_readiness(revision)
+            finally:
+                database.set_trace_callback(None)
+            self.assertEqual(
+                result, (original, revision, original)
+            )
+            for prefix in ("SELECT later.sequence", "SELECT later.payload_json"):
+                query = next(sql for sql in statements if sql.lstrip().startswith(prefix))
+                plan = database.execute("EXPLAIN QUERY PLAN " + query).fetchall()
+                self.assertTrue(
+                    any(
+                        "SEARCH reserved USING INDEX agent_tool_catalog_operation_lineage (<expr>=?)"
+                        in row[3]
+                        for row in plan
+                    ),
+                    plan,
+                )
+            with self.assertRaises(CatalogPersistenceUnavailable):
+                store.saved_observation_with_readiness(
+                    revision, readiness_revision=foreign_revision
+                )
+        self.record = CatalogOperationRecord(
+            dict(self.record.payload) | {"operation_id": str(uuid.uuid4()), "nonce": str(uuid.uuid4())}
+        )
+        pending = self.dispatch(self.reserve())
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            self.assertEqual(
+                store.saved_observation_with_readiness(revision), (original, revision, original)
+            )
+        refreshed = self.mutate(
+            "observe",
+            expected=pending,
+            response=response,
+            observed_at_epoch_ms=1_000_003,
+            response_admission_digest=None,
+        )
+        readiness_revision = last_event_sequence(self.home)
+        with closing(connect_existing_database(database_path(self.home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            with patch.object(store, "_require_recipient", wraps=store._require_recipient) as check:
+                self.assertEqual(
+                    store.saved_observation_with_readiness(revision),
+                    (original, readiness_revision, refreshed),
+                )
+                self.assertEqual(check.call_count, 1)
+                self.assertEqual(check.call_args.args[0], original.record)
+            with (
+                patch.object(store, "_require_recipient", side_effect=ValueError("invalidated")),
+                self.assertRaises(CatalogPersistenceUnavailable),
+            ):
+                store.saved_observation_with_readiness(revision)
+            database.execute(
+                "DELETE FROM relations WHERE id = ?", (self.record.payload["operation_id"],)
+            )
+            database.commit()
+            with self.assertRaises(CatalogPersistenceUnavailable):
+                store.saved_observation_with_readiness(revision)
+
     def test_revoke_and_regrant_of_same_scope_invalidates_prepared_operation_revision(self):
         reserved = self.reserve()
         command = {

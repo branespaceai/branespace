@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
@@ -29,6 +31,10 @@ from branespace.app.services.plugin_runtime import (
     ProviderContractSidecarResult,
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
+)
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.agent_run_primitives import (
@@ -62,9 +68,71 @@ from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.plugins.source_catalog import (
+    SourceManifestConflict,
+    SourceManifestError,
+    SourcePluginDiscovery,
+    SourcePluginRecord,
+)
 
 __all__: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PreparedMemoryOuterSource:
+    publication: _PublishedRuntimeParticipant
+    source: _AgentRunMemoryAwareSourceEvidence
+    selected_runtime_plugin_ids: tuple[str, ...]
+    source_plugin_ids: tuple[str, ...]
+
+
+def _prepared_outer_source(
+    *,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+    runtime: PluginRuntimeLoadingResult,
+    selected_runtime_plugin_ids: tuple[str, ...],
+    source_plugin_ids: tuple[str, ...],
+    prepared: _PreparedMemoryOuterSource | None,
+    mounted_runtime: MountedPluginRuntime | None = None,
+) -> tuple[_AgentRunMemoryAwareSourceEvidence, _PreparedMemoryOuterSource | None]:
+    """Retain only one outer owner's loaded declarations, never its authority."""
+    if prepared is not None:
+        if (
+            type(prepared) is not _PreparedMemoryOuterSource
+            or type(prepared.publication) is not _PublishedRuntimeParticipant
+            or type(prepared.source) is not _AgentRunMemoryAwareSourceEvidence
+            or prepared.source.app_home != app_home
+            or prepared.source.source_roots != source_roots
+            or prepared.selected_runtime_plugin_ids != selected_runtime_plugin_ids
+            or prepared.source_plugin_ids != source_plugin_ids
+        ):
+            raise _unavailable()
+        prepared.publication._require_current(
+            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
+        )
+        return prepared.source, prepared
+    publication = _capture_published_runtime_participant(
+        mounted_runtime=mounted_runtime,
+        home=app_home,
+        plugin_source_roots=source_roots,
+        runtime_snapshot=runtime,
+        selected_plugin_ids=selected_runtime_plugin_ids,
+    )
+    source = _source_evidence(
+        app_home=app_home,
+        source_roots=source_roots,
+        selected_plugin_ids=source_plugin_ids,
+        _source_discovery=None if publication is None else publication._source_discovery(),
+    )
+    if publication is not None:
+        publication._require_current(
+            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
+        )
+        prepared = _PreparedMemoryOuterSource(
+            publication, source, selected_runtime_plugin_ids, source_plugin_ids
+        )
+    return source, prepared
 
 
 def _resolve_outer_evidence(
@@ -565,8 +633,23 @@ def _source_evidence(
     app_home: Path,
     source_roots: tuple[Path, ...],
     selected_plugin_ids: tuple[str, ...],
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _AgentRunMemoryAwareSourceEvidence:
-    discovery = discover_source_plugins(source_roots)
+    # A supplied observation belongs only to this caller's callback-free join;
+    # standalone inspections always rediscover current source.
+    if _source_discovery is None:
+        discovery = discover_source_plugins(source_roots)
+    else:
+        if type(_source_discovery) is not SourcePluginDiscovery or any(
+            type(values) is not tuple or any(type(value) is not expected for value in values)
+            for values, expected in (
+                (_source_discovery.records, SourcePluginRecord),
+                (_source_discovery.errors, SourceManifestError),
+                (_source_discovery.conflicts, SourceManifestConflict),
+            )
+        ):
+            raise _unavailable()
+        discovery = _source_discovery
     if discovery.errors or discovery.conflicts:
         raise _unavailable()
     records_by_id: dict[str, SourcePluginRecord] = {}
@@ -576,7 +659,7 @@ def _source_evidence(
             raise _unavailable()
         records_by_id[plugin_id] = matches[0]
     records = tuple(records_by_id.values())
-    catalog = DeclaredCapabilityContractCatalog.from_source_records(records)
+    catalog = declared_contract_catalog(records)
     return _AgentRunMemoryAwareSourceEvidence(
         app_home=app_home,
         source_roots=source_roots,

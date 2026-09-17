@@ -74,6 +74,8 @@ class RelevanceLanePreparationState(StrEnum):
     CONNECTION_BINDING_UNAVAILABLE = "relevance.connection_binding_unavailable"
     CORPUS_UNAVAILABLE = "relevance.corpus_unavailable"
     RANKING_UNAVAILABLE = "relevance.ranking_unavailable"
+    INDEXING_PENDING = "relevance.indexing_pending"
+    INDEXING_NEEDS_ATTENTION = "relevance.indexing_needs_attention"
     SCOPED_GRANT_UNAVAILABLE = "relevance.scoped_grant_unavailable"
     CURRENTNESS_UNAVAILABLE = "relevance.currentness_unavailable"
     RESPONSE_REVALIDATION_UNAVAILABLE = "relevance.response_revalidation_unavailable"

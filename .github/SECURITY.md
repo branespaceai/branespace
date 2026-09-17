@@ -29,6 +29,15 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- ADR-165 skills are inert plugin resources. Exact activation binds declarations
+  to staged bytes; each conversation Run retains its selected catalog revision.
+  Resource reads are limited to declared files under one non-overlapping skill
+  root, and workspace materialization executes nothing. Imported `allowed-tools`
+  and instruction text grant no capability or credential authority. The engine
+  frames skills as guidance for the sole current user goal. Model disclosure
+  follows the selected model's authorization. Skill read receipts contain only
+  identity, revision, path, digest, and size, with brane/Run provenance.
+
 Branespace is currently a local-first, same-user, trusted-host system:
 
 - Core, the Web Shell, and installed plugins are trusted by the same local
@@ -44,6 +53,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   it does not lower registered risk or authorize replay of uncertain effects.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
   unconfirmed tool effect remains `outcome_unknown` and is never replayed.
+  An already accepted trusted Shell Send may start the original undelegated,
+  unconstructed function-tool Run without a second outer prompt only when every
+  computer and tool selection retains per-operation approval. This grants or
+  remembers no effect consent. Memory/native roles keep their exact grants and
+  custody; finite request sets, construction and direct initial endpoints retain
+  their initial ceremony. Current bindings, presenters, deadlines and one-use
+  launch/dispatch fences remain; an expired or uncertain attempt is never replayed.
   Job-specific tool-signing keys derive from the private parent presenter key;
   HTTP returns only public derivation metadata. A command bearer cannot fetch
   that signing key or substitute for argument consent.
@@ -70,6 +86,34 @@ Branespace is currently a local-first, same-user, trusted-host system:
   renewal, token readiness, 401/403, nor transport loss supplies consent or
   permits reactive refresh, scope step-up, or replay. Unknown credential mutation
   before tool dispatch disables only that tool and requires reconciliation.
+  A host-terminal catalog rejection releases ordinary credential use after
+  context closure, permitting a later independently authorized refresh. It
+  does not prove absence of a network request or external effect. Unfinished
+  dispatch remains fenced without exact closure evidence. For OAuth MCP tools,
+  a separate canonical receipt may prove that the actual synchronous provider
+  call ended and its protected context was revoked, or that explicit local
+  recovery proved its exact old owner quiescent and excluded further use.
+  A closed flag during an active call, timeout or restart alone is insufficient.
+  Such cleanup preserves the unknown external result and permits only later
+  independently authorized work; it never resumes or replays the old operation.
+  Credential reflection and unknown token mutation keep their separate fences.
+- Reviewed public-client OAuth onboarding adds a fixed first-party capability
+  before account sign-in. Signed reviews constrain public discovery and the
+  exact registration recipient/callback/metadata. Dispatch is durable; a lost
+  registration result remains uncertain without automatic replay. No client
+  secret or registration-management token is retained by this public-client flow.
+- Standard MCP OAuth discovery admits only the bounded public challenge and
+  path/root/RFC 8414/OIDC sequence. Client metadata documents contain public app
+  identity, not private callback traffic. The browser returns directly to the
+  local listener; state, PKCE and exact issuer validation bind the attempt.
+  Missing `iss` is accepted only when server metadata did not advertise support.
+  Supplied issuers always match literally, including on error responses. New
+  issuers, clients or scopes require explicit setup/consent; old journal decoding
+  never admits an old runtime schema or renews an approval.
+  When no scopes are named, the browser review explicitly delegates permission
+  choice to the provider's consent page. The exact returned set binds the new
+  credential generation. Named requests remain ceilings; refresh cannot expand
+  or reduce the saved set, and account consent never authorizes MCP tool calls.
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
   and a hostile network boundary are not supported.
 - An installed home uses one stable `127.0.0.1` Shell Origin and may pair
@@ -87,6 +131,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   prevents key export, not same-origin use by compromised Shell code, and plain
   loopback HTTP does not authenticate an absent Core against a malicious
   same-user native process able to impersonate the exact origin.
+- The explicit fixed-origin Vite development launch uses the same durable
+  browser binding and exact Origin/proxy-validated Host checks. Home metadata
+  pins its selected origin; a different origin fails closed. Development has
+  no supervised process or retained-listener guarantee. Saved onboarding
+  readiness and an expired v1 reattachment credential grant no browser access.
 - An installed supervised Core may request one controlled runtime-generation
   rollover only after an authenticated plugin lifecycle command has durably
   succeeded and its host-owned result requires process reconciliation. The
@@ -313,6 +362,19 @@ Branespace is currently a local-first, same-user, trusted-host system:
   its compare-and-swap transaction prove that no nonterminal durable turn
   retains the exact current revision. This fence applies equally to every
   Profile; conflict performs no mutation.
+- An explicit Agent profile edit may add tools to a current family-v5 preset
+  under ADR-159's fresh selection and nonterminal-turn fences. The same identity
+  and shared Agent default survive the atomic replacement. This grants no tool
+  authority, rewrites no prior Run, and is never a startup migration. A customized
+  onboarding profile is no longer eligible for automatic managed reconciliation.
+- Prepared Profile configuration may be reused within its exact mounted release
+  while selected canonical dependencies remain unchanged. Change-back,
+  incomplete invalidation evidence and generation loss invalidate retained
+  preparation. Source edits outside the lifecycle leave the loaded release in
+  use; new code loading and worker launch still verify pinned bytes. These
+  configuration facts never cache active permission, credential-use authority,
+  catalog readiness extensions or per-Run resource custody. Revocation and
+  exact grant matching remain live checks at execution boundaries.
 - Managed startup reconciliation may rebind an unchanged Memory settings
   document from an older immutable plugin release only after proving the exact
   deterministic managed default, current inference and embedding default
@@ -354,6 +416,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Local homes and snapshots remain sensitive. Branespace does not currently
   claim application-level encryption at rest, forensic erasure, protection
   from host compromise, or isolation from malicious same-user software.
+
+- Embedding compatibility compares complete provider-declared semantics while
+  separately validating current executable integrity. Historical artifact
+  provenance must be reconstructed from successful activation and verified
+  stages; a model name or dimension count alone is insufficient. Providers own
+  correct semantic revisioning when their embedding behavior changes.
+- An external Memory rebuild requires explicit local-owner consent bound to the
+  collection and previewed target binding. Its durable Job authorization and
+  exact model grant fence every batch and promotion. Provider-owned source
+  restrictions still apply; credentials remain invocation-scoped and uncertain
+  dispatched batches are never automatically repeated.
+
 
 Do not install hostile or unreviewed plugins. Use a dedicated operating-system
 account or machine when stronger separation from other local data is required.

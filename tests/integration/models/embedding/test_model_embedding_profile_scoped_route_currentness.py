@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import inspect
 import json
@@ -18,6 +19,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadResult,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
+    mount_plugin_runtime,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
@@ -333,10 +335,10 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
 
                 _assert_revalidation_denied(self, fixture, runtime, seal)
 
-    def test_selected_manifest_source_drift_fails(self) -> None:
+    def test_legacy_unpublished_manifest_source_drift_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
+            runtime = replace(_runtime(fixture), _publication_metadata=None)
             _, seal = _resolve_profile(fixture, runtime)
             manifest = json.loads(fixture.provider_manifest_path.read_text(encoding="utf-8"))
             manifest["name"] = "drifted provider source"
@@ -364,6 +366,12 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
             runtime = _runtime(fixture)
+            mounted = mount_plugin_runtime(
+                home=fixture.app_home,
+                loading_result=runtime,
+                source_roots=(fixture.plugin_source_root,),
+            )
+            self.assertIsNone(mounted._published_currentness)
             calls: list[str] = []
             noise = (_LoggedPropertyNoise(calls), _LoggedGetattributeNoise(calls))
             tuple_fields = (
@@ -397,7 +405,16 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                     (*original_nested_sidecars, *noise),
                 )
 
-                _, seal = _resolve_profile(fixture, runtime)
+                _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    runtime_snapshot=runtime,
+                    caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                    provider_id=FIXTURE_PROVIDER_ID,
+                    model_id=FIXTURE_MODEL_ID,
+                    host_revalidate=lambda: None,
+                    mounted_runtime=mounted,
+                )
                 bindings._revalidate_profile_scoped_model_embedding_operation_binding(
                     plugin_source_roots=(fixture.plugin_source_root,),
                     runtime_snapshot=runtime,
@@ -411,6 +428,7 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
                     "provider_contract_sidecars",
                     original_nested_sidecars,
                 )
+                asyncio.run(mounted.stop())
 
             self.assertEqual(calls, [])
             self.assertEqual(fixture.provider_call_count, 0)

@@ -24,6 +24,14 @@ class SpatialSemanticNeighborhoodEndpointUnavailable(SpatialSemanticNeighborhood
     pass
 
 
+class SpatialSemanticNeighborhoodEndpointPending(SpatialSemanticNeighborhoodEndpointError):
+    pass
+
+
+class SpatialSemanticNeighborhoodEndpointNeedsAttention(SpatialSemanticNeighborhoodEndpointError):
+    pass
+
+
 class SpatialSemanticNeighborhoodEndpointCursorExpired(SpatialSemanticNeighborhoodEndpointError):
     pass
 
@@ -83,6 +91,7 @@ class SpatialSemanticNeighborhoodPageProjection:
     next_cursor: str | None
     nodes: tuple[SpatialSemanticNeighborhoodNodeProjection, ...]
     edges: tuple[SpatialSemanticNeighborhoodEdgeProjection, ...]
+    focus_version_id: str | None = None
 
 
 class SpatialSemanticNeighborhoodEndpoint(Protocol):
@@ -113,6 +122,7 @@ __all__ = (
     "SpatialSemanticNeighborhoodEndpointCursorStale",
     "SpatialSemanticNeighborhoodEndpointDenied",
     "SpatialSemanticNeighborhoodEndpointError",
+    "SpatialSemanticNeighborhoodEndpointNeedsAttention",
     "SpatialSemanticNeighborhoodEndpointNotFound",
     "SpatialSemanticNeighborhoodEndpointUnavailable",
     "SpatialSemanticNeighborhoodNodeProjection",

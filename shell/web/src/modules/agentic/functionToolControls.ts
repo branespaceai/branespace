@@ -25,6 +25,7 @@ export class FunctionToolRunControls {
   #turnId: string | undefined;
   #abort = new AbortController();
   #initialRevision = 0;
+  #initialRunning = false;
   #operationRevision = 0;
   #operationStarted = false;
   #initialTask: Promise<void> | undefined;
@@ -115,6 +116,7 @@ export class FunctionToolRunControls {
     this.#abort = new AbortController();
     this.#turnId = turnId;
     this.#initialRevision = this.#operationRevision = 0;
+    this.#initialRunning = false;
     this.#operationStarted = false;
     this.#stopped = false;
     this.#stopApproving.hidden = this.#close.hidden = true;
@@ -165,7 +167,9 @@ export class FunctionToolRunControls {
     this.#abort = new AbortController();
     this.#operationStarted = false;
     this.#initialRevision = this.#operationRevision = 0;
+    this.#issue = false;
     this.clearReview();
+    this.hide();
     this.#initialTask = this.observeInitial(this.#abort.signal);
   }
 
@@ -182,7 +186,13 @@ export class FunctionToolRunControls {
         this.#initialRevision = observed.revision;
         if (observed.review) this.showReview("initial", observed.review);
         else if (observed.state === "running") {
-          if (this.#review?.stage === "initial") this.clearReview();
+          this.#initialRunning = true;
+          if (this.#review?.stage === "initial") {
+            // The exact running observation proves initial consumption even
+            // when its POST receipt is late. New tool reviews can now proceed.
+            this.#deciding = false;
+            this.clearReview();
+          }
           if (!this.#review && !this.#deciding && !this.#issue) this.hide();
           if (observed.toolPresenterReady && !this.#operationStarted) {
             this.#operationStarted = true;
@@ -333,11 +343,27 @@ export class FunctionToolRunControls {
       outcome = "outcome_unknown";
     }
     if (this.#disposed || signal.aborted || this.#turnId !== turnId) return;
+    // A later canonical phase owns the UI; the old initial response must not
+    // hide a tool review or release another decision's busy state.
+    if (review.stage === "initial" && this.#initialRunning) return;
     this.#deciding = false;
+    // A failed observer has stopped. Keep its recovery action instead of
+    // replacing it with a waiting display that no longer has a reader.
+    if (review.stage === "initial" && this.#issue &&
+      (outcome === "pending" || outcome === "initialized")) return;
     this.clearReview();
     if (["initialized", "approved", "denied"].includes(outcome)) {
       this.#issue = false;
       this.hide();
+    } else if (outcome === "pending" && review.stage === "initial") {
+      this.#issue = false;
+      this.#title.textContent = decision === "approve" ? "Starting Run" : "Applying decision";
+      this.#copy.textContent = "Your decision was received. Waiting for confirmation…";
+      this.#status.textContent = "";
+      this.#request.hidden = this.#fingerprint.hidden = true;
+      this.#approve.hidden = this.#deny.hidden = true;
+      this.#refresh.hidden = this.#stopApproving.hidden = this.#close.hidden = true;
+      this.root.hidden = false;
     } else {
       this.unavailable(
         outcome === "outcome_unknown" || outcome === "pending"

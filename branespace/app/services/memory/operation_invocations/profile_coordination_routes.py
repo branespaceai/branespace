@@ -297,7 +297,15 @@ def _revalidate_prepared_coordination_route(
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     legacy_backed: bool,
 ) -> None:
+    if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
+        raise _unavailable()
     if legacy_backed:
+        _revalidate_finalized_caller_route(
+            caller_seal=caller_seal,
+            execution_identity=execution_identity,
+            plan=plan,
+            legacy_backed=True,
+        )
         binding, authority_scope = _legacy_pair(execution_identity, plan)
         capsule._revalidate_prepared_profile_coordination(
             _guard=guard,
@@ -307,6 +315,12 @@ def _revalidate_prepared_coordination_route(
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
+        _revalidate_finalized_caller_route(
+            caller_seal=caller_seal,
+            execution_identity=execution_identity,
+            plan=plan,
+            legacy_backed=True,
+        )
         return
     capsule._revalidate_prepared_profile_coordination_execution_identity(
         _guard=guard,
@@ -314,6 +328,7 @@ def _revalidate_prepared_coordination_route(
         execution_identity=execution_identity,
         caller_seal=caller_seal,
         participant_seals=participant_seals,
+        final_plan=plan,
     )
 
 

@@ -12,6 +12,8 @@ from uuid import RFC_4122, UUID
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
 )
@@ -403,7 +405,9 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
     expected_model_scope = "model.infer.authority_scope.v1"
     if function_tools:
         expected_model_scope = (
-            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID if contextual else MODEL_TOOLS_SCOPE_ID
+            OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID
+            if profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+            else (CONTEXTUAL_MODEL_TOOLS_SCOPE_ID if contextual else MODEL_TOOLS_SCOPE_ID)
         )
         try:
             bindings = SavedToolBindingSet(
@@ -625,6 +629,26 @@ def sequential_function_tool_context_egress_scope(
     )
 
 
+def sequential_function_tool_context_egress_scope_v4(
+    binding: SequentialAgentRunBinding,
+) -> FunctionToolContextEgressAuthorityScope:
+    """Derive current disclosure intent without changing the exact Run binding."""
+    # The historical derivation validates the complete closed v2 binding first.
+    scope = dict(sequential_function_tool_context_egress_scope(binding).payload)
+    disclosure_binding = to_json_compatible(binding.payload)
+    del disclosure_binding["host_generation_id"]
+    del disclosure_binding["computer_binding"]["host_generation_id"]
+    del disclosure_binding["computer_binding"]["resource_reference"]
+    del scope["agent_run_binding_v2_digest"]
+    scope["schema_version"] = 4
+    scope["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
+        protocol="agent.run.function_tool_disclosure_binding.v1",
+        field_name="binding",
+        payload=disclosure_binding,
+    )
+    return FunctionToolContextEgressAuthorityScope(scope)
+
+
 def sequential_agent_run_authority_scope(
     *,
     initiator: AgentRunInitiator,
@@ -771,15 +795,17 @@ def validate_sequential_agent_run_job_metadata(payload: Any) -> Mapping[str, Any
         raise SequentialAgentSessionMetadataValidationError(
             "sequential agent Job initiator must be local operator."
         )
-    binding = SequentialAgentRunBinding(exact["binding"])
-    if exact["binding_digest"] != binding.digest:
+    # The digest validates this private JSON snapshot; constructing a binding
+    # first would validate the same captured value twice.
+    binding = exact["binding"]
+    if exact["binding_digest"] != sequential_agent_run_binding_digest(binding):
         raise SequentialAgentSessionMetadataValidationError(
             "binding_digest does not match the Job binding."
         )
     if (
-        exact["agent_provider_id"] != binding.payload["agent_provider_id"]
-        or exact["agent_provider_plugin_id"] != binding.payload["agent_provider_plugin_id"]
-        or exact["execution_profile"] != binding.payload["execution_profile"]
+        exact["agent_provider_id"] != binding["agent_provider_id"]
+        or exact["agent_provider_plugin_id"] != binding["agent_provider_plugin_id"]
+        or exact["execution_profile"] != binding["execution_profile"]
     ):
         raise SequentialAgentSessionMetadataValidationError(
             "Job agent provider does not match its binding."

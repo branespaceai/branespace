@@ -53,7 +53,6 @@ from .provider_database import (
     open_relevance_provider_database_controller,
     prepare_relevance_provider_database_binding,
 )
-from .query_embedding import aggregate_relevance_query_embedding
 from .routes import SealedRelevanceRoute
 from .source_coordinates import RelevanceHostLocalSourceCoordinate
 
@@ -228,11 +227,11 @@ def prepare_relevance_host_local_query_execution_binding(
                 raise RelevanceHostLocalExecutionUnavailable(
                     "host-local relevance query embedding unavailable."
                 )
-            return aggregate_relevance_query_embedding(
-                result.response,
-                expected_input_count=len(text_inputs),
-                expected_vector_space=vector_space,
-            )
+            if result.response.vector_space != vector_space or len(
+                result.response.float_vectors
+            ) != len(text_inputs):
+                raise RelevanceHostLocalExecutionUnavailable("query embedding shape changed")
+            return result.response
 
         return RelevanceQueryLocalExecutionBinding(
             vector_space=vector_space,

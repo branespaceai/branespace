@@ -389,7 +389,7 @@ class OnboardingStatusTests(unittest.TestCase):
             "runtime",
         )
         self.assertEqual(
-            foundations["ai.branespace.spatial.local_lexical"].readiness_requirement,
+            foundations["ai.branespace.relevance.local_vector"].readiness_requirement,
             "runtime",
         )
         self.assertEqual(
@@ -401,7 +401,7 @@ class OnboardingStatusTests(unittest.TestCase):
             "runtime",
         )
         self.assertFalse(foundations["ai.branespace.core.agentic_engine"].source_discovered)
-        self.assertFalse(foundations["ai.branespace.spatial.local_lexical"].source_discovered)
+        self.assertFalse(foundations["ai.branespace.relevance.local_vector"].source_discovered)
 
 
 def _ready_plugin_inventory(
@@ -411,6 +411,7 @@ def _ready_plugin_inventory(
     omitted_plugin_id: str | None = None,
 ) -> PluginListResult:
     plugin_ids = (
+        "ai.branespace.core.conversations",
         "ai.branespace.core.agent_runtime",
         "ai.branespace.core.agentic_engine",
         "ai.branespace.core.computer_resources",
@@ -424,7 +425,7 @@ def _ready_plugin_inventory(
         "ai.branespace.provider.openai",
         "ai.branespace.provider.computer.local_macos",
         "ai.branespace.memory.local_vector",
-        "ai.branespace.spatial.local_lexical",
+        "ai.branespace.relevance.local_vector",
     )
     source_only_plugin_ids = frozenset(
         {

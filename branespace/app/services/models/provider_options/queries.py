@@ -37,6 +37,8 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistryError,
 )
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 from .dtos import (
     MODEL_PROVIDER_OPTION_AVAILABLE,
@@ -190,6 +192,8 @@ def resolve_model_provider_option(
     runtime_snapshot: PluginRuntimeLoadingResult,
     provider_id: str,
     model_id: str,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> ModelProviderOption:
     """Resolve one exact provider/model option from an already loaded runtime."""
 
@@ -208,6 +212,8 @@ def resolve_model_provider_option(
             selected=selected,
             requested_model_id=normalized_model_id,
             max_options=1,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         )
         if (
             result.state != MODEL_PROVIDER_OPTIONS_READY
@@ -499,6 +505,8 @@ def _query_selected_model_provider_options(
     max_options: int,
     resolver_callable: Callable[[Any, Any], Any] | None = None,
     revalidate: Callable[[], None] | None = None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> ModelProviderOptionsResult:
     provider = selected.provider
     resolver = selected.resolver
@@ -511,6 +519,8 @@ def _query_selected_model_provider_options(
             app_home,
             plugin_source_roots,
             authority.connection_type_id,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         )
         if (
             resolved_connection_type.plugin_id != provider.provider_plugin_id
@@ -527,6 +537,8 @@ def _query_selected_model_provider_options(
         plugin_source_roots=plugin_source_roots,
         selected_provider_plugin_id=provider.provider_plugin_id,
         bound_connection_type_id=authority.connection_type_id,
+        _source_discovery=_source_discovery,
+        _activation_candidates=_activation_candidates,
     )
     try:
         if revalidate is not None:

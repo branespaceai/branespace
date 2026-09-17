@@ -6,10 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
-Accepted on 2026-09-04 after the owner required Branespace's universal brane
-model to support conversation-specific relevance across local, LAN, and remote
-plugin data without forcing every corpus into one host index or one embedding
-algorithm.
+Amended by ADR-166 on 2026-09-10 for shared contextual feedback facts and
+provider-owned interpretation through the feedback contract leaf.
+
+Accepted on 2026-09-04 for conversation-specific relevance across local, LAN,
+and remote branes without a mandatory host index or embedding algorithm.
 
 Amended by ADR-158 on 2026-09-04. Before first publication, relevance v1 adds
 exact authority kind and conditional connection presence so plugin-local
@@ -24,24 +25,32 @@ Amends: ADR-004, ADR-064, ADR-140, ADR-151, ADR-154, ADR-155
 Builds on ADR-010, ADR-013, ADR-023, ADR-028, ADR-034, ADR-040, ADR-065, ADR-074,
 ADR-079, ADR-097, ADR-117, ADR-118, ADR-128, and ADR-150.
 
+In-place amended on 2026-09-10 for immutable messages, paged whole-conversation
+focus, and replacement of the lexical Shell lane. ADR-140/155 record precedence.
+
 ## Context
 
-ADR-140, ADR-151, and ADR-155 prove bounded semantic neighborhoods for conversation
-messages and domain records. Their query-scoped windows, local lexical provider,
-in-memory snapshots, and 256-target ceilings avoid a persistent index and cannot
-discover all eligible material at interactive latency. ADR-154 also forbids an external-record mirror or search index.
-That cannot meet the relevance claim. Conversations, Core-local records, a shared
-CRM, and ERP records are independent authorities that must contribute relevant
-branes. Per-client re-embedding wastes work and creates stale copies. One mandatory host vector store would misplace authority, prevent database-native indexing, and exclude graph, temporal, exact-match, or specialist methods.
+ADR-140/151/155's bounded lexical windows and 256-target snapshots cannot discover
+all eligible messages and records. ADR-154 also forbids an external-record search
+index. Yet conversations, local records, shared CRM and ERP data are independent
+authorities that must contribute relevant branes. Per-client re-embedding wastes
+work; a mandatory host vector store excludes authority-native and specialist methods.
 
-The admission gate is met. Existing semantic lanes, Core-local and external
-record modes, embedding providers, Spatial, and multiple record types are
-concrete consumers. The choice adds durable projection, cross-plugin contract,
-authority, egress, and federated-failure semantics. One global index,
-authority-local indexes, query-scoped scans, and deferral have materially
-different costs. The choice is independent of one implementation.
+The admission gate is met: semantic lanes, local/external records, embeddings, and
+Spatial are concrete consumers. Durable projections, cross-plugin contracts, authority,
+egress, and federated failures change. A global index, authority-local indexes,
+query-scoped scans, and deferral have materially different costs.
 
 ## Decision
+
+Immutable branes use identical stable/version references without a version relation.
+Core canonical adapters materialize messages and records through one host projection
+contract; plugin-owned sources retain their declared authority. Inert semantic sources
+may declare event/projection types without an entrypoint. Activation executes no code,
+migrations, streams or effects. Focus includes every retained eligible message, including
+pending submitted input; bounded pages transport the complete sealed membership.
+Providers interpret ADR-166 feedback and aggregate relevance. This replaces the lexical
+message lane before release, with no compatibility requirement.
 
 Branespace admits a provider-neutral **relevance federation**. A relevance
 provider makes bounded, time-qualified claims that exact brane versions are
@@ -50,15 +59,12 @@ features, embeddings, scores, ranks, indexes, and federation output are derived
 and replaceable; they never become branes, relations, events, canonical record
 truth, or universal confidence.
 
-Embeddings are the batteries-included semantic rail, not the definition of
-relevance. A conforming provider may instead use lexical, graph, temporal,
-symbolic, domain-specific, or hybrid evidence. No provider must emit a fake
-vector or cosine score.
+Embeddings are one default. Providers may use lexical, graph, temporal, symbolic,
+domain-specific or hybrid evidence without inventing vectors or cosine scores.
 
 ### Generic Relevance Grammar
 
 The exact public identities are:
-
 ```text
 contract steward       ai.branespace.core.relevance
 capability             relevance.query
@@ -244,11 +250,10 @@ blindly retried. Private material never enters public errors or projections.
 
 ### Amendments To Existing Boundaries
 
-ADR-140, ADR-151, and ADR-155 retain their existing v1/v2 contracts and
-query-scoped behavior for current callers. Their deferral of arbitrary-brane
-target discovery, persistent indexing, target universes beyond 256, remote or
-model-backed ranking, and background projection work is amended only for the
-new relevance contracts governed here; no old coordinate is reinterpreted.
+ADR-140, ADR-151, and ADR-155 retain historical v1/v2 semantics. The active message
+lane uses relevance contracts for arbitrary-brane discovery, persistent indexing,
+target corpora beyond 256, model-backed ranking, and background projection work.
+No old coordinate is reinterpreted.
 
 ADR-154's external database remains singular canonical truth with no local record
 mirror, synchronization, or host search index. Its no-search-index rule is amended
@@ -266,12 +271,11 @@ connection, secret resolver, provider selection, or ambient service.
 
 This decision does not choose HNSW, pgvector, cosine, a model, chunker, reranker,
 database, layout, UI, endpoint, or benchmark. It admits no universal vector space,
-Core-owned ranking, ambient plugin database access, arbitrary vector contribution,
-durable similarity relation, implicit remote mirror, synchronization, offline remote
-fallback, cross-authority transaction, automatic fetch, or unvalidated result.
-
-It does not define multimodal decoding, image-region extraction, artifact-byte
-release, remote provisioning, tenancy, billing, or Agent disclosure.
+Core-owned ranking, ambient database access, arbitrary vector contribution, durable
+similarity relation, implicit mirror, synchronization, offline remote fallback,
+cross-authority transaction, automatic fetch, or unvalidated result. Multimodal
+decoding, image-region extraction, artifact-byte release, remote provisioning,
+tenancy, billing, and Agent disclosure remain separate boundaries.
 
 ## Alternatives Considered
 
@@ -288,13 +292,9 @@ release, remote provisioning, tenancy, billing, or Agent disclosure.
 
 ## Consequences
 
-Plugins can contribute provenance-bearing relevant branes without giving Core
-their database, vectors, or algorithm. Local plugins can use host-managed rails;
-remote plugins can compute beside their authority; exotic providers can use
-other methods. Federation does not pretend their scores are equivalent.
-
-The cost is a new relevance contract family, semantic-facet declarations,
-authority-qualified routes, explicit egress modes, persistent projection
-lifecycle, coverage watermarks, provider conformance work, and honest partial
-failure in consuming surfaces. Fast retrieval becomes possible, but no ANN or
-model performance claim follows until an implementation is benchmarked.
+Plugins contribute qualified branes while retaining databases, vectors, and algorithms.
+Local plugins can use host-managed projections; remote and specialist providers compute
+at their authority. Federation does not treat their scores as equivalent.
+The cost is a contract family, facet declarations, authority-qualified routes, explicit
+egress, projection lifecycle, coverage watermarks, conformance work, and partial failures.
+ANN and model performance require measurement of the actual implementation.

@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../contracts/functionTools";
 import {
   receiptId,
   receiptPage,
@@ -31,9 +32,11 @@ function fixture() {
 }
 const query = { sessionId: receiptTurn.sessionId, turnId: receiptTurn.turnId };
 
-test("reads only metadata from the exact bounded turn route and distinguishes unknown from failed", async () => {
+test.each([TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS])(
+  "reads only metadata for %s and distinguishes unknown from failed", async (executionProfile) => {
   const f = fixture();
-  expect(await f.operations.getTurnReceipts(query)).toEqual(receiptPage);
+  f.get.mockResolvedValueOnce({ ...receiptPageResponse(), execution_profile: executionProfile });
+  expect(await f.operations.getTurnReceipts(query)).toEqual({ ...receiptPage, executionProfile });
   expect(f.get).toHaveBeenCalledWith(
     `/api/v1/agent-sessions/${query.sessionId}/turns/${query.turnId}/tool-receipts?after_sequence=0&page_limit=32`,
     { signal: undefined, maxResponseBytes: 262_144 },

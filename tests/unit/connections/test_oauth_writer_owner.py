@@ -73,3 +73,120 @@ sys.stdin.readline()
         owner.close()
         with self.assertRaises(OAuthWriterUnavailable):
             OAuthWriterOwner(home=self.home, authorization_id=self.identity)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "legacy process witness is explicitly macOS-only")
+class StoppedToolOwnerWitnessTests(unittest.TestCase):
+    def setUp(self):
+        from branespace.app.runtime import oauth_writer_owner
+
+        self.module = oauth_writer_owner
+        self.temporary = tempfile.TemporaryDirectory(prefix="branespace-stopped-tool-")
+        self.addCleanup(self.temporary.cleanup)
+        self.home = Path(self.temporary.name)
+        (self.home / "data").mkdir()
+        self.generation = str(uuid4())
+        code = """
+import http.server,json,sqlite3,sys,threading
+connection=sqlite3.connect(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+ def do_GET(self):
+  body=json.dumps({'runtime_generation_id':sys.argv[2]}).encode()
+  self.send_response(200);self.end_headers();self.wfile.write(body)
+ def log_message(self,*args):pass
+server=http.server.HTTPServer(('127.0.0.1',0),Handler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+print(server.server_port,flush=True)
+sys.stdin.readline()
+server.shutdown();server.server_close();connection.close()
+"""
+        self.process = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                code,
+                str(self.home / "data/branespace.sqlite3"),
+                self.generation,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(self.stop)
+        self.port = int(self.process.stdout.readline())
+
+    def stop(self):
+        if self.process.poll() is None:
+            self.process.communicate("stop\n", timeout=5)
+
+    def witness(self, **overrides):
+        return self.module._StoppedToolOwnerWitness(
+            **(
+                {
+                    "home": self.home,
+                    "owner_pid": self.process.pid,
+                    "core_port": self.port,
+                    "runtime_generation": self.generation,
+                }
+                | overrides
+            )
+        )
+
+    def test_live_owner_and_timeout_withhold_proof_then_real_exit_allows_it(self):
+        witness = self.witness()
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            witness.require_stopped()
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            witness.wait_until_stopped(1)
+        self.stop()
+        witness.wait_until_stopped(1)
+        witness.require_stopped()
+
+    def test_runtime_mismatch_and_live_sibling_database_holder_withhold_proof(self):
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            self.witness(runtime_generation=str(uuid4()))
+        witness = self.witness()
+        code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('held',flush=True); sys.stdin.readline()"
+        sibling = subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(self.home / "data/branespace.sqlite3")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(
+            lambda: sibling.communicate("done\n", timeout=5) if sibling.poll() is None else None
+        )
+        self.assertEqual(sibling.stdout.readline(), "held\n")
+        self.stop()
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            witness.require_stopped()
+        sibling.communicate("done\n", timeout=5)
+        witness.require_stopped()
+
+    def test_tracked_live_descendant_withholds_proof_after_owner_exits(self):
+        witness = self.witness()
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-c", "import sys;sys.stdin.readline()"], stdin=subprocess.PIPE
+        )
+        self.addCleanup(
+            lambda: child.communicate(b"done\n", timeout=5) if child.poll() is None else None
+        )
+        witness._descendants[child.pid] = self.module._macos_process_birth(child.pid)
+        self.stop()
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            witness.require_stopped()
+        from concurrent.futures import ThreadPoolExecutor
+        from time import sleep
+
+        def finish_child():
+            sleep(0.2)
+            child.communicate(b"done\n", timeout=5)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            closing = pool.submit(finish_child)
+            witness.wait_until_stopped(3)
+            closing.result(timeout=5)
+        witness.require_stopped()

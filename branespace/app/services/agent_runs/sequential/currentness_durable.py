@@ -299,6 +299,7 @@ def _lineage_matches(
         metadata = validate_sequential_agent_run_job_metadata(job.payload)
         computer = binding.computer_binding
         scope = delegation.scope.payload
+        binding_digest = binding.digest
         return (
             job.id == captured_job.id
             and job.job_type == SEQUENTIAL_AGENT_RUN_JOB_TYPE
@@ -310,20 +311,20 @@ def _lineage_matches(
             and delegation.scope == captured_delegation.scope
             and delegation.delegation_scope_digest == captured_delegation.delegation_scope_digest
             and metadata["binding"] == binding.payload
-            and metadata["binding_digest"] == binding.digest
+            and metadata["binding_digest"] == binding_digest
             and metadata["authority_scope_schema_id"] == authority_scope.payload["schema_id"]
             and metadata["authority_scope_digest"] == authority_scope.digest
             and metadata["delegation_id"] == delegation.delegation_id
             and metadata["delegation_scope_digest"] == delegation.delegation_scope_digest
             and metadata["plan_commitment"] == authority_scope.payload["plan_commitment"]
             and metadata["initiator"] == authority_scope.payload["initiator"]
-            and authority_scope.payload["binding_digest"] == binding.digest
+            and authority_scope.payload["binding_digest"] == binding_digest
             and authority_scope.payload["computer_output_flow_id"]
             == binding.payload["computer_output_flow_id"]
             and scope["invocation_id"] == metadata["invocation_id"]
             and scope["job_id"] == job.id
             and scope["run_id"] == run.id
-            and scope["agent_binding_digest"] == binding.digest
+            and scope["agent_binding_digest"] == binding_digest
             and scope["computer_binding_digest"] == binding.computer_binding_digest
             and scope["physical_resource_lock_id"] == computer["physical_resource_lock_id"]
             and scope["principal_digest"] == computer["principal_digest"]

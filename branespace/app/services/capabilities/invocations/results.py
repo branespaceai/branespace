@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
+from branespace.app.services.capabilities.invocation_preflights import CAPABILITY_INVOCATION_COMMAND
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
 )
@@ -15,9 +17,10 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
     CapabilityInvocationValidationError,
 )
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
-from .dtos import CapabilityProviderInvocationResult
+from .dtos import CapabilityProviderInvocationResult, PreparedCapabilityProviderInvocation
 
 HANDLER_MISSING_AT_INVOCATION_REASON = (
     "selected provider handler was not available at invocation time."
@@ -237,6 +240,47 @@ def handler_missing_result(*, preparation: Any) -> CapabilityProviderInvocationR
         invocation_reason=HANDLER_MISSING_AT_INVOCATION_REASON,
         preparation=preparation,
         request_envelope=preparation.request_envelope,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
+def _typed_model_inference_denied_result(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    reason: str,
+) -> CapabilityProviderInvocationResult:
+    preparation = prepared.preparation
+    app_home = getattr(preparation, "app_home", None)
+    command_name = getattr(preparation, "command_name", CAPABILITY_INVOCATION_COMMAND)
+    command_origin = getattr(preparation, "command_origin", "invalid")
+    caller_plugin_id = getattr(preparation, "caller_plugin_id", "invalid")
+    requested_provider_id = getattr(preparation, "requested_provider_id", None)
+    if not isinstance(app_home, Path):
+        app_home = None
+    if not isinstance(command_name, str) or not command_name:
+        command_name = CAPABILITY_INVOCATION_COMMAND
+    if not isinstance(command_origin, str) or not command_origin:
+        command_origin = "invalid"
+    if not isinstance(caller_plugin_id, str) or not caller_plugin_id:
+        caller_plugin_id = "invalid"
+    if not isinstance(requested_provider_id, str):
+        requested_provider_id = None
+    return CapabilityProviderInvocationResult(
+        app_home=app_home,
+        command_name=command_name,
+        command_origin=command_origin,
+        command_allowed=False,
+        command_reason=reason,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        requested_provider_id=requested_provider_id,
+        invocation_state="unavailable",
+        invocation_reason=reason,
+        preparation=preparation,
+        request_envelope=None,
         response_envelope=None,
         provider_error_type=None,
         provider_error_reason=None,

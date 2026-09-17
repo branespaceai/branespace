@@ -522,7 +522,8 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         selected_package_order = tuple(
             (package.declared_steward_plugin_id, package.contract_id)
             for package in self.catalog.packages()
-            if package.declared_steward_plugin_id in STEWARD_PLUGIN_IDS
+            if (package.declared_steward_plugin_id, package.contract_id)
+            in EXPECTED_PACKAGE_IDENTITIES
         )
 
         self.assertTrue(self.catalog.structurally_valid())
@@ -538,7 +539,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
         core_models = self.records_by_id[CORE_MODELS_PLUGIN_ID].manifest
 
         self.assertEqual(core_memory.version, "0.1.2")
-        self.assertEqual(core_models.version, "0.1.4")
+        self.assertEqual(core_models.version, "0.1.5")
         self.assertEqual(
             tuple(package.contract_id for package in core_memory.capabilities.contracts),
             (
@@ -550,7 +551,11 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            tuple(package.contract_id for package in core_models.capabilities.contracts),
+            tuple(
+                package.contract_id
+                for package in core_models.capabilities.contracts
+                if (CORE_MODELS_PLUGIN_ID, package.contract_id) in EXPECTED_PACKAGE_IDENTITIES
+            ),
             (
                 "model.infer.v1",
                 "model.infer.contextual.v1",
@@ -570,7 +575,7 @@ class ADR121CapabilityContractPackageTests(unittest.TestCase):
                 package.response_schema_id,
             )
             for identity, package in self.packages_by_identity.items()
-            if identity[0] in STEWARD_PLUGIN_IDS
+            if identity in EXPECTED_PACKAGE_IDENTITIES
         }
         self.assertEqual(actual, EXPECTED_PACKAGE_IDENTITIES)
 

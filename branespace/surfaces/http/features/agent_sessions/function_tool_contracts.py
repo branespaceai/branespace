@@ -21,6 +21,10 @@ class FunctionToolWebEndpointConflict(RuntimeError):
         super().__init__("function_tool_web_control_conflict")
 
 
+class FunctionToolWebEndpointToolsChanged(FunctionToolWebEndpointConflict):
+    """The request was not accepted because the Profile's saved tools changed."""
+
+
 class FunctionToolWebEndpoint(Protocol):
     def remembered_consents(self, **query) -> Mapping[str, Any]: ...
 
@@ -29,6 +33,8 @@ class FunctionToolWebEndpoint(Protocol):
     def require_surface(self, **surface) -> Mapping[str, str]: ...
 
     def submit(self, **command) -> AgentSessionTurnSubmissionProjection: ...
+
+    def read_submission(self, **query) -> AgentSessionTurnSubmissionProjection | None: ...
 
     def initial(self, **query) -> Mapping[str, Any]: ...
 

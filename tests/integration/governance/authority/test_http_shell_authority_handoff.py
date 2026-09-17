@@ -17,6 +17,8 @@ from branespace.app.server.application.main import (
     create_server_app,
     run_server,
 )
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
@@ -463,6 +465,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = root / ".branespace"
+            ensure_home(app_home)
             plugin_source_root = root / "plugin-sources"
             sentinel_app = SimpleNamespace(
                 state=SimpleNamespace(
@@ -537,6 +540,13 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 ],
             )
             create_app.assert_called_once()
+            metadata = load_installed_runtime_metadata(app_home)
+            self.assertIsNotNone(metadata)
+            self.assertEqual(
+                create_app.call_args.kwargs["installed_runtime_installation_id"],
+                metadata.installation_id,
+            )
+            self.assertIsNotNone(create_app.call_args.kwargs["supervisor_lifetime_id"])
             self.assertEqual(create_app.call_args.kwargs["app_home"], app_home)
             self.assertEqual(
                 create_app.call_args.kwargs["plugin_source_roots"],

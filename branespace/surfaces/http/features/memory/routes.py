@@ -33,6 +33,9 @@ router = APIRouter(prefix="/api/v1/memory-revectorizations", tags=["memory-revec
 NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
 _START_RESULT_REASONS = {
+    "ready": "Memory collection rebuild is ready for approval.",
+    "compatible": "This Memory collection already uses compatible embeddings.",
+    "consent_required": "Approve this collection and exact embedding target before rebuilding.",
     "queued": "Memory revectorization Job queued.",
     "completed": "Memory revectorization target is already active.",
     "no_generation": "Memory revectorization has no active generation.",
@@ -75,6 +78,39 @@ _IDEMPOTENCY_REASONS = {
 }
 
 
+@router.post("/preview", response_model=MemoryRevectorizationStartResponse)
+async def preview_memory_revectorization(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    authority_scope = require_authority(services, authorization)
+    endpoint = require_endpoint(services)
+    command = validate_start_request(await parse_json_body(request, headers=NO_STORE_HEADERS))
+    if command.approved_rebuild_digest is not None:
+        raise_http_error(422, "A preview cannot approve a rebuild.")
+    try:
+        projection = await endpoint.preview(
+            authority_scope=authority_scope,
+            memory_provider_id=command.memory_provider_id,
+            memory_scope_id=command.memory_scope_id,
+            expected_settings_revision=command.expected_settings_revision,
+        )
+        require_fixed_result_reason(
+            result_state=projection.result_state,
+            result_reason=projection.result_reason,
+            expected_reasons=_START_RESULT_REASONS,
+        )
+        response = MemoryRevectorizationStartResponse.from_projection(projection)
+        return JSONResponse(
+            content=response.model_dump(),
+            headers=NO_STORE_HEADERS,
+            status_code=start_status_code(projection),
+        )
+    except Exception:
+        raise_http_error(503, "Memory collection preview is unavailable.")
+
+
 @router.post("", response_model=MemoryRevectorizationStartResponse)
 async def post_memory_revectorization(
     request: Request,
@@ -106,6 +142,11 @@ async def post_memory_revectorization(
                 "expected_settings_revision",
                 command.expected_settings_revision,
                 headers=NO_STORE_HEADERS,
+            ),
+            **(
+                {"approved_rebuild_digest": command.approved_rebuild_digest}
+                if command.approved_rebuild_digest is not None
+                else {}
             ),
         )
         if type(projection) is not MemoryRevectorizationStartProjection:
@@ -292,7 +333,7 @@ def start_status_code(projection: MemoryRevectorizationStartProjection) -> int:
         return 409
     if projection.result_state == "input_invalid":
         return 422
-    if projection.result_state == "authority_denied":
+    if projection.result_state in {"authority_denied", "consent_required"}:
         return 403
     if projection.result_state in {"outcome_unknown", "unavailable"}:
         return 503
@@ -303,6 +344,8 @@ def start_status_code(projection: MemoryRevectorizationStartProjection) -> int:
         "duplicate_completed",
         "duplicate_failed",
         "no_generation",
+        "ready",
+        "compatible",
     }:
         return 200
     raise ValueError("Memory revectorization start projection is unavailable.")

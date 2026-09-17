@@ -6,6 +6,13 @@ Date: 2026-06-08
 
 Accepted
 
+Amended by ADR-166 on 2026-09-10 for shared contextual feedback facts and
+provider-owned interpretation through the feedback contract leaf.
+
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Amended in place on 2026-07-28: the initial four exact versioned
 `branespace.plugin_api` leaves established the only approved Core import
 surface for external production plugin artifacts.

@@ -160,6 +160,12 @@ def current_registration_manifest(
             ),
         ),
     )
+    return _registration_manifest_from_activated(
+        activated, plugin_id, expected_runtime_artifact_revision
+    )
+
+
+def _registration_manifest_from_activated(activated, plugin_id, expected_runtime_artifact_revision):
     matches = tuple(item for item in activated if item.plugin_id == plugin_id)
     if len(matches) != 1 or (
         expected_runtime_artifact_revision is not None

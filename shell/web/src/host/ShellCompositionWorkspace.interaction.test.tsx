@@ -908,7 +908,7 @@ describe("Shell contribution workspace", () => {
     );
   });
 
-  test("rebuilds multiple browser tabs from Core after a full Shell remount without duplicating or cancelling sessions", async () => {
+  test.each(["root bookmark", "conversation link"])("restores a %s after a full Shell remount without duplicating or cancelling sessions", async (entry) => {
     const firstSession = spatialAgentSession();
     const secondSession = secondaryAgentSession();
     sessionWorkspace.listAgentSessions = vi.fn(async () => ({
@@ -923,7 +923,7 @@ describe("Shell contribution workspace", () => {
     window.history.replaceState(
       {},
       "",
-      `/?session=${encodeURIComponent(secondSession.summary.sessionId)}`,
+      entry === "root bookmark" ? "/" : `/?session=${encodeURIComponent(secondSession.summary.sessionId)}`,
     );
 
     const firstProjection = renderWorkspace(agenticHost());
@@ -933,7 +933,7 @@ describe("Shell contribution workspace", () => {
     expect(
       firstProjection.host.querySelector("[role='tab'][aria-selected='true']")
         ?.textContent,
-    ).toContain(secondSession.summary.title);
+    ).toContain(entry === "root bookmark" ? firstSession.summary.title : secondSession.summary.title);
     expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
 
     firstProjection.dispose();
@@ -948,8 +948,10 @@ describe("Shell contribution workspace", () => {
     expect(operations.cancelAgentSessionTurn).not.toHaveBeenCalled();
     expect(reopenedProjection.host.textContent).toContain(firstSession.summary.title);
     expect(reopenedProjection.host.textContent).toContain(secondSession.summary.title);
+    const restoredText = entry === "root bookmark" ? "Durable spatial lifecycle evidence." : "Durable secondary lifecycle evidence.";
+    await waitFor(() => reopenedProjection.host.textContent?.includes(restoredText) === true);
     expect(reopenedProjection.host.textContent).toContain(
-      "Durable secondary lifecycle evidence.",
+      restoredText,
     );
   });
 
@@ -2024,14 +2026,14 @@ describe("Shell contribution workspace", () => {
 
     await waitFor(() => viewMenuSummary(tabsMount) !== undefined);
     expect(host.textContent).toContain(
-      "Restart the Branespace development server and open the newly printed trusted URL to create a view.",
+      "Reconnect this browser to open your saved work. Your workspace and setup remain on this computer.",
     );
 
     chooseViewType(tabsMount, "Conversation");
 
     await waitFor(() =>
       document.body.querySelector(".workspace-toast")?.textContent?.includes(
-        "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
+        "This browser is not connected. Reconnect to Branespace to open your saved work.",
       ),
     );
     expect(tabsMount.querySelector("[role='tab']")).toBeNull();

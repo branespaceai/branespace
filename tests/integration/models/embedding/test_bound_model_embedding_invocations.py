@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -20,6 +21,10 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _BoundModelEmbeddingInvocationResult,
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
+)
+from branespace.app.services.plugin_management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -49,6 +54,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     all_events,
     embedding_event_types,
@@ -66,6 +72,58 @@ from tests.support.models.embedding_provider import (
 
 
 class BoundModelEmbeddingInvocationTests(unittest.TestCase):
+    def test_published_child_loads_once_and_observes_caller_changeback_and_grants(self):
+        write_caller = fixture_module._write_caller_plugin
+
+        def executable_caller(root):
+            path = write_caller(root)
+            payload = json.loads(path.read_text())
+            payload["entrypoints"] = {"python": "runtime:register"}
+            payload["runtime_artifacts"] = ["runtime.py"]
+            path.write_text(json.dumps(payload))
+            (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
+            return path
+
+        for change in ("none", "revoke", "changeback"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                with patch.object(fixture_module, "_write_caller_plugin", executable_caller):
+                    fixture = build_model_embedding_fixture(Path(directory))
+                grant_embedding_authority(fixture)
+                child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+                changed = False
+
+                def checkpoint(change=change, fixture=fixture):
+                    nonlocal changed
+                    if changed:
+                        return None
+                    changed = True
+                    if change == "revoke":
+                        revoke_embedding_authority(fixture)
+                    elif change == "changeback":
+                        arguments = dict(
+                            home=fixture.app_home,
+                            plugin_source_roots=(fixture.plugin_source_root,),
+                            plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        )
+                        disable_plugin(**arguments)
+                        enable_plugin(**arguments)
+
+                with patch.object(
+                    bound_invocations,
+                    "load_plugin_runtime_providers",
+                    wraps=load_plugin_runtime_providers,
+                ) as load:
+                    result = _invoke(
+                        fixture,
+                        child=child,
+                        text_inputs=("local fixture",),
+                        pre_provider_revalidation=checkpoint,
+                    )
+                self.assertEqual(load.call_count, 1)
+                self.assertEqual(result.invocation_state == "succeeded", change == "none")
+                self.assertEqual(fixture.provider_call_count, int(change == "none"))
+
     def test_typed_sink_rejects_cli_http_origin_mismatch_before_handler(self) -> None:
         origin_pairs = (
             (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),

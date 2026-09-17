@@ -163,9 +163,14 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(argument.arg for argument in function.args.kwonlyargs),
-            ("expected_command_origin",),
+            ("expected_command_origin", "operation_authority_guard"),
         )
-        self.assertEqual(function.args.kw_defaults, [None])
+        self.assertEqual(
+            tuple(
+                None if value is None else ast.unparse(value) for value in function.args.kw_defaults
+            ),
+            (None, "None"),
+        )
 
 
 if __name__ == "__main__":

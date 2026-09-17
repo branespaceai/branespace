@@ -21,7 +21,7 @@ from branespace.kernel.domain.agent_tools.primitives import (
 )
 from branespace.kernel.domain.models.model_inference import validate_model_infer_request_payload
 from branespace.kernel.domain.models.model_inference_contextual import (
-    validate_contextual_model_infer_request_payload,
+    _validate_contextual_model_infer_request_payload,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
@@ -37,6 +37,12 @@ MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST = (
 )
 MODEL_INFER_CONTEXTUAL_TOOLS_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v1"
 MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v1"
+MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID = "model.infer.contextual_tools.v2"
+MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST = (
+    "sha256:7e30ebd748ae99242ed60010f9b71297f12547e8250ebfa793c3bcd9e3912062"
+)
+MODEL_INFER_CONTEXTUAL_TOOLS_V2_SEMANTIC_PROFILE_ID = "model.infer.semantics.contextual_tools.v2"
+MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID = "model.infer.request.contextual_tools.v2"
 MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID = "model.infer.response.tools.v1"
 MODEL_INFER_TOOLS_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
 
@@ -48,11 +54,25 @@ _STOP_REASONS = frozenset({"complete", "max_output_tokens", "provider_stopped"})
 def validate_model_infer_tools_request_payload(
     value: Any, *, contextual: bool = False
 ) -> Mapping[str, Any]:
+    return _validate_model_infer_tools_request_payload(
+        value, contextual=contextual, schema_version=1, require_artifact=True
+    )
+
+
+def validate_contextual_model_infer_tools_v2_request_payload(value: Any) -> Mapping[str, Any]:
+    return _validate_model_infer_tools_request_payload(
+        value, contextual=True, schema_version=2, require_artifact=False
+    )
+
+
+def _validate_model_infer_tools_request_payload(
+    value: Any, *, contextual: bool, schema_version: int, require_artifact: bool
+) -> Mapping[str, Any]:
     if not isinstance(value, Mapping) or set(value) - (_BASE_FIELDS | _TOOL_FIELDS):
         raise AgentToolContractValidationError("invalid_model_tools_request")
     if not set(value) >= _TOOL_FIELDS:
         raise AgentToolContractValidationError("invalid_model_tools_request")
-    if type(value.get("schema_version")) is not int or value["schema_version"] != 1:
+    if type(value.get("schema_version")) is not int or value["schema_version"] != schema_version:
         raise AgentToolContractValidationError("invalid_model_tools_request")
     blocks = value.get("input")
     if (
@@ -77,13 +97,14 @@ def validate_model_infer_tools_request_payload(
     exchange = validate_tool_exchange(value["tool_exchange"], definitions)
     set_digest = require_digest(value["tool_definition_set_digest"])
     base = {key: item for key, item in value.items() if key in _BASE_FIELDS}
-    validator = (
-        validate_contextual_model_infer_request_payload
-        if contextual
-        else validate_model_infer_request_payload
-    )
     try:
-        validated = validator(base)
+        validated = (
+            _validate_contextual_model_infer_request_payload(
+                base, require_artifact=require_artifact, schema_version=schema_version
+            )
+            if contextual
+            else validate_model_infer_request_payload(base)
+        )
     except ValueError, TypeError, UnicodeError:
         raise AgentToolContractValidationError("invalid_model_tools_request") from None
     return freeze_json_like(
@@ -126,6 +147,22 @@ class ContextualModelInferenceToolsRequest:
 
     @classmethod
     def from_payload(cls, value: Any) -> ContextualModelInferenceToolsRequest:
+        return cls(value)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ContextualModelInferenceToolsRequestV2:
+    """One exact contextual tool contract accepts text with optional real artifacts."""
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "payload", validate_contextual_model_infer_tools_v2_request_payload(self.payload)
+        )
+
+    @classmethod
+    def from_payload(cls, value: Any) -> ContextualModelInferenceToolsRequestV2:
         return cls(value)
 
 

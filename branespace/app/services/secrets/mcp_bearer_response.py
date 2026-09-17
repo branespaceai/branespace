@@ -8,7 +8,6 @@ settles, or retries an operation. Its callbacks and private bytes stay in Core.
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Callable
 from threading import current_thread
 
@@ -22,6 +21,7 @@ from branespace.kernel.domain.governance.credential_response_policy import (
 )
 from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 from branespace.kernel.domain.substrate.secrets import SecretValue
+from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 MCP_RAW_RESPONSE_LIMIT = 1_048_576
 MCP_NORMALIZED_RESPONSE_LIMIT = 6 * MAX_CATALOG_BYTES + 4096
@@ -179,7 +179,7 @@ class McpBearerResponseCustody:
             if type(secret) is not SecretValue:
                 raise ValueError
             value = secret.reveal()
-            if not 1 <= len(value) <= 8192 or re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", value) is None:
+            if not is_http_bearer_credential(value):
                 raise ValueError
             self._private = value.encode("ascii")
             self._require_live()

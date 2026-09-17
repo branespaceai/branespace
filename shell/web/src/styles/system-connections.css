@@ -162,7 +162,11 @@
   border: 1px solid var(--system-border);
   border-radius: 8px;
   color: var(--system-text);
-  background: color-mix(in srgb, var(--system-bg) 82%, var(--system-panel-strong) 18%);
+  background: color-mix(
+    in srgb,
+    var(--system-bg) 82%,
+    var(--system-panel-strong) 18%
+  );
   font: inherit;
 }
 
@@ -251,5 +255,117 @@
   .connection-details__technical dl,
   .connection-secret-requirement {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Connections use the same guided setup layout as Profiles. */
+.system-agenda-dialog--wizard {
+  display: flex;
+  flex-direction: column;
+  width: min(1060px, calc(100vw - 40px));
+  height: min(790px, calc(100dvh - 64px));
+  max-height: calc(100dvh - 64px);
+  overflow: hidden;
+}
+.system-agenda-dialog--wizard .system-agenda-dialog__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.system-agenda-dialog--wizard .profile-wizard {
+  flex: 1;
+  width: 100%;
+  margin: 0;
+}
+.connection-editor.profile-wizard {
+  gap: 0;
+}
+.connection-editor__fields {
+  display: grid;
+  gap: 18px;
+}
+.connection-editor__fields[hidden] {
+  display: none;
+}
+.connection-editor__fields label {
+  display: grid;
+  gap: 7px;
+}
+.connection-editor__fields input:not([type="checkbox"]),
+.connection-editor__fields select,
+.connection-editor__fields textarea,
+.connections-manager__filters input[type="search"] {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--system-border);
+  border-radius: 8px;
+  background: var(--system-panel);
+  color: var(--system-text);
+  font: inherit;
+}
+.connection-editor__fields details {
+  color: var(--system-muted);
+  font-size: 0.75rem;
+}
+.connection-editor__fields details > summary {
+  cursor: pointer;
+  margin-bottom: 10px;
+}
+.connections-manager__filters {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0;
+}
+.connections-manager__filters input[type="search"] {
+  max-width: 320px;
+  font-size: 0.72rem;
+}
+.connections-manager__filters label {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 0.65rem;
+  color: var(--system-muted);
+}
+.connections-manager__tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--system-border);
+}
+.connections-manager__tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--system-muted);
+  padding: 10px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.connections-manager__tabs button[aria-selected="true"] {
+  color: var(--system-cyan);
+  border-bottom-color: currentColor;
+}
+.connections-manager .connection-inventory__table {
+  min-width: 680px;
+}
+.connections-manager .connection-inventory__row-actions {
+  min-width: 180px;
+}
+.remote-tools__review-text {
+  max-height: 24rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .system-agenda-dialog--wizard {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 32px);
+    max-height: calc(100dvh - 32px);
   }
 }

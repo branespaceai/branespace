@@ -50,7 +50,7 @@ MAX_RELEVANCE_HOST_PROJECTION_SETTINGS_BYTES = 65_536
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 _AUTHORITY_PATTERN = re.compile(
-    r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)/"
+    r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*/"
     r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$"
 )
 

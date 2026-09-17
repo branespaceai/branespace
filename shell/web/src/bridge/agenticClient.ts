@@ -1,4 +1,5 @@
 import { ApiClientError, fetchJson } from "./apiClient";
+import { createSkillOperations } from "./skillsClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 import type {
   AgentRunAuthorityGrantKind,
@@ -220,6 +221,7 @@ export function createAgenticHostOperations(
     bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const viewOperations: AgenticViewOperations = {
+        skills: Object.freeze({ list: createSkillOperations(client).list }),
         functionTools: functionTools?.bindView(exactAttribution),
         importLocalArtifact(options) {
           return importLocalArtifact(client, options.input, options.signal);
@@ -1018,7 +1020,8 @@ function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
           capabilityName !== MODEL_INFER_CAPABILITY &&
           capabilityName !== MODEL_EMBED_CAPABILITY &&
           capabilityName !== MEMORY_RECALL_CAPABILITY &&
-          capabilityName !== MEMORY_OBSERVE_CAPABILITY)
+          capabilityName !== MEMORY_OBSERVE_CAPABILITY &&
+          capabilityName !== "memory.revectorize")
       ) {
         return undefined;
       }
@@ -1061,6 +1064,9 @@ function parseProviderCatalog(value: unknown): AgenticProviderCatalog {
       .sort(sort),
     memoryRecallProviders: exact
       .filter((provider) => provider.capabilityName === MEMORY_RECALL_CAPABILITY)
+      .sort(sort),
+    memoryRevectorizeProviders: exact
+      .filter((provider) => provider.capabilityName === "memory.revectorize")
       .sort(sort),
     memoryObserveProviders: exact
       .filter((provider) => provider.capabilityName === MEMORY_OBSERVE_CAPABILITY)

@@ -5,6 +5,7 @@ import {
   createUniqueId,
   onCleanup,
   onMount,
+  splitProps,
   type JSX,
 } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -89,6 +90,33 @@ export function UiLoadingIndicator(props: UiLoadingIndicatorProps) {
       <span class="ui-loading-indicator__label">{props.label}</span>
     </div>
   );
+}
+
+// The caller still owns errors, recovery and permission checks. This button
+// only follows the clicked action's promise, including its final status read.
+export function UiAsyncButton(props: Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onClick"> & {
+  readonly onClick: () => Promise<unknown> | void;
+}) {
+  const [local, rest] = splitProps(props, ["onClick", "disabled", "class", "children"]);
+  const [pending, setPending] = createSignal(false);
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
+
+  async function activate() {
+    if (pending() || local.disabled) return;
+    setPending(true);
+    try {
+      await local.onClick();
+    } finally {
+      if (!disposed) setPending(false);
+    }
+  }
+
+  return <button type="button" {...rest} class={`ui-async-button ${local.class ?? ""}`}
+    disabled={local.disabled || pending()} aria-busy={pending()} onClick={activate}>
+    {local.children}
+    <span class="ui-async-button__spinner" aria-hidden="true" hidden={!pending()} />
+  </button>;
 }
 
 interface UiTooltipProps {

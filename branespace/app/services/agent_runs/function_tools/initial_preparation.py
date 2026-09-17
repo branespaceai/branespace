@@ -34,16 +34,20 @@ from branespace.app.services.agent_runs.sequential.memory_bound_preparation impo
     _SequentialBoundMemoryPreparation,
 )
 from branespace.app.services.agent_runs.sequential.preparation import _contextual_artifact_inputs
+from branespace.app.services.agent_tools.function_tool_execution_facts import (
+    FunctionToolExecutionFacts,
+    admit_function_tool_execution_facts,
+)
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     PreparedFunctionToolProfile,
 )
 from branespace.kernel.domain.agent_tools.authority import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
+    function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.agent_tools.initial_consent import (
     FUNCTION_TOOL_WARNING_ID,
     function_tool_initial_schemas,
+    function_tool_request_schema_id,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator, AgentRunRequest
 from branespace.kernel.domain.agents.sequential_run_challenges import (
@@ -68,6 +72,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 _UNAVAILABLE = "function_tool_initial_consent_unavailable"
 
@@ -95,6 +100,7 @@ class PreparedFunctionToolInitialConsent:
     authority: SequentialAgentRunAuthorityScope | None = field(default=None, repr=False)
     artifact_inputs: tuple[Mapping[str, Any], ...] = field(default=(), repr=False)
     construction: PreparedFunctionToolConstruction | None = field(default=None, repr=False)
+    execution_facts: FunctionToolExecutionFacts | None = field(default=None, repr=False)
 
     def require_current(self, *, now: datetime | None = None) -> None:
         try:
@@ -110,9 +116,16 @@ class PreparedFunctionToolInitialConsent:
                 plan["issued_at"] <= _timestamp(issued) < plan["challenge_expires_at"]
             ):
                 raise ValueError
+            self.profile.require_binding_current(
+                self.binding, computer=self.computer, memory=self.memory
+            )
+            if self.execution_facts is not None and (
+                type(self.execution_facts) is not FunctionToolExecutionFacts
+                or canonical_json_bytes(self.binding.payload) != self.execution_facts.binding_bytes
+            ):
+                raise ValueError
             if (
-                self.profile.bind(computer=self.computer, memory=self.memory) != self.binding
-                or self.profile.record.preset_id != plan["saved_profile_id"]
+                self.profile.record.preset_id != plan["saved_profile_id"]
                 or self.profile.record.revision != plan["saved_profile_revision"]
                 or self.computer._challenge_token_for_currentness()
                 != self.prepare_result.challenge_packet.challenge_token.to_transport_value()
@@ -128,9 +141,11 @@ class PreparedFunctionToolInitialConsent:
             )
             if delegations != plan.get("function_tool_delegations", ()):
                 raise ValueError
-            if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or (
-                self.binding.payload["execution_profile"] == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-            ) != bool(self.artifact_inputs):
+            if _contextual_artifact_inputs(self.artifact_inputs) != self.artifact_inputs or not (
+                function_tool_profile_accepts_artifacts(
+                    self.binding.payload["execution_profile"], bool(self.artifact_inputs)
+                )
+            ):
                 raise ValueError
             if self.binding.payload["memory_mode"] == "bound":
                 if type(self.memory_owner) is not SequentialBoundMemoryInitialOwner:
@@ -199,8 +214,8 @@ def _prepare_initial_consent(
         binding = profile.bind(computer=computer, memory=memory)
         value, policy = binding.payload, computer.policy.payload
         artifact_inputs = _contextual_artifact_inputs(artifact_inputs)
-        if (value["execution_profile"] == CONTEXTUAL_FUNCTION_TOOLS_PROFILE) != bool(
-            artifact_inputs
+        if not function_tool_profile_accepts_artifacts(
+            value["execution_profile"], bool(artifact_inputs)
         ):
             raise ValueError
         model = profile.agent.model.authority_scope.payload
@@ -328,11 +343,7 @@ def _prepare_initial_consent(
                 "challenge_expires_at": _timestamp(
                     issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
                 ),
-                "request_schema_id": (
-                    "agent.run.request.sequential_conversation.v2"
-                    if value["execution_profile"] == FUNCTION_TOOLS_PROFILE
-                    else "agent.run.request.sequential_conversation_contextual.v3"
-                ),
+                "request_schema_id": function_tool_request_schema_id(value["execution_profile"]),
                 "function_tool_warning_id": FUNCTION_TOOL_WARNING_ID,
                 **(
                     {"response_construction": construction.display}
@@ -382,6 +393,7 @@ def _prepare_initial_consent(
             authority,
             artifact_inputs,
             construction,
+            execution_facts=admit_function_tool_execution_facts(binding),
         )
         result.require_current(now=issued)
         return result

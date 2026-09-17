@@ -18,15 +18,27 @@ def prepared_function_tool_leaves(profile):
     """Yield binding, exact leaf scope, registered risk and review destination."""
     remote = {item.binding.digest: item for item in profile.remote_tools}
     typed = {item.projection.payload["projection_id"]: item for item in profile.projections}
+    observations = {}
     for binding in profile.record.document.function_tool_bindings.bindings:
         value = binding.payload
         if value["source_class"] == "remote_mcp":
             item = remote[binding.digest]
+            key = (
+                item._catalog,
+                value["observed_catalog_revision"],
+                value["remote_client_options_snapshot_id"],
+                item._readiness_revision,
+            )
+            if key not in observations:
+                observations[key] = item._binding_observation()
+            observation = observations[key]
+            item._require_binding_observation_current(observation)
+            item._require_route_current()
             yield (
                 binding,
                 item.authority_scope,
                 item._route._provider.risk_class,
-                item._binding_observation().selection.endpoint_projection.payload["endpoint"],
+                observation.selection.endpoint_projection.payload["endpoint"],
             )
         else:
             resolved = typed[value["projection_id"]]

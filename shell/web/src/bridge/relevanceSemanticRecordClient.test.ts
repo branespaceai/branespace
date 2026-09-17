@@ -313,9 +313,14 @@ describe("trusted relevance semantic-record bridge", () => {
     );
   });
 
-  test("surfaces permission-needed distinctly and never calls a legacy endpoint", async () => {
+  test.each([
+    [403, "permission_needed"],
+    [423, "indexing_needs_attention"],
+    [409, "no_routes"],
+    [503, "unavailable"],
+  ])("distinguishes HTTP %s and never calls a legacy endpoint", async (status, outcome) => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(
-      new ApiClientError("forbidden", "http", 403),
+      new ApiClientError("Request failed", "http", status),
     );
     const operations = createRelevanceSemanticRecordOperations(
       { post } as unknown as TrustedRouteClient,
@@ -329,7 +334,7 @@ describe("trusted relevance semantic-record bridge", () => {
     }).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(SpatialRelevanceQueryError);
-    expect(failure).toMatchObject({ outcome: "permission_needed" });
+    expect(failure).toMatchObject({ outcome });
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0]?.[0]).toBe(
       "/api/v1/relevance-federations/query",
@@ -438,6 +443,24 @@ describe("trusted relevance semantic-record bridge", () => {
       });
     },
   );
+
+  test("accepts immutable source claims without inventing a version relation", async () => {
+    const value = federation();
+    const result = value.results[0]!;
+    for (const claim of [result, ...result.contributions]) {
+      Object.assign(claim.target, {
+        brane_type_id: "core.message", version_brane_type_id: "core.message",
+        version_brane_id: claim.target.brane_id,
+      });
+      claim.presentable_parent = structuredClone(claim.target);
+      claim.source_lineage = [];
+    }
+    await expect(query(value, recordOperations(), authorityOperations("core_local")))
+      .resolves.toMatchObject({ federationState: "complete", records: [] });
+    result.target.version_brane_id = VERSION_ID;
+    await expect(query(value, recordOperations(), authorityOperations("core_local")))
+      .rejects.toBeInstanceOf(TypeError);
+  });
 
   test("marks retained verified records partial when one canonical reread fails", async () => {
     const value = federation();

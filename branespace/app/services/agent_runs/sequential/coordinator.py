@@ -95,6 +95,8 @@ from branespace.app.services.agent_runs.sequential.transient_activity import (
 from branespace.app.services.agent_sessions.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.plugin_management.skills.provenance import skill_provenance_recorder
+from branespace.app.services.plugin_management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
@@ -322,6 +324,22 @@ class SequentialAgentRunCoordinator:
                 image_generation_callback=native_tools.image_generation,
                 web_search_callback=native_tools.web_search,
                 activity_sink=activity_sink,
+                skill_resources=(
+                    RunSkillResources(
+                        home=prepared.app_home,
+                        roots=prepared.plugin_source_roots,
+                        goal=prepared.original_input,
+                        workspace=self._output_workspace,
+                        record=skill_provenance_recorder(
+                            connection=connection,
+                            transactions=transactions,
+                            run_id=run.id,
+                            actor_id=metadata["agent_provider_plugin_id"],
+                        ),
+                    )
+                    if self._output_workspace is not None
+                    else None
+                ),
             )
             observation = _observation(
                 prepared=prepared,

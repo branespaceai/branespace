@@ -47,7 +47,52 @@ describe("OnboardingWizard mixed-provider composition", () => {
     document.body.replaceChildren();
   });
 
-  test("shows an accessible loading indicator while Core onboarding state is inspected", async () => {
+  test.each(["configured", "needs_setup", "unavailable"] as const)(
+    "waits for a confirmed setup decision before opening for %s",
+    async (state) => {
+      const inspection = deferred<OnboardingSnapshot>();
+      const configured: OnboardingSnapshot = {
+        ...onboardingSnapshot(), state: "configured", readinessState: "ready",
+        hasDefaultPreset: true, hasDefaultEmbeddingPreset: true,
+      };
+      const inspectOnboarding = vi.fn<OnboardingOperations["inspectOnboarding"]>()
+        .mockReturnValueOnce(inspection.promise)
+        .mockResolvedValue(configured);
+      const host = document.createElement("div");
+      document.body.append(host);
+      activeDisposers.push(render(() => (
+        <OnboardingWizard
+          operations={onboardingOperations({ inspectOnboarding })}
+          agenticHost={undefined}
+          registryOperations={registryOperations()}
+        />
+      ), host));
+
+      await waitFor(() => inspectOnboarding.mock.calls.length === 1);
+      const dialog = host.querySelector<HTMLDialogElement>(".onboarding")!;
+      expect(dialog.hidden).toBe(true);
+      expect(dialog.open).toBe(false);
+
+      if (state === "unavailable") {
+        inspection.reject(new Error("Setup status is unavailable."));
+        await waitFor(() => host.querySelector("[data-onboarding-status-unavailable]") !== null);
+        expect(dialog.hidden).toBe(true);
+        expect(dialog.open).toBe(false);
+        buttonByLabel(host, "Retry setup check").click();
+        await waitFor(() => inspectOnboarding.mock.calls.length === 2);
+        await waitFor(() => host.querySelector("[data-onboarding-status-unavailable]") === null);
+        expect(dialog.hidden).toBe(true);
+      } else {
+        inspection.resolve(state === "configured" ? configured : onboardingSnapshot());
+        await inspection.promise;
+        await waitFor(() => host.querySelector(".onboarding__activity") === null);
+        expect(dialog.hidden).toBe(state === "configured");
+        expect(dialog.open).toBe(state === "needs_setup");
+      }
+    },
+  );
+
+  test.each(["configured", "needs_setup"] as const)("an explicit setup request stays open after loading %s", async (state) => {
     const inspection = deferred<OnboardingSnapshot>();
     const host = document.createElement("div");
     document.body.append(host);
@@ -59,6 +104,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
           })}
           agenticHost={undefined}
           registryOperations={registryOperations()}
+          openRequest={1}
         />
       ),
       host,
@@ -84,7 +130,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
       ),
     ).toBe("true");
 
-    inspection.resolve(onboardingSnapshot());
+    inspection.resolve({ ...onboardingSnapshot(), state, readinessState: "ready" });
     await waitFor(() => host.textContent?.includes("Next: Inference"));
     expect(host.querySelector(".onboarding__activity")).toBeNull();
     expect(
@@ -92,6 +138,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
         "aria-busy",
       ),
     ).toBe("false");
+    expect(host.querySelector<HTMLDialogElement>(".onboarding")?.open).toBe(true);
   });
 
   test("shows provider-specific progress while models are being fetched", async () => {
@@ -865,6 +912,8 @@ describe("OnboardingWizard mixed-provider composition", () => {
       host.remove();
     });
 
+    await waitFor(() => host.querySelector(".onboarding")?.contains(document.activeElement));
+    buttonByLabel(host, "Next: Inference").click();
     await waitFor(() =>
       Array.from(host.querySelectorAll("button")).some(
         (button) =>
@@ -1707,12 +1756,15 @@ function jsonResponse(value: unknown): Response {
 function deferred<T>(): {
   readonly promise: Promise<T>;
   readonly resolve: (value: T | PromiseLike<T>) => void;
+  readonly reject: (reason?: unknown) => void;
 } {
   let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((settle) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 async function waitFor(assertion: () => boolean | undefined): Promise<void> {

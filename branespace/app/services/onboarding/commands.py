@@ -52,7 +52,9 @@ from branespace.app.services.plugin_management.lifecycle import (
 )
 from branespace.app.services.plugin_management.settings import (
     PluginSettingsCommandError,
+    PluginSettingsNotFoundError,
     PluginSettingsQueryError,
+    get_plugin_settings,
     replace_plugin_settings,
 )
 from branespace.app.services.plugin_management.settings.commands import (
@@ -124,6 +126,8 @@ from .provider_catalog import (
     LOCAL_MEMORY_OBSERVE_PROVIDER_ID,
     LOCAL_MEMORY_PLUGIN_ID,
     LOCAL_MEMORY_RECALL_PROVIDER_ID,
+    LOCAL_RELEVANCE_PLUGIN_ID,
+    ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS,
     ONBOARDING_FOUNDATIONS,
     ONBOARDING_SOURCE_ONLY_PLUGIN_IDS,
     SEQUENTIAL_AGENT_PROVIDER_ID,
@@ -315,7 +319,9 @@ def apply_onboarding(
                 runtime_loaded_plugin_ids = expansion.loaded_plugin_ids
                 ephemeral_runtime_loading_result = expansion.loading_result
         runtime_missing = any(
-            plugin_id not in runtime_loaded_plugin_ids for plugin_id in runtime_plugin_ids
+            plugin_id not in runtime_loaded_plugin_ids
+            for plugin_id in runtime_plugin_ids
+            if plugin_id not in ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS
         )
         restart_required = (
             runtime_missing if mounted_runtime is not None else restart_required or runtime_missing
@@ -362,7 +368,9 @@ def apply_onboarding(
         composition_runtime = mounted_runtime or ephemeral_runtime
         try:
             if composition_runtime is not None and all(
-                plugin_id in runtime_loaded_plugin_ids for plugin_id in runtime_plugin_ids
+                plugin_id in runtime_loaded_plugin_ids
+                for plugin_id in runtime_plugin_ids
+                if plugin_id not in ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS
             ):
                 memory_settings_revision = _ensure_standard_memory_settings(
                     home=home,
@@ -373,6 +381,14 @@ def apply_onboarding(
                     mounted_runtime=composition_runtime,
                 )
                 completed.append(f"memory_settings:{memory_settings_revision}")
+                _ensure_relevance_settings(
+                    home=home,
+                    roots=roots,
+                    plan=prepared.plan,
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                    mounted_runtime=composition_runtime,
+                )
                 sequential_preset_id = _ensure_standard_sequential_preset(
                     home=home,
                     roots=roots,
@@ -1011,6 +1027,33 @@ def _ensure_embedding_preset(
     return preset.preset_id
 
 
+def _ensure_relevance_settings(
+    *, home, roots, plan, command_origin, actor_id, mounted_runtime
+) -> None:
+    # First-run composition supplies the explicitly selected embedding target.
+    # Later provider settings remain an independent user choice.
+    try:
+        get_plugin_settings(home=home, plugin_id=LOCAL_RELEVANCE_PLUGIN_ID)
+        return
+    except PluginSettingsNotFoundError:
+        pass
+    replace_plugin_settings(
+        home=home,
+        plugin_source_roots=roots,
+        plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
+        settings={
+            "embedding_target": {
+                "provider_id": plan.embedding_preset.embedding_provider_id,
+                "model_id": plan.embedding_preset.embedding_model_id,
+            }
+        },
+        expected_revision=None,
+        command_origin=command_origin,
+        actor_id=actor_id,
+        runtime_snapshot=mounted_runtime.loading_result,
+    )
+
+
 def _ensure_standard_memory_settings(
     *,
     home: Path | None,
@@ -1135,6 +1178,20 @@ def _ensure_standard_sequential_preset(
             preset_id=managed_preset_id,
         )
     except SequentialAgentRunCompositionPresetQueryNotFound:
+        from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+            FunctionToolPresetNotFound,
+            FunctionToolPresetService,
+        )
+
+        try:
+            FunctionToolPresetService(home=home).get(managed_preset_id)
+        except FunctionToolPresetNotFound:
+            pass
+        else:
+            raise OnboardingCommandError(
+                "This Agent profile has been customized with tools. Update it in Settings → Profiles.",
+                failure_code="managed_sequential_preset_unavailable",
+            ) from None
         preset = create_sequential_agent_run_composition_preset_v5(
             home=home,
             **desired,

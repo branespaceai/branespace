@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import asdict
 from datetime import UTC, datetime
+from unittest.mock import patch
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
+from branespace.app.services.agent_runs.function_tools import initial_authority
 from branespace.app.services.agent_runs.function_tools.initial_authority import (
     capture_function_tool_initial_authority,
 )
@@ -51,6 +56,9 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnSelection,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+    FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_approval import test_turn_inspection as turn_fixture
 from tests.integration.agents.function_tool_preparation import (
@@ -209,6 +217,40 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
                 )
             )
 
+    def test_capture_reuses_binding_and_shared_source_only_within_each_checkpoint(self):
+        self.owner.authorize(self.owner.grants.inspect())
+        before = self.owner.harness.events.list_events()
+        profile = self.prepared.profile
+        with (
+            patch.object(type(profile), "bind", side_effect=AssertionError("binding rebuilt")),
+            patch.object(
+                self.owner.catalog,
+                "_saved_binding_observation_at",
+                wraps=self.owner.catalog._saved_binding_observation_at,
+            ) as observations,
+        ):
+            for count in (4, 8):
+                result = capture_function_tool_initial_authority(self.prepared)
+                self.assertEqual(result.binding_digest, self.prepared.binding.digest)
+                # Entry, leaf requirements, shared participant source, and exit
+                # remain independent observations at their existing boundaries.
+                self.assertEqual(observations.call_count, count)
+        self.assertEqual(self.owner.harness.events.list_events(), before)
+        self.assertEqual(self.owner.harness.requests(), [])
+
+    def test_shared_participant_witness_still_checks_each_tools_lifetime(self):
+        tools = self.prepared.profile.remote_tools
+        self.assertGreater(len(tools), 1)
+        initial_authority._participants(self.prepared)
+        original = tools[1]._cutoff_ns
+        try:
+            object.__setattr__(tools[1], "_cutoff_ns", 0)
+            with self.assertRaises(ValueError):
+                initial_authority._participants(self.prepared)
+        finally:
+            object.__setattr__(tools[1], "_cutoff_ns", original)
+        initial_authority._participants(self.prepared)
+
     def test_exact_current_grants_and_participants_are_required_without_granting_or_running(self):
         before = self.owner.harness.events.list_events()
         with self.assertRaisesRegex(
@@ -216,7 +258,16 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         ):
             capture_function_tool_initial_authority(self.prepared)
         self.assertEqual(self.owner.harness.events.list_events(), before)
-        self.owner.authorize(self.owner.grants.inspect())
+        review = self.owner.grants.inspect()
+        context = next(item for item in review.requirements if item.role == "conversation_context")
+        public_context = asdict(context)
+        FunctionToolGrantRequirementResponse.model_validate(public_context)
+        public_context["grant"]["authority_scope_schema_id"] = (
+            "agent.run.conversation_context_egress_authority_scope.v3"
+        )
+        with self.assertRaises(ValidationError):
+            FunctionToolGrantRequirementResponse.model_validate(public_context)
+        self.owner.authorize(review)
         before = self.owner.harness.events.list_events()
         captured = capture_function_tool_initial_authority(self.prepared)
         self.assertEqual(len(captured.grants), 6)
@@ -224,7 +275,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             {item.record.authority_scope_schema_id for item in captured.grants},
             {
                 "model.infer.tools.authority_scope.v1",
-                "agent.run.conversation_context_egress_authority_scope.v3",
+                "agent.run.conversation_context_egress_authority_scope.v4",
                 "agent.run.tool_use.authority_scope.v1",
                 "mcp.tool.invoke.authority_scope.v1",
             },

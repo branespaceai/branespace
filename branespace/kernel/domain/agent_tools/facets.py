@@ -33,6 +33,8 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
@@ -77,6 +79,7 @@ _MODEL_FIELDS = frozenset(
 _MODEL_PACKAGES = {
     MODEL_INFER_TOOLS_CONTRACT_ID: MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID: MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID: MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_DIGEST,
 }
 
 
@@ -275,7 +278,7 @@ class AgentToolRemoteEndpointProjection:
                 endpoint.startswith("https://")
                 and parts.scheme == "https"
                 and parts.hostname
-                and parts.path.startswith("/")
+                and (not parts.path or parts.path.startswith("/"))
                 and parts.username is None
                 and parts.password is None
                 and "?" not in endpoint

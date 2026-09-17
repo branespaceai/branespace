@@ -12,6 +12,7 @@ from branespace.surfaces.http.features.agent_runs.contracts import (
     AgentRunModelAuthorityEndpoint,
     MemoryAwareAgentRunCommand,
 )
+from branespace.surfaces.http.features.agent_runs.defaults_contracts import AgentRunDefaultsEndpoint
 from branespace.surfaces.http.features.agent_runs.function_tool_contracts import (
     FunctionToolInspectionEndpoint,
 )
@@ -42,6 +43,7 @@ from branespace.surfaces.http.features.domain_record_authorities.contracts impor
     DomainRecordAuthorityEndpoint,
 )
 from branespace.surfaces.http.features.domain_records.contracts import DomainRecordEndpoint
+from branespace.surfaces.http.features.feedback.contracts import FeedbackEndpoint
 from branespace.surfaces.http.features.local_access.contracts import (
     BrowserBindingEndpoint,
     LocalHttpCommandAuthorityVerifier,
@@ -77,6 +79,9 @@ from branespace.surfaces.http.features.plugin_management.contracts import (
     PluginPreflightReader,
     PluginSettingsEndpoint,
     PluginSettingsSchemaCatalogReader,
+)
+from branespace.surfaces.http.features.plugin_management.skills_contracts import (
+    SkillManagementEndpoint,
 )
 from branespace.surfaces.http.features.plugin_registry_sources.contracts import (
     PluginRegistrySourceEndpoint,
@@ -133,6 +138,7 @@ class HttpServices:
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None
+    agent_run_defaults_endpoint: AgentRunDefaultsEndpoint | None = None
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
@@ -169,6 +175,7 @@ class HttpServices:
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
     plugin_lifecycle_command: PluginLifecycleCommand | None = None
+    skill_management_endpoint: SkillManagementEndpoint | None = None
     plugin_settings_service: PluginSettingsEndpoint | None = None
     plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None
     plugin_list_reader: PluginListReader | None = None
@@ -191,6 +198,7 @@ class HttpServices:
     sequential_agent_runs_http_endpoint: SequentialAgentRunsHttpEndpoint | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     spatial_semantic_neighborhood_endpoint: SpatialSemanticNeighborhoodEndpoint | None = None
+    feedback_endpoint: FeedbackEndpoint | None = None
     spatial_semantic_record_neighborhood_endpoint: (
         SpatialSemanticRecordNeighborhoodEndpoint | None
     ) = None

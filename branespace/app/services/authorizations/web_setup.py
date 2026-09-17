@@ -12,9 +12,20 @@ from branespace.app.services.local_access.web_shell_presenter.oauth_proof import
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+    SETUP_PROOF,
+)
 
+from .client_setup import OAuthClientSetupCommands
 from .discovery_attempt import OAuthDiscoveryDeclined, OAuthDiscoveryUnavailable, _DiscoveryAttempt
-from .registration_selections import OAuthClientRegistrationSelectionCommands
+from .registration_selections import (
+    ClientRegistrationRequired,
+    OAuthClientRegistrationSelectionCommands,
+)
+
+
+class OAuthSetupPresenterUnavailable(OAuthDiscoveryUnavailable):
+    """The page must renew its presenter before preparing or reading a review."""
 
 
 @dataclass(slots=True, repr=False)
@@ -47,6 +58,13 @@ class OAuthWebSetup:
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._port, self._presenters = core_port, presenter_registry
         self._lock, self._handles, self._closed = threading.Lock(), {}, False
+        self._client_setup = OAuthClientSetupCommands(
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            core_port=self._port,
+            presenter_registry=self._presenters,
+        )
 
     def _binding(self, presenter, shell_origin):
         if (
@@ -66,7 +84,7 @@ class OAuthWebSetup:
             authority_scope=f"app_home:{self._home}",
         )
         if binding is None:
-            raise OAuthDiscoveryUnavailable
+            raise OAuthSetupPresenterUnavailable
         return binding
 
     def _require_binding(self, binding):
@@ -92,14 +110,32 @@ class OAuthWebSetup:
         presenter,
         shell_origin,
         consumer_class="remote_mcp",
+        configure_client=False,
     ):
         validate_connection_id(connection_id)
         binding = self._binding(presenter, shell_origin)
+        if (
+            type(configure_client) is not bool
+            or configure_client
+            and consumer_class != "remote_mcp"
+        ):
+            raise OAuthDiscoveryUnavailable
         # No network, credential access or durable authorization is created by options.
         with self._lock:
             if self._closed:
                 raise OAuthDiscoveryUnavailable
             existing = self._handles.get(connection_id)
+            if configure_client:
+                if existing is not None:
+                    raise OAuthDiscoveryUnavailable
+                return self._client_view(
+                    self._client_setup.prepare(
+                        connection_id=connection_id,
+                        source_id=source_id,
+                        revision=expected_source_revision,
+                        binding=binding,
+                    )
+                )
             if existing is None:
                 if len(self._handles) >= 32:
                     raise OAuthDiscoveryUnavailable
@@ -148,6 +184,17 @@ class OAuthWebSetup:
                             selection=prepared,
                         )
                     self._handles[connection_id] = existing
+                except ClientRegistrationRequired:
+                    attempt.close()
+                    attempt._runtime_scope.revoke()
+                    return self._client_view(
+                        self._client_setup.prepare(
+                            connection_id=connection_id,
+                            source_id=source_id,
+                            revision=expected_source_revision,
+                            binding=binding,
+                        )
+                    )
                 except Exception:
                     attempt.close()
                     attempt._runtime_scope.revoke()
@@ -169,16 +216,38 @@ class OAuthWebSetup:
         with self._lock:
             handle = self._handles.get(connection_id)
         if handle is None:
+            self._client_setup.recover(connection_id, binding=binding)
+            setup = self._client_setup.inspect(connection_id)
+            if setup is not None and setup.payload["state"] != "ready":
+                return self._client_view(setup)
             return self._idle(connection_id)
         with handle.lock:
             self._require_handle(handle, binding)
             return self._view(handle)
 
     def select(
-        self, *, connection_id, request_id, option_id, allow_refresh, presenter, shell_origin
+        self,
+        *,
+        connection_id,
+        request_id,
+        option_id,
+        allow_refresh,
+        presenter,
+        shell_origin,
+        client_setup_input=None,
     ):
         if type(allow_refresh) is not bool:
             raise OAuthDiscoveryUnavailable
+        if client_setup_input is not None:
+            binding = self._binding(presenter, shell_origin)
+            return self._client_view(
+                self._client_setup.configure(
+                    connection_id=connection_id,
+                    request_id=request_id,
+                    binding=binding,
+                    configuration=client_setup_input,
+                )
+            )
         handle = self._handle(connection_id, request_id)
         binding = self._binding(presenter, shell_origin)
         with handle.lock:
@@ -227,6 +296,15 @@ class OAuthWebSetup:
                 raise
 
     def decide(self, *, connection_id, request_id, proof, shell_origin):
+        if isinstance(proof, dict) and proof.get("schema_id") == SETUP_PROOF:
+            return self._client_view(
+                self._client_setup.decide(
+                    connection_id=connection_id,
+                    request_id=request_id,
+                    proof=proof,
+                    shell_origin=shell_origin,
+                )
+            )
         proof = OAuthWebPresenterProof(proof)
         handle = self._handle(connection_id, request_id)
         with handle.lock:
@@ -280,12 +358,63 @@ class OAuthWebSetup:
         self._require_binding(binding)
 
     @staticmethod
+    def _client_view(setup):
+        v = setup.payload
+        choice = v.get("selection")
+        metadata = v["metadata"]
+        configuration = None
+        if choice is not None:
+            issuers = (
+                v["effects"][0]["public_result"]["authorization_servers"]
+                if v["effects"] and v["effects"][0]["public_result"]
+                else []
+            )
+            methods = []
+            if metadata:
+                if metadata.get("client_metadata_document_supported"):
+                    methods.append("metadata_document")
+                if metadata["registration_endpoint"]:
+                    methods.append("dynamic")
+                methods.append("manual")
+            configuration = {
+                "issuers": list(issuers),
+                "issuer": choice["issuer"],
+                "methods": methods,
+                "metadata_uri": choice["metadata_uri"],
+                "scopes": list(choice["scopes"]),
+            }
+        return {
+            "schema_version": 1,
+            "connection_id": v["parents"]["connection_id"],
+            "request_id": v["id"],
+            "step": "client_setup",
+            "registrations": None,
+            "options": None,
+            "review": None,
+            "client_setup": {
+                "operation_id": v["id"],
+                "record_digest": setup.digest,
+                "state": v["state"],
+                "display_text": setup.display_text,
+                "rendering_digest": setup.rendering_digest,
+                "presenter_session_id": v["presenter_session_id"],
+                "host_generation_id": v["host_generation_id"],
+                "nonce": v["nonce"],
+                "issued_at_epoch_ms": v["issued_at_epoch_ms"],
+                "expires_at_epoch_ms": v["deadline_epoch_ms"],
+                "reason": v["reason"],
+                "configuration": configuration,
+            },
+        }
+
+    @staticmethod
     def _idle(connection_id):
         return {
             "schema_version": 1,
             "connection_id": connection_id,
             "request_id": None,
             "step": "idle",
+            "client_setup": None,
             "options": None,
             "registrations": None,
             "review": None,

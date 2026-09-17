@@ -62,6 +62,10 @@ Builds on ADR-006, ADR-023, ADR-040, ADR-071, ADR-074, ADR-097, ADR-116,
 ADR-121, ADR-122, ADR-123, ADR-127, and ADR-134.
 
 Amended by ADR-159 on 2026-09-06: one opt-in function-tool preset family adds exact finite tool selections and retains ADR-163 stable computer selection; existing preset families, global default, and independently acquired operation authority remain unchanged.
+ADR-159's 2026-09-11 amendment replaces the isolated function-tool product/default
+rule: explicit current-v5 upgrades retain profile identity and history, and
+current workspace/function-tool profiles share the Agent default. Exact
+execution packages, revision fences and independently acquired authority remain.
 
 ## Context
 

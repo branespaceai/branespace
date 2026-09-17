@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from collections.abc import (
     Iterator,
     Mapping,
@@ -20,6 +22,17 @@ from branespace.kernel.domain.substrate.json_values import (
     to_json_compatible,
 )
 
+# Consume escaped backslash pairs so literal backslash+n stays distinct from newline.
+_JSON_SHORT_ESCAPE = re.compile(r"\\(?:\\|[bfnrt])")
+_JSON_SHORT_ESCAPE_REPLACEMENTS = {
+    "\\b": "\\u0008",
+    "\\f": "\\u000c",
+    "\\n": "\\u000a",
+    "\\r": "\\u000d",
+    "\\t": "\\u0009",
+}
+_UNICODE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
 
 def canonical_json_bytes(value: Any) -> bytes:
     try:
@@ -28,7 +41,20 @@ def canonical_json_bytes(value: Any) -> bytes:
         raise CapabilityContractDeclarationValidationError(
             "canonical JSON input must be JSON-compatible."
         ) from exc
-    return _canonical_json_text(compatible).encode("utf-8")
+    _validate_canonical_json(compatible)
+    # Normalization already produced an owned, acyclic tree of builtin values.
+    encoded = json.dumps(
+        compatible,
+        ensure_ascii=False,
+        allow_nan=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        check_circular=False,
+    )
+    # v1 uses six-byte escapes even where JSON permits short control escapes.
+    return _JSON_SHORT_ESCAPE.sub(
+        lambda match: _JSON_SHORT_ESCAPE_REPLACEMENTS.get(match[0], match[0]), encoded
+    ).encode("utf-8")
 
 
 def is_capability_contract_unpadded(value: str) -> bool:
@@ -36,56 +62,33 @@ def is_capability_contract_unpadded(value: str) -> bool:
     return snapshot == snapshot.strip(UNPADDED_WHITESPACE)
 
 
-def _canonical_json_text(value: Any) -> str:
-    if value is None:
-        return "null"
-    if value is True:
-        return "true"
-    if value is False:
-        return "false"
-    if _is_integer(value):
-        return _canonical_integer_text(value)
-    if isinstance(value, str):
-        return _canonical_json_string(value)
-    if isinstance(value, Mapping):
-        keys = tuple(value.keys())
-        for key in keys:
-            if not isinstance(key, str):
-                raise CapabilityContractDeclarationValidationError(
-                    "canonical JSON object keys must be strings."
-                )
-            _require_unicode_scalar_string("canonical JSON object key", key, allow_empty=True)
-        return (
-            "{"
-            + ",".join(
-                _canonical_json_string(key) + ":" + _canonical_json_text(value[key])
-                for key in sorted(keys)
+def _validate_canonical_json(value: Any) -> None:
+    if value is None or type(value) is bool:
+        return
+    if type(value) is int:
+        if value < SIGNED_64_MIN or value > SIGNED_64_MAX:
+            raise CapabilityContractDeclarationValidationError(
+                "canonical JSON integers must be signed 64-bit values."
             )
-            + "}"
-        )
-    if isinstance(value, list | FrozenJsonArray):
-        return "[" + ",".join(_canonical_json_text(item) for item in value) + "]"
+        return
+    if type(value) is str:
+        _require_unicode_scalar_string("canonical JSON string", value, allow_empty=True)
+        return
+    if type(value) is dict:
+        # Preserve the canonical error order: all keys before sorted values.
+        for key in value:
+            _require_unicode_scalar_string("canonical JSON object key", key, allow_empty=True)
+        for key in sorted(value):
+            _validate_canonical_json(value[key])
+        return
+    if type(value) is list:
+        for item in value:
+            _validate_canonical_json(item)
+        return
     raise CapabilityContractDeclarationValidationError(
         "canonical JSON values must contain only objects, arrays, strings, integers, "
         "booleans, and null."
     )
-
-
-def _canonical_json_string(value: str) -> str:
-    value = _require_unicode_scalar_string("canonical JSON string", value, allow_empty=True)
-    output = ['"']
-    for character in value:
-        code_point = ord(character)
-        if character == '"':
-            output.append('\\"')
-        elif character == "\\":
-            output.append("\\\\")
-        elif code_point <= 0x1F:
-            output.append(f"\\u00{code_point:02x}")
-        else:
-            output.append(character)
-    output.append('"')
-    return "".join(output)
 
 
 def _require_canonical_json_byte_limit(
@@ -160,6 +163,13 @@ def _require_unicode_scalar_string(
         raise CapabilityContractDeclarationValidationError(f"{field_name} must be a string.")
     if not allow_empty and str.__len__(value) == 0:
         raise CapabilityContractDeclarationValidationError(f"{field_name} must not be empty.")
+    if maximum_utf8_bytes is None:
+        snapshot = value if type(value) is str else str.__str__(value)
+        if _UNICODE_SURROGATE.search(snapshot) is not None:
+            raise CapabilityContractDeclarationValidationError(
+                f"{field_name} must contain only Unicode scalar values."
+            )
+        return snapshot
     utf8_bytes = 0
     for character in str.__iter__(value):
         code_point = ord(character)

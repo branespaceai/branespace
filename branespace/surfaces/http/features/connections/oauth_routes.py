@@ -13,6 +13,7 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 
+from .oauth_contracts import OAuthEndpointPresenterUnavailable
 from .oauth_schemas import (
     OAuthAuthorizationResponse,
     OAuthDecideSetupRequest,
@@ -175,6 +176,12 @@ async def authorization_setup(
         if value.connection_id != connection_id:
             raise ValueError
         return JSONResponse(value.model_dump(mode="json"), headers=headers)
+    except OAuthEndpointPresenterUnavailable:
+        # The Shell's existing 401 path renews page authority. Never turn
+        # an expired presenter into an opaque, permanently retried 503.
+        raise HTTPException(
+            status_code=401, detail="OAuth review presenter is unavailable.", headers=headers
+        ) from None
     except HTTPException as exc:
         exc.headers = {**(exc.headers or {}), **headers}
         raise

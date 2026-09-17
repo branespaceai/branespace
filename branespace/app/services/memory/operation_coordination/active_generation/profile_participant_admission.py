@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -631,6 +632,7 @@ def _resolve_memory_profile_lane_currentness(
         source=source,
     )
     provider_currentness = _capture_memory_provider_runtime_currentness(
+        mounted_runtime=fence.mounted_runtime,
         home=fence.app_home,
         plugin_source_roots=fence.plugin_source_roots,
         runtime_snapshot=fence.runtime,
@@ -664,6 +666,7 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
 
     if type(admissions) is not tuple:
         raise _pin_unavailable()
+    discovery = discover_source_plugins(fence.plugin_source_roots) if admissions else None
     for admission in admissions:
         participant = _require_memory_profile_lane_matches_sealed_selection(admission)
         embedding_seal = (
@@ -678,6 +681,7 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
             retention_currentness=admission.retention_currentness,
             participant=participant,
             sealed_embedding_binding=(None if embedding_seal is None else embedding_seal.binding),
+            _source_discovery=discovery,
         )
         if embedding_seal is not None:
             _revalidate_profile_scoped_model_embedding_operation_binding(
@@ -688,6 +692,7 @@ def _seal_memory_profile_admitted_lanes_without_callbacks(
         current = _current_memory_profile_runtime_evidence(
             fence,
             admission.provider_currentness,
+            _source_discovery=discovery,
         )
         _require_memory_profile_resolver_current(
             runtime=fence.runtime,

@@ -69,12 +69,13 @@ PUBLIC_METADATA_POLICY = freeze_json_like(
             "chunked_without_extensions_or_trailers",
             "connection_close",
         ],
-        "header_rules": "ascii_without_duplicates_or_folding",
+        "header_rules": "ascii_no_folding_duplicates_only_for_www_authenticate",
         "redirects": False,
         "retries": False,
         "ambient_proxy": False,
         "ambient_credentials": False,
         "cookie_jar": False,
+        "discovery": "mcp_2026_07_28_bounded_challenge_rfc8414_oidc",
     }
 )
 PUBLIC_METADATA_POLICY_DIGEST = value_digest(PUBLIC_METADATA_POLICY_ID, PUBLIC_METADATA_POLICY)
@@ -265,12 +266,14 @@ class OAuthMetadataHttpTransport:
             self._require_dispatch()
             parsed = urlsplit(self._uri)
             header = (
-                f"{self._policy['method']} {parsed.path} HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
+                f"{self._policy['method']} {parsed.path or '/'} HTTP/1.1\r\nHost: {parsed.netloc}\r\n"
                 "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
             )
-            if self._policy is PUBLIC_TOKEN_POLICY:
+            if "MCP-Protocol-Version" in self._policy["request_headers"]:
+                header += f"MCP-Protocol-Version: {self._policy['request_headers']['MCP-Protocol-Version']}\r\n"
+            if self._policy["method"] == "POST":
                 header += (
-                    "Content-Type: application/x-www-form-urlencoded\r\n"
+                    f"Content-Type: {self._policy['request_headers']['Content-Type']}\r\n"
                     f"Content-Length: {len(body)}\r\n"
                 )
                 if authorization is not None:
@@ -288,16 +291,20 @@ class OAuthMetadataHttpTransport:
                 raise OAuthMetadataTransportUnavailable
             body = response.body()
             if (
-                response.status == 200 or self._policy is PUBLIC_TOKEN_POLICY
-            ) and response.content_type != "application/json":
+                not getattr(self, "_capture_challenge", False)
+                and (response.status in (200, 201) or self._policy["method"] == "POST")
+                and response.content_type != "application/json"
+            ):
                 raise OAuthMetadataTransportUnavailable
             self._require_dispatch()
             if self._resolve() != pin:
                 raise OAuthMetadataTransportUnavailable
             self._require_dispatch()
+            if getattr(self, "_capture_challenge", False):
+                return response.status, b"", response.headers.get("www-authenticate")
             return (
                 response.status,
-                body if response.status == 200 or self._policy is PUBLIC_TOKEN_POLICY else b"",
+                body if response.status in (200, 201) or self._policy["method"] == "POST" else b"",
             )
         except Exception:
             raise OAuthMetadataTransportUnavailable from None
@@ -405,6 +412,9 @@ class _MetadataResponse:
             ):
                 raise OAuthMetadataTransportUnavailable
             key = name.decode("ascii").lower()
+            if key == "www-authenticate" and key in self.headers:
+                self.headers[key] += ", " + value.strip(b" \t").decode("ascii")
+                continue
             if key in self.headers:
                 raise OAuthMetadataTransportUnavailable
             self.headers[key] = value.strip(b" \t").decode("ascii")

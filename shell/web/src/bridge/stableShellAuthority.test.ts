@@ -560,7 +560,7 @@ describe("stable Shell authority controller", () => {
     }
   });
 
-  test("stops offering verification when an ambiguous command never produces a new runtime generation", async () => {
+  test.each(["installed", "development"] as const)("%s stops offering verification when an ambiguous command never produces a new runtime generation", async (runtimeKind) => {
     vi.useFakeTimers();
     try {
       const mutate = vi.fn(async () => {
@@ -586,6 +586,7 @@ describe("stable Shell authority controller", () => {
       const controller = createStableShellAuthorityController(
         first.session,
         recovery.value,
+        { runtimeKind },
       );
 
       const reconciliation = controller.reconcileManagedRuntime({
@@ -895,8 +896,11 @@ describe("stable Shell authority controller", () => {
     }
   });
 
-  test("does not unlock when an exact durable hold cannot be cleared", async () => {
-    const result = mutationResult({ runtimeReconciliation: "not_required" });
+  test.each([
+    { runtimeKind: "installed", runtimeReconciliation: "not_required" },
+    { runtimeKind: "development", runtimeReconciliation: "manual_development_restart" },
+  ] as const)("does not unlock $runtimeKind/$runtimeReconciliation when an exact durable hold cannot be cleared", async ({ runtimeKind, runtimeReconciliation }) => {
+    const result = mutationResult({ runtimeReconciliation });
     const first = fakeSession("first", {
       lifecycleMutation: async () => result,
     });
@@ -907,6 +911,7 @@ describe("stable Shell authority controller", () => {
     const controller = createStableShellAuthorityController(
       first.session,
       recovery.value,
+      { runtimeKind },
     );
 
     await expect(

@@ -79,6 +79,16 @@ def register_memory_parsers(
         default=None,
         help="Optional local actor id recording who started revectorization.",
     )
+    memory_revectorize_start_parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="Inspect the collection and target without creating a Job or invoking embeddings.",
+    )
+    memory_revectorize_start_parser.add_argument(
+        "--approved-rebuild-digest",
+        default=None,
+        help="Approve the exact digest from --preview, including collection egress and model authority.",
+    )
     memory_revectorize_start_parser.set_defaults(func=run_memory_revectorize_start)
 
     memory_revectorize_cancel_parser = memory_revectorize_subcommands.add_parser(
@@ -120,6 +130,12 @@ def run_memory_revectorize_start(args: argparse.Namespace) -> int:
             expected_settings_revision=args.expected_settings_revision,
             plugin_source_roots=source_roots,
             actor_id=args.actor_id,
+            **({"preview_only": True} if getattr(args, "preview", False) else {}),
+            **(
+                {"approved_rebuild_digest": args.approved_rebuild_digest}
+                if getattr(args, "approved_rebuild_digest", None) is not None
+                else {}
+            ),
         )
     except Exception:
         print("Memory revectorization start failed.", file=sys.stderr)
@@ -134,7 +150,12 @@ def run_memory_revectorize_start(args: argparse.Namespace) -> int:
         print_memory_revectorization_status_result(status)
     elif result.job_id is not None and result.job_state in {"queued", "running"}:
         print("Memory revectorization foreground drive unavailable.", file=sys.stderr)
-    return 0 if memory_revectorization_start_cli_succeeded(result, status=status) else 1
+    return (
+        0
+        if result.result_state in {"ready", "compatible"}
+        or memory_revectorization_start_cli_succeeded(result, status=status)
+        else 1
+    )
 
 
 def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:

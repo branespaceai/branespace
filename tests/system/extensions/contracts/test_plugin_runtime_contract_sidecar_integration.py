@@ -302,6 +302,7 @@ class PluginRuntimeContractSidecarIntegrationTests(unittest.TestCase):
             installed = fixture.install_provider(
                 runtime_source=valid_runtime_source(fixture.contract_digest)
             )
+            self.assert_single_loaded_provider(fixture.load(), provider_id=PROVIDER_ID)
             assert installed.staged_root is not None
             installed.staged_root.rename(
                 installed.staged_root.with_name(installed.staged_root.name + ".unavailable")
@@ -316,6 +317,7 @@ class PluginRuntimeContractSidecarIntegrationTests(unittest.TestCase):
             installed = fixture.install_provider(
                 runtime_source=valid_runtime_source(fixture.contract_digest)
             )
+            self.assert_single_loaded_provider(fixture.load(), provider_id=PROVIDER_ID)
             assert installed.staged_root is not None
             staged_runtime = installed.staged_root / "runtime.py"
             staged_runtime.chmod(0o600)

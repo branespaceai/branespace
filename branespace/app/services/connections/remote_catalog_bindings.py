@@ -7,7 +7,10 @@ import uuid
 from dataclasses import dataclass, field
 
 from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.remote_catalog_discovery import (
+    RemoteCatalogDiscovery,
+    RemoteCatalogObservationChanged,
+)
 from branespace.app.services.plugin_runtime.dtos import ProviderHandlerReference
 from branespace.app.services.plugin_runtime.queries import (
     _ExactProviderRuntimeRouteSeal,
@@ -142,7 +145,11 @@ def remote_catalog_binding_choices(
                         "remote_source_binding_digest": selection.source_binding.digest,
                         "remote_client_binding_digest": selection.client_binding.digest,
                         "remote_tool_id": observed["remote_tool_id"],
-                        "remote_client_options_snapshot_id": selection.remote_client_options_snapshot_id,
+                        # A saved-connection review has fresh option selectors;
+                        # the Profile retains the canonical connection choice.
+                        "remote_client_options_snapshot_id": observation.requirement.saved_selection.payload[
+                            "remote_client_options_snapshot_id"
+                        ],
                         "provider_id": provider.provider_id,
                         "provider_plugin_id": provider.provider_plugin_id,
                         "capability_name": "mcp.tool.invoke",
@@ -207,14 +214,44 @@ class PreparedRemoteFunctionTool:
     binding: SavedToolBinding
     handler: ProviderHandlerReference
     _operation_id: str
+    _readiness_revision: int = field(compare=False)
     _catalog: RemoteCatalogDiscovery = field(compare=False)
     _route: _ExactProviderRuntimeRouteSeal = field(compare=False)
     _cutoff_ns: int = field(compare=False)
+    _expires_at_epoch_ms: int = field(compare=False)
+
+    def _require_lifetime_current(self) -> None:
+        """Check retained custody/deadlines only; never substitute for authority joins."""
+        if self._catalog._closed.is_set() or self._catalog._authority._closed:
+            raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable")
+        if (
+            time.monotonic_ns() >= self._cutoff_ns
+            or time.time_ns() // 1_000_000 >= self._expires_at_epoch_ms
+        ):
+            raise RemoteFunctionToolPreparationExpired("remote_tool_preparation_unavailable")
 
     def require_current(self) -> None:
+        self._require_current_with_observations({})
+
+    def _require_current_with_observations(self, observations) -> None:
+        """Share exact witness reads within one caller-owned checkpoint only."""
         try:
-            self._binding_observation(maintenance=True)
-            self._require_route_current()
+            with self._catalog._mounted.open_operation_scope() as scope:
+
+                def check():
+                    value = self.binding.payload
+                    key = (
+                        self._catalog,
+                        value["observed_catalog_revision"],
+                        value["remote_client_options_snapshot_id"],
+                        self._readiness_revision,
+                    )
+                    if key not in observations:
+                        observations[key] = self._binding_observation(maintenance=True)
+                    self._require_binding_observation_current(observations[key])
+                    self._require_route_current()
+
+                scope._run_while_active(check)
         except Exception:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
@@ -224,14 +261,23 @@ class PreparedRemoteFunctionTool:
             value["observed_catalog_revision"],
             value["remote_client_options_snapshot_id"],
             maintenance=maintenance,
+            readiness_revision=self._readiness_revision,
         )
+        self._require_binding_observation_current(item)
+        return item
+
+    def _require_binding_observation_current(self, item) -> None:
+        """Check each retained tool even when its exact witness is shared locally."""
+        try:
+            self._require_lifetime_current()
+        except RemoteFunctionToolUnavailable:
+            raise ValueError from None
         if (
             item.journal.record.payload["operation_id"] != self._operation_id
+            or item.readiness_revision != self._readiness_revision
             or item.generation is not self._route._runtime_snapshot
-            or time.monotonic_ns() >= self._cutoff_ns
         ):
             raise ValueError
-        return item
 
     def _require_route_current(self) -> None:
         _revalidate_exact_provider_runtime_route(
@@ -298,22 +344,40 @@ class RemoteFunctionToolUnavailable(RuntimeError):
     """Fixed metadata-preparation failure; never a remote effect outcome."""
 
 
+class RemoteFunctionToolCatalogChanged(RemoteFunctionToolUnavailable):
+    """A saved tool's catalog lineage requires explicit Profile review."""
+
+
+class RemoteFunctionToolPreparationExpired(RemoteFunctionToolUnavailable):
+    """The retained preparation crossed its original fixed deadline."""
+
+
 def prepare_remote_function_tools(
-    *, catalog: RemoteCatalogDiscovery | None, bindings: SavedToolBindingSet, home, roots, mounted
+    *,
+    catalog: RemoteCatalogDiscovery | None,
+    bindings: SavedToolBindingSet,
+    home,
+    roots,
+    mounted,
+    _retained: tuple[PreparedRemoteFunctionTool, ...] | None = None,
 ) -> tuple[PreparedRemoteFunctionTool, ...]:
-    """Validate saved remote selections in bounded catalog groups; perform no effects."""
+    """Validate selections in catalog groups; retain existing witness/cutoff on recheck."""
     try:
-        return _prepare_remote_tools(catalog, bindings, home, roots, mounted)
+        return _prepare_remote_tools(catalog, bindings, home, roots, mounted, _retained)
+    except RemoteCatalogObservationChanged:
+        raise RemoteFunctionToolCatalogChanged("profile_tools_changed") from None
     except Exception:
         raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
 
-def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
+def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained):
     if type(bindings) is not SavedToolBindingSet:
         raise ValueError
     selected = tuple(
         item for item in bindings.bindings if item.payload["source_class"] == "remote_mcp"
     )
+    if retained is not None and (type(retained) is not tuple or len(retained) != len(selected)):
+        raise ValueError
     if not selected:
         return ()
     if (
@@ -324,13 +388,27 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
     ):
         raise ValueError
     observations, prepared = {}, []
-    for binding in selected:
+    for index, binding in enumerate(selected):
         value = binding.payload
         revision = value["observed_catalog_revision"]
-        key = (revision, value["remote_client_options_snapshot_id"])
+        previous = None if retained is None else retained[index]
+        if previous is not None:
+            if (
+                type(previous) is not PreparedRemoteFunctionTool
+                or previous.binding != binding
+                or previous._catalog is not catalog
+            ):
+                raise ValueError
+            previous._require_lifetime_current()
+            previous._require_route_current()
+        key = (
+            revision,
+            value["remote_client_options_snapshot_id"],
+            None if previous is None else previous._readiness_revision,
+        )
         if key not in observations:
             observations[key] = catalog._saved_binding_observation_at(
-                revision, key[1], maintenance=True
+                revision, key[1], maintenance=True, readiness_revision=key[2]
             )
         observation = observations[key]
         _require_saved_binding_metadata(binding, observation)
@@ -355,9 +433,15 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted):
                 binding,
                 route._handler,
                 observation.journal.record.payload["operation_id"],
+                observation.readiness_revision,
                 catalog,
                 route,
-                observation.cutoff_ns,
+                observation.cutoff_ns
+                if previous is None
+                else min(observation.cutoff_ns, previous._cutoff_ns),
+                observation.expires_at_epoch_ms
+                if previous is None
+                else min(observation.expires_at_epoch_ms, previous._expires_at_epoch_ms),
             )
         )
     return tuple(prepared)

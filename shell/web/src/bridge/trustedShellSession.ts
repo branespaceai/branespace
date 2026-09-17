@@ -29,6 +29,10 @@ import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
 import { createPluginRegistryOperations } from "./pluginRegistryClient";
 import { createOnboardingOperations } from "./onboardingClient";
 import { createAgenticHostOperations } from "./agenticClient";
+import { createAgenticRunDefaultsOperations } from "./agenticRunDefaultsClient";
+import type { AgenticRunDefaultsOperations } from "../contracts/agenticRunDefaults";
+import type { MemoryRebuildOperations } from "../contracts/memoryRebuild";
+import { createMemoryRebuildOperations } from "./memoryRebuildClient";
 import { createMemoryManagerOperations } from "./memoryManagerClient";
 import { createDomainRecordOperations } from "./domainRecordClient";
 import { createSpatialSemanticRecordOperations } from "./spatialSemanticRecordClient";
@@ -48,6 +52,8 @@ import {
   parseToolPresenterDescriptor,
 } from "../presenter/functionToolProof";
 import { createDomainRecordAuthorityOperations } from "./domainRecordAuthorityClient";
+import { createFeedbackOperations } from "./feedbackClient";
+import type { FeedbackOperations } from "../contracts/feedback";
 import { createRelevanceAuthorizationOperations } from "./relevanceAuthorizationClient";
 import {
   signWebShellPresenterProof,
@@ -95,10 +101,12 @@ export interface TrustedCommandOperations
     PluginRegistryOperations,
     OnboardingOperations,
     AgenticHostOperations,
+    AgenticRunDefaultsOperations,
     DomainRecordOperations,
     SpatialSemanticRecordOperations,
     PluginViewOperations,
     MemoryManagerOperations,
+    MemoryRebuildOperations,
     DefaultConnectionCredentialOperations,
     ConnectionOperations,
     RemoteToolOperations,
@@ -106,6 +114,7 @@ export interface TrustedCommandOperations
     FunctionToolGrantOperations,
     DomainRecordAuthorityOperations,
     RelevanceAuthorizationOperations,
+    FeedbackOperations,
     Partial<BrowserBindingOperations> {}
 
 export interface TrustedShellSession {
@@ -270,6 +279,7 @@ export function createTrustedShellSession(
           headers: authorizedHeaders(requestOptions.headers),
           acceptedStatuses: requestOptions.acceptedStatuses,
           maxResponseBytes: requestOptions.maxResponseBytes,
+          errorDetails: requestOptions.errorDetails,
         }),
       );
     },
@@ -295,6 +305,7 @@ export function createTrustedShellSession(
           body: requestOptions.body,
           acceptedStatuses: requestOptions.acceptedStatuses,
           maxResponseBytes: requestOptions.maxResponseBytes,
+          errorDetails: requestOptions.errorDetails,
         }),
       );
     },
@@ -393,6 +404,13 @@ export function createTrustedShellSession(
     }
     return { metadata, key, generation };
   }
+  const functionToolGrants = createFunctionToolGrantOperations(routeClient, () => {
+    const metadata = retainedPresenterMetadata;
+    if (!isActive() || metadata === undefined) {
+      throw new Error("Presenter authority unavailable.");
+    }
+    return metadata.presenterSessionId;
+  });
   const functionTools = createFunctionToolConversationHost(routeClient, {
     current() {
       const { metadata, generation } = functionToolParent();
@@ -426,7 +444,7 @@ export function createTrustedShellSession(
       }
       return derived;
     },
-  });
+  }, functionToolGrants);
   const agentic = createAgenticHostOperations(routeClient, {
     currentMetadata() {
       const metadata = retainedPresenterMetadata;
@@ -471,7 +489,13 @@ export function createTrustedShellSession(
     ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
+    ...createAgenticRunDefaultsOperations(routeClient, () => {
+      const metadata = retainedPresenterMetadata;
+      if (!isActive() || metadata === undefined) throw new Error("Presenter authority unavailable.");
+      return metadata;
+    }),
     ...createMemoryManagerOperations(routeClient),
+    ...createMemoryRebuildOperations(routeClient),
     ...createDefaultConnectionCredentialOperations(routeClient),
     ...createConnectionOperations(routeClient),
     ...createOAuthConnectionOperations(routeClient, {
@@ -492,15 +516,10 @@ export function createTrustedShellSession(
       },
     }),
     ...createFunctionToolProfileOperations(routeClient),
-    ...createFunctionToolGrantOperations(routeClient, () => {
-      const metadata = retainedPresenterMetadata;
-      if (!isActive() || metadata === undefined) {
-        throw new Error("Presenter authority unavailable.");
-      }
-      return metadata.presenterSessionId;
-    }),
+    ...functionToolGrants,
     ...domainRecordAuthorities,
     ...createRelevanceAuthorizationOperations(routeClient),
+    ...createFeedbackOperations(routeClient),
     ...domainRecords,
     ...createSpatialSemanticRecordOperations(routeClient),
     ...createRelevanceSemanticRecordOperations(

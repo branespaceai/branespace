@@ -13,8 +13,12 @@ from branespace.app.services.plugin_runtime.requirement_normalization import (
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    FunctionToolContextEgressAuthorityScope,
+    ModelToolsAuthorityScope,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
@@ -31,6 +35,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
     sequential_agent_run_job_metadata,
     sequential_function_tool_context_egress_scope,
+    sequential_function_tool_context_egress_scope_v4,
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.agents.session_turns import (
@@ -108,7 +113,11 @@ def function_session_binding(profile=FUNCTION_TOOLS_PROFILE):
 class FunctionToolSessionV2Tests(unittest.TestCase):
     def test_v2_binding_joins_existing_authority_job_and_delegation_records(self):
         initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             seed = replace(_scope_seed(binding), execution_profile=profile)
             delegation = seed.materialize(
@@ -146,7 +155,11 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
                     validate_sequential_agent_run_job_metadata(dict(metadata) | {field: value})
 
     def test_recorded_function_tool_packages_are_closed_and_independent_of_live_admission(self):
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             seed = replace(_scope_seed(binding), execution_profile=profile)
             initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
@@ -229,7 +242,11 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
 
     def test_v3_context_scope_commits_exact_binding_model_and_host_selection_contracts(self):
         scopes = []
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             scope = sequential_function_tool_context_egress_scope(binding)
             self.assertEqual(
@@ -266,6 +283,239 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
         self.assertNotEqual(*scopes)
         with self.assertRaises(SequentialAgentSessionMetadataValidationError):
             sequential_function_tool_context_egress_scope(_binding())
+
+    def test_historical_v3_binding_and_scope_bytes_remain_frozen(self):
+        vectors = (
+            (
+                FUNCTION_TOOLS_PROFILE,
+                "4114bac497449ae9983e5f5bf3ba10e1d60768a6ddca1a469a4cc6242d0829a0",
+                "6fecdd29f09f1d0f55d35da14dbf2ce9b4358dc836f160c7793b28d4d19b549a",
+                "d0fed54ea5ab892a89f13e5a56f346191738d633306ea4bfc2fd3f7402fbb7ce",
+            ),
+            (
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                "0a26af6177a0cf471c3e7970a635a67b698fe1a52134c19b53591f93bd1fccb2",
+                "a8cac8cf6313b9acc89921703554ccde9b4091ea3000c81c8244070594f64a5c",
+                "e0e9ae13515c37e59e117a3f5cb501c599b79ab8211d72af6f5f31ae3ede1147",
+            ),
+        )
+        for profile, binding_digest, scope_digest, payload_digest in vectors:
+            with self.subTest(profile=profile):
+                binding = SequentialAgentRunBinding(function_session_binding(profile))
+                scope = sequential_function_tool_context_egress_scope(binding)
+                self.assertEqual(binding.digest, "sha256:" + binding_digest)
+                self.assertEqual(scope.digest, "sha256:" + scope_digest)
+                self.assertEqual(
+                    hashlib.sha256(canonical_json_bytes(scope.payload)).hexdigest(),
+                    payload_digest,
+                )
+                self.assertEqual(
+                    FunctionToolContextEgressAuthorityScope(scope.payload).schema_id,
+                    "agent.run.conversation_context_egress_authority_scope.v3",
+                )
+
+    def test_v4_disclosure_projection_omits_exactly_three_transient_handles(self):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
+            binding = SequentialAgentRunBinding(function_session_binding(profile))
+            before = to_json_compatible(binding.payload)
+            expected = to_json_compatible(binding.payload)
+            del expected["host_generation_id"]
+            del expected["computer_binding"]["host_generation_id"]
+            del expected["computer_binding"]["resource_reference"]
+            digest = (
+                "sha256:"
+                + hashlib.sha256(
+                    canonical_json_bytes(
+                        {
+                            "canonical_json_protocol": "branespace.canonical_json.v1",
+                            "digest_protocol": "agent.run.function_tool_disclosure_binding.v1",
+                            "binding": expected,
+                        }
+                    )
+                ).hexdigest()
+            )
+            old = sequential_function_tool_context_egress_scope(binding)
+            scope = sequential_function_tool_context_egress_scope_v4(binding)
+            old_payload = to_json_compatible(old.payload)
+            del old_payload["agent_run_binding_v2_digest"]
+            old_payload.update(schema_version=4, agent_run_disclosure_binding_v1_digest=digest)
+            self.assertEqual(scope.payload, old_payload)
+            self.assertEqual(
+                scope.schema_id, "agent.run.conversation_context_egress_authority_scope.v4"
+            )
+            self.assertNotEqual(scope.digest, old.digest)
+            self.assertEqual(binding.payload, before)
+            for rotate_generation, rotate_resource in ((True, False), (False, True), (True, True)):
+                changed = to_json_compatible(binding.payload)
+                if rotate_generation:
+                    changed["host_generation_id"] = changed["computer_binding"][
+                        "host_generation_id"
+                    ] = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+                if rotate_resource:
+                    changed["computer_binding"]["resource_reference"] = (
+                        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+                    )
+                rebound = SequentialAgentRunBinding(changed)
+                self.assertNotEqual(rebound.digest, binding.digest)
+                self.assertNotEqual(
+                    sequential_function_tool_context_egress_scope(rebound).digest, old.digest
+                )
+                self.assertEqual(
+                    sequential_function_tool_context_egress_scope_v4(rebound).payload, scope.payload
+                )
+
+    def test_v4_scope_keeps_valid_semantic_binding_changes_distinct(self):
+        original = function_session_binding()
+        original_scope = sequential_function_tool_context_egress_scope_v4(
+            SequentialAgentRunBinding(original)
+        )
+        other_digest = "sha256:" + "f" * 64
+        alternatives = []
+        for field in (
+            "agent_manifest_digest",
+            "agent_runtime_artifact_revision",
+            "model_manifest_digest",
+            "model_runtime_artifact_revision",
+        ):
+            alternatives.append((field, original | {field: other_digest}))
+        alternatives.append(
+            ("agent_settings_revision", original | {"agent_settings_revision": "changed"})
+        )
+        for field in ("agent_provider_id", "agent_provider_plugin_id"):
+            value = original | {field: "ai.example.changed"}
+            value["runtime_requirement_digest"] = AgentRunSequentialRuntimeRequirementDescriptor(
+                provider_id=value["agent_provider_id"],
+                provider_plugin_id=value["agent_provider_plugin_id"],
+                execution_profile=value["execution_profile"],
+            ).digest
+            alternatives.append((field, value))
+        for group, field, binding_field in (
+            ("model", "model_id", "model_id"),
+            ("provider", "provider_id", "model_provider_id"),
+            ("provider", "provider_plugin_id", "model_provider_plugin_id"),
+        ):
+            value = to_json_compatible(original)
+            value[binding_field] = value["model_tools_authority_scope"][group][field] = (
+                "ai.example.changed"
+            )
+            value["model_authority_scope_digest"] = ModelToolsAuthorityScope(
+                value["model_authority_scope_schema_id"], value["model_tools_authority_scope"]
+            ).digest
+            alternatives.append((binding_field, value))
+        for field in (
+            "provider_id",
+            "provider_plugin_id",
+            "provider_resource_id",
+            "resource_descriptor_revision",
+            "resource_descriptor_digest",
+            "physical_resource_lock_id",
+            "principal_digest",
+            "policy_digest",
+            "limits_digest",
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+        ):
+            value = to_json_compatible(original)
+            value["computer_binding"][field] = (
+                other_digest
+                if field.endswith("_digest")
+                or field == "runtime_artifact_revision"
+                or field == "physical_resource_lock_id"
+                else "ai.example.changed"
+            )
+            alternatives.append(("computer_binding." + field, value))
+        bound_memory = original | {
+            "memory_mode": "bound",
+            "memory_plugin_id": "plugin.memory.example",
+            "memory_scope_id": "memory.scope.example",
+            "memory_scope_digest": other_digest,
+            "memory_recall_provider_id": "memory.recall.example",
+            "memory_recall_binding_digest": other_digest,
+            "memory_recall_authority_scope_digest": other_digest,
+            "memory_observe_provider_id": "memory.observe.example",
+            "memory_observe_binding_digest": other_digest,
+            "memory_observe_authority_scope_digest": other_digest,
+            "memory_recipient_id": "agent.memory_recipient.sequential_agent.v1",
+            "memory_downstream_flow_id": "agent.memory_downstream_flow.sequential_bound_model.v1",
+            "memory_policy_id": "agent.memory_policy.persistence_admitted.v1",
+            "memory_limits_id": "agent.memory_limits.bounded.v1",
+            "memory_recall_dependency_id": "agent.memory_dependency.recall.v1",
+            "memory_observe_dependency_id": "agent.memory_dependency.observe.v1",
+        }
+        alternatives.append(("memory_mode", bound_memory))
+        bound_scope = sequential_function_tool_context_egress_scope_v4(
+            SequentialAgentRunBinding(bound_memory)
+        )
+        for field in (
+            "memory_plugin_id",
+            "memory_scope_id",
+            "memory_scope_digest",
+            "memory_recall_provider_id",
+            "memory_recall_binding_digest",
+            "memory_recall_authority_scope_digest",
+            "memory_observe_provider_id",
+            "memory_observe_binding_digest",
+            "memory_observe_authority_scope_digest",
+        ):
+            changed = bound_memory | {field: DIGEST if field.endswith("_digest") else "changed"}
+            with self.subTest(field=field):
+                self.assertNotEqual(
+                    sequential_function_tool_context_egress_scope_v4(
+                        SequentialAgentRunBinding(changed)
+                    ).digest,
+                    bound_scope.digest,
+                )
+        for field, value in alternatives:
+            with self.subTest(field=field):
+                changed = SequentialAgentRunBinding(value)
+                self.assertNotEqual(
+                    sequential_function_tool_context_egress_scope_v4(changed).digest,
+                    original_scope.digest,
+                )
+
+    def test_v3_and_v4_scope_forms_are_closed_and_validate_before_projection(self):
+        binding = SequentialAgentRunBinding(function_session_binding())
+        for helper, current_field, foreign_field in (
+            (
+                sequential_function_tool_context_egress_scope,
+                "agent_run_binding_v2_digest",
+                "agent_run_disclosure_binding_v1_digest",
+            ),
+            (
+                sequential_function_tool_context_egress_scope_v4,
+                "agent_run_disclosure_binding_v1_digest",
+                "agent_run_binding_v2_digest",
+            ),
+        ):
+            scope = helper(binding)
+            payload = to_json_compatible(scope.payload)
+            swapped = dict(payload)
+            del swapped[current_field]
+            swapped[foreign_field] = DIGEST
+            for invalid in (
+                payload | {"unknown": DIGEST},
+                payload | {foreign_field: DIGEST},
+                swapped,
+                payload | {"schema_version": 7 - payload["schema_version"]},
+                payload | {"schema_version": True},
+                payload | {current_field: None},
+            ):
+                with (
+                    self.subTest(schema=scope.schema_id, invalid=invalid.keys()),
+                    self.assertRaises(AgentToolContractValidationError),
+                ):
+                    FunctionToolContextEgressAuthorityScope(invalid)
+        with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+            sequential_function_tool_context_egress_scope_v4(_binding())
+        for change in ({"host_generation_id": str(uuid4())}, {"host_generation_id": "invalid"}):
+            with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+                sequential_function_tool_context_egress_scope_v4(
+                    SequentialAgentRunBinding(dict(binding.payload) | change)
+                )
 
     def test_worker_declaration_requires_explicit_leaf_opt_in_and_cannot_downgrade_it(self):
         context = RuntimeRegistrationContext(plugin_id="ai.example.agent")
@@ -316,7 +566,11 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
         )
 
     def test_both_explicit_profiles_parse_without_publishing_live_defaults(self):
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             self.assertEqual(binding.payload["schema_version"], 2)
             self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES)
@@ -346,7 +600,11 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             SequentialAgentRunBinding(dict(previous.payload) | {"function_tool_bindings": []})
 
     def test_v2_runtime_requirement_keeps_existing_roles_and_exact_leaf_opt_in(self):
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
             requirement = AgentRunSequentialRuntimeRequirementDescriptor(
                 provider_id="fixture.agent",
                 provider_plugin_id="fixture.agent",

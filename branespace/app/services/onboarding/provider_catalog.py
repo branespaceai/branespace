@@ -18,9 +18,10 @@ LOCAL_COMPUTER_PROVIDER_ID = f"{LOCAL_COMPUTER_PLUGIN_ID}.current_user"
 SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 DOMAIN_RECORDS_STEWARD_PLUGIN_ID = "ai.branespace.core.domain_records"
 RELEVANCE_STEWARD_PLUGIN_ID = "ai.branespace.core.relevance"
-LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
+LOCAL_RELEVANCE_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 SOURCE_READINESS = "source"
 RUNTIME_READINESS = "runtime"
+ACTIVATION_READINESS = "activation"
 OLLAMA_SUGGESTED_BASE_URL = "http://127.0.0.1:11434"
 
 
@@ -28,7 +29,7 @@ OLLAMA_SUGGESTED_BASE_URL = "http://127.0.0.1:11434"
 class OnboardingFoundationDefinition:
     plugin_id: str
     label: str
-    readiness_requirement: Literal["source", "runtime"]
+    readiness_requirement: Literal["source", "activation", "runtime"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +49,11 @@ class OnboardingProviderDefinition:
 
 
 ONBOARDING_FOUNDATIONS = (
+    OnboardingFoundationDefinition(
+        plugin_id="ai.branespace.core.conversations",
+        label="Conversation message source",
+        readiness_requirement=ACTIVATION_READINESS,
+    ),
     OnboardingFoundationDefinition(
         plugin_id="ai.branespace.core.models",
         label="Core model contracts",
@@ -104,10 +110,15 @@ ONBOARDING_FOUNDATIONS = (
         readiness_requirement=RUNTIME_READINESS,
     ),
     OnboardingFoundationDefinition(
-        plugin_id=LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID,
-        label="Local spatial semantics",
+        plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
+        label="Local vector relevance",
         readiness_requirement=RUNTIME_READINESS,
     ),
+)
+ONBOARDING_ACTIVATION_ONLY_PLUGIN_IDS = frozenset(
+    foundation.plugin_id
+    for foundation in ONBOARDING_FOUNDATIONS
+    if foundation.readiness_requirement == ACTIVATION_READINESS
 )
 ONBOARDING_SOURCE_ONLY_PLUGIN_IDS = frozenset(
     foundation.plugin_id

@@ -49,6 +49,7 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
     _MemoryObserveContextSnapshot,
     _MemoryObserveParticipantInvocationResult,
     _MemoryObserveProviderContext,
+    _MemoryObserveStructuredProviderContext,
 )
 from branespace.app.services.memory.operation_invocations.observe_outcomes import (
     _document_embedding_child,
@@ -71,6 +72,7 @@ from branespace.app.services.memory.operation_invocations.profile_coordination i
     _PreparedMemoryObserveProfileCoordination,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTURED_CONTRACT_ID
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
@@ -158,18 +160,22 @@ def _invoke_memory_observe_profile_participant(
             or type(participant) is not PreparedMemoryObserveParticipant
         ):
             raise ValueError
+        participant_snapshot = prepared_owner._participant_snapshot(participant)
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
+        )
         resolved_home, source_roots = _validate_structural_inputs(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             envelope=envelope,
             operation_id=operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
         )
         execution_profile = _resolve_memory_observe_execution_profile(
-            participant=participant,
+            participant=metadata,
         )
 
         if not execution_profile.persistence_admitted:
@@ -193,6 +199,7 @@ def _invoke_memory_observe_profile_participant(
                     operation_id=operation_id,
                     parent_operation_id=envelope.causal_exclusion_id,
                     participant=participant,
+                    participant_snapshot=participant_snapshot,
                 )
             except TransactionOutcomeUnknownError:
                 result = _result("outcome_unknown")
@@ -289,11 +296,17 @@ def _run_memory_observe_profile_participant(
     """Run one claimed profile Observe effect without generic rederivation."""
 
     try:
+        if type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination:
+            raise ValueError
+        participant_snapshot = prepared_owner._participant_snapshot(participant)
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
+        )
         resolved_home, source_roots = _validate_structural_inputs(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             envelope=envelope,
             operation_id=operation_id,
             command_origin=command_origin,
@@ -311,7 +324,7 @@ def _run_memory_observe_profile_participant(
             or admitted_lane.operation_nonce != operation_id
             or not callable(profile_revalidation)
             or not _resolve_memory_observe_execution_profile(
-                participant=participant
+                participant=metadata
             ).persistence_admitted
         ):
             raise ValueError
@@ -335,8 +348,8 @@ def _run_memory_observe_profile_participant(
             lane_custody=lane_custody,
             admitted_lane=admitted_lane,
         )
-        retention_inference_child = _retention_inference_child(participant)
-        document_embedding_child = _document_embedding_child(participant)
+        retention_inference_child = _retention_inference_child(metadata)
+        document_embedding_child = _document_embedding_child(metadata)
     except Exception:
         return _result("unavailable")
 
@@ -346,6 +359,7 @@ def _run_memory_observe_profile_participant(
             operation_id=operation_id,
             parent_operation_id=envelope.causal_exclusion_id,
             participant=participant,
+            participant_snapshot=participant_snapshot,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")
@@ -375,7 +389,7 @@ def _run_memory_observe_profile_participant(
             app_home=resolved_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             database_operation=operation,
             provider_database=operation.provider_context,
             retention_inference_child=retention_inference_child,
@@ -389,17 +403,24 @@ def _run_memory_observe_profile_participant(
             outer_revalidation=revalidate_outer_flow,
             profile_revalidation=profile_revalidation,
         )
-        provider_context = _MemoryObserveProviderContext(
+        context_type = (
+            _MemoryObserveStructuredProviderContext
+            if retention_inference_child is not None
+            and retention_inference_child.provider_contract.contract_id
+            == MODEL_INFER_STRUCTURED_CONTRACT_ID
+            else _MemoryObserveProviderContext
+        )
+        provider_context = context_type(
             controller=controller,
-            memory_scope_id=participant.selection.memory_scope.memory_scope_id,
+            memory_scope_id=metadata.selection.memory_scope.memory_scope_id,
             causal_exclusion_id=envelope.causal_exclusion_id,
             observation_id=envelope.observation_id,
-            operation_binding_digest=participant.binding.digest,
+            operation_binding_digest=metadata.binding.digest,
         )
         handler_failed = False
         handler_entered = True
         try:
-            raw_response = participant.handler.handler(envelope.request, provider_context)
+            raw_response = metadata.handler.handler(envelope.request, provider_context)
         except Exception:
             handler_failed = True
             raw_response = None
@@ -631,7 +652,14 @@ def _run_memory_observe_participant(
             vault=vault,
             outer_revalidation=revalidate_outer_flow,
         )
-        provider_context = _MemoryObserveProviderContext(
+        context_type = (
+            _MemoryObserveStructuredProviderContext
+            if retention_inference_child is not None
+            and retention_inference_child.provider_contract.contract_id
+            == MODEL_INFER_STRUCTURED_CONTRACT_ID
+            else _MemoryObserveProviderContext
+        )
+        provider_context = context_type(
             controller=controller,
             memory_scope_id=provider_participant.selection.memory_scope.memory_scope_id,
             causal_exclusion_id=envelope.causal_exclusion_id,

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import sqlite3
+from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import asdict
 from itertools import permutations
 
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite._dependency_memo import _DependencyMemo
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore, brane_from_row
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     RecipientAcceptancePersistenceError,
     SQLiteRecipientAcceptanceStore,
@@ -16,7 +18,7 @@ from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemote
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore, relation_from_rows
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
@@ -57,8 +59,20 @@ class CatalogPersistenceUnavailable(RuntimeError):
     """Fixed diagnostic; canonical payloads and database errors stay private."""
 
 
+class CatalogObservationChanged(CatalogPersistenceUnavailable):
+    """A validated later catalog permanently invalidated the selected lineage."""
+
+
 class CatalogCompareAndSetLost(CatalogPersistenceUnavailable):
     """The exact catalog prefix cannot make the requested transition."""
+
+
+_catalog_get_memo = _DependencyMemo(
+    maximum_queries=4096,
+    maximum_entry_bytes=16 * 1024 * 1024,
+    maximum_total_bytes=64 * 1024 * 1024,
+    maximum_entries=128,
+)
 
 
 class SQLiteCatalogOperationStore:
@@ -71,62 +85,293 @@ class SQLiteCatalogOperationStore:
     def get(self, operation_id: str) -> CatalogOperation | None:
         require_correlation_id(operation_id)
         with self._read_snapshot():
-            current, first = self._lineage(operation_id)
-            brane, relation = (
-                self._branes.get_brane(operation_id),
-                self._relations.get_relation(operation_id),
+            if not self._memo_eligible():
+                return self._get_snapshot(operation_id)
+
+            def reconstruct(connection):
+                if connection is self._connection:
+                    return self._get_snapshot(operation_id)
+                recorded = SQLiteCatalogOperationStore(connection, transactions=self._transactions)
+                return recorded._get_snapshot(operation_id)
+
+            return _catalog_get_memo.read(
+                self._connection,
+                key=(operation_id, SQLiteCatalogOperationStore._get_snapshot),
+                reconstruct=reconstruct,
+                retain=lambda result: type(result) is CatalogOperation,
             )
-            if current is None:
-                if brane is not None or relation is not None:
-                    raise ValueError
-                return None
-            self._require_brane(brane, first)
-            if relation is None or (
-                relation.relation_type,
-                relation.participants,
-                relation.source_event_id,
-                relation.weight,
-                relation.schema_version,
-            ) != (
-                CATALOG_OPERATION_RELATION,
-                self._participants(current.record, first),
-                first.id,
-                1.0,
-                1,
+
+    def get_many(self, operation_ids: tuple[str, ...]) -> tuple[CatalogOperation | None, ...]:
+        """Read at most 64 historical operations with one bounded set of SQL reads.
+
+        This is journal/projection validation only. Current authority and credential
+        custody remain the responsibility of their existing live checks.
+        """
+        if type(operation_ids) is not tuple or len(operation_ids) > 64:
+            raise ValueError("catalog batch requires at most 64 operation identities")
+        for identity in operation_ids:
+            require_correlation_id(identity)
+        if not operation_ids:
+            return ()
+        with self._read_snapshot():
+            if not self._memo_eligible() or (
+                type(self._connection) is not sqlite3.Connection
+                or self._connection.row_factory is not sqlite3.Row
+                or self._connection.text_factory is not str
             ):
+                return tuple(self.get(identity) for identity in operation_ids)
+
+            return self._get_batch_snapshot(operation_ids)
+
+    def _get_batch_snapshot(self, identities):
+        # Read the same complete inputs as _get_snapshot; index only within this
+        # SQLite snapshot. SQL dependency renewal includes all projection rows,
+        # not merely a journal head, so same-head corruption also invalidates reuse.
+        def fetch(sql, parameters):
+            cursor = self._connection.execute(sql, parameters)
+            try:
+                return cursor.description, cursor.fetchall()
+            finally:
+                cursor.close()
+
+        marks = ",".join("?" for _ in identities)
+        # Drive the existing expression index once per requested identity. A bulk
+        # IN filter otherwise chooses a scan of every catalog event at this size.
+        unique_identities = tuple(dict.fromkeys(identities))
+        values = ",".join("(?)" for _ in unique_identities)
+        lineage_description, lineage_rows = fetch(
+            f"""SELECT events.*, json_extract(payload_json, '$.operation_id') AS operation_identity,
+                    json_extract(payload_json, '$.record.connection_revision') AS connection_revision,
+                    json_extract(payload_json, '$.record.grant_event_revision') AS grant_event_revision
+                FROM (VALUES {values}) AS requested CROSS JOIN events
+                WHERE event_type IN (
+                    'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
+                    'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
+                AND json_extract(payload_json, '$.operation_id') = requested.column1
+                ORDER BY sequence LIMIT ?""",
+            (*unique_identities, len(unique_identities) * 3 + 1),
+        )
+        lineages, parent_sequences = defaultdict(list), set()
+        for row in lineage_rows:
+            lineages[row["operation_identity"]].append(row)
+        for rows in lineages.values():
+            if len(rows) > 3:
                 raise ValueError
-            related = tuple(
-                item
-                for item in self._relations.list_relations_for_brane(operation_id)
-                if item.relation_type == CATALOG_OPERATION_RELATION
+            parent_sequences.update(
+                (rows[0]["connection_revision"], rows[0]["grant_event_revision"])
             )
-            if related != (relation,):
-                raise ValueError
-            expected_adjacency = sorted(
+        parent_marks = ",".join("?" for _ in parent_sequences)
+        parent_description, parent_rows = fetch(
+            f"SELECT * FROM events WHERE sequence IN ({parent_marks}) ORDER BY sequence",
+            tuple(sorted(parent_sequences)),
+        )
+        parents = {row["sequence"]: row for row in parent_rows}
+        brane_description, brane_rows = fetch(
+            f"SELECT id, brane_type, source_event_id, created_at FROM branes WHERE id IN ({marks}) ORDER BY id",
+            identities,
+        )
+        branes = {row["id"]: row for row in brane_rows}
+        relation_query = f"""SELECT id, relation_type, source_event_id, created_at, weight, schema_version
+            FROM relations WHERE id IN ({marks}) OR id IN (
+                SELECT relation_id FROM relation_participants
+                WHERE target_type = 'brane' AND target_id IN ({marks}))"""
+        relation_description, relation_rows = fetch(
+            relation_query + " ORDER BY created_at, id", (*identities, *identities)
+        )
+        relations = {row["id"]: row for row in relation_rows}
+        participant_description, participant_rows = fetch(
+            f"""SELECT relation_id, role, target_type, target_id, position
+                FROM relation_participants WHERE relation_id IN (
+                    SELECT id FROM ({relation_query})) ORDER BY relation_id, position""",
+            (*identities, *identities),
+        )
+        participants, adjacency = defaultdict(list), defaultdict(list)
+        for row in participant_rows:
+            participants[row["relation_id"]].append(row)
+        adjacency_description, adjacency_rows = fetch(
+            f"SELECT * FROM relation_adjacency WHERE relation_id IN ({marks}) ORDER BY relation_id",
+            identities,
+        )
+        for row in adjacency_rows:
+            adjacency[row["relation_id"]].append(row)
+
+        def relation(identity):
+            row = relations.get(identity)
+            return None if row is None else relation_from_rows(row, participants[identity])
+
+        related_rows = defaultdict(list)
+        for row in relation_rows:
+            targets = {
+                participant["target_id"]
+                for participant in participants[row["id"]]
+                if participant["target_type"] == "brane"
+            }
+            for target in targets:
+                related_rows[target].append(row["id"])
+
+        def related(identity):
+            return tuple(relation(related_id) for related_id in related_rows[identity])
+
+        def reconstruct(identity):
+            current, first, expected_participants = self._replay_lineage(
+                identity, lineages[identity], parents=parents
+            )
+            row = branes.get(identity)
+            return self._validated_snapshot(
+                current,
+                first,
+                expected_participants,
+                None if row is None else brane_from_row(row),
+                relation(identity),
+                read_related=lambda: related(identity),
+                read_adjacency=lambda: adjacency[identity],
+            )
+
+        def present(row):
+            return () if row is None else (row,)
+
+        observations = []
+        for identity in identities:
+            rows = lineages[identity]
+            parent_ids = (
+                ()
+                if not rows
+                else (rows[0]["connection_revision"], rows[0]["grant_event_revision"])
+            )
+            observations.append(
                 (
-                    a.target_type.value,
-                    a.target_id,
-                    relation.relation_type,
-                    first.sequence,
-                    relation.id,
-                    b.role,
-                    b.target_type.value,
-                    b.target_id,
-                    relation.created_at,
-                    first.id,
+                    identity,
+                    (
+                        (lineage_description, rows),
+                        *(
+                            (parent_description, present(parents.get(parent_id)))
+                            for parent_id in parent_ids
+                        ),
+                        (brane_description, present(branes.get(identity))),
+                        (relation_description, present(relations.get(identity))),
+                        (participant_description, participants[identity]),
+                        (
+                            relation_description,
+                            tuple(relations[related_id] for related_id in related_rows[identity]),
+                        ),
+                        (
+                            participant_description,
+                            tuple(
+                                row
+                                for related_id in related_rows[identity]
+                                for row in participants[related_id]
+                            ),
+                        ),
+                        (adjacency_description, adjacency[identity]),
+                    ),
                 )
-                for a, b in permutations(relation.participants, 2)
             )
-            actual_adjacency = self._connection.execute(
-                "SELECT * FROM relation_adjacency WHERE relation_id = ?",
-                (operation_id,),
-            ).fetchall()
-            if sorted(tuple(row) for row in actual_adjacency) != expected_adjacency:
+        return _catalog_get_memo._read_observed_batch(
+            key=(identities[0], SQLiteCatalogOperationStore._get_batch_snapshot),
+            observations=observations,
+            reconstruct=reconstruct,
+            retain=lambda result: type(result) is CatalogOperation,
+        )
+
+    def _memo_eligible(self):
+        # Custom storage readers keep their original execution and dependencies.
+        return (
+            type(self) is SQLiteCatalogOperationStore
+            and set(vars(self))
+            == {"_connection", "_transactions", "_events", "_branes", "_relations"}
+            and all(
+                type(store) is expected
+                and set(vars(store)) == {"_connection"}
+                and store._connection is self._connection
+                for store, expected in (
+                    (self._events, SQLiteEventStore),
+                    (self._branes, SQLiteBraneStore),
+                    (self._relations, SQLiteRelationStore),
+                )
+            )
+        )
+
+    def _get_uncached(self, operation_id: str) -> CatalogOperation | None:
+        """Repair and post-write checks always reconstruct inside the same envelope."""
+        require_correlation_id(operation_id)
+        with self._read_snapshot():
+            return self._get_snapshot(operation_id)
+
+    def _get_snapshot(self, operation_id: str) -> CatalogOperation | None:
+        current, first, participants = self._lineage(operation_id)
+        brane, relation = (
+            self._branes.get_brane(operation_id),
+            self._relations.get_relation(operation_id),
+        )
+        return self._validated_snapshot(
+            current,
+            first,
+            participants,
+            brane,
+            relation,
+            read_related=lambda: self._relations.list_relations_for_brane(operation_id),
+            read_adjacency=lambda: self._connection.execute(
+                "SELECT * FROM relation_adjacency WHERE relation_id = ?", (operation_id,)
+            ).fetchall(),
+        )
+
+    def _validated_snapshot(
+        self, current, first, participants, brane, relation, *, read_related, read_adjacency
+    ):
+        if current is None:
+            if brane is not None or relation is not None:
                 raise ValueError
-            return current
+            return None
+        self._require_brane(brane, first)
+        if relation is None or (
+            relation.relation_type,
+            relation.participants,
+            relation.source_event_id,
+            relation.weight,
+            relation.schema_version,
+        ) != (
+            CATALOG_OPERATION_RELATION,
+            participants,
+            first.id,
+            1.0,
+            1,
+        ):
+            raise ValueError
+        related = tuple(
+            item for item in read_related() if item.relation_type == CATALOG_OPERATION_RELATION
+        )
+        if related != (relation,):
+            raise ValueError
+        expected_adjacency = sorted(
+            (
+                a.target_type.value,
+                a.target_id,
+                relation.relation_type,
+                first.sequence,
+                relation.id,
+                b.role,
+                b.target_type.value,
+                b.target_id,
+                relation.created_at,
+                first.id,
+            )
+            for a, b in permutations(relation.participants, 2)
+        )
+        actual_adjacency = read_adjacency()
+        if sorted(tuple(row) for row in actual_adjacency) != expected_adjacency:
+            raise ValueError
+        return current
 
     def observation_at(self, revision: int) -> CatalogOperation:
         """Resolve one exact canonical observation; never reconstruct its contents."""
+        with self._read_snapshot():
+            current = self.historical_observation_at(revision)
+            if self.require_observation_current(current) != revision:
+                raise ValueError
+            return current
+
+    def historical_observation_at(self, revision: int) -> CatalogOperation:
+        """Inspect saved lineage only; this establishes no currentness or custody."""
         with self._read_snapshot():
             if type(revision) is not int or not 0 < revision < 2**63:
                 raise ValueError
@@ -143,7 +388,6 @@ class SQLiteCatalogOperationStore:
                 current is None
                 or current.state != "observed"
                 or current.terminal_fact != event.payload
-                or self.require_observation_current(current) != revision
             ):
                 raise ValueError
             return current
@@ -172,7 +416,81 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             return result
 
+    def saved_observation_with_readiness(self, revision: int, *, readiness_revision=None):
+        original, revision, readiness, _ = self.saved_observation_with_readiness_and_authorization(
+            revision, readiness_revision=readiness_revision
+        )
+        return original, revision, readiness
+
+    def saved_observation_with_readiness_and_authorization(
+        self, revision: int, *, readiness_revision=None
+    ):
+        """Retain selected lineage and join one equivalent admitted readiness fact.
+
+        A caller without a pinned readiness revision may use the latest observation.
+        Rechecking the original first preserves permanent mismatch quarantine even
+        when a later catalog changes back. Neither path recovers catalog contents.
+        """
+        with self._read_snapshot():
+            original = self.historical_observation_at(revision)
+            original_revision, authorization = self._require_observation_current(original)
+            if original_revision != revision:
+                raise ValueError
+            value = original.record.payload
+            if readiness_revision is None:
+                # Match the existing partial index predicate for operation-id seeks;
+                # the narrower equality alone makes SQLite rescan every reservation.
+                row = self._connection.execute(
+                    """SELECT later.sequence FROM events AS later JOIN events AS reserved
+                       ON reserved.event_type IN (
+                           'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
+                           'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
+                       AND reserved.event_type = 'kernel.agent_tool.catalog.reserved'
+                       AND json_extract(reserved.payload_json, '$.operation_id') =
+                           json_extract(later.payload_json, '$.operation_id')
+                       WHERE later.event_type = 'kernel.agent_tool.catalog.observed'
+                       AND later.sequence >= ?
+                       AND json_extract(later.payload_json, '$.source_binding_digest') = ?
+                       AND json_extract(later.payload_json, '$.client_binding_digest') = ?
+                       AND json_extract(reserved.payload_json, '$.record.connection_id') = ?
+                       ORDER BY later.sequence DESC LIMIT 1""",
+                    (
+                        revision,
+                        value["authority_scope"]["remote_source_binding_digest"],
+                        value["authority_scope"]["remote_client_binding_digest"],
+                        value["connection_id"],
+                    ),
+                ).fetchone()
+                if row is None:
+                    raise ValueError
+                readiness_revision = row["sequence"]
+            if type(readiness_revision) is not int or readiness_revision < revision:
+                raise ValueError
+            readiness = (
+                original
+                if readiness_revision == revision
+                else self.historical_observation_at(readiness_revision)
+            )
+            # Original currentness already validates this recipient and every
+            # later mismatch in this read snapshot. An exact equivalent witness
+            # still needs its own full journal/projections, but no second replay
+            # of the same OAuth authorization history or recipient evidence.
+            if (
+                readiness.record.payload["authority_scope"] != value["authority_scope"]
+                or readiness.record.payload["connection_id"] != value["connection_id"]
+                or readiness.record.payload["connection_revision"] != value["connection_revision"]
+                or readiness.record.grant != original.record.grant
+                or readiness.terminal_fact["catalog_digest"]
+                != original.terminal_fact["catalog_digest"]
+            ):
+                raise CatalogPersistenceUnavailable("catalog_observation_changed")
+            return original, readiness_revision, readiness, authorization
+
     def require_observation_current(self, expected: CatalogOperation) -> int:
+        revision, _ = self._require_observation_current(expected)
+        return revision
+
+    def _require_observation_current(self, expected: CatalogOperation):
         """A later observed mismatch permanently invalidates this observation.
 
         Compare the same source/client/connection across operation identities,
@@ -184,7 +502,7 @@ class SQLiteCatalogOperationStore:
             if type(expected) is not CatalogOperation or expected.state != "observed":
                 raise ValueError
             value = expected.record.payload
-            self._require_recipient(expected.record, observation=True)
+            authorization = self._require_recipient(expected.record, observation=True)
             if self.get(value["operation_id"]) != expected:
                 raise ValueError
             own = self._connection.execute(
@@ -197,7 +515,10 @@ class SQLiteCatalogOperationStore:
             ).fetchone()
             conflict = self._connection.execute(
                 """SELECT later.payload_json FROM events AS later JOIN events AS reserved
-                   ON reserved.event_type = 'kernel.agent_tool.catalog.reserved'
+                   ON reserved.event_type IN (
+                       'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
+                       'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
+                   AND reserved.event_type = 'kernel.agent_tool.catalog.reserved'
                    AND json_extract(reserved.payload_json, '$.operation_id') =
                        json_extract(later.payload_json, '$.operation_id')
                    WHERE later.event_type = 'kernel.agent_tool.catalog.observed'
@@ -222,18 +543,33 @@ class SQLiteCatalogOperationStore:
                 current = self.get(fact["operation_id"])
                 if current is None or current.state != "observed":
                     raise ValueError
-                raise CatalogPersistenceUnavailable("catalog_observation_changed")
-            return own["sequence"]
+                raise CatalogObservationChanged("catalog_observation_changed")
+            return own["sequence"], authorization
 
     def require_dispatch_current(self, expected: CatalogOperation) -> CatalogOperation:
         """Read the exact still-authorized dispatch before credential use or admission."""
         with self._read_snapshot():
-            if type(expected) is not CatalogOperation or expected.state != "dispatch_started":
-                raise ValueError
-            if self.get(expected.record.payload["operation_id"]) != expected:
-                raise ValueError
+            self._require_dispatch(expected)
             self._require_current(expected.record)
             return expected
+
+    def require_oauth_dispatch_current(self, expected: CatalogOperation):
+        """Return the canonical OAuth read only after all dispatch checks pass."""
+        with self._read_snapshot():
+            self._require_dispatch(expected)
+            if expected.record.payload["credential_fences"]["credential_revision"] is None:
+                raise ValueError
+            authorization = self._require_current(expected.record)
+            if authorization is None:
+                raise ValueError
+            snapshot, metadata = authorization
+            return expected, snapshot, metadata
+
+    def _require_dispatch(self, expected):
+        if type(expected) is not CatalogOperation or expected.state != "dispatch_started":
+            raise ValueError
+        if self.get(expected.record.payload["operation_id"]) != expected:
+            raise ValueError
 
     def reserve(self, *, scope, record: CatalogOperationRecord) -> CatalogOperation:
         with self._mutation(scope):
@@ -246,7 +582,7 @@ class SQLiteCatalogOperationStore:
             self._branes.create_brane(
                 brane_id=identity, brane_type=CATALOG_OPERATION_SCHEMA_ID, source_event_id=event.id
             )
-            self._write_relation(record, event)
+            self._write_relation(record, event, self._participants(record, event))
             return self._readback(replay_catalog_event(None, event.event_type, fact))
 
     def mark_dispatch_started(
@@ -299,7 +635,7 @@ class SQLiteCatalogOperationStore:
     def rebuild(self, *, scope, operation_id: str):
         require_correlation_id(operation_id)
         with self._mutation(scope):
-            current, first = self._lineage(operation_id)
+            current, first, participants = self._lineage(operation_id)
             if current is None:
                 raise ValueError
             brane = self._branes.get_brane(operation_id)
@@ -311,7 +647,7 @@ class SQLiteCatalogOperationStore:
                 )
             else:
                 self._require_brane(brane, first)
-            self._write_relation(current.record, first)
+            self._write_relation(current.record, first, participants)
             return self._readback(current)
 
     def _lineage(self, identity):
@@ -322,9 +658,12 @@ class SQLiteCatalogOperationStore:
                AND json_extract(payload_json, '$.operation_id') = ? ORDER BY sequence LIMIT 4""",
             (identity,),
         ).fetchall()
+        return self._replay_lineage(identity, rows)
+
+    def _replay_lineage(self, identity, rows, *, parents=None):
         if len(rows) > 3:
             raise ValueError
-        current = first = None
+        current = first = participants = None
         for row in rows:
             event = event_from_row(row)
             if event.source != CATALOG_EVENT_SOURCE:
@@ -338,12 +677,16 @@ class SQLiteCatalogOperationStore:
                 raise ValueError
             if first is None:
                 first = event
-                self._participants(current.record, first)
-        return current, first
+                participants = (
+                    self._participants(current.record, first)
+                    if parents is None
+                    else self._participants(current.record, first, parents=parents)
+                )
+        return current, first, participants
 
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]
-        self._require_recipient(record)
+        authorization = self._require_recipient(record)
         connection, connection_revision = SQLiteConnectionStore(
             self._connection
         ).get_active_with_event_revision(value["connection_id"])
@@ -362,7 +705,7 @@ class SQLiteCatalogOperationStore:
         try:
             require_correlation_id(authority["remote_source_id"])
         except ValueError:
-            return
+            return authorization
         source = SQLiteRemoteSourceStore(self._connection, transactions=self._transactions).get(
             authority["remote_source_id"]
         )
@@ -373,6 +716,7 @@ class SQLiteCatalogOperationStore:
             or source.binding.digest != authority["remote_source_binding_digest"]
         ):
             raise CatalogPersistenceUnavailable("catalog_operation_source_stale")
+        return authorization
 
     def _require_recipient(self, record, *, observation=False):
         authority = record.payload["authority_scope"]
@@ -385,12 +729,10 @@ class SQLiteCatalogOperationStore:
             )
 
             if observation:
-                require_resource_observation(self._connection, self._transactions, record)
-                return
-            require_resource_reservation(
+                return require_resource_observation(self._connection, self._transactions, record)
+            return require_resource_reservation(
                 self._connection, self._transactions, record, kind="catalog"
             )
-            return
         store = SQLiteRecipientAcceptanceStore(self._connection, transactions=self._transactions)
         identity = static_mcp_recipient_acceptance_id(
             source_id=authority["remote_source_id"], connection_id=record.payload["connection_id"]
@@ -414,17 +756,21 @@ class SQLiteCatalogOperationStore:
         except RecipientAcceptancePersistenceError:
             raise CatalogPersistenceUnavailable("catalog_recipient_unavailable") from None
 
-    def _participants(self, record, first):
+    def _participants(self, record, first, *, parents=None):
         value = record.payload
-        parents = []
+        parent_events = []
         for revision in (value["connection_revision"], value["grant_event_revision"]):
-            row = self._connection.execute(
-                "SELECT * FROM events WHERE sequence = ?", (revision,)
-            ).fetchone()
+            row = (
+                self._connection.execute(
+                    "SELECT * FROM events WHERE sequence = ?", (revision,)
+                ).fetchone()
+                if parents is None
+                else parents.get(revision)
+            )
             if row is None or revision >= first.sequence:
                 raise ValueError
-            parents.append(event_from_row(row))
-        connection, grant = parents
+            parent_events.append(event_from_row(row))
+        connection, grant = parent_events
         if connection.source != CONNECTION_EVENT_SOURCE:
             raise ValueError
         if connection.event_type == CONNECTION_CREATED_EVENT_TYPE:
@@ -456,7 +802,7 @@ class SQLiteCatalogOperationStore:
         ):
             raise ValueError
 
-    def _write_relation(self, record, first):
+    def _write_relation(self, record, first, participants):
         identity = record.payload["operation_id"]
         existing = self._relations.get_relation(identity)
         if existing is not None and existing.relation_type != CATALOG_OPERATION_RELATION:
@@ -465,7 +811,7 @@ class SQLiteCatalogOperationStore:
         self._relations.create_relation(
             relation_id=identity,
             relation_type=CATALOG_OPERATION_RELATION,
-            participants=self._participants(record, first),
+            participants=participants,
             source_event_id=first.id,
         )
 
@@ -478,7 +824,8 @@ class SQLiteCatalogOperationStore:
         )
 
     def _readback(self, expected):
-        if self.get(expected.record.payload["operation_id"]) != expected:
+        read = self._get_uncached if self._memo_eligible() else self.get
+        if read(expected.record.payload["operation_id"]) != expected:
             raise CatalogPersistenceUnavailable("catalog_operation_readback_uncertain")
         return expected
 

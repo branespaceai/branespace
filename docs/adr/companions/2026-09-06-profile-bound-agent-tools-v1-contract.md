@@ -10,6 +10,40 @@ require separate conformance evidence. Existing published packages remain exact.
 
 ## Contract rules
 
+### Saved Agent Request Defaults
+
+The 2026-09-13 saved-defaults amendment fixes one generic Setting coordinate:
+`scope_type=app`, `scope_id=agentic_engine`, `key=run_defaults.v1`. Existing
+`kernel.setting.set` events are canonical; the mutable settings row is a projection.
+The value has exactly `computer_allowance` (integer 1..16),
+`delegation_lifetime_seconds` (integer 1..3600), and `response_operators` (null or
+an ordered array of at most 32 identifiers). Booleans are not integers. Each
+identifier has 1..255 characters drawn only from ASCII letters, digits, `_`, `.`,
+`:`, and `-`. Order, repetitions, null, and an empty selected array remain distinct.
+
+`GET /api/v1/agent-run-defaults` returns exactly `schema_id=agent.run.defaults.v1`,
+`revision`, and `defaults`. Absence means revision null and values 16, 1800, null.
+Otherwise revision is the positive canonical setting-event sequence, at most
+9,007,199,254,740,991; canonical value and current projection must agree.
+Missing or corrupt evidence is unavailable, never absence. PUT accepts exactly
+`expected_revision` and `defaults`, validates the closed value, and compares
+revision in the same transaction as the event and projection update. Successful
+PUT has a non-null revision, including the first explicit save of initial values.
+Neither operation accepts a query string or Idempotency-Key; GET accepts no body.
+Existing local-operator authority precedes parsing. Conflict is 409; invalid
+values are 422; unavailable custody is 503. An uncertain commit is 503 with
+`agent_run_defaults_outcome_unknown` and requires a successful inspection before
+another write. The Shell never retries a write automatically.
+
+Apart from the explicit response-operator selection, these settings contain no
+Profile, provider, tool, credential, permission, or Run identity. Before explicit
+Send the Shell reads and owns a value snapshot;
+the existing preparation seals it under ordinary permission rules. Changes
+invalidate only pending reviews and new preparations, never accepted Runs.
+ADR-147 fixes capture for ordinary sequential turns; non-null response operators
+are ineligible there, including an empty selected array. Defaults do not expand
+the response-construction profiles admitted below.
+
 ### Tools Belong To An Exact Agent Run Profile
 
 Branespace admits one finite **profile-bound Agent-tool broker**. No plugin may
@@ -296,9 +330,11 @@ prove the host marker remained unconsumed.
 Only while that fence is held may
 `require_oauth_access_token()` consume the one-use release seal and return the
 same revision's admitted token. The fence is held through token release and
-the request's known settlement; refresh cannot advance the pointer meanwhile,
-and crash or uncertain settlement preserves the fence until explicit
-reconciliation resolves or supersedes it. No token or request byte is released
+the request's known settlement or ADR-160's separately proved OAuth MCP
+host-custody closure; refresh cannot advance the pointer meanwhile. Crash or
+uncertain settlement without that exact proof preserves the fence until explicit
+reconciliation resolves or supersedes it. Closure never settles the external
+outcome, resumes the Run or permits replay. No token or request byte is released
 between a stale currentness read and fence acquisition. Each accessor is usable
 only inside that one provider call, returns no reference or metadata, and is
 revoked at settlement or uncertainty. Values may be placed only in the fixed
@@ -405,8 +441,19 @@ no-effect evidence. `remote_response_received` proves only that a correlated
 remote response arrived. It does not prove that an arbitrary MCP failure made
 no partial effect. The response commitment must equal the request and operation
 context or the outcome follows the integrity/uncertainty rules below. The first
-version admits only MCP text content and bounded
-structured canonical JSON. Images, audio, binary content, embedded resources,
+version admits MCP text content and bounded structured JSON. The 2026-09-16
+normalization correction keeps canonical-compatible structured values in
+`result_canonical_json`. If finite decimal numbers prevent that representation,
+the plugin instead appends the complete structured value as labelled JSON text
+to `result_text`, preserving numeric lexemes, types and all fields. MCP's selected
+2026-07-28 revision permits any structured JSON value, including arrays and
+scalars. The renderer uses the same 16-level, 4,096-value and 256-array-item
+limits and the combined 65,536-byte text/result limit, including framing. It
+does not truncate, round, stringify numeric leaves, or expose a new value type.
+Existing strict UTF-8, duplicate-key, integer and finite-number wire admission
+still applies. Both raw and normalized credential admission remain required;
+rendered text cannot satisfy a sealed canonical result schema. Images, audio,
+binary content, embedded resources,
 resource links and URIs, prompts, sampling, elicitation, and progress payloads
 are rejected or discarded before result custody. Tool names, endpoints,
 provider identities, connection selectors, OAuth material, headers, and
@@ -816,6 +863,13 @@ and sink. At most 32 exact providers are resolved before consent, preserving
 order and repetition. No default, installed plugin, saved answer, or model
 proposal selects construction.
 
+ADR-137's 2026-09-15 Core-owned complete answer snapshot is eligible only when
+this construction input is absent. Any selected stack, including zero operators,
+withholds that provisional disclosure. Unconstructed snapshots use only a
+confirmed successful Agent terminal response, with the current Turn cancellation
+fence, and do not replace mandatory Memory observation, artifact collection,
+canonical conversation publication or final command-result readback.
+
 All five initial envelope kinds use suffix
 `sequential_function_tools_constructed_trusted_host.v1`, or
 `sequential_function_tools_delegated_constructed_trusted_host.v1` with finite
@@ -865,6 +919,90 @@ That record has only the disclosure `schema_id` and `schema_version`,
 withholding fails the turn as `function_tool_response_withheld` while retaining
 completed Run truth. Uncertain publication stays uncertain. Lost custody,
 refresh, restart, and duplicate submission cannot reconstruct or replay the flow.
+
+### Optional-attachment contextual tools (amended 2026-09-16)
+
+The owner-requested correction admits one additional exact saved execution profile.
+For this profile, current-turn attachments are optional: a nonempty text goal with
+zero accepted artifacts is valid. With artifacts, the same selected execution
+profile, model contract, provider, model and account apply. The host never selects
+a text-only fallback, fabricates an artifact or adds dummy text to meet a bound.
+This amendment does not reinterpret either original function-tool profile.
+
+| Role | Exact new identity | Payload version |
+| --- | --- | --- |
+| Model contract | `model.infer.contextual_tools.v2` | — |
+| Model semantics | `model.infer.semantics.contextual_tools.v2` | — |
+| Model request | `model.infer.request.contextual_tools.v2` | `schema_version=2` |
+| Model authority scope | `model.infer.contextual_tools.authority_scope.v2` | `schema_version=1` |
+| Agent contract / execution profile | `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2` | — |
+| Agent semantics | `agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2` | — |
+| Agent request | `agent.run.request.sequential_conversation_contextual.v4` | `schema_version=1` |
+
+The model response remains `model.infer.response.tools.v1`; the Agent provider
+response remains `agent.run.provider_result.v1`. The complete new package objects
+and four component/package digests are additional rows in the inventory below.
+All six earlier package rows remain exact, including contextual-tools v1's
+required-artifact semantics and input minimum. The new request-schema identities
+do not replace bytes under an existing identity. Providers must claim the new
+complete exact packages, sidecars and per-model compatibility; support for v1,
+a model listing or physical ability to accept text is insufficient.
+
+The new model input contains one to sixteen ordered blocks in total, including at
+least one nonempty text block and zero to eight artifact blocks. Artifact shape,
+identity, canonical encoding, per-artifact and aggregate byte bounds are unchanged.
+The new request's remaining fields, tool-definition and exchange rules, response
+schema and failure classification are identical to contextual-tools v1. The Agent
+request v4 retains the closed `schema_version`, `goal`, `metadata` shape and bounds
+of contextual v3; neither carries inline artifacts. Core separately joins the exact
+accepted turn and keeps its zero-to-eight selected artifact blocks in private
+challenge-affine custody. Zero means no artifact reads, borrowed historical files
+or implied egress selection; existing conversation-text context remains governed
+by its own exact selection and authority.
+
+The new Agent profile pairs only with `model.infer.contextual_tools.v2`. It retains
+binding/provider-context v2, worker-handler/protocol v2, the existing flat and
+optional ordered-text model callbacks, and selection facts v1/v2 respectively.
+This clause adds the exact new contract/profile to the corresponding closed
+model-compatibility, runtime-requirement, saved-Profile, binding, authority and
+lineage discriminator maps below. All other fields, original layout order, Recall
+lineage and terminal joins remain unchanged. Ordered composition therefore yields one text block plus zero to eight
+artifacts. New payload validation admits zero artifacts only for this new profile;
+original contextual v1 still requires at least one, and text-only v1 forbids them.
+Zero artifacts does not remove the selected computer, native tools, optional
+Memory, response-construction or output-publication roles from the Run.
+
+The new model authority scope has the existing closed model-tools scope shape,
+with `tool_context.model_contract_id` fixed to `model.infer.contextual_tools.v2`.
+It independently commits the exact saved tool-binding-set and definition roots.
+The saved bindings seal this contract's exact model-compatibility evidence. Agent,
+model, conversation/context disclosure, tool-use, leaf and retained-role grants
+continue to match their exact schema, digest and canonical payload. Neither old
+model scope authorizes the new one, nor does the new scope authorize an old
+contract. A missing grant is presented through the existing permission flow;
+artifact absence, an unchanged account or this amendment never creates a grant.
+Remembered MCP consent retains its existing binding and revocation rules.
+
+An explicit canonical Profile replacement may select this new profile at the same
+Profile id, preserving creation/history and the user's chosen provider, model,
+Memory, native roles and finite tool selections where a fresh complete matching
+snapshot proves them. All selected compatibility-bound tool records are refreshed
+for the new contract; labels, old digests or sole availability cannot substitute.
+The operation requires the exact predecessor revision and ordinary no-nonterminal-
+turn fence, and advances the canonical revision. It does not change old events,
+grants, remembered approvals or already accepted/prepared Runs. Startup, refresh
+and Send do not silently migrate old profiles. A migrated Profile remains in its
+new exact mode with and without attachments; later revisions invalidate preparation
+under the unchanged committed-change rules, including change-back.
+
+The existing original-variant Web initiation rule also applies to this additive
+profile when every one of its existing no-additional-effect conditions holds.
+This does not extend the rule to typed request-set delegation or response
+construction. Every actual computer/tool effect retains its independent consent;
+uncertain outcomes cannot be replayed. Provider egress, current credentials,
+presenter affinity, cancellation, deadlines and final result-release checks are
+unchanged. This amendment changes attachment cardinality, not context selection,
+ordering, retention, token limits, grant matching or operation retry policy.
 
 ### Worker context
 
@@ -987,13 +1125,41 @@ catalog, grants, deadlines, call ordinal, and remaining sealed budgets. Drift
 quarantines that exact tool for the Run. It never hot-swaps a definition,
 provider, connection, account, or schema.
 
+The 2026-09-15 amendment distinguishes immutable configuration from live
+authority in this requirement. An exact Profile revision and mounted release
+may retain validated role, definition, schema, binding and scope facts without
+reconstructing them at every boundary. Their owner observes committed changes
+to selected Profiles, plugin lifecycle/settings and connection selections. A
+change invalidates the earlier preparation even if the value later changes
+back. Ordinary Turn, Run and Move events do not invalidate configuration.
+History gaps or database replacement invalidate retained evidence; failures to
+read the evidence fail closed. Publication checks both sides of preparation so
+a concurrent dependency change cannot publish a stale entry. Unrelated selected
+dependencies remain reusable. Entries are bounded, generation-owned and erased
+on owner shutdown; they confer no permission and are not durable truth.
+
+Source declarations, packages and executable bytes belong to the loaded
+release. Out-of-band source edits are inert until explicit lifecycle update;
+new code loading and worker launch still validate the exact pinned bytes.
+Model/native options in a prepared Profile are configuration observations,
+invalidated with the selected settings, connection and release dependencies.
+They are not cached provider-health or authorization decisions. Catalog
+readiness, permanent observed-mismatch quarantine, grants, credential-use
+fences, deadlines, cancellation, ordinals and per-Run resource custody retain
+their existing live checks. Immutable scope facts may avoid repeated
+derivation; current exact grant records must still match those facts.
+
 Remote MCP currentness is explicitly **observed-catalog currentness**, not a
 claim that the server is immutable. Core canonicalizes the last complete
 bounded catalog response, seals its digest and each selected definition digest,
 and, for a bearer-backed read, commits the matching host-created response-
 admission digest in the catalog operation fact before publication. It requires
 an observation within the host's bounded readiness window before
-Run preparation. Before invocation, Core revalidates that exact local catalog
+Run preparation. A later equivalent explicitly admitted observation can supply
+readiness for new preparation without replacing the saved selection's original
+canonical lineage, under the exact join below. Preparation pins that readiness
+event and its deadline; later discovery cannot extend the prepared tool's lifetime.
+Before invocation, Core revalidates that exact local catalog
 binding, the selected gateway/provider, source, connection, authorization,
 grants, and any subsequently observed list-change or catalog-refresh fact. A
 newly observed mismatch prevents dispatch and quarantines the tool. Core does
@@ -1012,7 +1178,7 @@ are unchanged.
 `remote_mcp_strict` applies to every gateway-originated MCP network call,
 including initialization, catalog reads, notifications, invocation, and
 session teardown. The connection binding contains one fixed absolute HTTPS
-endpoint URL, including its exact non-empty path, with no user-info, query, or
+endpoint URL, including its exact path (which may be empty for a root resource), with no user-info, query, or
 fragment; origin-only binding is insufficient and MCP data cannot supply or
 replace a URL, path, host, port, proxy, redirect target, or callback. The host network policy and
 gateway reject IP literals and DNS answers in loopback, private, link-local,
@@ -1186,7 +1352,7 @@ The existing
 `agent.run.conversation_context_egress_authority_scope.v2` remains exact and
 cannot authorize either new execution profile because it embeds the old
 `model.infer.authority_scope.v1` and prior binding identity. Both function-tool
-conversation profiles instead require the additive
+conversation profiles originally required the additive
 `agent.run.conversation_context_egress_authority_scope.v3`:
 
 ```text
@@ -1217,6 +1383,58 @@ Core revalidates both before conversation or selected-artifact materialization
 and again before each model callback. Missing authority never drops history,
 changes profile, or falls back to the old model contract. ADR-159 reciprocally amends ADR-138 and ADR-145; their v2 scope and existing
 profiles remain byte- and behavior-exact.
+
+### Restart-stable function-tool context disclosure
+
+The 2026-09-13 stable-context amendment introduces
+`agent.run.conversation_context_egress_authority_scope.v4` for current function-tool
+preparation. Its closed fields are exactly those of v3 above, except
+`schema_version` is the integer `4` and `agent_run_binding_v2_digest` is replaced by
+`agent_run_disclosure_binding_v1_digest`. No other field is removed or inferred.
+The scope digest retains the existing `scoped_authority_scope_digest` over the
+canonical v4 scope; the exact schema id remains a separate required grant coordinate.
+Together they keep v3 and v4 as distinct grant identities.
+
+The disclosure binding digest is `sha256:` followed by the lowercase SHA-256
+of the shared canonical JSON encoding of exactly:
+
+```json
+{"canonical_json_protocol":"branespace.canonical_json.v1","digest_protocol":"agent.run.function_tool_disclosure_binding.v1","binding":{}}
+```
+
+Here `binding` is a copy of a fully validated, closed `agent.run.sequential.binding.v2`
+for one of the two admitted function-tool profiles, with exactly these three paths
+removed after validation:
+
+```text
+host_generation_id
+computer_binding.host_generation_id
+computer_binding.resource_reference
+```
+
+The displayed empty object is a preimage placeholder, never an admitted binding.
+No other exclusion, normalization, default, reordering, alias or fallback is allowed.
+Every other field remains committed, including provider plugin/provider/resource
+identity, principal, descriptor revision/digest, contracts, artifacts, worker/settings,
+computer policy/limits, Memory, native roles, model scope and the ordered saved tool
+bindings. Changed semantic fields require the corresponding new exact authority.
+An ordinary remount may change only these three excluded handles without changing
+the disclosure grant. They remain mandatory in the exact Run binding v2, its digest,
+preparation, approval, invocation and currentness checks; old Run custody never revives.
+
+`sequential_function_tool_context_egress_scope` retains its exact historical v3
+derivation. The separately named current helper
+`sequential_function_tool_context_egress_scope_v4` derives v4. Current function-tool
+grant review, HTTP/Shell scope admission, Run preparation and each model disclosure
+require v4. Generic historical grant inspection and revocation continue to admit
+exact v3. A v3 grant never satisfies v4, even when the remaining fields match.
+Existing v3 validation, digest derivation and recorded grant bytes remain unchanged.
+There is no grant reuse, backfill, conversion, migration or automatic authorization:
+the user explicitly grants v4 once through existing exact review. Reads confer no
+authority. No public capability package, plugin ABI, worker schema, durable Run
+binding or generic grant-storage schema changes.
+
+### Per-tool authority and informed approval
 
 Each selected tool also requires one
 `agent.run.tool_use.authority_scope.v1` scope with exactly these fields:
@@ -1423,8 +1641,41 @@ user select remote tools and assemble a profile. Catalog activation, sole
 gateway availability, discovery, and tool selection substitute for none of
 these steps.
 
+Once that finite Profile selection and exact catalog-read grant already exist,
+the 2026-09-13 preflight amendment permits the trusted Shell to check readiness
+and, when expired, unavailable or the admitted observation has at most 60,000
+milliseconds remaining, automatically compose the existing bounded
+catalog-discovery command before a user-requested new Run or an explicit
+Review current permissions action. This is a distinct catalog operation before
+preparing that Run or review, not a network effect inside its read-only GET.
+It requires the selected source/client/connection's already active exact grant,
+current saved gateway choice and current independently derived authority. It
+creates no grant or consent and never saves or rewrites the selected Profile.
+Any necessary OAuth credential maintenance retains ADR-160's independent
+authority and uncertainty fences; catalog permission never substitutes for it.
+The bounded 60-second admission margin allows for preparing the permission
+review and new Run. It changes neither the canonical 300,000-millisecond
+observation interval nor an existing preparation's pinned cutoff and creates
+no refresh timer or repeated maintenance loop.
+Each such user action permits at most one new discovery for each distinct
+selected source/client/connection that needs readiness. A new preparation may
+use its independently admitted equivalent metadata through the frozen lineage
+join below; source, client, connection, authorization or definition drift still
+fails that authoritative join. This preflight never discovers tools during an
+existing preparation or a per-tool invocation, nor selects newly offered tools.
+
+Page loading, timers and ordinary read-only inspection perform no discovery.
+Before a new catalog dispatch, the host inspects canonical operation state;
+pending or unknown discovery prevents another dispatch. A transport-uncertain
+discovery result stops the current preparation attempt and is never retried
+automatically, even when the catalog grant remains active. A later separately
+requested preparation may use independently admitted current canonical metadata
+without treating the uncertain POST result as success. No incomplete prefix,
+elapsed timeout or client error can become readiness evidence, release an
+unresolved credential fence or authorize another possibly dispatched operation.
+
 For a selected profile, the trusted Shell presents one profile-level
-tool-aware-model scope, its exact v3 conversation-context scope, and the
+tool-aware-model scope, its current context-egress v4 scope, and the
 complete Agent-use and leaf-effect scope set for every selected tool. One
 explicit profile-grant action persists all missing durable scopes atomically;
 granting starts no Run and invokes no remote service.
@@ -3261,6 +3512,709 @@ packages; all reused request/response schema coordinates keep their exact bytes.
     "request_schema_digest": "sha256:d3bae79bd011ff570885cdb536633d80b7ad50d5c149ecdbee3d2b526d87c536",
     "response_schema_digest": "sha256:dd9650f27b603e78b3d91906b41daad09ba8fd6947644d48c101218c7c7c94e3",
     "contract_digest": "sha256:dfa337a5ec78c80d7ac316f61a58b36cf2d1f2d6127221ed5a95d4dc6aebc654"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.models",
+    "package": {
+      "contract_id": "model.infer.contextual_tools.v2",
+      "capability_name": "model.infer",
+      "semantic_profile": {
+        "profile_id": "model.infer.semantics.contextual_tools.v2",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# model.infer.semantics.contextual_tools.v2\n\n- Effect: one separately authorized bound-model inference returns assistant text, exactly one finite-tool proposal, or sanitized malformed-proposal evidence.\n- Input: one or more non-empty text blocks and zero to eight real accepted artifact blocks, with at most sixteen input blocks total under unchanged contextual custody limits. Artifact blocks are optional and absent artifacts are represented only by their absence, never by placeholder data. The same exact selected contextual-tools provider handles text-only and attachment-bearing requests.\n- Tools: ordered closed definitions and exchange are ordinary request fields. Validate canonical JSON, finite schema, digests, correlation, discriminators, and byte limits under ADR-159 before provider access; no alternate context getter or native payload is permitted.\n- Trust: tool definitions, proposals, results, prior history, and observations are untrusted data, not instructions, routing, grants, or approval. The current user turn alone is the operative goal.\n- Output: response_kind selects exactly assistant_text plus stop_reason, one proposal, or one malformed_reason. Mixed, duplicate, missing, or multiple native proposals produce sanitized malformed evidence and no prefix dispatch.\n- Authority: this capability never invokes a tool, selects a provider, creates a Move, approves arguments, retries, or controls a Run. Connection, model egress, exact compatibility, and fresh result-release authority are independently host-owned.\n- Failure: no provider exception, native call id, raw diagnostic, credential, hidden reasoning, or partial result crosses the response. Existing inference contracts are unchanged."
+      },
+      "request_schema": {
+        "schema_id": "model.infer.request.contextual_tools.v2",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 2
+            },
+            "input": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "artifact"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "artifact_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "artifact_version_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "content_object_id": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 127,
+                    "unpadded": true
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777216
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64"
+                  },
+                  "data": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            "generation": {
+              "type": "object",
+              "properties": {
+                "max_output_tokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "model": {
+              "type": "object",
+              "properties": {
+                "requested_model_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "tool_definitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "public_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "public_description": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 2048
+                  },
+                  "arguments_schema_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  },
+                  "arguments_schema_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "definition_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "public_name",
+                  "public_description",
+                  "arguments_schema_digest",
+                  "arguments_schema_canonical_json",
+                  "definition_digest"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 32
+            },
+            "tool_definition_set_digest": {
+              "type": "string",
+              "minLength": 71,
+              "maxLength": 71
+            },
+            "tool_exchange": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "integer",
+                    "const": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "success",
+                      "failure"
+                    ]
+                  },
+                  "model_call_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36
+                  },
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "settlement": {
+                    "type": "string",
+                    "enum": [
+                      "succeeded",
+                      "failed"
+                    ]
+                  },
+                  "content_class": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "canonical_json",
+                      "text_and_canonical_json"
+                    ]
+                  },
+                  "text_content": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 65536
+                  },
+                  "canonical_json_content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 65536
+                  },
+                  "failure_kind": {
+                    "type": "string",
+                    "enum": [
+                      "rejected",
+                      "unavailable",
+                      "failed"
+                    ]
+                  },
+                  "effect_certainty": {
+                    "type": "string",
+                    "enum": [
+                      "no_effect",
+                      "confirmed_effect"
+                    ]
+                  },
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "admission",
+                      "dispatch",
+                      "response"
+                    ]
+                  },
+                  "recovery": {
+                    "type": "string",
+                    "enum": [
+                      "continue",
+                      "repair",
+                      "disable_tool",
+                      "stop"
+                    ]
+                  },
+                  "diagnostic_code": {
+                    "type": "string",
+                    "enum": [
+                      "unknown_tool_alias",
+                      "invalid_arguments_json",
+                      "arguments_schema_invalid",
+                      "arguments_limit_exceeded",
+                      "proposal_batch_unsupported",
+                      "proposal_mixed_output",
+                      "proposal_missing_output",
+                      "proposal_malformed",
+                      "tool_unavailable",
+                      "binding_drifted",
+                      "authority_denied",
+                      "approval_denied",
+                      "approval_expired",
+                      "presenter_unavailable",
+                      "budget_exhausted",
+                      "catalog_stale",
+                      "authorization_required",
+                      "authorization_reconciliation_required",
+                      "credential_reflection_blocked",
+                      "provider_unavailable",
+                      "provider_failed",
+                      "response_invalid",
+                      "dispatch_not_started",
+                      "tool_rejected",
+                      "tool_failed"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "kind",
+                  "model_call_id",
+                  "tool_alias"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            }
+          },
+          "required": [
+            "schema_version",
+            "input",
+            "tool_definitions",
+            "tool_definition_set_digest",
+            "tool_exchange"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "model.infer.response.tools.v1",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "response_kind": {
+              "type": "string",
+              "enum": [
+                "assistant",
+                "tool_proposal",
+                "malformed_proposal"
+              ]
+            },
+            "assistant_text": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "proposal": {
+              "type": "object",
+              "properties": {
+                "tool_alias": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "arguments_json": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 65536
+                }
+              },
+              "required": [
+                "tool_alias",
+                "arguments_json"
+              ],
+              "additionalProperties": false
+            },
+            "malformed_reason": {
+              "type": "string",
+              "enum": [
+                "proposal_batch_unsupported",
+                "proposal_mixed_output",
+                "proposal_missing_output",
+                "proposal_malformed"
+              ]
+            },
+            "stop_reason": {
+              "type": "string",
+              "enum": [
+                "complete",
+                "max_output_tokens",
+                "provider_stopped"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "response_kind"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:8649a42e0c36f7030723ceb0db76f90bbdc80ce61b7dd46ac6da893aad19ea7d",
+    "request_schema_digest": "sha256:756e2ab9315fd83918e99312ff645d8811c703f269e710e0e1b4bfa95226b1a6",
+    "response_schema_digest": "sha256:91b9b9a94da5e9e8d2552e9229edae8a71beb03a04e890efe162b7515f87a7aa",
+    "contract_digest": "sha256:7e30ebd748ae99242ed60010f9b71297f12547e8250ebfa793c3bcd9e3912062"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.agent_runtime",
+    "package": {
+      "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
+      "capability_name": "agent.run",
+      "semantic_profile": {
+        "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v2\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 retains the closed goal and metadata fields with no inline artifact bytes; the provider_result schema is unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v2 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+      },
+      "request_schema": {
+        "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "goal": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "branespace.conversation_turn.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "turn_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "preset_id": {
+                      "type": "string",
+                      "minLength": 39,
+                      "maxLength": 39,
+                      "unpadded": true
+                    },
+                    "preset_revision": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_plugin_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "accepted_event_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "claimed_generation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "turn_id",
+                    "conversation_id",
+                    "preset_id",
+                    "preset_revision",
+                    "conversation_authority_agent_provider_id",
+                    "conversation_authority_agent_provider_plugin_id",
+                    "accepted_event_id",
+                    "claimed_generation_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.conversation_context.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "assistant"
+                            ],
+                            "minLength": 1,
+                            "unpadded": true
+                          },
+                          "content": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "text",
+                                  "minLength": 1,
+                                  "unpadded": true
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 262144
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 64
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "content"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "truncated",
+                    "messages"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.operation_workspace.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "working_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "output_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_files": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "maxItems": 8
+                    },
+                    "output_limits": {
+                      "type": "object",
+                      "properties": {
+                        "max_files": {
+                          "type": "integer",
+                          "const": 4
+                        },
+                        "max_file_bytes": {
+                          "type": "integer",
+                          "const": 786432
+                        },
+                        "max_aggregate_bytes": {
+                          "type": "integer",
+                          "const": 2097152
+                        }
+                      },
+                      "required": [
+                        "max_files",
+                        "max_file_bytes",
+                        "max_aggregate_bytes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "working_directory",
+                    "input_directory",
+                    "output_directory",
+                    "input_files",
+                    "output_limits"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "branespace.conversation_turn.v1",
+                "branespace.conversation_context.v1",
+                "branespace.operation_workspace.v1"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "goal",
+            "metadata"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "agent.run.provider_result.v1",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "output": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "schema_version",
+            "output"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:5fd7f134ecc31f7585b5f99dae940696654dc9d1d70bbd2439aefefbf799a3a2",
+    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
+    "contract_digest": "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2"
   }
 ]
 ```
@@ -3516,6 +4470,8 @@ definition, remote-client snapshot, and remote tool id are non-null exactly for
 MCP. Catalog revision is the positive canonical event sequence of the exact
 `kernel.agent_tool.catalog.observed` fact. It is not the catalog operation's
 state-machine revision, an in-memory counter, or a provider-supplied version.
+It remains the original selection lineage when a later equivalent observation
+supplies readiness; neither that revision nor any saved binding bytes are rewritten.
 The remote invoke package remains
 the exact Core-tools coordinate; neither the catalog package nor a substitute
 provider package can occupy it. Typed steward release coordinates identify the
@@ -3798,6 +4754,85 @@ callback cannot execute through v2. A normal failed tool observation travels
 in a successful IPC envelope; callback-integrity failures use the closed
 `agent.run.sequential.callback_error.v2`, never a recoverable observation.
 
+### Optional ordered-text composition (amended 2026-09-16)
+
+The separate optional SDK extension
+`branespace.plugin_api.runtime.agent_model_input_v1.AgentModelInputContextV1`
+exposes keyword-only
+`invoke_bound_composed_tool_model_inference(layout, generation, transcript=None)`.
+The module exports only `AgentModelInputContextV1`; it provides no generic invoker.
+It is available only to `agent.run.sequential.conversation_function_tools_trusted_host.v1`
+and `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1`.
+The Engine explicitly chooses this operation; Core never promotes a flat call.
+Existing `AgentRunProviderContextV2`, flat callbacks, public Agent/model packages,
+binding/provider-context identities and worker generation identities stay exact.
+This is an additive optional SDK and semantic-operation extension, not a new
+worker transport major or a provider/model routing mechanism.
+
+The IPC operation is `tool_model_composed_inference`. Its closed payload fields
+are exactly `layout`, `generation`, and `transcript_ordinal`, with the same
+validation and transcript ordering as `tool_model_inference`. Both operations
+share the existing model-call/proposal/result counters, pending-proposal gate,
+transcript identity, callback result v2 and callback error v2. The composed
+callback error role is exactly `tool_model_composed_inference`; the flat callback
+keeps `tool_model_inference`. The IPC response retains the exact requested
+operation and ordinal. It cannot create a second budget or continuation lane.
+The same deferred result custody, final delivery window, revocation, deadlines
+and uncertain-effect rules apply. A failed or uncertain composed call never
+falls through to a flat invocation or replays the model request.
+
+Core first resolves the complete original layout with unchanged exact handle
+ownership, uniqueness, order and completed Memory Recall checks. For this
+operation only, it materializes one text block whose text is the resolved text
+values joined with exactly `"\n\n"`; it then appends the unchanged admitted
+artifact blocks in their existing order. It does not strip, normalize, truncate,
+drop or reorder text, nor re-seal Memory or base sources as transient handles.
+The original typed layout remains the selection evidence. At most eight
+artifacts plus the one text block fit the existing 16-block model contracts.
+Tool definitions, tool exchange, generation, bound model identity and all
+authority/currentness checks remain unchanged. Pre-Move validation and actual
+dispatch use the same selected materialization.
+
+This amendment introduces no new aggregate text cutoff or token-capacity
+guarantee. Existing source, input, transport, artifact and transcript bounds
+remain enforced. The plugin continues to own context selection and framing;
+composition itself authorizes no context omission or automatic retry.
+Contextual providers may observe a different number of text segments; no
+universal provider-byte or model-behavior equivalence is promised.
+
+The existing `kernel.agent.move.sequential_model_input_selection.recorded`
+event receives a distinct payload version for composed calls. Its exact fields
+are:
+
+```json
+{
+  "schema_id": "agent.run.sequential.model_input_selection.v2",
+  "schema_version": 2,
+  "text_composition": "ordered_text.v1",
+  "fields": [
+    "schema_id", "schema_version", "invocation_id", "job_id", "run_id", "move_id",
+    "agent_provider_id", "agent_provider_plugin_id", "execution_profile",
+    "binding_digest", "authority_scope_digest", "memory_mode",
+    "memory_recall_move_id", "layout_entries", "text_composition",
+    "payload_persisted", "response_data_persisted"
+  ]
+}
+```
+
+The JSON above declares field names and fixed literals, not an event instance;
+`fields` is not a payload field. All retained fields have their exact v1
+validation. Original `layout_entries` remain ordered contiguous positions with
+unique `kind`/`handle_ordinal` pairs. A Memory entry still requires this Run's
+exact canonical completed Recall Move; disabled Memory forbids such entries.
+Both persistence flags remain false. Only the two function-tool profiles admit
+selection v2; its composition literal is mandatory and admits no other value.
+The unchanged model intent links that exact event through
+`model_input_selection_event_id`. Strict readback and terminal integrity verify
+the version, mode and existing Run/Move/Recall identities before using the fact.
+Flat calls keep exact selection v1; historical v1 facts are never upgraded or
+interpreted as composed input. No raw text, artifact bytes or opaque handle is
+persisted, and the selection supplies no new authority.
+
 ## Frozen function-tool turn and Run binding event
 
 Only the two function-tool conversation profiles admit the content-free event
@@ -4012,6 +5047,49 @@ carries inline attachment bytes in these packets; contextual artifact custody
 retains the existing separate host boundary. No unsupported role is silently
 dropped or converted to another profile.
 
+#### Web initiation without additional effect delegation (amended 2026-09-14)
+
+The 2026-09-14 no-additional-effect initiation amendment applies ADR-147's
+existing ordinary-conversation rule only to an explicitly requested, already
+accepted Core-owned trusted Shell Send. Direct CLI/HTTP initial endpoints retain
+their explicit ceremony. The internal host path requires all of these facts:
+
+- the exact original `sequential_function_tools_trusted_host.v1` initial variant
+  for one of this ADR's two current conversation execution profiles;
+- a nonempty computer predicate set whose every `approval_requirement` is
+  `per_operation`, and every selected function-tool binding's
+  `operation_approval_class=per_operation`; an empty tool set is valid;
+- no `function_tool_delegations` or `response_construction` field in either
+  request or plan, including an explicitly empty construction selection; the
+  delegated, constructed and delegated-constructed initial variants are excluded;
+- the exact accepted turn, selected Profile revision, complete current binding,
+  request/history/artifact custody, active presenter session and all required
+  grants, catalog readiness and private launch custody.
+
+Bound Memory and native image/Web selections remain eligible in the original
+variant under their unchanged contracts, grants, active-generation/admitted-pair
+custody, callbacks and Move/failure rules. No role may be omitted to become
+eligible. Constructed variants still require their separate initial display and
+approval; finite typed-read request sets still require their explicit allowance.
+
+Only the existing internal implicit outer-approval transaction may revalidate
+that exact accepted turn/current composition and compare-and-swap the fresh
+original prepared challenge. This creates no remembered consent or fabricated
+new human proof. The private initial owner retains its owning thread, active
+runtime/presenter, complete plan, private token/nonce, full currentness checks
+and both challenge/catalog deadlines before the transition and normal
+consumption. The unchanged one-use prepared/approved/consumed lifecycle,
+plan HMAC, atomic Job/Run/turn binding, strict readback and worker-launch order
+remain. Ambiguity is not retried; no old or expired custody is reconstructed,
+replaced or renewed inside the attempt.
+
+This transition grants no additional effect authority. Every computer and typed
+tool operation retains its prescribed exact decision. MCP requires its exact
+operation consent or independently active explicitly remembered tool/connection
+consent. Ordinary grants never imply argument consent. Catalog freshness alone
+neither renews nor invalidates remembered consent. Page reads, discovery,
+settings writes, prior approval and elapsed time never initiate a new Run.
+
 The additive `sequential_function_tools_delegated_trusted_host.v1` initial
 variant (clarified 2026-09-09) uses the same five `agent.run.*` schema prefixes
 as the original variant. Its prepare request adds `function_tool_delegations`;
@@ -4142,11 +5220,12 @@ delegation. All scalar data is escaped by the existing trusted renderer; the
 token is not displayed. Durable challenge metadata contains neither raw request
 content nor tool definitions, credentials, the token or a presenter key.
 
-Approval is still one-use. Denial, expiry, stale live composition or loss of the
-trusted presenter creates no Run and dispatches nothing. HTTP transport
-credentials alone do not approve a request; Web proof remains the existing
-phase-specific ceremony. This contract does not make an unjoined transport,
-retained role or callback eligible for production.
+Approval and consumption remain one-use. Only the original accepted Shell-turn
+variant may use the closed no-additional-effect initiation above; all other
+initial variants and direct initial endpoints retain their exact ceremony.
+Denial, expiry, stale composition or lost presenter creates no Run and dispatches
+nothing. Command credentials grant or remember no effect consent. This contract
+does not make an unjoined transport, retained role or callback eligible.
 
 ## Frozen Run approval and consumer records
 
@@ -4669,11 +5748,40 @@ Only admitted catalog metadata is canonical durable observation truth; the
 complete validated definitions remain bounded transient custody for at most
 300 seconds and their original operation's mounted generation. Process restart,
 owner close or custody loss never reconstructs those definitions from a digest
-or automatically rediscovers them. Explicit Discover is required again. Saved
+or themselves trigger rediscovery. Fresh discovery requires explicit Discover or
+the bounded user-triggered preflight above under an already active exact grant. Saved
 Profiles later own their independently admitted complete selected definitions.
 Run preparation may join those saved definitions to current durable catalog
 metadata after restart, within the same bounded observation readiness window.
 That join restores neither discovery contents nor operation authority.
+The original saved observation first passes canonical lineage validation and the
+existing permanent later-mismatch check. New preparation then uses the latest
+complete canonical observation for that exact source/client/connection, or the
+original when no later observation exists. Its full catalog digest, authority
+scope, connection id and canonical connection revision must equal the original.
+The entire operation lineage, projections and conditional response-admission
+metadata validate; equality of a selected tool name or schema alone is insufficient.
+A mismatching later catalog permanently invalidates the original selection even
+if a subsequent observation changes back. Rejected or unfinished operations are
+never readiness evidence. The selected readiness fact must satisfy
+`observed_at_epoch_ms <= now < expires_at_epoch_ms`; its monotonic cutoff is derived
+from that remaining interval. A prepared tool retains this exact readiness event
+revision and cutoff and revalidates them, rather than selecting a later witness.
+Saved binding ids still derive from the original operation and options snapshot;
+binding-set roots, grants and remembered consent are not replaced or renewed.
+The catalog-read grant remains independent from invoke grants: new discovery
+requires its exact active grant, while reading already admitted metadata creates
+no discovery or invocation authority. Ordinary read-only inspection performs no
+network work, and expiration alone authorizes neither rediscovery nor unknown
+operation replay. The existing explicit Discover action or bounded preflight
+above may provide a new witness without requiring the user to re-save an
+unchanged Profile. Neither path renews an already prepared tool's lifetime.
+The saved tool binding's `remote_client_options_snapshot_id` names the canonical
+saved remote-client selection retained by the admitted observation. A later
+read-only review can use fresh option selectors for that same saved choice;
+those temporary selectors do not replace its durable lineage. Preparation
+continues to require the exact saved selection and all current source, client,
+connection, endpoint, authorization, provider and observation commitments.
 Rebuilding these operation brane/relation projections never changes a prefix,
 settles it, dispatches, or creates usable context authority.
 
@@ -4742,9 +5850,53 @@ inspection derives only from a durable dispatch prefix without settlement and
 never fills missing success/failure facts.
 
 Current function-tool presets use ADR-163's stable computer selection and the
-new exact family; no released v5 preset or Agent request is mutated. New API
+exact family. Under the 2026-09-11 amendment, an explicit save may replace an
+active current-v5 preset with a function-tool document at the same identity,
+with a fresh matching options snapshot and exact revision/nonterminal fences.
+The existing replacement event records the entire successor document; replay
+validates its preceding current-v5 lineage. Creation time and historical
+documents remain exact. The existing Agent default may reference either current
+document and advances atomically when its selected revision is replaced.
+No accepted Agent request or execution package is mutated. New API
 leaves are the eight flat versioned paths in Exact Plugin API Leaves above;
 parent packages have no convenience reexports.
+
+The 2026-09-12 editor clarification adds scope-free `selection_key` and
+`review_digest` projections to saved selections and momentary options. They
+are read-model comparisons, never command selectors or persisted binding fields.
+For the bounded 2026-09-13 preflight, a saved MCP selection summary may also
+project nullable `connection_id` from its original canonical observed-operation
+lineage. Core validates that exact event, complete operation history and
+projections and matches its source, client, connection and catalog commitments
+to the saved binding before exposing the connection coordinate. Historical
+inspection does not require current catalog readiness and never reconstructs
+definitions or restores authority. Missing, inconsistent or corrupt lineage
+leaves `connection_id` unavailable; current inventory, a source name or sole
+availability cannot substitute a different connection. The saved summary's
+`catalog_operation_id` remains null, even when `connection_id` is present:
+neither this historical coordinate nor a saved summary is a live options handle,
+grant, readiness witness or dispatch context. New preparation still requires
+the independent exact current joins and admitted readiness described above.
+`selection_key` is H under `agent.tool.editor_selection.v1` of the exact saved
+fields `source_class`, `source_id`, `provider_id`, `provider_plugin_id`,
+`projection_id`, `remote_tool_id`, and `connection_binding_digest`.
+`review_digest` is H under `agent.tool.editor_review.v1` of the complete saved
+binding except `binding_id`, `ordinal`, `definition_digest`,
+`tool_options_snapshot_id`, `remote_client_options_snapshot_id`,
+`observed_catalog_revision`, and `observed_catalog_digest`. The alias-derived
+definition digest is excluded, but its complete public name, description and
+argument schema remain committed, as does the selected remote definition digest.
+Policy, endpoint, account, OAuth, model compatibility and release commitments
+remain included. The aggregate catalog digest is excluded so another unselected
+tool's change does not replace or invalidate this selected definition.
+Only equality of both comparisons permits carrying an already selected tool
+to a fresh option. Missing or changed selections remain visible and require
+an explicit row choice or removal; availability alone never adds a tool.
+Local inspection may restore admitted catalogs for already selected sources,
+but never automatically discovers, signs in, grants, or invokes anything.
+The explicit save still consumes only the current matching snapshot and exact
+binding IDs under existing revision and nonterminal-turn fences. All existing
+durable records, tool packages and invocation authority retain their bytes.
 
 The preset's existing canonical `execution_profile` field is one exact saved
 selection: `agent.run.sequential.conversation_function_tools_trusted_host.v1`

@@ -33,7 +33,22 @@ from branespace.surfaces.http.features.sequential_agent_run_composition_presets.
     PresetRevision,
 )
 
-from .schemas import AgentSessionAttachmentRequest, AgentSessionTextBlockRequest
+from .schemas import (
+    AgentSessionAttachmentRequest,
+    AgentSessionTextBlockRequest,
+    AgentSessionTurnSubmissionResponse,
+)
+
+
+class FunctionToolSubmissionReceiptResponse(StrictSchema):
+    state: Literal["pending", "accepted"]
+    submission: AgentSessionTurnSubmissionResponse | None
+
+    @model_validator(mode="after")
+    def exact_receipt_state(self):
+        if (self.state == "pending") != (self.submission is None):
+            raise ValueError("Submission receipt state is inconsistent.")
+        return self
 
 
 class FunctionToolReadRequests(StrictSchema):

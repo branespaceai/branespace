@@ -1,0 +1,475 @@
+"""Frozen projection state through real query preparation and both HTTP adapters.
+
+Only activated-route discovery and permission facts are supplied by fixtures.
+The focus reader, coordinator, projection store, preparation, presentation
+coordinate, and HTTP adapters remain production implementations.
+"""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.relevance_federation import AppRelevanceFederationEndpoint
+from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
+    AppRelevanceMessageNeighborhoodEndpoint,
+)
+from branespace.app.services.relevance.catalog import _DiscoveredRoute, _ScopeFacts
+from branespace.app.services.relevance.coordinator import RelevanceCoordinationResult
+from branespace.app.services.relevance.federation import (
+    RelevanceFederationDiscoveryFailure,
+    include_relevance_discovery_failures,
+)
+from branespace.app.services.relevance.preparation import ProductionRelevanceQueryService
+from branespace.app.services.relevance.provider_context import RelevanceQueryLocalExecutionBinding
+from branespace.app.services.relevance.routes import resolve_relevance_route
+from branespace.app.services.relevance.source_coordinates import (
+    RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
+    RelevanceHostLocalSourceCoordinate,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+)
+from branespace.data_layer.sqlite.relevance_projections.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID,
+    MESSAGE_SOURCE_CORPUS_ID,
+    MESSAGE_SOURCE_PLUGIN_ID,
+)
+from branespace.data_layer.sqlite.relevance_projections.store import (
+    SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.extensions.relevance_declarations import (
+    RelevanceQueryMode,
+    RelevanceRouteKind,
+    semantic_facet_declaration_digest,
+)
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+    RelevanceHostProjectionCoverageState,
+    RelevanceHostProjectionFacetDeclaration,
+    RelevanceHostProjectionFacetSet,
+    RelevanceHostProjectionGeneration,
+    RelevanceHostProjectionJobAuthorization,
+    RelevanceHostProjectionJobMetadata,
+    RelevanceHostProjectionLifecycleState,
+    RelevanceHostProjectionOperationKind,
+)
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from tests.integration.relevance import test_message_relevance_workflow as message_fixture
+from tests.integration.relevance._host_projection_fixtures import NOW, digest, metadata
+from tests.integration.relevance.test_http_relevance_federation import _route_app
+from tests.unit.app.server.test_relevance_federation_composition import _accepted_result
+from tests.unit.app.services.relevance._route_fixtures import (
+    authority_declaration,
+    mounted_runtime,
+    runtime_support,
+    selected,
+    selection,
+    source,
+)
+from tests.unit.app.services.relevance.host_projection.test_planner_protocol import (
+    _target,
+    _vector_space,
+)
+
+FEDERATION_PATH = "/api/v1/relevance-federations/query"
+SPATIAL_PATH = "/api/v1/spatial-semantic-neighborhoods/paged-query"
+ATTENTION_DETAIL = (
+    "Related-item indexing needs attention. A previous indexing request has an unconfirmed outcome."
+)
+ATTENTION_REASON = "relevance.indexing_needs_attention"
+
+
+class IndexingAttentionHttpTests(unittest.TestCase):
+    # Reuse only the disposable database/message fixture, not its test methods.
+    setUpClass = classmethod(message_fixture.MessageRelevanceWorkflowTests.setUpClass.__func__)
+    tearDownClass = classmethod(
+        message_fixture.MessageRelevanceWorkflowTests.tearDownClass.__func__
+    )
+    event = message_fixture.MessageRelevanceWorkflowTests.event
+    message = message_fixture.MessageRelevanceWorkflowTests.message
+
+    def setUp(self):
+        message_fixture.MessageRelevanceWorkflowTests.setUp(self)
+        self.message(self.focus, "A focused test message")
+        authority = authority_declaration()
+        self.source = replace(
+            source(authority=authority), source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID
+        )
+        self.provider_call = Mock(side_effect=AssertionError("provider must not run"))
+        self.binding_resolver = Mock(side_effect=AssertionError("binding must not open"))
+
+        def provider_handler(request, context):
+            return self.provider_call(request, context)
+
+        self.vector_space = _vector_space(_target(), dimensions=1536)
+        mounted = mounted_runtime(
+            app_home=self.home,
+            handler=provider_handler,
+            supports=(
+                runtime_support(
+                    authority_kind="core_local",
+                    route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
+                    query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
+                ),
+            ),
+        )
+        self.resolution = resolve_relevance_route(
+            source=self.source,
+            selected_authority=selected(authority, "local", None),
+            mounted_runtime=mounted,
+            provider_selection=selection(
+                query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
+                data_egress_class="local_process",
+            ),
+        )
+        self.sealed = self.resolution.sealed_route
+        assert self.sealed is not None
+        facets = RelevanceHostProjectionFacetSet.from_declarations(
+            source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+            declarations=tuple(
+                RelevanceHostProjectionFacetDeclaration(
+                    facet.facet_id,
+                    semantic_facet_declaration_digest(MESSAGE_SOURCE_PLUGIN_ID, facet),
+                )
+                for facet in self.source.semantic_facets
+            ),
+        )
+        self.coordinate = RelevanceHostLocalSourceCoordinate(
+            schema_id=RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
+            schema_version=1,
+            source_authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+            source_corpus_id=MESSAGE_SOURCE_CORPUS_ID,
+            privacy_scope_digest=digest("3"),
+            tenant_scope_digest=digest("4"),
+            corpus_revision=1,
+            maintenance_authority_scope_digest=digest("5"),
+            authority_binding_digest=digest("6"),
+            facet_set=facets,
+        )
+        self.discovered = _DiscoveredRoute(
+            source=self.source,
+            resolution=self.resolution,
+            scope_facts=_ScopeFacts(
+                source=self.coordinate.scope_facts,
+                corpus_id=MESSAGE_SOURCE_CORPUS_ID,
+                host_source_coordinate=self.coordinate,
+            ),
+            authority_scope=SimpleNamespace(digest=digest("7")),
+            active_grant=object(),
+        )
+        self.service = ProductionRelevanceQueryService(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=mounted,
+            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
+            resolve_host_local_execution_binding=self.binding_resolver,
+        )
+        discovery = patch.object(
+            self.service, "_discover_routes", side_effect=lambda **_: (self.discovered,)
+        )
+        discovery.start()
+        self.addCleanup(discovery.stop)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.store = SQLiteRelevanceHostProjectionCoordinationStore(
+            self.connection,
+            transactions=self.transactions,
+        )
+        self.runtime = SQLiteRuntimeStore(self.connection)
+        services = _route_app(
+            AppRelevanceFederationEndpoint(query_service=self.service)
+        ).state.services
+        self.client = TestClient(
+            create_asgi_app(
+                services=replace(
+                    services,
+                    spatial_semantic_neighborhood_endpoint=AppRelevanceMessageNeighborhoodEndpoint(
+                        app_home=self.home,
+                        query_service=self.service,
+                    ),
+                )
+            )
+        )
+
+    def _metadata(self, generation):
+        template = metadata(generation)
+        ranking = replace(template.ranking_descriptor, vector_space_digest=self.vector_space.digest)
+        route = self.coordinate.maintenance_route_digest(self.sealed)
+        target = RelevanceHostProjectionGeneration(
+            generation=generation,
+            maintenance_route_digest=route,
+            projection_space_digest=ranking.projection_space_digest,
+            base_generation_digest=None,
+        )
+        provider = self.sealed.provider
+        return RelevanceHostProjectionJobMetadata.from_parts(
+            operation_route_digest=self.sealed.operation_route_digest,
+            source_authority_id=self.coordinate.source_authority_id,
+            source_corpus_id=self.coordinate.source_corpus_id,
+            privacy_scope_digest=self.coordinate.privacy_scope_digest,
+            tenant_scope_digest=self.coordinate.tenant_scope_digest,
+            source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+            facet_set=self.coordinate.facet_set,
+            provider_id=provider.provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            provider_runtime_artifact_digest=provider.provider_runtime_artifact_digest,
+            embedding_target_digest=digest("e"),
+            embedding_binding_digest=digest("f"),
+            target_generation=target,
+            base_generation=None,
+            ranking_descriptor=ranking,
+            maintenance_authority_scope_digest=self.coordinate.maintenance_authority_scope_digest,
+        )
+
+    def _create(self, generation=1):
+        job_metadata = self._metadata(generation)
+        with self.transactions.transaction() as scope:
+            job = self.runtime.create_job(
+                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                payload=job_metadata.payload,
+            )
+            return self.store.create(
+                scope=scope,
+                authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
+                    job_id=job.id,
+                    metadata=job_metadata,
+                ),
+                target_corpus_revision=1,
+                now=NOW,
+            )
+
+    def _acquire(self, record):
+        return self.store.acquire(
+            job_id=record.job_id,
+            authorization_digest=record.authorization_digest,
+            expected_lifecycle_state=RelevanceHostProjectionLifecycleState.ACTIVE,
+            expected_acquisition_generation=0,
+            now=NOW,
+        )
+
+    def _open(self, record, kind=RelevanceHostProjectionOperationKind.APPLY):
+        return self.store.begin_operation(
+            job_id=record.job_id,
+            authorization_digest=record.authorization_digest,
+            expected_acquisition_generation=record.acquisition_generation,
+            expected_checkpoint_revision=record.checkpoint.revision,
+            expected_target_revision=record.checkpoint.target_revision,
+            operation_id=message_fixture.identity(),
+            operation_kind=kind,
+            from_revision=1,
+            through_revision=1,
+            batch_digest=digest("8")
+            if kind is RelevanceHostProjectionOperationKind.APPLY
+            else None,
+            now=NOW,
+        )
+
+    def _freeze(self, generation=1):
+        opened = self._open(self._acquire(self._create(generation)))
+        return self.store.freeze_after_unknown_provider_effect(
+            job_id=opened.job_id,
+            authorization_digest=opened.authorization_digest,
+            expected_lifecycle_state=opened.lifecycle_state,
+            expected_acquisition_generation=opened.acquisition_generation,
+            expected_checkpoint_revision=opened.checkpoint.revision,
+            expected_target_revision=opened.checkpoint.target_revision,
+            expected_inflight_operation=opened.inflight_operation,
+            terminal_provider_outcome_digest=digest("9"),
+            now=NOW,
+        )
+
+    def _promote(self):
+        record = self._acquire(self._create())
+        for kind in (
+            RelevanceHostProjectionOperationKind.APPLY,
+            RelevanceHostProjectionOperationKind.FINALIZE,
+        ):
+            opened = self._open(record, kind)
+            operation = opened.inflight_operation
+            record = self.store.advance_checkpoint(
+                job_id=opened.job_id,
+                authorization_digest=opened.authorization_digest,
+                expected_acquisition_generation=opened.acquisition_generation,
+                expected_checkpoint_revision=opened.checkpoint.revision,
+                expected_target_revision=opened.checkpoint.target_revision,
+                operation_id=operation.operation_id,
+                operation_kind=kind,
+                batch_digest=operation.batch_digest,
+                indexed_through_revision=1,
+                coverage=RelevanceHostProjectionCoverageState.COMPLETE,
+                ranking_descriptor=opened.ranking_descriptor,
+                provider_receipt_digest=digest("a"),
+                now=NOW,
+            )
+        for method in (self.store.reserve_promotion, self.store.promote):
+            record = method(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_acquisition_generation=record.acquisition_generation,
+                expected_checkpoint_revision=record.checkpoint.revision,
+                expected_target_revision=record.checkpoint.target_revision,
+                now=NOW,
+            )
+        return record
+
+    def _post(self, path):
+        return self.client.post(
+            path,
+            headers={"Authorization": "Bearer relevance-test"},
+            json={
+                "focus_session_id": self.focus,
+                "max_results" if path == FEDERATION_PATH else "page_size": 4,
+            },
+        )
+
+    def _assert_read_only_responses(self, expected):
+        before = tuple(self.connection.iterdump())
+        with (
+            patch.object(self.service, "_create_operation") as create,
+            patch.object(self.service, "_query_invocation_lane") as invoke,
+        ):
+            for path, status in expected:
+                with self.subTest(path=path):
+                    response = self._post(path)
+                    self.assertEqual(response.status_code, status, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    if status == 423:
+                        self.assertEqual(response.json()["detail"], ATTENTION_DETAIL)
+            create.assert_not_called()
+            invoke.assert_not_called()
+        self.binding_resolver.assert_not_called()
+        self.provider_call.assert_not_called()
+        self.assertEqual(tuple(self.connection.iterdump()), before)
+
+    def test_frozen_source_reports_attention_through_both_real_pipelines_without_effects(self):
+        frozen = self._freeze()
+        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
+        self.assertEqual(self.store.get(frozen.job_id), frozen)
+
+    def test_source_quarantine_survives_route_drift(self):
+        self._freeze()
+        drifted = replace(self.coordinate, privacy_scope_digest=digest("b"))
+        self.discovered = replace(
+            self.discovered,
+            scope_facts=_ScopeFacts(
+                source=drifted.scope_facts,
+                corpus_id=MESSAGE_SOURCE_CORPUS_ID,
+                host_source_coordinate=drifted,
+            ),
+        )
+        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
+
+    def test_frozen_state_is_confined_to_exact_authority_corpus_and_source(self):
+        self._freeze()
+        original = self.discovered
+        for coordinate in (
+            replace(self.coordinate, source_authority_id="example.other/local"),
+            replace(self.coordinate, source_corpus_id="example.other.corpus"),
+        ):
+            with self.subTest(coordinate=coordinate.stable_identity_digest):
+                self.discovered = replace(
+                    original,
+                    scope_facts=_ScopeFacts(
+                        source=coordinate.scope_facts,
+                        corpus_id=coordinate.source_corpus_id,
+                        host_source_coordinate=coordinate,
+                    ),
+                )
+                self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+        other_source = replace(self.source, source_plugin_id="example.other")
+        other_resolution = resolve_relevance_route(
+            source=other_source,
+            selected_authority=selected(other_source.authority, "local", None),
+            mounted_runtime=self.service._mounted_runtime,
+            provider_selection=selection(
+                query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
+                data_egress_class="local_process",
+            ),
+        )
+        self.discovered = replace(original, source=other_source, resolution=other_resolution)
+        self._assert_read_only_responses(((FEDERATION_PATH, 503),))
+
+    def test_frozen_successor_prevents_release_of_an_older_ready_index(self):
+        promoted = self._promote()
+        self._freeze(generation=2)
+        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
+        self.assertEqual(self.store.get(promoted.job_id), promoted)
+
+    def test_active_build_remains_pending_and_missing_index_remains_unavailable(self):
+        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+        self._create()
+        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 425)))
+
+    def test_promoted_index_still_resolves_with_exact_ready_coordinate(self):
+        promoted = self._promote()
+        open_database = Mock(side_effect=AssertionError("provider database must not open"))
+        embed_query = Mock(side_effect=AssertionError("model must not run"))
+        currentness = Mock()
+        binding = RelevanceQueryLocalExecutionBinding(
+            vector_space=self.vector_space,
+            open_provider_database=open_database,
+            embed_query=embed_query,
+            revalidate_currentness=currentness,
+        )
+        self.binding_resolver.side_effect = None
+        self.binding_resolver.return_value = binding
+        before = tuple(self.connection.iterdump())
+        projection = self.service._resolve_host_local_projection(
+            self.discovered, sealed_route=self.sealed
+        )
+        self.assertEqual(projection.promoted_record, promoted)
+        self.assertIs(projection.local_execution_binding, binding)
+        self.assertTrue(
+            self.service.presentation_coordinate(MESSAGE_SOURCE_PLUGIN_ID).startswith("sha256:")
+        )
+        self.assertEqual(tuple(self.connection.iterdump()), before)
+        self.provider_call.assert_not_called()
+        open_database.assert_not_called()
+        embed_query.assert_not_called()
+        currentness.assert_called_once_with()
+
+    def test_mixed_unavailable_lanes_keep_attention_without_losing_accepted_results(self):
+        self._freeze()
+        blocked = self.service.query(
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            max_results=4,
+            caller_coordinate="local-node:test",
+        )
+        self.assertEqual(blocked.lanes[0].reason_code, ATTENTION_REASON)
+        missing = _DiscoveredRoute(
+            source=replace(self.source, source_plugin_id="example.unavailable"),
+            failure_code="relevance.provider_unavailable",
+        )
+        with patch.object(
+            self.service, "_discover_routes", return_value=(self.discovered, missing)
+        ):
+            self.assertEqual(self._post(FEDERATION_PATH).status_code, 423)
+        accepted = _accepted_result()
+        mixed = RelevanceCoordinationResult(
+            lanes=(*accepted.lanes, *blocked.lanes),
+            federation=include_relevance_discovery_failures(
+                accepted.federation,
+                (
+                    RelevanceFederationDiscoveryFailure(
+                        source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                        failure_code=ATTENTION_REASON,
+                    ),
+                ),
+            ),
+        )
+        # This final assertion covers HTTP aggregation only; the frozen lane
+        # above was produced by actual preparation against the durable store.
+        with patch.object(self.service, "query", return_value=mixed):
+            response = self._post(FEDERATION_PATH)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "partial")
+        self.assertTrue(response.json()["results"])
+        self.assertEqual(response.json()["routes"]["failed"][0]["failure_code"], ATTENTION_REASON)

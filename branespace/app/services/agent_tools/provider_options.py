@@ -32,6 +32,8 @@ from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -55,6 +57,8 @@ def resolve_agent_tool_provider_option(
     provider_plugin_id: str,
     model_id: str,
     vault: SecretVault | None = None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> ResolvedAgentToolProviderOption | None:
     """Resolve one exact currently available model/tool pair without granting it."""
 
@@ -68,6 +72,8 @@ def resolve_agent_tool_provider_option(
         requested_model_id=model_id,
         max_options=1,
         vault=vault,
+        _source_discovery=_source_discovery,
+        _activation_candidates=_activation_candidates,
     )
     if len(resolved) != 1 or resolved[0].option.model_id != model_id:
         return None
@@ -111,6 +117,8 @@ def _resolve_agent_tool_provider_options(
     requested_model_id: str | None,
     max_options: int,
     vault: SecretVault | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> tuple[ResolvedAgentToolProviderOption, ...]:
     if capability_name not in AGENT_TOOL_CAPABILITIES:
         return ()
@@ -179,6 +187,8 @@ def _resolve_agent_tool_provider_options(
             plugin_source_roots=source_roots,
             authority=authority,
             vault=vault,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         ):
             return ()
         context = ModelProviderOptionsContext(
@@ -186,6 +196,8 @@ def _resolve_agent_tool_provider_options(
             plugin_source_roots=source_roots,
             selected_provider_plugin_id=provider_plugin_id,
             bound_connection_type_id=authority.connection_type_id,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         )
         try:
             raw = resolver.resolve(
@@ -229,6 +241,8 @@ def _connection_is_ready(
     plugin_source_roots: tuple[Path, ...],
     authority: AgentToolProviderAuthorityDescriptor,
     vault: SecretVault | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> bool:
     connection_type_id = authority.connection_type_id
     if connection_type_id is None:
@@ -237,6 +251,8 @@ def _connection_is_ready(
         app_home,
         plugin_source_roots,
         connection_type_id,
+        _source_discovery=_source_discovery,
+        _activation_candidates=_activation_candidates,
     )
     if connection_type.plugin_id != authority.provider_plugin_id:
         return False
@@ -244,6 +260,7 @@ def _connection_is_ready(
         home=app_home,
         plugin_source_roots=plugin_source_roots,
         connection_type_id=connection_type_id,
+        _resolved_connection_type=connection_type,
     )
     connection = default.connection
     if (

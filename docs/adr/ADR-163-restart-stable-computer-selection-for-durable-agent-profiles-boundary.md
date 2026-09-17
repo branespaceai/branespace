@@ -15,7 +15,7 @@ Amends: ADR-122, ADR-123, ADR-135, ADR-146, ADR-148
 
 Builds on ADR-006, ADR-023, ADR-097, ADR-117, ADR-118, ADR-134, and ADR-147.
 
-Amended by ADR-159 on 2026-09-06: the new function-tool preset family also stores stable computer_selection_id and resolves one exact current resource per Run; current family v5 and all legacy migration/inspection rules remain immutable.
+Amended by ADR-159 on 2026-09-06 for stable computer selection in tool profiles, and on 2026-09-11 for explicit family-v5 upgrades to a function-tool document at the same identity and shared default. Stable selection and exact per-Run resolution remain unchanged; startup performs no tool upgrade and no authority is granted. Further amended by ADR-159's 2026-09-13 stable-context amendment: current function-tool disclosure grants use a semantic binding commitment excluding only transient host-generation/resource handles. Exact mounted Run bindings and currentness are unchanged. Historical v3 grants are never reused or converted; v4 requires one explicit grant through existing review, without migration.
 
 ## Context
 

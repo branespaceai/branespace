@@ -30,6 +30,23 @@ def print_memory_revectorization_start_result(
         "expected_settings_revision: "
         f"{sanitized_memory_revectorization_output_value(result.expected_settings_revision)}"
     )
+    if result.approval_digest is not None:
+        print(
+            f"source_model: {sanitized_memory_revectorization_output_value(result.source_model_id)}"
+        )
+        print(
+            f"target_provider: {sanitized_memory_revectorization_output_value(result.target_provider_id)}"
+        )
+        print(
+            f"target_model: {sanitized_memory_revectorization_output_value(result.target_model_id)}"
+        )
+        print(f"external_egress: {str(result.external_egress).lower()}")
+        print(
+            f"approval_digest: {sanitized_memory_revectorization_output_value(result.approval_digest)}"
+        )
+        print(
+            "Approval permits this collection rebuild and Memory's use of this exact embedding model."
+        )
     print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
     print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
 
@@ -139,6 +156,9 @@ def memory_revectorization_cancel_cli_succeeded(
 
 def sanitized_memory_revectorization_start_state(state: str) -> str:
     if state in {
+        "ready",
+        "compatible",
+        "consent_required",
         "queued",
         "completed",
         "no_generation",
@@ -155,6 +175,9 @@ def sanitized_memory_revectorization_start_state(state: str) -> str:
 
 def sanitized_memory_revectorization_start_reason(state: str, reason: str) -> str:
     expected = {
+        "ready": "Memory collection rebuild is ready for approval.",
+        "compatible": "This Memory collection already uses compatible embeddings.",
+        "consent_required": "Approve this collection and exact embedding target before rebuilding.",
         "queued": "Memory revectorization Job queued.",
         "completed": "Memory revectorization target is already active.",
         "no_generation": "Memory revectorization has no active generation.",

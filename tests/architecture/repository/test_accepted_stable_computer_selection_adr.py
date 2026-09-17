@@ -77,8 +77,8 @@ class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-147 -> ADR-163", register)
         self.assertIn("ADR-148 -> ADR-163", register)
-        self.assertIn("The next eligible number is `165`", register)
-        self.assertIn("The next eligible\nnumber is `165`", legacy)
+        self.assertIn("The next eligible number is `167`", register)
+        self.assertIn("The next eligible\nnumber is `167`", legacy)
         self.assertIn(
             "`agent.run.composition_preset.sequential_trusted_host.v4` | "
             "Reserved legacy preset family",

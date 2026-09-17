@@ -11,6 +11,8 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
+    OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,
     OAuthProtectedResourceCompatibility,
     OAuthPublicMetadataAdapter,
     OAuthPublicMetadataRequest,
@@ -88,6 +90,10 @@ class AuthorizationMetadataRuntimeFacet:
         if (
             type(self.descriptor) is not OAuthPublicMetadataAdapter
             or self.plugin_id != self.descriptor.payload["adapter_plugin_id"]
+            or self.descriptor.payload["request_schema_digest"]
+            != OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST
+            or self.descriptor.payload["result_schema_digest"]
+            != OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST
             or not callable(self._normalizer)
         ):
             _invalid()

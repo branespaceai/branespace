@@ -144,18 +144,22 @@ def preflight_plugins(
 
 def lifecycle_records_for_home(
     app_home: Path,
+    *,
+    database=None,
 ) -> tuple[tuple[PluginLifecycleRecord, ...], str | None]:
     db_path = database_path(app_home)
     if not db_path.exists():
         return (), "database missing"
     try:
-        return read_plugin_lifecycle_records(db_path), None
+        return read_plugin_lifecycle_records(db_path, connection=database), None
     except PluginLifecycleReadError as exc:
         return (), str(exc)
 
 
 def activation_statuses_for_home(
     app_home: Path,
+    *,
+    database=None,
 ) -> tuple[Mapping[str, PluginActivationStatus], str | None]:
     db_path = database_path(app_home)
     if not db_path.exists():
@@ -164,6 +168,7 @@ def activation_statuses_for_home(
         return activation_statuses_from_events(
             read_events_by_type(
                 db_path,
+                connection=database,
                 event_types=(
                     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,

@@ -24,8 +24,8 @@ from ._approvals import (
     validate_approval_header,
 )
 from ._issuer_candidates import OAuthIssuerSelectionProof
-from ._metadata import oauth_metadata_candidate_uri
-from ._registration import OAuthClientRegistration
+from ._metadata import OAuthPublicMetadataDocument, oauth_metadata_candidate_uri
+from ._registration import OAuthClientRegistration, _scopes
 from ._values import OAuthContractValidationError, bounded_value, digest, record, value_digest
 
 CEREMONY_APPROVAL_SCHEMA_ID = "connection.authorization.oauth.ceremony_approval.v1"
@@ -46,6 +46,38 @@ CEREMONY_PARENT_FIELDS = DISCOVERY_PARENT_FIELDS | {
 
 def _invalid():
     raise OAuthContractValidationError("oauth_ceremony_approval_invalid")
+
+
+def ceremony_requested_scopes(*, registration, proof, resource, allow_refresh, previous_scopes=()):
+    """Reviewed defaults plus current server requirements; advertised scopes are not a ceiling."""
+    scopes = set(registration.payload["default_scopes"])
+    if type(previous_scopes) is tuple:
+        previous_scopes = list(previous_scopes)
+    scopes.update(_scopes(bounded_value({"scopes": previous_scopes})["scopes"]))
+    if resource is not None:
+        document = OAuthPublicMetadataDocument(resource)
+        if document.digest != proof.payload["protected_resource_metadata_digest"]:
+            _invalid()
+        challenge = document.payload.get("discovery", {}).get("challenge") or {}
+        scopes.update(
+            challenge.get("scopes", document.payload["public_document"].get("scopes_supported", ()))
+        )
+    server = proof.payload["authorization_server_metadata_record"]["public_document"]
+    if allow_refresh and "offline_access" in server.get("scopes_supported", ()):
+        scopes.add("offline_access")
+    result = sorted(scopes)
+    _scopes(bounded_value({"scopes": result})["scopes"])
+    return result
+
+
+def ceremony_allows_granted_scopes(*, approval, granted_scopes):
+    """An unnamed request delegates scope choice to the reviewed provider ceremony.
+
+    Named requests remain a ceiling. The resulting generation and every refresh
+    are pinned to the exact returned set, never to this initial selection rule.
+    """
+    requested = approval.payload["parents"]["requested_scopes"]
+    return not requested or set(granted_scopes) <= set(requested)
 
 
 def network_binding(*, proof, registration, resource_source_digest, token_policy_digest):
@@ -130,9 +162,14 @@ class OAuthCeremonyApproval:
     payload: object
 
     def __post_init__(self):
-        v = record(bounded_value(self.payload, maximum_bytes=CEREMONY_MAX_BYTES), APPROVAL_FIELDS)
+        payload = bounded_value(self.payload, maximum_bytes=CEREMONY_MAX_BYTES)
+        v = record(payload, APPROVAL_FIELDS)
         validate_approval_header(v, schema_id=CEREMONY_APPROVAL_SCHEMA_ID, phase="browser_ceremony")
-        p = record(v["parents"], CEREMONY_PARENT_FIELDS)
+        scope_fields = {"protected_resource_metadata_record", "previously_granted_scopes"}
+        recorded_scope_fields = scope_fields & v["parents"].keys()
+        if recorded_scope_fields and recorded_scope_fields != scope_fields:
+            _invalid()
+        p = record(v["parents"], CEREMONY_PARENT_FIELDS | recorded_scope_fields)
         _parents({k: p[k] for k in DISCOVERY_PARENT_FIELDS})
         for k in CEREMONY_PARENT_FIELDS:
             if k.endswith("_digest"):
@@ -166,7 +203,20 @@ class OAuthCeremonyApproval:
                 )
             )
             or type(p["allow_refresh"]) is not bool
-            or p["requested_scopes"] != registration.payload["default_scopes"]
+            or p["requested_scopes"]
+            != (
+                ceremony_requested_scopes(
+                    registration=registration,
+                    proof=proof,
+                    resource=p["protected_resource_metadata_record"],
+                    allow_refresh=p["allow_refresh"],
+                    previous_scopes=p["previously_granted_scopes"],
+                )
+                if recorded_scope_fields
+                # Earlier canonical reviews requested only the registered defaults.
+                # Decoding must not apply today's scope policy to their saved consent.
+                else registration.payload["default_scopes"]
+            )
             or p["bearer_response_guard_digest"] != BEARER_RESPONSE_GUARD_DIGEST
             or not proof.payload["issued_at_epoch_ms"]
             <= v["issued_at_epoch_ms"]
@@ -182,7 +232,7 @@ class OAuthCeremonyApproval:
             or value_digest(NETWORK_BINDING_SCHEMA_ID, n) != p["network_binding_digest"]
         ):
             _invalid()
-        object.__setattr__(self, "payload", bounded_value(v, maximum_bytes=CEREMONY_MAX_BYTES))
+        object.__setattr__(self, "payload", payload)
 
     @property
     def digest(self):

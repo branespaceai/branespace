@@ -37,7 +37,12 @@ from branespace.app.services.capabilities.invocations.queries import (
 )
 from branespace.app.services.models.inference.invocation_events import ModelInvocationEventContext
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    function_tool_profile_accepts_artifacts,
+)
 from branespace.kernel.domain.agent_tools.worker_values import ToolTranscriptHandle
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,
@@ -51,8 +56,10 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 from branespace.kernel.domain.extensions.runtime import Move
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     ContextualModelInferenceToolsRequest,
+    ContextualModelInferenceToolsRequestV2,
     ModelInferenceToolsRequest,
     ModelInferenceToolsResponse,
 )
@@ -140,9 +147,27 @@ class _BoundFunctionToolModel:
             transactions,
             vault,
         )
-        self.contextual = document.execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-        if self.contextual != bool(artifact_inputs):
+        if not function_tool_profile_accepts_artifacts(
+            document.execution_profile, bool(artifact_inputs)
+        ):
             raise ValueError("function_tool_model_artifacts_invalid")
+        self.request_type, self.request_schema_id, self.request_version = {
+            FUNCTION_TOOLS_PROFILE: (
+                ModelInferenceToolsRequest,
+                MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+                1,
+            ),
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
+                ContextualModelInferenceToolsRequest,
+                MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+                1,
+            ),
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+                ContextualModelInferenceToolsRequestV2,
+                MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+                2,
+            ),
+        }[document.execution_profile]
         # Validate and freeze accepted artifact blocks before retaining them. The
         # outer session must independently prove exact artifact custody and egress.
         self.artifacts = tuple(
@@ -160,9 +185,7 @@ class _BoundFunctionToolModel:
             selected_provider_id=self.identity.model_provider_id,
             selected_provider_plugin_id=self.identity.model_provider_plugin_id,
             selected_model_id=self.identity.model_id,
-            request_schema_id=MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID
-            if self.contextual
-            else MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+            request_schema_id=self.request_schema_id,
             provider_class=scope["provider"]["provider_class"],
             data_egress_class=scope["data_egress"]["class"],
             connection_type_id=scope["connection"]["connection_type_id"],
@@ -198,9 +221,13 @@ class _BoundFunctionToolModel:
                     else "unavailable"
                 )
 
-    def request(self, texts, artifacts, generation, exchange):
+    def request(self, texts, artifacts, generation, exchange, *, text_composition=None):
+        if text_composition == "ordered_text.v1":
+            texts = ("\n\n".join(texts),)
+        elif text_composition is not None:
+            raise ValueError("function_tool_model_composition_invalid")
         payload = {
-            "schema_version": 1,
+            "schema_version": self.request_version,
             "input": [*({"type": "text", "text": text} for text in texts), *artifacts],
             "generation": generation,
             "model": {"requested_model_id": self.identity.model_id},
@@ -214,9 +241,7 @@ class _BoundFunctionToolModel:
             ],
             "tool_exchange": list(exchange),
         }
-        return (
-            ContextualModelInferenceToolsRequest if self.contextual else ModelInferenceToolsRequest
-        )(payload)
+        return self.request_type(payload)
 
     def invoke_in_move(
         self,
@@ -245,7 +270,13 @@ class _BoundFunctionToolModel:
             now=now,
             deadline=deadline,
         )
-        request = self.request(layout.text_inputs, self.artifacts, generation, exchange)
+        request = self.request(
+            layout.text_inputs,
+            self.artifacts,
+            generation,
+            exchange,
+            text_composition=layout.text_composition,
+        )
         envelope = CapabilityInvocationRequestEnvelope(
             invocation_id=context.invocation_id,
             command_name=context.command_name,

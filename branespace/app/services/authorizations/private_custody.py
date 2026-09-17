@@ -75,6 +75,19 @@ def callback_state_digest(query):
     return _sha(fields[0])
 
 
+def validate_response_issuer(pairs, *, recorded_issuer, advertised):
+    """RFC 9207 simple-string validation, shared by successful and error callbacks."""
+    issuers = [value for key, value in pairs if key == "iss"]
+    if (
+        len(issuers) > 1
+        or advertised is True
+        and len(issuers) != 1
+        or issuers
+        and issuers[0] != recorded_issuer
+    ):
+        raise OAuthPendingCustodyUnavailable
+
+
 class OAuthValidatedCallback(_PrivateValue):
     __slots__ = ("admission", "_code")
 
@@ -194,12 +207,23 @@ class OAuthPendingSecrets(_PrivateValue):
         )
 
     def validate_callback(self, *, query, callback_uri, pending, operation, approval):
-        """Validate required issuer before state/code/error consumption; no external effect."""
+        """Apply RFC 9207 to the saved server metadata before consuming code or error."""
         try:
-            pairs = _callback_fields(query)
-            issuers = [v for k, v in pairs if k == "iss"]
+            pairs = [
+                (k, v)
+                for k, v in _callback_fields(query)
+                if k in {"iss", "state", "code", "error", "error_description", "error_uri"}
+            ]
             r = approval.payload["parents"]["registration_record"]
-            if len(issuers) != 1 or issuers[0] != r["issuer"] or callback_uri != r["callback_uri"]:
+            server = approval.payload["parents"]["issuer_selection_record"][
+                "authorization_server_metadata_record"
+            ]["public_document"]
+            validate_response_issuer(
+                pairs,
+                recorded_issuer=r["issuer"],
+                advertised=server.get("authorization_response_iss_parameter_supported"),
+            )
+            if callback_uri != r["callback_uri"]:
                 raise OAuthPendingCustodyUnavailable
             self.require_pending(pending)
             if len({k for k, _ in pairs}) != len(pairs) or any(

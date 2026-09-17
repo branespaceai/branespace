@@ -7,10 +7,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, final
 
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+    is_function_tool_variant,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_OPTIONAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
@@ -334,6 +339,7 @@ def validate_sequential_run_supervised_challenge_payload(
         AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
         AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        AGENT_RUN_SEQUENTIAL_CONVERSATION_OPTIONAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
     }:
         raise SequentialRunChallengeValidationError("request_schema_id is unsupported.")
     integer(
@@ -602,6 +608,18 @@ def approve_sequential_run_challenge_without_effect_delegation(
         or any(
             predicate["approval_requirement"] != "per_operation"
             for predicate in plan["computer_predicates"]
+        )
+        or "function_tool_delegations" in plan
+        or "response_construction" in plan
+        or (
+            is_function_tool_variant(plan, "plan")
+            and (
+                plan["schema_id"] != FUNCTION_TOOL_PLAN_SCHEMA_ID
+                or any(
+                    binding["effective_policy"]["operation_approval_class"] != "per_operation"
+                    for binding in plan["function_tool_bindings"]
+                )
+            )
         )
     ):
         raise SequentialRunChallengeValidationError(

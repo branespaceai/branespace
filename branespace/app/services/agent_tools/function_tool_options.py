@@ -15,6 +15,7 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
+from branespace.app.services.agent_tools.function_tool_selection import tool_selection_metadata
 from branespace.app.services.authorizations.resource_authorization import (
     OAuthResourceAuthorization,
     ready_oauth_typed_authorizations,
@@ -74,6 +75,8 @@ class FunctionToolOption:
     remote_tool_id: str | None
     catalog_operation_id: str | None
     connection_id: str | None
+    selection_key: str
+    review_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -523,6 +526,7 @@ def _option(
         else None
         if oauth is None
         else oauth.origin.connection_id,
+        **tool_selection_metadata(value),
     )
 
 

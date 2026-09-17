@@ -9,7 +9,7 @@ class OnboardingPluginResult:
     plugin_id: str
     label: str
     required: bool
-    readiness_requirement: Literal["source", "runtime"]
+    readiness_requirement: Literal["source", "activation", "runtime"]
     source_discovered: bool
     installed: bool | None
     enabled: bool | None
@@ -22,7 +22,7 @@ class OnboardingProviderResult:
     provider_key: str
     label: str
     required: bool
-    readiness_requirement: Literal["source", "runtime"]
+    readiness_requirement: Literal["source", "activation", "runtime"]
     kind: str
     support_state: str
     plugin_id: str

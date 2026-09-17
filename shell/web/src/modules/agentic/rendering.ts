@@ -30,10 +30,10 @@ import type {
 import { ApiClientError } from "../../bridge/apiClient";
 import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
 import { setUiTooltip } from "../../host/tooltipOverlay";
+import { feedbackNotice } from "../../host/feedbackNotice";
 import {
   clearNode,
   element,
-  option,
   type WorkspaceElements,
 } from "./view";
 import { renderRichMarkdown } from "./markdown";
@@ -66,8 +66,10 @@ const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> =
 };
 const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
   "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
+const FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE =
+  "The approval expired before the Run started. Send your message again when you’re ready to approve.";
 const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
-  "Run preparation stopped because this profile's Memory index no longer matches its current embedding provider. Core did not invoke the model or tools, and stored memories were unchanged. The old Memory scope remains preserved. In System → Settings → Profiles, select a profile with Memory Off or create one with a new Memory scope, then retry.";
+  "This turn stopped because its Memory index could not be matched to the selected embedding model. Core did not invoke the model or tools. Your conversations and learned memories are preserved. Open System → Settings → Profiles → Memory collections, select this profile's collection, and check whether a rebuild is needed. Retry your message when the collection is ready.";
 const MAX_SPATIAL_HISTORY_ITEMS = 50;
 const MAX_SPATIAL_PROJECTION_ITEMS = 64;
 
@@ -77,38 +79,21 @@ export interface AgentSessionActivityDisclosureState {
 
 export function renderModelPending(
   elements: WorkspaceElements,
-  savedModelId: string,
+  _savedModelId: string,
 ): void {
-  clearNode(elements.model);
-  elements.model.append(option(savedModelId, `${savedModelId} · saved default`));
-  elements.model.value = savedModelId;
-  elements.modelMessage.textContent = "Loading available models…";
+  delete elements.modelMessage.dataset.visible;
+  elements.modelMessage.textContent = "Checking saved model…";
+  elements.modelMessage.hidden = true;
 }
 
 export function renderModelCatalog(
   elements: WorkspaceElements,
-  options: readonly ModelOption[],
-  savedModelId: string,
+  _options: readonly ModelOption[],
+  _savedModelId: string,
 ): void {
-  const available = options.filter((item) => item.availability === "available");
-  const modelIds = [
-    savedModelId,
-    ...available.map((item) => item.modelId).filter((item) => item !== savedModelId),
-  ];
-  clearNode(elements.model);
-  for (const modelId of new Set(modelIds)) {
-    elements.model.append(
-      option(
-        modelId,
-        modelId === savedModelId ? `${modelId} · saved default` : modelId,
-      ),
-    );
-  }
-  elements.model.value = savedModelId;
-  elements.modelMessage.textContent =
-    modelIds.length > 1
-      ? "Changing the model applies to this run only; the saved profile is unchanged."
-      : "Only the saved model is currently advertised by this provider.";
+  delete elements.modelMessage.dataset.visible;
+  elements.modelMessage.textContent = "";
+  elements.modelMessage.hidden = true;
 }
 
 export function renderProviderAccountCatalog(
@@ -116,65 +101,28 @@ export function renderProviderAccountCatalog(
   models: readonly ProviderAccountModel[],
   savedModelId: string,
 ): string | undefined {
-  clearNode(elements.model);
   const savedModel = models.find((model) => model.modelId === savedModelId);
-  const compatibleModels = models.filter(
-    (model) => model.classification !== "account_available",
-  );
-  const selectedModel =
-    savedModel !== undefined && savedModel.classification !== "account_available"
-      ? savedModel
-      : compatibleModels[0];
-  const unavailableSavedModel =
-    savedModel === undefined
-      ? {
-          modelId: savedModelId,
-          classification: "account_available" as const,
-          ownedBy: null,
-          createdAt: null,
-        }
-      : undefined;
-  const ordered = [
-    ...(unavailableSavedModel === undefined ? [] : [unavailableSavedModel]),
-    ...models,
-  ];
-  for (const model of ordered) {
-    const suffix =
-      model.modelId === savedModelId && model.classification === "account_available"
-        ? "saved default · unavailable to this account"
-        : model.modelId === savedModelId
-        ? "saved default"
-        : model.classification === "recommended"
-          ? "recommended"
-          : model.classification === "adapter_supported"
-            ? "supported by this adapter"
-            : "account-visible · compatibility unconfirmed";
-    const item = option(model.modelId, `${model.modelId} · ${suffix}`);
-    item.disabled = model.classification === "account_available";
-    elements.model.append(item);
+  if (savedModel === undefined || savedModel.classification === "account_available") {
+    elements.modelMessage.textContent =
+      "This profile’s saved model is unavailable for this account. " +
+      "Choose another profile or edit it in Settings → Profiles.";
+    elements.modelMessage.dataset.visible = "true";
+    elements.modelMessage.hidden = false;
+    return undefined;
   }
-  elements.model.value = selectedModel?.modelId ?? "";
-  elements.modelMessage.textContent =
-    selectedModel === undefined
-      ? "The configured account exposes no inference model supported by this adapter. " +
-        "Choose another provider or model in System → Settings → Provider Settings."
-      : savedModel === undefined || savedModel.classification === "account_available"
-        ? `The saved model is unavailable to this account. ${selectedModel.modelId} was selected ` +
-          "for this run; authorize that exact model before sending."
-        : "Fetched from the configured provider account. Changing the model applies to this run " +
-          "only; account-visible models with unconfirmed adapter compatibility are shown but disabled.";
-  return selectedModel?.modelId;
+  delete elements.modelMessage.dataset.visible;
+  elements.modelMessage.textContent = "";
+  elements.modelMessage.hidden = true;
+  return savedModelId;
 }
 
 export function renderModelFallback(
   elements: WorkspaceElements,
-  savedModelId: string,
+  _savedModelId: string,
 ): void {
-  clearNode(elements.model);
-  elements.model.append(option(savedModelId, `${savedModelId} · saved default`));
-  elements.model.value = savedModelId;
-  elements.modelMessage.textContent =
-    "Model choices could not be refreshed. The saved model remains available.";
+  delete elements.modelMessage.dataset.visible;
+  elements.modelMessage.textContent = "";
+  elements.modelMessage.hidden = true;
 }
 
 export function renderAuthorityPending(
@@ -995,7 +943,8 @@ function renderSessionMessage(
     turn.state === "running" ||
     turn.state === "cancellation_requested";
   const liveOutput =
-    !isUser && blocks.length === 0 ? liveActivity?.outputText ?? "" : "";
+    !isUser && blocks.length === 0 && turnActive && turn.state !== "cancellation_requested"
+      ? liveActivity?.outputText ?? "" : "";
   const fallback = isUser
     ? turn.submittedContentError ?? "Submitted content is unavailable."
     : assistantFallback(turn);
@@ -1064,8 +1013,12 @@ function renderSessionMessage(
       content.append(renderRichMarkdown(blocks.join("\n\n")));
     }
   } else if (liveOutput.length > 0) {
-    const output = element("div", "agentic-session-live-output", liveOutput);
+    const output = element("div", "agentic-session-live-output",
+      typeof liveOutput === "string" ? liveOutput : liveOutput.join("\n\n"));
     content.append(output);
+    if (typeof liveOutput !== "string") {
+      content.append(element("small", "agentic-session-turn-status", "Finishing…"));
+    }
   } else if (!isUser && turnActive && (liveActivity?.items.length ?? 0) > 0) {
     // The safe activity timeline already communicates progress; avoid a
     // second generic "Working" row beneath it.
@@ -1491,6 +1444,12 @@ function formatMessageTime(timestamp: string): string {
 function assistantFallback(turn: AgentSessionTurn): string {
   if (
     turn.state === "failed" &&
+    turn.reasonCode === "function_tool_initial_approval_expired"
+  ) {
+    return FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE;
+  }
+  if (
+    turn.state === "failed" &&
     turn.reasonCode === "memory_active_generation_vector_space_mismatch"
   ) {
     // The closed code is sufficient for recovery guidance. Never echo older
@@ -1577,28 +1536,6 @@ export function renderNotice(
   }
   clearNode(target);
   target.append(feedbackNotice(message, state));
-}
-
-function feedbackNotice(
-  message: string,
-  state: "working" | "warning" | "error",
-  announcement: "live" | "historical" = "live",
-): HTMLElement {
-  const notice = element("div", `agentic-notice agentic-notice--${state}`);
-  const icon = element(
-    "span",
-    "agentic-notice__icon",
-    state === "error" || state === "warning" ? "!" : "i",
-  );
-  icon.setAttribute("aria-hidden", "true");
-  notice.append(icon, element("span", "agentic-notice__message", message));
-  if (announcement === "historical") {
-    notice.setAttribute("role", "note");
-  } else {
-    notice.setAttribute("role", state === "error" ? "alert" : "status");
-    notice.setAttribute("aria-live", state === "error" ? "assertive" : "polite");
-  }
-  return notice;
 }
 
 export function queryError(error: unknown): string {

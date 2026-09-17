@@ -31,7 +31,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential_session_metadata import (
-    sequential_function_tool_context_egress_scope,
+    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
@@ -161,7 +161,18 @@ def _prepare(
         require_unbound_function_tool_turn,
     )
 
-    binding = profile.bind(computer=computer, memory=memory)
+    if web_roles is None:
+        binding = profile.bind(computer=computer, memory=memory)
+    else:
+        # Entry checked these exact roles. No callback or transaction separates
+        # that check from this binding read; the write below has its own fence.
+        if (
+            web_roles.profile is not profile
+            or web_roles.computer is not computer
+            or web_roles.memory is not memory
+        ):
+            raise ValueError
+        binding = web_roles.binding
     presenter = computer._web_presenter_context_for_operation_approval()
     origin = "local.cli" if web_roles is None else "local.http"
     presenter_id = None if presenter is None else presenter.session.presenter_session_id
@@ -203,9 +214,11 @@ def _prepare(
                 actor_id="local.node.operator",
                 payload=_selection_payload(claimed, source, pairs),
             )
-            profile.require_current()
             if web_roles is not None:
+                # Recheck the presenter and exact binding after the write.
                 web_roles.require_current()
+            else:
+                profile.require_current()
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
     )
@@ -250,10 +263,10 @@ def _prepare(
 
 
 def require_function_tool_context_authority(connection, *, profile, binding):
-    """The exact tool-aware model and v3 disclosure grants are conjunctive."""
+    """The exact tool-aware model and v4 disclosure grants are conjunctive."""
     model = profile.agent.model
     grants = SQLiteScopedPermissionGrantStore(connection)
-    for scope in (model.authority_scope, sequential_function_tool_context_egress_scope(binding)):
+    for scope in (model.authority_scope, sequential_function_tool_context_egress_scope_v4(binding)):
         record, _ = grants.get_current_with_event_revision(
             caller_plugin_id=binding.payload["agent_provider_plugin_id"],
             capability_name="model.infer",

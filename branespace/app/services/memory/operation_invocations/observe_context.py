@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from threading import (
     RLock,
@@ -47,6 +47,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
 from branespace.app.services.models.inference.bound_invocations import (
     _BoundModelInferenceInvocationResult,
     _invoke_presealed_model_inference,
+    _invoke_presealed_structured_model_inference,
     _PresealedModelInferenceChild,
 )
 from branespace.app.services.plugin_runtime import (
@@ -54,6 +55,10 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeOperationScope,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    MODEL_INFER_STRUCTURED_CONTRACT_ID,
+)
 from branespace.kernel.ports.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()
@@ -522,6 +527,16 @@ class _MemoryObserveContextController:
         args: tuple[object, ...],
         kwargs: dict[str, object],
     ) -> Any:
+        return self._run_retention_inference(args=args, kwargs=kwargs, structured=False)
+
+    def _infer_retention_structured(
+        self, *, args: tuple[object, ...], kwargs: dict[str, object]
+    ) -> Any:
+        return self._run_retention_inference(args=args, kwargs=kwargs, structured=True)
+
+    def _run_retention_inference(
+        self, *, args: tuple[object, ...], kwargs: dict[str, object], structured: bool
+    ) -> Any:
         with self._lock:
             if not self._active:
                 raise _context_unavailable() from None
@@ -532,9 +547,17 @@ class _MemoryObserveContextController:
                 self._retention_inference_attempt_count + 1,
                 2,
             )
+            expected_fields = {"text_inputs", "result_schema"} if structured else {"text_inputs"}
+            child = self._retention_inference_child
+            structured_child = child is not None and (
+                child.provider_contract.contract_id,
+                child.provider_contract.contract_digest,
+            ) == (MODEL_INFER_STRUCTURED_CONTRACT_ID, MODEL_INFER_STRUCTURED_CONTRACT_DIGEST)
+            result_schema = kwargs.get("result_schema")
             if (
                 args
-                or set(kwargs) not in ({"text_inputs"}, {"text_inputs", "max_output_tokens"})
+                or set(kwargs) not in (expected_fields, expected_fields | {"max_output_tokens"})
+                or structured is not structured_child
                 or self._retention_inference_attempt_count != 1
                 or self._failure_state is not None
                 or self._database_in_flight
@@ -551,7 +574,28 @@ class _MemoryObserveContextController:
             self._retention_inference_in_flight = True
 
         try:
-            result = _invoke_presealed_model_inference(
+            schema_fields = {}
+            if structured:
+                try:
+                    if (
+                        not isinstance(result_schema, Mapping)
+                        or set(result_schema)
+                        != {"schema_language", "schema_canonical_json", "max_result_bytes"}
+                        or result_schema["schema_language"] != "model.result_schema.v1"
+                    ):
+                        raise _context_unavailable()
+                    schema_fields = {
+                        "result_schema_canonical_json": result_schema["schema_canonical_json"],
+                        "max_result_bytes": result_schema["max_result_bytes"],
+                    }
+                except Exception:
+                    raise _context_unavailable() from None
+            invoke = (
+                _invoke_presealed_structured_model_inference
+                if structured
+                else _invoke_presealed_model_inference
+            )
+            result = invoke(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 child=self._retention_inference_child,
@@ -560,6 +604,7 @@ class _MemoryObserveContextController:
                 command_origin=self._command_origin,
                 vault=self._vault,
                 pre_provider_revalidation=self._revalidate_before_retention_provider,
+                **schema_fields,
             )
         except BaseException as exc:
             with self._lock:

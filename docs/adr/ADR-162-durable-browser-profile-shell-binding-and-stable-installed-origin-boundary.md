@@ -23,26 +23,21 @@ without retaining credentials. The 2026-09-06 amendment adds the required non-se
 
 ## Context
 
-ADR-040 makes the local command bearer process-local. ADR-042 gives one trusted browser launch a
-short-lived handoff and later added a generation-bound HMAC reattachment credential. ADR-126 gives the
-browser one same-origin Shell proxy, but its launch currently chooses a fresh port and a Core restart still
-requires another credential-bearing launch.
+ADR-040 makes the local command bearer process-local. ADR-042 gives one trusted browser launch a short- lived handoff and later added a generation-bound HMAC
+reattachment credential. ADR-126 gives the browser one same-origin Shell proxy, but its launch currently chooses a fresh port and a Core restart still requires
+another credential-bearing launch.
 
-The Web presenter has an absolute eight-hour lifetime. When it expires, or when Core restarts, the Shell
-loses both command and presenter authority. The current composition reacts by replacing its authority
-object and retiring open views. A user returning after sleep can therefore see a dead-end empty workspace
-even though conversations, artifacts, Jobs, Runs, Memory, and settings remain Core-owned and durable.
+The Web presenter has an absolute eight-hour lifetime. When it expires, or when Core restarts, the Shell loses both command and presenter authority. The current
+composition reacts by replacing its authority object and retiring open views. A user returning after sleep can therefore see a dead-end empty workspace even
+though conversations, artifacts, Jobs, Runs, Memory, and settings remain Core-owned and durable.
 
-Branespace is an installed local personal operating space. Core and the Shell runtime must remain
-available without one particular tab. Chrome, Safari, Firefox, Edge, and distinct browser profiles must
-independently regain short-lived authority without becoming data owners or user principals. An ordinary
-launch must not mint trusted authority merely because another process can reach loopback.
+Branespace is an installed local personal operating space. Core and the Shell runtime must remain available without one particular tab. Chrome, Safari, Firefox,
+Edge, and distinct browser profiles must independently regain short-lived authority without becoming data owners or user principals. An ordinary launch must not
+mint trusted authority merely because another process can reach loopback.
 
-This choice crosses installation identity, loopback process topology, browser credential custody,
-durable authority facts, cryptographic verification, revocation, HTTP contracts, and Shell composition
-state. A stable origin with a durable asymmetric browser binding, a packaged native wrapper, repeated
-trusted launches, and persisted bearer material have materially different security and recovery properties.
-The architecture admission gate is therefore met.
+This choice crosses installation identity, loopback process topology, browser credential custody, durable authority facts, cryptographic verification,
+revocation, HTTP contracts, and Shell composition state. A stable origin with a durable asymmetric browser binding, a packaged native wrapper, repeated trusted
+launches, and persisted bearer material have materially different security and recovery properties. The architecture admission gate is therefore met.
 
 ## Decision
 
@@ -96,20 +91,14 @@ instances, and other ADR-134/ADR-153 composition disposable.
 
 ### Qualified Cryptographic Contract
 
-The feasibility gate passed on macOS 26.6.2 arm64 with CPython 3.14.5 and
-`cryptography` 46.0.7 in actual Safari 26.6.2, Chrome 152, Firefox 155, and Edge
-152, plus supplemental Playwright WebKit 26.5. Every browser preserved a
-non-extractable P-256 key through a complete browser-process restart, rejected
-PKCS8 and private-JWK export, reproduced the same 91-byte SPKI, emitted an exact
-64-byte IEEE-P1363 `r || s` ECDSA/SHA-256 signature, and interoperated with
-strict Python verification. Exact proof replay was rejected.
+The feasibility gate passed on macOS 26.6.2 arm64 with CPython 3.14.5 and `cryptography` 46.0.7 in actual Safari 26.6.2, Chrome 152, Firefox 155, and Edge
+152, plus supplemental Playwright WebKit 26.5. Every browser preserved a non-extractable P-256 key through a complete browser-process restart, rejected
+PKCS8 and private-JWK export, reproduced the same 91-byte SPKI, emitted an exact 64-byte IEEE-P1363 `r || s` ECDSA/SHA-256 signature, and interoperated
+with strict Python verification. Exact proof replay was rejected.
 
-The v2 credential and proof are consequently fixed to ECDSA P-256,
-ECDSA/SHA-256, exact 64-byte IEEE-P1363 signatures, and unpadded base64url. Core
-strictly decodes, validates both P-256 scalars, converts P1363 to DER, imports
-only canonical P-256 SPKI, and verifies with `cryptography`. There is no HMAC
-fallback for the durable credential, algorithm negotiation, silent downgrade,
-or routine binding-key rotation. Playwright WebKit is not branded Safari
+The v2 credential and proof are consequently fixed to ECDSA P-256, ECDSA/SHA-256, exact 64-byte IEEE-P1363 signatures, and unpadded base64url. Core
+strictly decodes, validates both P-256 scalars, converts P1363 to DER, imports only canonical P-256 SPKI, and verifies with `cryptography`. There is no
+HMAC fallback for the durable credential, algorithm negotiation, silent downgrade, or routine binding-key rotation. Playwright WebKit is not branded Safari
 evidence.
 
 ### Core-Generated One-Use Signing Inputs
@@ -163,7 +152,7 @@ The enclosing v2 authority generation's `generation_id` is the issuing Core's ca
 identity: non-secret, stable across same-Core renewals, and changed on installed whole-generation
 replacement. It is currentness evidence, not a credential, durable binding identity, or caller-selected
 nonce; ADR-164 uses it only until renewal and runtime inspection prove the same replacement generation.
-Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded.
+Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded. Development has no supervisor: this lifetime identifies one complete `serve` invocation, with no managed replacement or automatic reconciliation claim.
 
 The current canonical app-home authority scope is signed during each renewal
 but is not durable binding identity. Moving a same-installation whole-home
@@ -262,8 +251,18 @@ and errors are `no-store`. CORS is not authentication.
 Existing ADR-042 v1 launch and generation-bound HMAC reattachment contracts remain byte-exact,
 including their timestamp equality rules. The first stable-origin cutover requires one fresh v2
 trusted launch because a new origin cannot read a prior random-port IndexedDB record; no cross-origin
-storage migration or silent v1 reinterpretation is claimed. The explicitly identified Vite development
-topology may select v1, but it is not an installed-runtime continuity test. A v2 installed Shell never falls back to v1 because registration, renewal, or coordinator validation failed.
+storage migration or silent v1 reinterpretation is claimed. A v2 Shell never
+falls back to v1 because registration, renewal, or coordinator validation failed.
+
+In-place amendment, 2026-09-13: normal Vite entry uses durable v2 binding instead of expiring v1 reattachment.
+Explicit `serve --shell-url` may establish existing home metadata at that exact fixed `127.0.0.1` origin;
+an existing different origin is a conflict, never an implicit rebind. Vite validates its listener's exact
+external Host, strips caller proxy claims, and supplies the protected Host header. Initial dual proof,
+renewal, revocation, and non-extractable key custody are unchanged. An expired v1 credential or an
+onboarding-completed state cannot authorize migration: first v2 pairing remains explicit. Byte-exact v1
+endpoints remain compatibility contracts. Development has no retained listeners or supervised availability
+claim and is not installed-runtime continuity qualification. This closes the observed eight-hour lockout
+without extending ephemeral credential lifetime.
 
 The Shell origin uses pinned first-party assets, strict CSP, no third-party
 scripts, safe rendering, and ADR-153 opaque sandboxing. Non-extractability

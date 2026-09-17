@@ -50,6 +50,7 @@ OPTIONAL_MANIFEST_FIELDS = frozenset(
         "runtime_artifacts",
         "provider_runtime_artifacts",
         "settings_actions",
+        "skills",
     }
 )
 MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
@@ -114,6 +115,31 @@ def allows_empty_entrypoints(value: Mapping[str, Any], *, is_source: bool) -> bo
         or is_domain_record_contract_only_manifest(value)
         or is_semantic_contract_only_manifest(value)
         or is_sandboxed_view_application_manifest(value)
+        or is_skill_only_manifest(value)
+    )
+
+
+def is_skill_only_manifest(value: Mapping[str, Any]) -> bool:
+    capabilities = value.get("capabilities")
+    return (
+        isinstance(capabilities, Mapping)
+        and not any(capabilities.values())
+        and bool(value.get("skills"))
+        and bool(value.get("runtime_artifacts"))
+        and not any(
+            value.get(field)
+            for field in MANIFEST_FIELDS
+            - {
+                "id",
+                "name",
+                "version",
+                "type",
+                "entrypoints",
+                "capabilities",
+                "skills",
+                "runtime_artifacts",
+            }
+        )
     )
 
 
@@ -203,8 +229,6 @@ def is_semantic_contract_only_manifest(value: Mapping[str, Any]) -> bool:
         and not capabilities.get("provides", ())
         and not capabilities.get("requires", ())
         and not capabilities.get("contract_requirements", ())
-        and not value.get("event_types")
-        and not value.get("projections")
         and not value.get("streams")
         and not value.get("migrations")
         and not value.get("runtime_artifacts", ())

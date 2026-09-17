@@ -22,6 +22,38 @@ PendingVault = fixture.PendingVault
 
 
 class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
+    def test_unnamed_request_publishes_the_large_provider_selected_grant(self):
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+            maintenance_scope,
+        )
+
+        original_registration = self.registration_command
+
+        def unnamed_registration():
+            commands, source, arguments = original_registration()
+            arguments["fields"].update(default_scopes=[], allowed_scopes=[])
+            return commands, source, arguments
+
+        scopes = [f"resource{i:03}:read" for i in range(200)]
+        with patch.object(self, "registration_command", side_effect=unnamed_registration):
+            result, _ = self._exchange_case(
+                {
+                    "access_token": "fixture-user:fixture-grant:fixture-access",
+                    "refresh_token": "fixture-user:fixture-grant:fixture-refresh",
+                    "token_type": "bearer",
+                    "expires_in": 3600,
+                    "scope": " ".join(scopes),
+                },
+                allow_refresh=True,
+            )
+        self.assertEqual(result.lifecycle.state, "ready")
+        self.assertEqual(list(result.approvals[-1].payload["parents"]["requested_scopes"]), [])
+        self.assertEqual(list(result.binding["granted_scopes"]), scopes)
+        authority = maintenance_scope(binding=result.binding, approval=result.approvals[-1])
+        self.assertEqual(list(authority["granted_scopes"]), scopes)
+        self.assertIsNotNone(result.pointer)
+        self.assertEqual(result.quarantines, ())
+
     def test_refresh_grant_uses_only_the_proven_generation_and_actual_granted_scope(self):
         from branespace.data_layer.sqlite.permissions.scoped_store import (
             SQLiteScopedPermissionGrantStore,
@@ -270,7 +302,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         source, *_ = self.selected()
         vault, urls = PendingVault(), []
         token = {
-            "access_token": "access.fixture.private",
+            "access_token": "fixture-user:fixture-grant:fixture-secret",
             "refresh_token": "refresh.fixture.private",
             "token_type": "Bearer",
             "expires_in": 3600,

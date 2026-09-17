@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
@@ -176,13 +177,17 @@ class SQLitePluginLifecycleStore:
         return record
 
 
-def read_plugin_lifecycle_records(database_path: Path) -> tuple[PluginLifecycleRecord, ...]:
+def read_plugin_lifecycle_records(
+    database_path: Path, *, connection: sqlite3.Connection | None = None
+) -> tuple[PluginLifecycleRecord, ...]:
+    """Join a caller's snapshot when supplied; never close its connection."""
     try:
-        connection = connect_readonly_database(database_path)
-        try:
-            return SQLitePluginLifecycleStore(connection).list_records()
-        finally:
-            connection.close()
+        with (
+            closing(connect_readonly_database(database_path))
+            if connection is None
+            else nullcontext(connection)
+        ) as current:
+            return SQLitePluginLifecycleStore(current).list_records()
     except (OSError, sqlite3.Error, OverflowError) as exc:
         raise PluginLifecycleReadError(PLUGIN_LIFECYCLE_READ_FAILED_REASON) from exc
     except (ValueError, PluginLifecycleValidationError) as exc:

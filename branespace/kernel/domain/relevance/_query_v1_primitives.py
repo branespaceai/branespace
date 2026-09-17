@@ -256,7 +256,7 @@ _PROVIDER_TRACE_FIELDS = frozenset(
 _CLAIM_REQUIRED_FIELDS = frozenset(
     {"rank", "target", "facet", "presentable_parent", "source_lineage", "evidence", "basis"}
 )
-_CLAIM_FIELDS = _CLAIM_REQUIRED_FIELDS | frozenset({"score"})
+_CLAIM_FIELDS = _CLAIM_REQUIRED_FIELDS | frozenset({"score", "priority", "context_match"})
 _BRANE_REF_FIELDS = frozenset(
     {
         "authority_id",

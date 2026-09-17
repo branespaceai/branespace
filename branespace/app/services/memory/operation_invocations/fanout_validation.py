@@ -91,8 +91,6 @@ def _validate_profile_structural_inputs(
     ):
         raise ValueError
 
-    final_plan = prepared_owner._plan_for_fanout()
-    lane_custodies = prepared_owner._ordered_lane_execution_custodies_for_fanout()
     if type(prepared_owner) is _PreparedMemoryRecallProfileCoordination:
         plan_type = PreparedMemoryRecallPlan
         participant_type = PreparedMemoryRecallParticipant
@@ -103,40 +101,37 @@ def _validate_profile_structural_inputs(
         lane_type = _MemoryObserveProfileLaneExecutionCustody
     else:
         raise ValueError
+    final_plan, lane_custodies, identities = prepared_owner._fanout_inputs()
+    snapshot = prepared_owner._plan_snapshot()
+    participants = final_plan.participants if snapshot is None else snapshot.participant_tokens
     if (
         type(final_plan) is not plan_type
         or type(lane_custodies) is not tuple
-        or len(lane_custodies) != len(final_plan.participants)
+        or type(identities) is not tuple
+        or len(identities) != len(lane_custodies)
+        or len(lane_custodies) != len(participants)
         or any(type(lane) is not lane_type for lane in lane_custodies)
     ):
         raise ValueError
-    plan_type.__post_init__(final_plan)
+    if snapshot is None:
+        plan_type.__post_init__(final_plan)
 
-    identities: list[
-        tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str]
-    ] = []
-    for participant, lane_custody in zip(
-        final_plan.participants,
-        lane_custodies,
-        strict=True,
-    ):
-        lane_participant, operation_id = lane_custody._participant_and_operation_nonce_for_fanout(
-            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-            prepared_owner=prepared_owner,
-        )
+    for participant, identity in zip(participants, identities, strict=True):
+        if type(identity) is not tuple or len(identity) != 2:
+            raise ValueError
+        lane_participant, operation_id = identity
         if (
             type(lane_participant) is not participant_type
             or lane_participant is not participant
             or not _is_canonical_uuid(operation_id)
         ):
             raise ValueError
-        identities.append((lane_participant, operation_id))
     return (
         resolved_home,
         tuple(Path(root) for root in plugin_source_roots),
-        final_plan,
+        final_plan if snapshot is None else snapshot._materialize(),
         lane_custodies,
-        tuple(identities),
+        identities,
     )
 
 

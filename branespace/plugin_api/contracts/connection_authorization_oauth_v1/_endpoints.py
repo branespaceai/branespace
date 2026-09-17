@@ -43,8 +43,6 @@ def _canonical(value, *, issuer=False):
             _invalid()
         if port != "443":
             host += ":" + port
-    if not path and not issuer:
-        _invalid()
     encoded, decoded, index = [], bytearray(), 0
     while index < len(path):
         char = path[index]
@@ -71,7 +69,9 @@ def _canonical(value, *, issuer=False):
     path = "".join(encoded)
     if "//" in path or any(segment in {".", ".."} for segment in path.split("/")):
         _invalid()
-    return "https://" + host + path
+    # Issuers are identifiers: RFC 9207 requires literal comparison, even when
+    # host case, a default port or percent encoding would normalize identically.
+    return value if issuer else "https://" + host + path
 
 
 def canonical_oauth_endpoint(value: str) -> str:

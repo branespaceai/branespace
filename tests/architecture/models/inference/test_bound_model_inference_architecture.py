@@ -13,6 +13,11 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.models.model_inference import (
+    ModelInferenceContractValidationError,
+    ModelInferenceRequest,
+)
+from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/inference/bound_invocations.py"
@@ -23,6 +28,66 @@ CAPABILITY_INVOCATIONS = (
 
 
 class BoundModelInferenceArchitectureTests(unittest.TestCase):
+    def test_accepted_structured_memory_contract_keeps_bindings_independent(self) -> None:
+        documents = {}
+        for number in (71, 79, 81, 121):
+            text = next(ADR_DIRECTORY.glob(f"ADR-{number:03}-*.md")).read_text()
+            self.assertEqual(adr_status(text), "Accepted")
+            documents[number] = " ".join(text.split())
+            self.assertIn("2026-09-15", text)
+            self.assertIn("model.infer.structured.v1", text)
+            self.assertNotIn("model.infer.structured.authority_scope.v1", text)
+        contract = documents[71]
+        for identity in (
+            "model.infer.request.structured.v1",
+            "model.infer.response.structured.v1",
+            "model.infer.semantics.structured.v1",
+            "model.result_schema.v1",
+        ):
+            self.assertIn(identity, contract)
+        for bound in ("16,384", "524,288", "256 schema-node", "64 properties", "2 through 8"):
+            self.assertIn(bound, contract)
+        memory = documents[121]
+        for clause in (
+            "memory.operation.retention_inference_dependency.structured.v1",
+            "without a new parent schema version",
+            "_MemoryObserveStructuredProviderContext",
+            "infer_retention_structured",
+            "No grant is migrated, rewritten, revoked or automatically created",
+            "Fresh Memory/outer binding admission is required, not a structured native-tools",
+            "No new provider identity, handler facet or context discriminator",
+        ):
+            self.assertIn(clause, memory)
+        for reason in (
+            "model_result_max_output_tokens",
+            "model_result_provider_stopped",
+            "model_result_refused",
+        ):
+            self.assertIn(reason, documents[79])
+        self.assertIn("new fixed reasons apply only to the exact structured package", documents[79])
+        self.assertIn("At the host boundary, invalid returned structured envelopes", contract)
+        self.assertIn("typed `provider_failed` classification", contract)
+        self.assertIn("reaching the host remain `response_invalid`", documents[79])
+        self.assertIn("including generated JSON or schema violations", documents[81])
+        self.assertIn("fabricates an invalid envelope to signal failure", documents[81])
+        self.assertIn("rather than omitted, weakened", contract)
+        register = " ".join((ADR_DIRECTORY / "README.md").read_text().split())
+        self.assertIn("structured-retention amendment", register)
+        self.assertIn("native MCP profiles retain their main model/tool contracts", register)
+
+    def test_ordinary_inference_cannot_acquire_structured_fields(self) -> None:
+        original = {
+            "schema_version": 1,
+            "input": [{"type": "text", "text": "bounded fixture"}],
+            "model": {"requested_model_id": "fixture-model"},
+        }
+        self.assertEqual(
+            ModelInferenceRequest.from_payload(original).text_inputs, ("bounded fixture",)
+        )
+        for field in ("result_schema", "response_format"):
+            with self.assertRaises(ModelInferenceContractValidationError):
+                ModelInferenceRequest.from_payload(original | {field: {}})
+
     def test_bound_executor_is_private_model_native_and_memory_blind(self) -> None:
         source = BOUND_MODULE.read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -133,7 +198,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
             "_BoundModelInferenceInvocationResult": (
                 ("invocation_state", "str"),
                 ("invocation_reason", "str"),
-                ("response", "ModelInferenceResponse | None"),
+                ("response", "ModelInferenceResponse | ModelInferenceStructuredResponse | None"),
             ),
         }
         for class_name, expected in expected_fields.items():

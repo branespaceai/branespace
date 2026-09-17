@@ -90,7 +90,7 @@ type DecisionRequest = TurnRequest & {
 /** Conversation-bound controls; no proof, key, packet or generic invocation escapes. */
 export interface FunctionToolConversationOperations
   extends Pick<FunctionToolProfileOperations, "listFunctionToolProfiles">,
-    Pick<FunctionToolGrantOperations, "inspectFunctionToolGrants">,
+    Pick<FunctionToolGrantOperations, "inspectFunctionToolGrants" | "refreshFunctionToolCatalogs">,
     FunctionToolReceiptOperations {
   submit(
     options: FunctionToolRunSelection & {
@@ -101,6 +101,11 @@ export interface FunctionToolConversationOperations
       readonly signal?: AbortSignal;
     },
   ): Promise<AgentSessionTurnSubmissionOutcome>;
+  /** Read the exact uncertain submission retained by this view; never replay it. */
+  recoverSubmission(options: {
+    readonly sessionId: string;
+    readonly signal?: AbortSignal;
+  }): Promise<AgentSessionTurnSubmissionOutcome | null>;
   observeInitial(
     options: ObservationRequest,
   ): Promise<FunctionToolInitialObservation>;

@@ -6,6 +6,19 @@ Date: 2026-07-01
 
 Accepted
 
+Amended by ADR-121 on 2026-09-15 to admit the separate
+`model.infer.structured.v1` contract for a bound Memory retention child,
+including Memory inside a native-function-tool Agent profile. Existing text,
+contextual and tools contracts remain immutable; the Agent's main model
+contract and worker protocol do not change. The exact leaf-model grant remains
+independent of the new package and binding admission.
+
+Amended by ADR-159 on 2026-09-15 for function-tool Profile preparation only:
+an exact model-option observation may be retained with unchanged mounted
+release, settings and selected connection dependencies. This configuration
+observation neither guarantees remote availability nor grants authority.
+Other dynamic-inspection consumers retain their existing semantics.
+
 Amended by ADR-121 on 2026-07-17 to admit the separate high-risk
 `model.embed.v1` contract and inert `model.provider_options.v1` runtime facet
 without changing `model.infer.v1`.
@@ -106,6 +119,105 @@ Text is the only accepted v1 block type. Image, audio, video, file, artifact,
 object, URL, tool-call, and other blocks require a separately accepted
 contract version or extension. The content-block shape preserves that
 evolution path without claiming unsupported behavior now.
+
+## Structured Memory Retention Contract
+
+The 2026-09-15 ADR-121 amendment admits one additive, high-risk `model.infer`
+mode. Ordinary text generation can return an incomplete or non-JSON response
+despite a JSON instruction. A successful structured result instead requires
+explicit complete generation and host-validated schema conformance. This is an
+acceptance invariant, not a guarantee of generation success or factual truth.
+Memory owns retention meaning and its static schema. Engine action/finalizer
+parsing is a second concrete consumer of the same mechanics, but changing the
+Engine's own inference is outside this amendment.
+
+~~~text
+steward plugin: ai.branespace.core.models
+contract id: model.infer.structured.v1
+semantic profile: model.infer.semantics.structured.v1
+request schema: model.infer.request.structured.v1
+response schema: model.infer.response.structured.v1
+result schema language: model.result_schema.v1
+~~~
+
+The closed request has `schema_version: 1`, the existing ordered nonempty text
+`input`, required `model: {requested_model_id}`, optional
+`generation: {max_output_tokens?}`, optional empty `metadata`, and required
+`result_schema`. The selected model id is exact, nonempty and unpadded; the
+output-token limit, when present, is a positive integer. `result_schema` has
+exactly `schema_language: model.result_schema.v1`, `schema_canonical_json`, and
+`max_result_bytes`. The schema is at most 16,384 UTF-8 bytes; the result limit
+is an integer from 1 through 524,288 UTF-8 bytes. Schema strings and value
+strings use the existing canonical JSON encoding: sorted keys, compact UTF-8,
+and six-byte escapes for control characters. Neither is provider-native data.
+
+`model.result_schema.v1` is closed and inert. Root depth is one; the maximum
+schema depth is 8, with at most 256 schema-node objects and 64 properties per
+object. A union node counts as one node and its alternatives increase depth.
+Property names contain 1 through 255 UTF-8 bytes. These are the only nodes:
+
+| Node | Fields and rules |
+| --- | --- |
+| object | `type`, `properties`, unique `required` subset of those properties, and `additionalProperties: false`; all four fields required |
+| array | `type`, required `items`, optional `minItems`/`maxItems` from 0 through 65,536 |
+| string | `type`, optional `minLength`/`maxLength` from 0 through 524,288 Unicode scalars; optional string `const` or 1 through 64 unique string `enum` members |
+| integer | `type`, optional signed-64-bit `minimum`/`maximum`; optional integer `const` or 1 through 64 unique integer `enum` members |
+| boolean | `type`, optional boolean `const` or 1 through 2 unique boolean `enum` members |
+| null | `type` only |
+| union | `anyOf` only, with 2 through 8 alternatives and no sibling keywords |
+
+Lower and upper bounds are ordered; constants and enum members satisfy their
+node's bounds. `const` and `enum` are mutually exclusive. Unknown keywords,
+descriptions, defaults, references, recursive definitions, regexes, URLs and
+executable expressions are invalid. Values admit only signed-64-bit integers,
+never floats, exponent notation, non-finite values or negative-zero encoding;
+all strings contain Unicode scalar values and all object keys are unique.
+Value parsing is bounded before recursive JSON decoding, to depth 8 and
+65,536 value nodes as well as the request's byte limit. Core checks the exact
+schema and returned value without interpreting feature-specific meaning.
+Absent bounds use the full range listed for their type; each container and
+contained value counts as a value node, while object keys do not add nodes.
+
+The closed response contains `schema_version: 1` and required
+`outcome: complete | max_output_tokens | provider_stopped | refused`.
+`value_canonical_json` is required only for `complete` and forbidden otherwise.
+Optional `usage` remains empty. Optional `provider_trace` has the existing
+four provider/schema fields, identifying this new request and response.
+Only a complete, bounded, canonical JSON value conforming to the exact request
+schema becomes a successful structured result. Missing completion evidence,
+malformed JSON, duplicate keys, invalid Unicode, excess limits or schema
+mismatch never becomes success. Non-complete outcomes expose only their closed
+reason and no partial output or refusal prose. They do not authorize a Memory
+semantic result, fallback, automatic regeneration or retry. Existing uncertain
+effect classification remains unchanged.
+
+The generic capability invocation may succeed for a valid returned envelope;
+this is not semantic structured-result success. The model-native terminal is
+`failed` with `model_result_max_output_tokens`, `model_result_provider_stopped`
+or `model_result_refused` respectively, with no response value or fabricated
+provider exception. ADR-079 fixes the content-free terminal mapping. At the
+host boundary, invalid returned structured envelopes, malformed complete JSON
+and schema mismatches remain `response_invalid`. Provider-native wire or
+translation failures, including generated JSON rejected inside the adapter,
+retain ADR-081's typed `provider_failed` classification. Both paths withhold
+the semantic result; neither authorizes fallback or retry.
+
+The selected provider/model must explicitly support the new exact package and
+requested schema before model disclosure. Core independently validates the
+returned instance even when native constraints were requested. Unsupported
+constraints are rejected rather than omitted, weakened or translated into a
+plain-text request. Provider-local wire wrappers may be validated and removed
+without changing the consumer's value grammar or input order. Provider model
+lists and inert options are not compatibility or availability guarantees.
+
+ADR-079's existing `model.infer.authority_scope.v1` continues to identify the
+same exact caller/provider/model/egress/connection effect. Its current grant is
+required; it alone does not establish structured package eligibility. Exact
+package, sidecar, child binding and outer operation admission are independent
+conjuncts. This amendment creates no new grant schema, grant migration, saved
+Profile rewrite, source activation, prompt rewrite or context reordering.
+The ordinary `model.infer.v1`, contextual and native-tools package bytes,
+scopes, semantics and worker protocols remain unchanged.
 
 ## Boundary Rules
 

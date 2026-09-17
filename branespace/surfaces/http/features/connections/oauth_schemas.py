@@ -98,6 +98,7 @@ class OAuthPrepareSetupRequest(OAuthInspectSetupRequest):
     source_id: SourceId
     expected_source_revision: Positive | None
     replace_existing: bool
+    configure_client: bool = False
     consumer_class: Literal["remote_mcp", "typed_capability"] = "remote_mcp"
 
     @model_validator(mode="after")
@@ -111,6 +112,7 @@ class OAuthSelectSetupRequest(OAuthInspectSetupRequest):
     request_id: Identity
     option_id: Identity
     allow_refresh: bool
+    client_setup_input: dict | None = None
 
 
 class OAuthDecideSetupRequest(_ClosedOAuth):
@@ -192,22 +194,77 @@ class OAuthRegistrationOptions(_ClosedOAuth):
     items: Annotated[list[OAuthRegistrationOption], Field(min_length=1, max_length=64)]
 
 
+class OAuthClientConfiguration(_ClosedOAuth):
+    issuers: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=2048)]], Field(max_length=16)
+    ]
+    issuer: Annotated[str, Field(min_length=1, max_length=2048)] | None
+    methods: Annotated[list[Literal["metadata_document", "dynamic", "manual"]], Field(max_length=3)]
+    metadata_uri: Annotated[str, Field(min_length=1, max_length=2048)]
+    scopes: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=128)]], Field(max_length=64)
+    ]
+
+
+class OAuthClientSetupView(_ClosedOAuth):
+    operation_id: Identity
+    record_digest: Digest
+    state: Literal[
+        "metadata_review",
+        "reading_metadata",
+        "issuer_selection",
+        "client_configuration",
+        "registration_review",
+        "registering",
+        "ready",
+        "declined",
+        "failed_no_effect",
+        "outcome_unknown",
+    ]
+    display_text: str = Field(max_length=16_384)
+    rendering_digest: Digest
+    configuration: OAuthClientConfiguration | None = None
+    presenter_session_id: Identity
+    host_generation_id: Identity
+    nonce: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    issued_at_epoch_ms: Positive
+    expires_at_epoch_ms: Positive
+    reason: (
+        Literal[
+            "declined",
+            "expired",
+            "source_changed",
+            "unsupported_metadata",
+            "client_metadata_unavailable",
+            "network_unavailable",
+            "registration_unconfirmed",
+        ]
+        | None
+    )
+
+
 class OAuthSetupResponse(_ClosedOAuth):
     schema_version: Literal[1]
     connection_id: ConnectionId
     request_id: Identity | None
-    step: Literal["idle", "registration", "options", "review"]
+    step: Literal[
+        "idle", "registration_required", "client_setup", "registration", "options", "review"
+    ]
     options: OAuthAdapterOptions | None
     review: OAuthReviewResponse | None
     registrations: OAuthRegistrationOptions | None = None
+    client_setup: OAuthClientSetupView | None = None
 
     @model_validator(mode="after")
     def coherent_step(self):
         if (
-            (self.step == "idle") != (self.request_id is None)
+            (self.step in ("idle", "registration_required")) != (self.request_id is None)
             or (self.step == "options") != (self.options is not None)
             or (self.step == "review") != (self.review is not None)
             or (self.step == "registration") != (self.registrations is not None)
+            or (self.step == "client_setup") != (self.client_setup is not None)
+            or self.client_setup is not None
+            and self.client_setup.operation_id != self.request_id
         ):
             raise ValueError("oauth_setup_invalid")
         return self

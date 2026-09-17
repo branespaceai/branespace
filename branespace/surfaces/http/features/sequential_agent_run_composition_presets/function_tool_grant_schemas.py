@@ -39,7 +39,8 @@ class FunctionToolScopedGrantResponse(BaseModel):
     authority_scope_schema_id: Literal[
         "model.infer.tools.authority_scope.v1",
         "model.infer.contextual_tools.authority_scope.v1",
-        "agent.run.conversation_context_egress_authority_scope.v3",
+        "model.infer.contextual_tools.authority_scope.v2",
+        "agent.run.conversation_context_egress_authority_scope.v4",
         "agent.run.tool_use.authority_scope.v1",
         "mcp.tool.invoke.authority_scope.v1",
         "agent.tool.read.authority_scope.v1",
@@ -85,9 +86,10 @@ class FunctionToolGrantRequirementResponse(BaseModel):
                 {
                     "model.infer.tools.authority_scope.v1",
                     "model.infer.contextual_tools.authority_scope.v1",
+                    "model.infer.contextual_tools.authority_scope.v2",
                 }
                 if self.role == "model_tools"
-                else {"agent.run.conversation_context_egress_authority_scope.v3"}
+                else {"agent.run.conversation_context_egress_authority_scope.v4"}
             )
             if (
                 self.grant.capability_name != "model.infer"

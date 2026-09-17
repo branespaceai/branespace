@@ -1,3 +1,6 @@
+import type { FeedbackOperations } from "../contracts/feedback";
+import type { OpenFunctionToolProfileDetails } from "../contracts/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../contracts/agenticRunDefaults";
 import {
   For,
   Show,
@@ -92,6 +95,7 @@ interface ShellCompositionWorkspaceProps {
   domainRecords?: DomainRecordOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
+  feedback?: FeedbackOperations | undefined;
   compactControls?: boolean;
   coreConfigurationRevision?: number;
   relevanceAuthorizationRevision?: number;
@@ -99,6 +103,9 @@ interface ShellCompositionWorkspaceProps {
   onActivate?: () => void;
   onArchiveDialogClose?: () => void;
   onOpenRelevancePermissions?: () => void;
+  onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  onOpenAgenticSettings?: () => void;
+  agenticRunDefaults?: AgenticRunDefaultsSource;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;
   openViewRequest?: number;
   showViewMenu?: boolean;
@@ -178,6 +185,9 @@ export function ShellCompositionWorkspace(
             observeComputerOperationApprovalAttention,
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
+          onOpenFunctionToolProfileDetails: props.onOpenFunctionToolProfileDetails,
+          onOpenAgenticSettings: props.onOpenAgenticSettings,
+          runDefaults: props.agenticRunDefaults,
         });
       },
     },
@@ -188,6 +198,8 @@ export function ShellCompositionWorkspace(
         return createSpatialModule({
           domainRecords: () => props.domainRecords,
           semanticRecords: () => props.spatialSemanticRecords,
+          feedback: () => props.feedback,
+          onFeedbackChanged: () => spatialCandidateCorpus.invalidate(),
           catalogRevision: () => props.coreConfigurationRevision ?? 0,
           onOpenRelevancePermissions: props.onOpenRelevancePermissions,
           subscribeRelevanceAuthorizationInvalidation: (listener) => {
@@ -1313,7 +1325,7 @@ export function ShellCompositionWorkspace(
     ) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
+          "This browser is not connected. Reconnect to Branespace to open your saved work.",
         );
       } else if (!destroyed && currentAuthorityState() === "locked") {
         showToast("Reconnecting to local Core. Open views are preserved while commands pause.");
@@ -1366,7 +1378,7 @@ export function ShellCompositionWorkspace(
     ) {
       if (workspace === undefined && !destroyed) {
         showToast(
-          "This page is read-only. Restart the Branespace development server and open the newly printed trusted URL.",
+          "This browser is not connected. Reconnect to Branespace to open your saved work.",
         );
       }
       return;
@@ -2306,7 +2318,9 @@ export function ShellCompositionWorkspace(
                 ? "Feature modules paused"
                 : sessionChanging()
                   ? "Restoring workspaces"
-                  : "No workspace is open"}
+                  : currentAuthorityState() === "suspended"
+                    ? "Connect to your workspace"
+                    : "No workspace is open"}
             </h3>
             <Show
               when={!sessionChanging()}
@@ -2321,7 +2335,7 @@ export function ShellCompositionWorkspace(
                 {safeMode()
                   ? "Leave safe mode to load a bundled feature module."
                   : currentAuthorityState() === "suspended"
-                    ? "Restart the Branespace development server and open the newly printed trusted URL to create a view."
+                    ? "Reconnect this browser to open your saved work. Your workspace and setup remain on this computer."
                     : currentAuthorityState() === "locked"
                       ? "Reconnecting to local Core. Open views will remain in place."
                     : "Use + View to start a conversation."}

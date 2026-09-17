@@ -18,6 +18,7 @@ from typing import Any
 from branespace.app.runtime.plugin_runtime_artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
+from branespace.app.runtime.plugin_runtime_code_cache import compile_snapshot_module
 
 __all__: tuple[str, ...] = ()
 
@@ -77,12 +78,7 @@ class RuntimeArtifactModuleLoader(importlib.abc.Loader):
         return None
 
     def exec_module(self, module: ModuleType) -> None:
-        code = compile(
-            self._record.content,
-            self._origin,
-            "exec",
-            dont_inherit=True,
-        )
+        code = compile_snapshot_module(self._record.content, self._origin)
         self._code_recorder(code, self._record.relative_path)
         exec(code, module.__dict__)
 
@@ -226,12 +222,10 @@ def isolated_runtime_modules(
 ) -> Iterator[None]:
     plugin_dir = Path(manifest_path).parent.resolve()
     module_names = {module_name, *owned_module_names}
-    module_prefixes = frozenset(
-        ".".join(module_parts[:index])
-        for owned_module_name in module_names
-        for module_parts in (owned_module_name.split("."),)
-        for index in range(1, len(module_parts) + 1)
-    )
+    # Owning a dotted module already owns every parent namespace and therefore
+    # all its descendants. Retain just the roots instead of walking each host
+    # module's dotted prefixes on every entry and exit.
+    module_roots = frozenset(name.partition(".")[0] for name in module_names)
     module_registry = sys.modules
     # The identity snapshot makes unchanged host modules a cheap comparison.
     # Only modules introduced by this scope need filesystem-origin resolution.
@@ -240,7 +234,7 @@ def isolated_runtime_modules(
     for name, module in module_snapshot:
         if module_name_is_owned(
             name,
-            module_prefixes=module_prefixes,
+            module_roots=module_roots,
         ):
             remove_module_entry_if_unchanged(module_registry, name, module)
     try:
@@ -251,7 +245,7 @@ def isolated_runtime_modules(
         for name, module in tuple(module_registry.items()):
             if module_name_is_owned(
                 name,
-                module_prefixes=module_prefixes,
+                module_roots=module_roots,
             ):
                 remove_module_entry_if_unchanged(module_registry, name, module)
                 continue
@@ -274,27 +268,21 @@ def isolated_runtime_modules(
 def module_name_is_owned(
     name: object,
     *,
-    module_prefixes: frozenset[str],
+    module_roots: frozenset[str],
 ) -> bool:
     if type(name) is str:
-        return exact_module_name_is_owned(name, module_prefixes)
+        return exact_module_name_is_owned(name, module_roots)
     if not isinstance(name, str):
         return False
-    return exact_module_name_is_owned(str.__str__(name), module_prefixes)
+    return exact_module_name_is_owned(str.__str__(name), module_roots)
 
 
 def exact_module_name_is_owned(
     name: str,
-    module_prefixes: Container[str],
+    module_roots: Container[str],
 ) -> bool:
-    candidate = name
-    while candidate:
-        if candidate in module_prefixes:
-            return True
-        candidate, separator, _ = candidate.rpartition(".")
-        if not separator:
-            return False
-    return False
+    root = name.partition(".")[0]
+    return bool(root) and root in module_roots
 
 
 def module_value_for_key_identity(

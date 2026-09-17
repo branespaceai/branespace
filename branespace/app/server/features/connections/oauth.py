@@ -6,9 +6,15 @@ from branespace.app.services.authorizations.commands import inspect_oauth_author
 from branespace.app.services.authorizations.disconnect_attempt import disconnect_oauth_authorization
 from branespace.app.services.authorizations.reconciliation import reconcile_oauth_operation
 from branespace.app.services.authorizations.token_attempt import exchange_authorization_code
-from branespace.app.services.authorizations.web_setup import OAuthWebSetup
+from branespace.app.services.authorizations.web_setup import (
+    OAuthSetupPresenterUnavailable,
+    OAuthWebSetup,
+)
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
+from branespace.surfaces.http.features.connections.oauth_contracts import (
+    OAuthEndpointPresenterUnavailable,
+)
 
 _POLICY = CommandPolicy(
     descriptors=tuple(
@@ -62,7 +68,10 @@ class AppOAuthCallbackEndpoint:
         }
         if action not in methods:
             raise ValueError("oauth_setup_unavailable")
-        return methods[action](connection_id=connection_id, shell_origin=shell_origin, **values)
+        try:
+            return methods[action](connection_id=connection_id, shell_origin=shell_origin, **values)
+        except OAuthSetupPresenterUnavailable:
+            raise OAuthEndpointPresenterUnavailable from None
 
     def close(self):
         if self._setup is not None:

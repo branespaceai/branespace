@@ -7,6 +7,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.server.features.connections.remote_tools import AppRemoteToolEndpoint
+from branespace.app.services.agent_tools.function_tool_selection import (
+    saved_tool_connection_ids,
+    tool_selection_metadata,
+)
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.sequential_agent_run_composition_presets.dtos import (
     SequentialAgentRunCompositionPresetAvailabilityResult,
@@ -74,6 +78,7 @@ class AppFunctionToolPresetEndpoint:
         presenter_registry=None,
         shell_origin=None,
     ) -> None:
+        self._home = app_home
         self.remote_tools = (
             AppRemoteToolEndpoint(
                 app_home=app_home,
@@ -180,7 +185,7 @@ class AppFunctionToolPresetEndpoint:
         with _endpoint_errors():
             result = self._service.list(limit=limit, after_preset_id=after_preset_id)
             return FunctionToolPresetListProjection(
-                presets=tuple(_projection(preset) for preset in result.presets),
+                presets=tuple(self._projection(preset) for preset in result.presets),
                 limit=result.limit,
                 returned_count=result.returned_count,
                 next_after_preset_id=result.next_after_preset_id,
@@ -188,19 +193,32 @@ class AppFunctionToolPresetEndpoint:
 
     def get_preset(self, *, preset_id: str) -> FunctionToolPresetProjection:
         with _endpoint_errors():
-            return _projection(self._service.get(preset_id))
+            return self._projection(self._service.get(preset_id))
 
     def create_preset(self, **values) -> FunctionToolPresetMutationProjection:
         with _endpoint_errors():
-            return _mutation(self._service.create(**values, command_origin="local.http"))
+            return self._mutation(self._service.create(**values, command_origin="local.http"))
 
     def replace_preset(self, **values) -> FunctionToolPresetMutationProjection:
         with _endpoint_errors():
-            return _mutation(self._service.replace(**values, command_origin="local.http"))
+            return self._mutation(self._service.replace(**values, command_origin="local.http"))
 
     def delete_preset(self, **values) -> FunctionToolPresetMutationProjection:
         with _endpoint_errors():
-            return _mutation(self._service.delete(**values, command_origin="local.http"))
+            return self._mutation(self._service.delete(**values, command_origin="local.http"))
+
+    def _projection(self, result):
+        return _projection(
+            result,
+            connection_ids=saved_tool_connection_ids(
+                home=self._home, bindings=result.function_tool_bindings
+            ),
+        )
+
+    def _mutation(self, result):
+        return FunctionToolPresetMutationProjection(
+            preset=self._projection(result.preset), changed=result.changed
+        )
 
     def close(self) -> None:
         try:
@@ -213,7 +231,7 @@ class AppFunctionToolPresetEndpoint:
                     self.remote_tools.close()
 
 
-def _projection(result) -> FunctionToolPresetProjection:
+def _projection(result, *, connection_ids) -> FunctionToolPresetProjection:
     # Run readiness is a separate admission boundary. Saving or listing intent
     # does not establish readiness for a particular presenter's Run limits.
     base = _preset_projection(
@@ -241,10 +259,11 @@ def _projection(result) -> FunctionToolPresetProjection:
                         "remote_tool_id",
                     )
                 },
-                # These are observations of live catalog custody, not saved
-                # binding coordinates. Listing intent never recreates them.
+                # Historical connection identity is a target, not authority.
+                # Listing intent never recreates a live catalog handle.
                 catalog_operation_id=None,
-                connection_id=None,
+                connection_id=connection_ids.get(binding["binding_id"]),
+                **tool_selection_metadata(binding),
                 risk_class=binding["effective_policy"]["risk_floor"],
                 effect_class=binding["effective_policy"]["effect_floor"],
                 data_egress_class=binding["effective_policy"]["data_egress_floor"],
@@ -252,12 +271,6 @@ def _projection(result) -> FunctionToolPresetProjection:
             for binding in result.function_tool_bindings
         ),
         function_tool_binding_set_digest=result.function_tool_binding_set_digest,
-    )
-
-
-def _mutation(result):
-    return FunctionToolPresetMutationProjection(
-        preset=_projection(result.preset), changed=result.changed
     )
 
 

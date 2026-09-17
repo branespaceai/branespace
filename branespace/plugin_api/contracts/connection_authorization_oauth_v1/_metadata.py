@@ -11,8 +11,13 @@ from urllib.parse import urlsplit
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 from ._effects import OAUTH_AUTHORIZATION_PROFILE_ID
-from ._endpoints import canonical_oauth_endpoint, canonical_oauth_issuer
+from ._endpoints import (
+    canonical_oauth_endpoint,
+    canonical_oauth_issuer,
+    oauth_resource_matches_endpoint,
+)
 from ._values import (
+    MAX_SCOPE_COUNT,
     OAuthContractValidationError,
     bounded_value,
     digest,
@@ -34,6 +39,8 @@ _SERVER_OPTIONAL = frozenset(
         "token_endpoint_auth_methods_supported",
         "authorization_response_iss_parameter_supported",
         "scopes_supported",
+        "registration_endpoint",
+        "client_id_metadata_document_supported",
     )
 )
 _DOCUMENT_FIELDS = frozenset(
@@ -69,6 +76,25 @@ def oauth_metadata_candidate_uri(identifier: str, *, metadata_role: str) -> str:
     return canonical_oauth_endpoint(candidate)
 
 
+def oauth_metadata_candidate_uris(identifier: str, *, metadata_role: str) -> tuple[str, ...]:
+    """MCP's ordered RFC 9728, RFC 8414 and OpenID Connect discovery candidates."""
+    first = oauth_metadata_candidate_uri(identifier, metadata_role=metadata_role)
+    parsed = urlsplit(identifier)
+    origin = "https://" + parsed.netloc
+    if metadata_role == "protected_resource":
+        values = [first, origin + "/.well-known/oauth-protected-resource"]
+    else:
+        values = [first, origin + "/.well-known/openid-configuration" + parsed.path.rstrip("/")]
+        if parsed.path.rstrip("/"):
+            values.append(identifier.rstrip("/") + "/.well-known/openid-configuration")
+    return tuple(dict.fromkeys(canonical_oauth_endpoint(value) for value in values))
+
+
+def metadata_discovery_origin(document) -> str:
+    value = document.payload
+    return value.get("discovery", {}).get("initial_uri", value["source_uri"])
+
+
 def _vocabulary(metadata_role):
     if metadata_role == "protected_resource":
         return _RESOURCE_REQUIRED, _RESOURCE_OPTIONAL
@@ -77,10 +103,10 @@ def _vocabulary(metadata_role):
     raise OAuthContractValidationError("oauth_metadata_role_invalid")
 
 
-def _strings(value, *, maximum=64, allow_space=False):
+def _strings(value, *, maximum=64, allow_space=False, allow_empty=False):
     if (
         not (type(value) is list or isinstance(value, FrozenJsonArray))
-        or not 1 <= len(value) <= maximum
+        or not (0 if allow_empty else 1) <= len(value) <= maximum
     ):
         raise OAuthContractValidationError("oauth_metadata_array_invalid")
     items = []
@@ -121,11 +147,91 @@ def _validate_document(value, metadata_role):
         for name in ("authorization_endpoint", "token_endpoint"):
             canonical_oauth_endpoint(value[name])
     for name, item in value.items():
-        if name == "authorization_response_iss_parameter_supported":
+        if name in (
+            "authorization_response_iss_parameter_supported",
+            "client_id_metadata_document_supported",
+        ):
             if type(item) is not bool:
                 raise OAuthContractValidationError("oauth_metadata_document_invalid")
+        elif name == "registration_endpoint":
+            canonical_oauth_endpoint(item)
         elif name.endswith("_supported"):
-            _strings(item, allow_space=name == "response_types_supported")
+            _strings(
+                item,
+                maximum=MAX_SCOPE_COUNT if name == "scopes_supported" else 64,
+                allow_space=name == "response_types_supported",
+                allow_empty=name == "scopes_supported",
+            )
+
+
+def _validate_discovery(value, document):
+    record(value, {"identifier", "initial_uri", "endpoint", "attempts", "challenge"})
+    role = document["metadata_role"]
+    candidates = oauth_metadata_candidate_uris(value["identifier"], metadata_role=role)
+    if (
+        value["initial_uri"] != candidates[0]
+        or canonical_oauth_endpoint(value["endpoint"]) != value["endpoint"]
+    ):
+        raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+    attempts = value["attempts"]
+    if not isinstance(attempts, FrozenJsonArray) or not 1 <= len(attempts) <= 4:
+        raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+    for item in attempts:
+        record(item, {"uri", "method", "status"})
+        if canonical_oauth_endpoint(item["uri"]) != item["uri"] or type(item["status"]) is not int:
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+    challenge = value["challenge"]
+    if challenge is not None:
+        if not isinstance(challenge, Mapping) or set(challenge) - {
+            "resource_metadata",
+            "scopes",
+            "error",
+        }:
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+        if "resource_metadata" in challenge and (
+            canonical_oauth_endpoint(challenge["resource_metadata"])
+            != challenge["resource_metadata"]
+        ):
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+        if "scopes" in challenge:
+            _strings(challenge["scopes"], maximum=MAX_SCOPE_COUNT, allow_empty=True)
+        if "error" in challenge and challenge["error"] not in (
+            "invalid_token",
+            "insufficient_scope",
+            "invalid_request",
+        ):
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+    if role == "protected_resource":
+        probe, *reads = attempts
+        if (
+            not oauth_resource_matches_endpoint(
+                document["public_document"]["resource"], value["endpoint"]
+            )
+            or probe["uri"] != value["endpoint"]
+            or probe["method"] != "POST"
+            or probe["status"] not in (200, 400, 401, 403, 404, 405)
+        ):
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+        if challenge is not None and probe["status"] not in (401, 403):
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+        if challenge and "resource_metadata" in challenge:
+            candidates = (challenge["resource_metadata"],)
+    else:
+        reads = attempts
+        if challenge is not None or document["public_document"]["issuer"] != value["identifier"]:
+            raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
+    if (
+        not reads
+        or len(reads) > len(candidates)
+        or any(
+            item["uri"] != candidates[i]
+            or item["method"] != "GET"
+            or item["status"] != (200 if i == len(reads) - 1 else 404)
+            for i, item in enumerate(reads)
+        )
+        or document["source_uri"] != reads[-1]["uri"]
+    ):
+        raise OAuthContractValidationError("oauth_discovery_evidence_invalid")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -135,15 +241,21 @@ class OAuthPublicMetadataDocument:
     payload: Mapping
 
     def __post_init__(self):
-        value = record(bounded_value(self.payload), _DOCUMENT_FIELDS)
+        value = bounded_value(self.payload)
+        if not isinstance(value, Mapping) or not _DOCUMENT_FIELDS <= set(
+            value
+        ) <= _DOCUMENT_FIELDS | {"discovery"}:
+            raise OAuthContractValidationError("oauth_metadata_document_invalid")
         if canonical_oauth_endpoint(value["source_uri"]) != value["source_uri"]:
             raise OAuthContractValidationError("oauth_metadata_source_invalid")
         digest(value["source_document_digest"])
         _validate_document(value["public_document"], value["metadata_role"])
+        if "discovery" in value:
+            _validate_discovery(value["discovery"], value)
         object.__setattr__(self, "payload", bounded_value(value))
 
     @classmethod
-    def from_bytes(cls, body: bytes, *, metadata_role: str, source_uri: str):
+    def from_bytes(cls, body: bytes, *, metadata_role: str, source_uri: str, discovery=None):
         document = parse_protocol_json(body)
         if not isinstance(document, Mapping):
             raise OAuthContractValidationError("oauth_metadata_document_invalid")
@@ -153,11 +265,12 @@ class OAuthPublicMetadataDocument:
         return cls(
             {
                 "metadata_role": metadata_role,
-                "source_uri": source_uri,
+                "source_uri": source_uri if discovery is None else discovery["attempts"][-1]["uri"],
                 "source_document_digest": "sha256:" + hashlib.sha256(body).hexdigest(),
                 "public_document": {
                     key: document[key] for key in required | optional if key in document
                 },
+                **({"discovery": discovery} if discovery is not None else {}),
             }
         )
 

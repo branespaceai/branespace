@@ -16,7 +16,7 @@ ONBOARDING_RUNTIME_PLUGIN_IDS = frozenset(
         "ai.branespace.core.agentic_engine",
         "ai.branespace.provider.ollama",
         "ai.branespace.provider.openai",
-        "ai.branespace.spatial.local_lexical",
+        "ai.branespace.relevance.local_vector",
         "ai.branespace.memory.local_vector",
         "ai.branespace.provider.computer.local_macos",
     }

@@ -295,6 +295,40 @@ describe("agentic conversation feedback", () => {
       "The sequential Agent Run did not complete this turn",
     );
 
+    const initialExpiry = {
+      ...session.turns[0]!,
+      reasonCode: "function_tool_initial_approval_expired",
+      reason: "The function-tool Run could not start. Review its Profile and permissions.",
+      providerFailureCode: null,
+      agentRunInvocationId: null,
+      jobId: null,
+      runId: null,
+      moveId: null,
+    };
+    renderAgentSession(elements, { ...session, turns: [initialExpiry] });
+    const expiredInitial = elements.history.querySelector<HTMLElement>(
+      ".agentic-session-message--assistant .agentic-notice--error",
+    );
+    expect(expiredInitial?.textContent).toContain("approval expired before the Run started");
+    expect(expiredInitial?.textContent).toContain("Send your message again when you’re ready");
+    expect(expiredInitial?.textContent).not.toContain("Review its Profile and permissions");
+    expect(expiredInitial?.getAttribute("role")).toBe("note");
+    expect(expiredInitial?.querySelector("button")).toBeNull();
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [{ ...initialExpiry, state: "outcome_unknown", reason: "The Run outcome could not be proven." }],
+    });
+    expect(elements.history.textContent).toContain("The Run outcome could not be proven.");
+    expect(elements.history.textContent).not.toContain("Send your message again");
+
+    renderAgentSession(elements, {
+      ...session,
+      turns: [{ ...initialExpiry, reasonCode: "function_tool_initial_unavailable" }],
+    });
+    expect(elements.history.textContent).toContain("Review its Profile and permissions");
+    expect(elements.history.textContent).not.toContain("approval expired");
+
     renderAgentSession(elements, {
       ...session,
       turns: [
@@ -317,13 +351,12 @@ describe("agentic conversation feedback", () => {
     expect(memoryMismatch?.textContent).toContain(
       "Core did not invoke the model or tools",
     );
-    expect(memoryMismatch?.textContent).toContain("stored memories were unchanged");
-    expect(memoryMismatch?.textContent).toContain("old Memory scope remains preserved");
+    expect(memoryMismatch?.textContent).toContain("conversations and learned memories are preserved");
     expect(memoryMismatch?.textContent).toContain(
       "System → Settings → Profiles",
     );
-    expect(memoryMismatch?.textContent).toContain("Memory Off");
-    expect(memoryMismatch?.textContent).toContain("new Memory scope");
+    expect(memoryMismatch?.textContent).not.toContain("Memory Off");
+    expect(memoryMismatch?.textContent).toContain("Memory collections");
     expect(memoryMismatch?.textContent).not.toContain("private generation pin");
     expect(memoryMismatch?.textContent).not.toContain("sha256:");
   });

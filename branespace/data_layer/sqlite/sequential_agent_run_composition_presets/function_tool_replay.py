@@ -14,10 +14,14 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
 )
 from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
+    SequentialAgentRunFunctionToolPresetDocument,
     replay_function_tool_preset_transition,
 )
 from branespace.kernel.ports.transactions import TransactionScope
@@ -30,21 +34,31 @@ def rebuild_function_tool_preset(
     scope: TransactionScope,
     preset_id: str,
 ) -> SequentialAgentRunCompositionPresetRecord:
-    """Rebuild selection metadata only; no grants, callbacks, defaults, or runtime repair."""
+    """Rebuild saved intent, preserving any current default; never grant runtime authority."""
     transactions.require_active_for_connection(scope, connection=connection)
     preset_id = validate_preset_id(preset_id)
     current = None
     for row in connection.execute(
         """SELECT event_type, payload_json FROM events WHERE source = ?
-           AND json_extract(payload_json, '$.preset_id') = ? ORDER BY sequence""",
-        (SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE, preset_id),
+           AND json_extract(payload_json, '$.preset_id') = ?
+           AND event_type IN (?, ?, ?) ORDER BY sequence""",
+        (
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+            preset_id,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+        ),
     ):
         current = replay_function_tool_preset_transition(
             current,
             event_type=row["event_type"],
             payload=parse_bounded_json(row["payload_json"], maximum_bytes=2_200_000),
         )
-    if current is None:
+    if (
+        current is None
+        or type(current.document) is not SequentialAgentRunFunctionToolPresetDocument
+    ):
         raise SequentialAgentRunCompositionPresetValidationError(
             "function tool preset event lineage is missing."
         )
@@ -61,6 +75,15 @@ def rebuild_function_tool_preset(
         )
     connection.execute("SAVEPOINT function_tool_preset_rebuild")
     try:
+        default = connection.execute(
+            "SELECT preset_revision, set_at FROM agent_run_sequential_composition_preset_default "
+            "WHERE preset_id = ?",
+            (preset_id,),
+        ).fetchone()
+        connection.execute(
+            "DELETE FROM agent_run_sequential_composition_preset_default WHERE preset_id = ?",
+            (preset_id,),
+        )
         connection.execute(
             "DELETE FROM agent_run_sequential_composition_presets WHERE preset_id = ?", (preset_id,)
         )
@@ -85,6 +108,12 @@ def rebuild_function_tool_preset(
         if store.get(preset_id) != current:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "function tool preset replay readback failed."
+            )
+        if default is not None:
+            store.set_default(
+                preset_id=preset_id,
+                preset_revision=default["preset_revision"],
+                timestamp=default["set_at"],
             )
         connection.execute("RELEASE function_tool_preset_rebuild")
     except BaseException:

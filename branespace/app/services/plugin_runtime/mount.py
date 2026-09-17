@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import RLock
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from branespace.app.services.authorizations.refresh_coordinator import OAuthRefreshCoordinator
 from branespace.bootstrap.home.paths import resolve_home
@@ -40,6 +40,11 @@ from .scopes import (
 
 _RUNTIME_STOP_BINDING_GUARD = object()
 _RUNTIME_STOP_UNAVAILABLE = "mounted plugin runtime stop evidence is unavailable."
+
+if TYPE_CHECKING:
+    from branespace.app.services.agent_tools.profile_preparation_index import (
+        ProfilePreparationIndex,
+    )
 
 
 class _MountedPluginRuntimeStopBinding:
@@ -134,6 +139,13 @@ class MountedPluginRuntime:
         compare=False,
     )
     _observation_recorder: PluginRuntimeObservationRecorder | None = None
+    _profile_preparations: tuple[PluginRuntimeLoadingResult, ProfilePreparationIndex] | None = (
+        field(default=None, init=False, repr=False, compare=False)
+    )
+    _published_currentness: object | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _profile_preparations_closed: bool = field(default=False, init=False, repr=False, compare=False)
     _oauth_refresh_coordinator: OAuthRefreshCoordinator = field(
         default_factory=OAuthRefreshCoordinator,
         init=False,
@@ -205,6 +217,53 @@ class MountedPluginRuntime:
     def loading_result(self) -> PluginRuntimeLoadingResult:
         with self._generation_lock:
             return self._loading_result
+
+    @property
+    def profile_preparations(self) -> ProfilePreparationIndex:
+        """Share configuration across Save/review/Send, never operation custody."""
+        from branespace.app.services.agent_tools.profile_preparation_index import (
+            ProfilePreparationIndex,
+        )
+
+        previous = None
+        with self._generation_lock:
+            if self._profile_preparations_closed:
+                raise RuntimeError("profile_preparation_owner_closed")
+            generation = self._loading_result
+            retained = self._profile_preparations
+            if retained is None or retained[0] is not generation:
+                index = ProfilePreparationIndex(
+                    self._host_identity.app_home,
+                    is_current=lambda: (
+                        self.loading_result_for_host(
+                            app_home=self._host_identity.app_home,
+                            source_roots=self._host_identity.source_roots,
+                        )
+                        is generation
+                    ),
+                )
+                self._profile_preparations = (generation, index)
+                previous = retained
+            else:
+                index = retained[1]
+        # Keep generation/index lock ordering acyclic during publication.
+        if previous is not None:
+            previous[1].close()
+        return index
+
+    def _close_profile_preparations(self) -> None:
+        from .mounted_currentness import _PublishedCurrentness
+
+        with self._generation_lock:
+            self._profile_preparations_closed = True
+            retained = self._profile_preparations
+            published = self._published_currentness
+        try:
+            if retained is not None:
+                retained[1].close()
+        finally:
+            if type(published) is _PublishedCurrentness:
+                published.close()
 
     @property
     def computer_resources(self) -> MountedComputerResourceCatalog:
@@ -366,7 +425,10 @@ class MountedPluginRuntime:
         try:
             self._operation_scope_registry.stop()
         finally:
-            self._computer_resources.stop()
+            try:
+                self._close_profile_preparations()
+            finally:
+                self._computer_resources.stop()
 
     def _open_stop_binding(self) -> _MountedPluginRuntimeStopBinding:
         with self._stop_lock:
@@ -422,6 +484,7 @@ class MountedPluginRuntime:
                     expected_inactive_scope=binding._runtime_scope,
                 )
             finally:
+                self._close_profile_preparations()
                 catalog_evidence = binding._catalog._stop_with_evidence(
                     stop_owner=binding._catalog_stop_owner,
                 )

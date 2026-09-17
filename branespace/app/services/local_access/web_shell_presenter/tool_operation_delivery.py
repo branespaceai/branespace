@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from threading import Condition, current_thread
 
@@ -86,6 +87,7 @@ class FunctionToolOperationPresenter:
         )
         self._condition = Condition()
         self._snapshot = FunctionToolApprovalSnapshot(0, "idle", None, None)
+        self._closed_receipt: FunctionToolApprovalSnapshot | None = None
         self._commands: dict[str, _Decision] = {}
         self._queued: _Decision | None = None
         self._in_flight = False
@@ -191,9 +193,17 @@ class FunctionToolOperationPresenter:
         revision = _revision(after_revision, allow_zero=True)
         cutoff = self._wait_deadline(wait_ms)
         self._enter_waiter()
+        admitted = False
         try:
             while True:
-                snapshot = self._active_call(lambda: self._read_snapshot(revision))
+                try:
+                    snapshot = self._active_call(lambda: self._read_snapshot(revision))
+                except FunctionToolPresenterUnavailable:
+                    with self._condition:
+                        if not admitted or self._closed_receipt is None:
+                            raise
+                        snapshot = self._closed_receipt
+                admitted = True
                 if (
                     snapshot.approval_revision > revision
                     or time.monotonic() >= cutoff
@@ -306,6 +316,8 @@ class FunctionToolOperationPresenter:
 
     def _read_snapshot(self, revision):
         with self._condition:
+            if self._closed:
+                raise FunctionToolPresenterUnavailable("tool_presenter_closed")
             if revision > self._snapshot.approval_revision:
                 raise FunctionToolPresenterUnavailable("tool_presenter_revision_unavailable")
             return self._snapshot
@@ -385,13 +397,31 @@ class FunctionToolOperationPresenter:
         with self._condition:
             if self._closed:
                 return
+        try:
+            with suppress(Exception):
+                # Match the reader's registry -> condition lock order. Publish
+                # the closure receipt before waking present(), whose finally
+                # also retires the session through owner.close(). Failure of
+                # this optional notification read must not interrupt cleanup.
+                self._active_call(lambda: self._close_delivery(deliver_receipt=True))
+        finally:
+            self._close_delivery(deliver_receipt=False)
+            self._owner.close()
+
+    def _close_delivery(self, *, deliver_receipt):
+        with self._condition:
+            if self._closed:
+                return
             self._closed = True
-            self._publish_locked("closed", self._snapshot.approval_id)
+            self._publish_locked("closed", None)
+            if deliver_receipt:
+                # This ends only an already admitted wait. It contains no
+                # review or approval identity and grants no further reads.
+                self._closed_receipt = self._snapshot
             for command in self._commands.values():
                 if command.receipt is None:
                     self._complete_locked(command, "unavailable")
             self._queued = None
-        self._owner.close()
 
     def __repr__(self):
         return "<private tool operation presenter bridge>"

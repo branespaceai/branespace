@@ -215,7 +215,7 @@ function choiceBody(options: Options<"clearRemoteClientSelection">): Record<stri
 
 function sourceBody(options: RemoteSourceCreate): Record<string, unknown> {
   return { connection_id: remoteConnectionIdentity(options.connectionId), public_name: remoteString(options.publicName, 128),
-    endpoint_setting_field: remoteString(options.endpointSettingField, 128), authentication_class: remoteOneOf(options.authenticationClass, ["none", "static_bearer"]),
+    endpoint_setting_field: remoteString(options.endpointSettingField, 128), authentication_class: remoteOneOf(options.authenticationClass, ["none", "static_bearer", "oauth_bearer"]),
     idempotency_key: key(options.idempotencyKey) };
 }
 

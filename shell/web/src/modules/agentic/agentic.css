@@ -66,6 +66,7 @@
 }
 
 .agentic-profile-metadata[hidden],
+.agentic-authority-card[hidden],
 .agentic-run-details[hidden] {
   display: none !important;
 }
@@ -412,20 +413,17 @@
   background: var(--shell-pass-bg);
 }
 
-.agentic-outcome--running,
-.agentic-notice--working {
+.agentic-outcome--running {
   color: var(--shell-on-accent);
   background: var(--shell-accent);
 }
 
-.agentic-outcome--unknown,
-.agentic-notice--warning {
+.agentic-outcome--unknown {
   color: var(--shell-warn);
   background: var(--shell-warn-bg);
 }
 
-.agentic-outcome--failed,
-.agentic-notice--error {
+.agentic-outcome--failed {
   color: var(--shell-fail);
   background: var(--shell-fail-bg);
 }
@@ -1225,6 +1223,12 @@ input[type="file"].agentic-control::file-selector-button {
   padding: 0 10px 10px;
 }
 
+.agentic-function-profile__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .agentic-composer-footer,
 .agentic-composer-footer__start,
 .agentic-composer-footer__end {
@@ -1348,44 +1352,6 @@ input[type="file"].agentic-control::file-selector-button {
 .agentic-empty {
   margin: 0;
   color: var(--agentic-muted);
-}
-
-.agentic-notice {
-  margin: 0;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 10px 11px;
-  border: 1px solid rgba(107, 214, 220, 0.2);
-  border-radius: 9px;
-  font-size: 0.76rem;
-  line-height: 1.45;
-}
-
-.agentic-notice--error {
-  border-color: rgba(226, 115, 103, 0.24);
-}
-
-.agentic-notice--warning {
-  border-color: color-mix(in srgb, var(--shell-warn) 32%, var(--shell-border));
-}
-
-.agentic-notice__icon {
-  display: grid;
-  flex: 0 0 auto;
-  width: 19px;
-  height: 19px;
-  place-items: center;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  font-size: 0.66rem;
-  font-weight: 850;
-  line-height: 1;
-}
-
-.agentic-notice__message {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 860px) {
@@ -1746,8 +1712,7 @@ input[type="file"].agentic-control::file-selector-button {
   white-space: nowrap;
 }
 
-.product-shell .agentic-provider-message,
-.product-shell .agentic-model-message {
+.product-shell .agentic-provider-message {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1881,8 +1846,7 @@ input[type="file"].agentic-control::file-selector-button {
   width: min(230px, 29vw);
 }
 
-.product-shell .agentic-composer-footer .agentic-field--profile .agentic-field__label,
-.product-shell .agentic-composer-footer .agentic-field--model .agentic-field__label {
+.product-shell .agentic-composer-footer .agentic-field--profile .agentic-field__label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1892,8 +1856,7 @@ input[type="file"].agentic-control::file-selector-button {
   white-space: nowrap;
 }
 
-.product-shell .agentic-composer-footer .agentic-field--profile,
-.product-shell .agentic-composer-footer .agentic-field--model {
+.product-shell .agentic-composer-footer .agentic-field--profile {
   display: block;
   min-width: 0;
 }
@@ -1902,12 +1865,7 @@ input[type="file"].agentic-control::file-selector-button {
   width: 100%;
 }
 
-.product-shell .agentic-composer-footer .agentic-field--model {
-  width: min(205px, 25vw);
-}
-
-.product-shell .agentic-composer-footer .agentic-field--profile .agentic-control,
-.product-shell .agentic-composer-footer .agentic-field--model .agentic-control {
+.product-shell .agentic-composer-footer .agentic-field--profile .agentic-control {
   min-width: 0;
   min-height: 36px;
   padding: 4px 26px 4px 8px;
@@ -1942,9 +1900,7 @@ input[type="file"].agentic-control::file-selector-button {
 }
 
 .product-shell .agentic-composer-footer .agentic-field--profile .agentic-control:hover:not(:disabled),
-.product-shell .agentic-composer-footer .agentic-field--profile .agentic-control:focus-visible,
-.product-shell .agentic-composer-footer .agentic-field--model .agentic-control:hover:not(:disabled),
-.product-shell .agentic-composer-footer .agentic-field--model .agentic-control:focus-visible {
+.product-shell .agentic-composer-footer .agentic-field--profile .agentic-control:focus-visible {
   border-color: rgba(145, 200, 214, 0.15);
   background: rgba(255, 255, 255, 0.03);
 }
@@ -2050,7 +2006,7 @@ input[type="file"].agentic-control::file-selector-button {
 
   .product-shell .agentic-composer-footer {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1.15fr) minmax(0, 0.85fr) 44px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
     gap: 4px;
     min-height: 44px;
   }
@@ -2064,8 +2020,7 @@ input[type="file"].agentic-control::file-selector-button {
     white-space: normal;
   }
 
-  .product-shell .agentic-composer-footer .agentic-field--profile,
-  .product-shell .agentic-composer-footer .agentic-field--model {
+  .product-shell .agentic-composer-footer .agentic-field--profile {
     width: 100%;
   }
 
@@ -2073,8 +2028,7 @@ input[type="file"].agentic-control::file-selector-button {
     width: 100%;
   }
 
-  .product-shell .agentic-composer-footer .agentic-field--profile .agentic-control,
-  .product-shell .agentic-composer-footer .agentic-field--model .agentic-control {
+  .product-shell .agentic-composer-footer .agentic-field--profile .agentic-control {
     min-height: 44px;
     padding: 6px 24px 6px 8px;
     font-size: 1rem;
@@ -2131,8 +2085,7 @@ input[type="file"].agentic-control::file-selector-button {
 
 @media (pointer: coarse) {
   .product-shell textarea.agentic-control,
-  .product-shell .agentic-composer-footer .agentic-field--profile .agentic-control,
-  .product-shell .agentic-composer-footer .agentic-field--model .agentic-control {
+  .product-shell .agentic-composer-footer .agentic-field--profile .agentic-control {
     min-height: 44px;
     font-size: 1rem;
   }
@@ -2248,8 +2201,7 @@ input[type="file"].agentic-control::file-selector-button {
 }
 
 .product-shell[data-theme="light"] textarea.agentic-control,
-.product-shell[data-theme="light"] .agentic-composer-footer .agentic-field--profile .agentic-control,
-.product-shell[data-theme="light"] .agentic-composer-footer .agentic-field--model .agentic-control {
+.product-shell[data-theme="light"] .agentic-composer-footer .agentic-field--profile .agentic-control {
   border-color: transparent;
   background: transparent;
 }
@@ -2274,9 +2226,6 @@ input[type="file"].agentic-control::file-selector-button {
   background: var(--shell-disabled-bg);
 }
 
-.product-shell[data-theme="light"] .agentic-notice--error {
-  border-color: color-mix(in srgb, var(--shell-fail) 30%, var(--shell-border));
-}
 
 .product-shell[data-theme="light"] .agentic-attachment-action {
   color: var(--shell-text);
@@ -2600,4 +2549,10 @@ input[type="file"].agentic-control::file-selector-button {
   .agentic-session-message--semantic-target {
     animation: none;
   }
+}
+
+.product-shell .agentic-model-message[data-visible="true"] {
+  margin: 8px 4px;
+  color: var(--shell-fail);
+  font-size: 0.8rem;
 }

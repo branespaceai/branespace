@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { OAuthReview } from "../contracts/oauthConnections";
+import type { OAuthClientSetupView, OAuthReview } from "../contracts/oauthConnections";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 import { canonicalJsonV1Bytes } from "./canonicalJson";
 import { signOAuthPresenterProof } from "./oauthPresenterProof";
@@ -35,6 +35,32 @@ function review(phase: OAuthReview["phase"] = "metadata_discovery"): OAuthReview
 afterEach(() => vi.restoreAllMocks());
 
 describe("OAuth presenter proof", () => {
+  test("binds client registration consent to the displayed recipient, session, generation and operation", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    const key = await crypto.subtle.importKey("raw", BYTES, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const display_text = "Register Branespace at https://issuer.example/register.";
+    const setup: OAuthClientSetupView = {
+      operation_id: OTHER, state: "registration_review", record_digest: "sha256:" + "a".repeat(64),
+      display_text, rendering_digest: "sha256:" + createHash("sha256").update(canonicalJsonV1Bytes({
+        protocol: "connection.authorization.oauth.client_setup.v1.review", value: { display_text },
+      })).digest("hex"), presenter_session_id: ID, host_generation_id: OTHER, nonce: "c".repeat(64),
+      issued_at_epoch_ms: NOW - 100, expires_at_epoch_ms: NOW + 60000, reason: null,
+    };
+    const parent = { metadata, key, generation: OTHER };
+    for (const decision of ["approve", "deny"] as const) {
+      const { mac, ...unsigned } = await signOAuthPresenterProof(setup, decision, parent);
+      expect(mac).toBe("hmac-sha256:" + createHmac("sha256", BYTES)
+        .update("connection.authorization.oauth.client_setup.presenter_proof.v1\0")
+        .update(canonicalJsonV1Bytes(unsigned as Parameters<typeof canonicalJsonV1Bytes>[0])).digest("hex"));
+      expect(unsigned).not.toHaveProperty("display_text");
+      expect(unsigned.operation_id).toBe(OTHER);
+    }
+    for (const changed of [
+      { ...setup, display_text: "A different recipient" }, { ...setup, host_generation_id: ID },
+      { ...setup, presenter_session_id: OTHER }, { ...setup, expires_at_epoch_ms: NOW },
+      { ...setup, state: "ready" as const },
+    ]) await expect(signOAuthPresenterProof(changed, "approve", parent)).rejects.toThrow();
+  });
   test("authenticates each phase and decision with the exact Core domain and a non-exportable key", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW);
     const key = await crypto.subtle.importKey("raw", BYTES, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

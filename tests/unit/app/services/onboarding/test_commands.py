@@ -138,8 +138,9 @@ class OnboardingCommandTests(unittest.TestCase):
 
         self.assertEqual(plan.schema_version, 1)
         self.assertEqual(
-            plan.required_plugin_ids[:12],
+            plan.required_plugin_ids[:13],
             (
+                "ai.branespace.core.conversations",
                 "ai.branespace.core.models",
                 "ai.branespace.core.agent_runtime",
                 "ai.branespace.core.memory",
@@ -151,7 +152,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.memory.local_vector",
                 "ai.branespace.provider.computer.local_macos",
-                "ai.branespace.spatial.local_lexical",
+                "ai.branespace.relevance.local_vector",
             ),
         )
         self.assertEqual(
@@ -299,8 +300,8 @@ class OnboardingCommandTests(unittest.TestCase):
 
         preflight.assert_called_once()
         self.assertEqual(reconcile_source.call_count, 8)
-        self.assertEqual(ensure_enabled.call_count, 6)
-        self.assertEqual(ensure_activated.call_count, 6)
+        self.assertEqual(ensure_enabled.call_count, 7)
+        self.assertEqual(ensure_activated.call_count, 7)
         self.assertEqual(
             lifecycle_calls,
             [
@@ -312,16 +313,18 @@ class OnboardingCommandTests(unittest.TestCase):
                 ("source", "ai.branespace.core.spatial_semantics"),
                 ("source", "ai.branespace.core.domain_records"),
                 ("source", "ai.branespace.core.relevance"),
+                ("enable", "ai.branespace.core.conversations"),
                 ("enable", "ai.branespace.core.agentic_engine"),
                 ("enable", "ai.branespace.memory.local_vector"),
                 ("enable", "ai.branespace.provider.computer.local_macos"),
-                ("enable", "ai.branespace.spatial.local_lexical"),
+                ("enable", "ai.branespace.relevance.local_vector"),
                 ("enable", "ai.branespace.provider.openai"),
                 ("enable", "ai.branespace.provider.ollama"),
+                ("activate", "ai.branespace.core.conversations"),
                 ("activate", "ai.branespace.core.agentic_engine"),
                 ("activate", "ai.branespace.memory.local_vector"),
                 ("activate", "ai.branespace.provider.computer.local_macos"),
-                ("activate", "ai.branespace.spatial.local_lexical"),
+                ("activate", "ai.branespace.relevance.local_vector"),
                 ("activate", "ai.branespace.provider.openai"),
                 ("activate", "ai.branespace.provider.ollama"),
             ],
@@ -332,7 +335,7 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(result.inference_preset_id, "preset_test")
         self.assertEqual(result.embedding_preset_id, "embed_preset_test")
         self.assertEqual(
-            result.completed_steps[:15],
+            result.completed_steps[:16],
             (
                 "plugin:ai.branespace.core.models:disabled",
                 "source:ai.branespace.core.models",
@@ -343,10 +346,11 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.spatial_semantics",
                 "source:ai.branespace.core.domain_records",
                 "source:ai.branespace.core.relevance",
+                "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",
-                "plugin:ai.branespace.spatial.local_lexical:enabled",
+                "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",
                 "plugin:ai.branespace.provider.ollama:enabled",
             ),
@@ -584,13 +588,14 @@ class OnboardingCommandTests(unittest.TestCase):
                 "source:ai.branespace.core.spatial_semantics",
                 "source:ai.branespace.core.domain_records",
                 "source:ai.branespace.core.relevance",
+                "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",
-                "plugin:ai.branespace.spatial.local_lexical:enabled",
+                "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",
                 "plugin:ai.branespace.provider.ollama:enabled",
-                "plugin:ai.branespace.core.agentic_engine:activated",
+                "plugin:ai.branespace.core.conversations:activated",
             ),
         )
         self.assertEqual(

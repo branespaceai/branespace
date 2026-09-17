@@ -167,24 +167,37 @@ describe("trusted Web Shell bootstrap", () => {
       "activatePlugin",
       "addPluginRegistry",
       "applyOnboarding",
+      "authorizeFunctionToolGrants",
+      "authorizeRemoteCatalog",
       "bindAgenticView",
+      "cancelMemoryRebuild",
+      "cancelOAuth",
       "clearDefaultCompositionPreset",
       "clearDefaultEmbeddingTargetPreset",
       "clearDefaultSequentialCompositionPreset",
+      "clearRemoteClientSelection",
       "configureDefaultConnectionCredential",
       "createCompositionPreset",
       "createConnection",
       "createDomainRecord",
       "createEmbeddingTargetPreset",
+      "createFunctionToolProfile",
+      "createRemoteSource",
       "createSequentialCompositionPreset",
       "currentBrowserBindingId",
+      "decideOAuthSetup",
       "deleteCompositionPreset",
       "deleteConnection",
       "deleteEmbeddingTargetPreset",
+      "deleteFunctionToolProfile",
       "deletePluginRegistry",
+      "deleteRemoteSource",
       "deleteSequentialCompositionPreset",
       "disableConnection",
       "disablePlugin",
+      "disableRemoteSource",
+      "disconnectOAuth",
+      "discoverRemoteCatalog",
       "enablePlugin",
       "fetchPermissionPromptability",
       "forgetMemoryItem",
@@ -192,11 +205,20 @@ describe("trusted Web Shell bootstrap", () => {
       "grantRelevanceMaintenanceAuthorization",
       "inspectDefaultConnectionCredential",
       "inspectDomainRecordAuthority",
+      "inspectFeedback",
+      "inspectFunctionToolGrants",
+      "inspectFunctionToolProfile",
+      "inspectLatestRemoteCatalog",
+      "inspectOAuthAuthorization",
+      "inspectOAuthSetup",
       "inspectOnboarding",
       "inspectPluginInventory",
       "inspectPluginRegistry",
       "inspectRelevanceAuthorizations",
       "inspectRelevanceMaintenanceAuthorizations",
+      "inspectRemoteCatalogOperation",
+      "inspectRemoteClientSelection",
+      "inspectRemoteSource",
       "installPlugin",
       "invokeSystemProviderProbe",
       "listBrowserBindings",
@@ -205,16 +227,26 @@ describe("trusted Web Shell bootstrap", () => {
       "listDomainRecordAuthorities",
       "listDomainRecordTypes",
       "listEmbeddingTargetPresets",
+      "listFunctionToolCompositionOptions",
+      "listFunctionToolLeafDependents",
+      "listFunctionToolOptions",
+      "listFunctionToolProfiles",
       "listPluginRegistries",
       "listPluginRegistryCatalog",
       "listPluginSettings",
       "listPluginViewTypes",
+      "listRememberedToolConsents",
+      "listRemoteClientOptions",
+      "listRemoteSources",
       "listSequentialCompositionOptions",
       "listSequentialCompositionPresets",
+      "memoryRebuildStatus",
       "onboardConnection",
       "pairBrowserProfile",
       "preflightSystemProviderProbe",
+      "prepareOAuthSetup",
       "prepareProvider",
+      "previewMemoryRebuild",
       "probePluginRegistry",
       "queryDomainRecords",
       "queryMemoryItems",
@@ -222,25 +254,37 @@ describe("trusted Web Shell bootstrap", () => {
       "querySpatialSemanticRecordNeighborhood",
       "readDomainRecord",
       "readPluginViewAsset",
+      "reconcileOAuth",
       "recoverPermissionGate",
       "replaceCompositionPreset",
       "replaceDomainRecord",
       "replaceEmbeddingTargetPreset",
+      "replaceFunctionToolProfile",
       "replacePluginSettings",
       "replaceSequentialCompositionPreset",
+      "reviewRemoteCatalogAccess",
       "revokeBrowserBinding",
+      "revokeFunctionToolGrant",
       "revokeRelevanceAuthorization",
       "revokeRelevanceMaintenanceAuthorization",
+      "revokeRememberedToolConsent",
+      "revokeRemoteCatalog",
+      "saveRemoteClientSelection",
       "selectExternalDomainRecordAuthority",
       "selectLocalDomainRecordAuthority",
+      "selectOAuthSetup",
       "sessionWorkspace",
       "setDefaultCompositionPreset",
       "setDefaultConnection",
       "setDefaultEmbeddingTargetPreset",
       "setDefaultSequentialCompositionPreset",
+      "setFeedback",
+      "skills",
+      "startMemoryRebuild",
       "tombstoneDomainRecord",
       "updateConnection",
       "updatePluginRegistry",
+      "updateRemoteSource",
     ]);
 
     const invalidated = vi.fn();
@@ -252,11 +296,19 @@ describe("trusted Web Shell bootstrap", () => {
     expect(invalidated).toHaveBeenCalledOnce();
   });
 
-  test("keeps the documented Vite topology on explicit v1 reattachment", async () => {
+  test("preserves explicit legacy v1 reattachment compatibility", async () => {
     const reattachment = memoryReattachmentStore();
     const browserBinding = memoryBrowserBindingStore();
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
       const path = String(input);
+      if (path.endsWith("/api/v1/plugins/runtime")) {
+        expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${AUTHORITY_TOKEN}`);
+        return jsonResponse(managedRuntimeInventoryDocuments(RUNTIME_GENERATION_A, "ai.branespace.fixture")["/api/v1/plugins/runtime"], 200);
+      }
+      if (path.endsWith("/oauth/inspect")) {
+        expect(JSON.parse(String(init?.body)).presenter.host_generation_id).toBe(RUNTIME_GENERATION_A);
+        return jsonResponse({ schema_version: 1, connection_id: "conn_" + "a".repeat(32), request_id: null, step: "idle", options: null, review: null }, 200);
+      }
       if (path.endsWith("/api/v1/shell/authority-handoff")) {
         return jsonResponse(commandResponse(), 200);
       }
@@ -285,13 +337,15 @@ describe("trusted Web Shell bootstrap", () => {
       browserBindingStore: browserBinding.store,
     });
 
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
     expect(browserBinding.current()).toBeUndefined();
     expect(reattachment.current()?.reattachmentKey.extractable).toBe(false);
     expect(result.state).toBe("redeemed");
     if (result.state !== "redeemed") {
       throw new Error("expected redeemed development session");
     }
+    expect(result.session.runtimeGenerationId).toBe(RUNTIME_GENERATION_A);
+    await expect(result.session.commands.inspectOAuthSetup!({ connectionId: "conn_" + "a".repeat(32) })).resolves.toMatchObject({ step: "idle" });
     expect(result.recovery).toBeUndefined();
     expect(result.session.isActive()).toBe(true);
     result.session.invalidate();
@@ -670,6 +724,10 @@ describe("trusted Web Shell bootstrap", () => {
       await reattachmentRecordFromMaterial(parsedReattachmentMaterial()),
     );
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input).endsWith("/api/v1/plugins/runtime")) {
+        expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${AUTHORITY_TOKEN}`);
+        return jsonResponse(managedRuntimeInventoryDocuments(RUNTIME_GENERATION_B, "ai.branespace.fixture")["/api/v1/plugins/runtime"], 200);
+      }
       expect(String(input)).toMatch(/\/api\/v1\/shell\/session-reattachments\/proofs$/);
       const headers = new Headers(init?.headers);
       expect(headers.has("Authorization")).toBe(false);
@@ -697,7 +755,8 @@ describe("trusted Web Shell bootstrap", () => {
     );
 
     expect(result.state).toBe("redeemed");
-    expect(fetchImpl).toHaveBeenCalledOnce();
+    if (result.state === "redeemed") expect(result.session.runtimeGenerationId).toBe(RUNTIME_GENERATION_B);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(reattachment.current()?.reattachmentId).toBe(
       "40000000-0000-4000-8000-000000000004",
     );
@@ -747,6 +806,172 @@ describe("trusted Web Shell bootstrap", () => {
       redeemShellAuthorityHandoff(COMMAND_HANDOFF, { fetchImpl }),
     ).rejects.toThrow("cacheable");
     expect(parseSensitiveBody).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    { code: "binding_revoked", held: false },
+    { code: "not_found", held: false },
+    { code: "binding_revoked", held: true },
+  ] as const)(
+    "fresh explicit pairing replaces $code custody while preserving runtime hold=$held",
+    async ({ code, held }) => {
+      const browserBinding = memoryBrowserBindingStore();
+      const previous = await activeBrowserBinding();
+      browserBinding.set(previous);
+      if (held) {
+        await browserBinding.store.armManagedRuntimeHold(
+          previous, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, managedRuntimeSubject(),
+        );
+      }
+      const clear = vi.spyOn(browserBinding.store, "clearIfMatches");
+      let replacementBindingId = "";
+      let registrationRequestId = "";
+      let pageInstanceId = "";
+      const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+        const path = String(input);
+        if (path.endsWith("/api/v1/shell/authority-handoff")) {
+          return jsonResponse(commandResponse(), 200);
+        }
+        if (path.endsWith("/api/v1/shell/presenter-sessions")) {
+          return jsonResponse(presenterResponse(), 201);
+        }
+        if (path.includes(`/${previous.bindingId}/`)) {
+          return browserErrorResponse(code);
+        }
+        const request = JSON.parse(String(init?.body)) as Record<string, string>;
+        if (path.endsWith("/registration-challenges")) {
+          replacementBindingId = request.binding_id;
+          registrationRequestId = request.registration_request_id;
+          expect(request.public_spki_base64url).not.toBe(previous.publicSpkiBase64url);
+          expect(request.launch_presenter_session_id).toBe(presenterResponse().presenter_session_id);
+          expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${AUTHORITY_TOKEN}`);
+          return jsonResponse(browserChallengeResponse("registration", replacementBindingId, registrationRequestId), 201);
+        }
+        if (path.endsWith("/registrations")) {
+          expect(request.launch_presenter_mac).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+          expect(request.ecdsa_signature_base64url).toMatch(/^[A-Za-z0-9_-]{86}$/);
+          return jsonResponse(browserRegistrationResponse(replacementBindingId, registrationRequestId), 201);
+        }
+        if (path.endsWith("/renewal-challenges")) {
+          pageInstanceId = request.page_instance_id;
+          return jsonResponse(browserChallengeResponse("renewal", replacementBindingId, request.renewal_request_id), 201);
+        }
+        if (path.endsWith("/renewals")) {
+          return jsonResponse(browserRenewalResponse(replacementBindingId, pageInstanceId), 201);
+        }
+        throw new Error("Unexpected pairing request.");
+      });
+
+      const result = await bootstrapShellSession(capturedLaunch(), {
+        fetchImpl,
+        shellOrigin: SHELL_ORIGIN,
+        browserBindingStore: browserBinding.store,
+      });
+
+      expect(result.state).toBe(held ? "runtime_restart_required" : "redeemed");
+      expect(clear).toHaveBeenCalledExactlyOnceWith(previous.bindingId);
+      expect(browserBinding.current()?.state).toBe("active");
+      expect(browserBinding.current()?.bindingId).toBe(replacementBindingId);
+      expect(replacementBindingId).not.toBe(previous.bindingId);
+      expect(fetchImpl).toHaveBeenCalledTimes(7);
+      if (result.state === "redeemed") result.session.invalidate();
+    },
+  );
+
+  test.each(["transport_failure", "proof_invalid", "origin_mismatch"] as const)(
+    "explicit pairing keeps active custody when renewal has %s",
+    async (code) => {
+      const browserBinding = memoryBrowserBindingStore();
+      const previous = await activeBrowserBinding();
+      browserBinding.set(previous);
+      const clear = vi.spyOn(browserBinding.store, "clearIfMatches");
+      const claim = vi.spyOn(browserBinding.store, "claimPending");
+      const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+        const path = String(input);
+        if (path.endsWith("/api/v1/shell/authority-handoff")) {
+          return jsonResponse(commandResponse(), 200);
+        }
+        if (path.endsWith("/api/v1/shell/presenter-sessions")) {
+          return jsonResponse(presenterResponse(), 201);
+        }
+        if (code === "transport_failure") throw new TypeError("Connection unavailable.");
+        return jsonResponse({
+          schema: "shell.browser_binding.error.v2",
+          version: 2,
+          code,
+          message: code === "proof_invalid"
+            ? "The browser-binding proof is invalid."
+            : "The trusted Shell origin is required.",
+          retryable: false,
+        }, code === "proof_invalid" ? 401 : 403);
+      });
+
+      await expect(bootstrapShellSession(capturedLaunch(), {
+        fetchImpl,
+        shellOrigin: SHELL_ORIGIN,
+        browserBindingStore: browserBinding.store,
+      })).resolves.toEqual({ state: "failed" });
+
+      expect(browserBinding.current()).toBe(previous);
+      expect(clear).not.toHaveBeenCalled();
+      expect(claim).not.toHaveBeenCalled();
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  test("bare renewal of a revoked binding never creates replacement pairing authority", async () => {
+    const browserBinding = memoryBrowserBindingStore();
+    browserBinding.set(await activeBrowserBinding());
+    const claim = vi.spyOn(browserBinding.store, "claimPending");
+    const fetchImpl = vi.fn<typeof fetch>(async () => browserErrorResponse("binding_revoked"));
+    const options = { fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store };
+
+    await expect(bootstrapShellSession({ state: "absent" }, options)).resolves.toEqual({ state: "failed" });
+    await expect(bootstrapShellSession({ state: "absent" }, options)).resolves.toEqual({ state: "absent" });
+
+    expect(browserBinding.current()).toBeUndefined();
+    expect(claim).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([false, true])("explicit pairing retains a valid sibling credential after concurrent replacement=%s", async (concurrentReplacement) => {
+    const browserBinding = memoryBrowserBindingStore();
+    const previous = await activeBrowserBinding();
+    const retained = concurrentReplacement ? await activeBrowserBinding() : previous;
+    browserBinding.set(previous);
+    const clear = vi.spyOn(browserBinding.store, "clearIfMatches");
+    if (concurrentReplacement) {
+      clear.mockImplementation(async () => {
+        // A sibling completed re-pairing before this stale conditional clear.
+        browserBinding.set(retained);
+      });
+    }
+    const renew = renewalOnlyFetch(retained.bindingId, RUNTIME_GENERATION_A, SUPERVISOR_LIFETIME_A);
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = String(input);
+      if (path.endsWith("/api/v1/shell/authority-handoff")) {
+        return jsonResponse(commandResponse(), 200);
+      }
+      if (path.endsWith("/api/v1/shell/presenter-sessions")) {
+        return jsonResponse(presenterResponse(), 201);
+      }
+      if (concurrentReplacement && path.includes(`/${previous.bindingId}/`)) {
+        return browserErrorResponse("binding_revoked");
+      }
+      return renew(input, init);
+    });
+
+    const result = await bootstrapShellSession(capturedLaunch(), {
+      fetchImpl,
+      shellOrigin: SHELL_ORIGIN,
+      browserBindingStore: browserBinding.store,
+    });
+
+    expect(result.state).toBe("redeemed");
+    expect(browserBinding.current()).toBe(retained);
+    expect(fetchImpl.mock.calls.some(([path]) => String(path).includes("/registration"))).toBe(false);
+    expect(clear).toHaveBeenCalledTimes(concurrentReplacement ? 1 : 0);
+    if (result.state === "redeemed") result.session.invalidate();
   });
 
   test("preserves a pre-commit pending key for a fresh explicit pairing grant", async () => {
@@ -1296,16 +1521,18 @@ function managedRuntimeInventoryDocuments(
   };
 }
 
-function browserErrorResponse(code: "not_found"): Response {
+function browserErrorResponse(code: "not_found" | "binding_revoked"): Response {
   return jsonResponse(
     {
       schema: "shell.browser_binding.error.v2",
       version: 2,
       code,
-      message: "The browser binding was not found.",
+      message: code === "not_found"
+        ? "The browser binding was not found."
+        : "The browser binding is unavailable.",
       retryable: false,
     },
-    404,
+    code === "not_found" ? 404 : 403,
   );
 }
 

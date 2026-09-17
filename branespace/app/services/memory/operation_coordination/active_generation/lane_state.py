@@ -11,9 +11,6 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MaterializedMemoryRecallParticipant,
     _pin_unavailable,
 )
-from branespace.app.services.memory.operation_contracts.execution_profiles import (
-    _resolve_memory_observe_execution_profile,
-)
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
@@ -39,7 +36,12 @@ def _require_memory_profile_database_cleanup_lane_identity(
     recall_lane_custody_type: type[object],
     observe_lane_custody_type: type[object],
 ) -> None:
-    """Validate immutable lane identity without reviving semantic authority."""
+    """Validate terminal lane custody without reviving semantic authority.
+
+    The cleanup caller also proves the exact database admission and activation
+    attempt. Closing an already admitted operation must survive policy changes
+    and revoked semantic authority; it does not admit another operation.
+    """
 
     if (
         type(custody) is not _MemoryProfileLaneAdmissionCustody
@@ -56,16 +58,9 @@ def _require_memory_profile_database_cleanup_lane_identity(
         ):
             raise _pin_unavailable()
     elif type(lane_custody) is observe_lane_custody_type:
-        if (
-            type(participant) is not PreparedMemoryObserveParticipant
-            or type(admitted_lane)
-            not in (
-                _MaterializedMemoryObserveParticipant,
-                _CertifiedUnpinnedMemoryObserveParticipant,
-            )
-            or not _resolve_memory_observe_execution_profile(
-                participant=participant
-            ).persistence_admitted
+        if type(participant) is not PreparedMemoryObserveParticipant or type(admitted_lane) not in (
+            _MaterializedMemoryObserveParticipant,
+            _CertifiedUnpinnedMemoryObserveParticipant,
         ):
             raise _pin_unavailable()
     else:

@@ -346,6 +346,9 @@ async def stream_agent_session(
     """Stream durable lifecycle snapshots and bounded transient live activity."""
     require_authority(services, authorization)
     require_supported_query_parameters(request, {"limit", "activity_after"})
+    snapshot_values = request.headers.getlist("X-Branespace-Activity-Features")
+    if snapshot_values and snapshot_values != ["output_text_snapshot"]:
+        raise_error(422, "X-Branespace-Activity-Features is invalid.")
     limit = require_query_integer(request, "limit", default=DEFAULT_TURN_LIMIT, maximum=100)
     activity_after_by_turn = require_activity_cursors(request)
     endpoint = require_endpoint(services)
@@ -377,6 +380,7 @@ async def stream_agent_session(
             limit=limit,
             initial=initial,
             initial_activity_cursor=activity_after_by_turn,
+            output_text_snapshot=bool(snapshot_values),
         ),
         media_type="text/event-stream",
         headers={
@@ -532,6 +536,11 @@ async def submit_agent_session_turn(
                 for item in command.attachments
             ),
             attachment_egress_confirmed=command.attachment_egress_confirmed,
+            **(
+                {"run_defaults": command.run_defaults.model_dump()}
+                if command.run_defaults is not None
+                else {}
+            ),
             authority_scope=authority_scope,
             idempotency_key=key,
         )
@@ -625,6 +634,7 @@ async def _session_stream(
     limit: int,
     initial: AgentSessionProjection,
     initial_activity_cursor: dict[str, int] | None = None,
+    output_text_snapshot: bool = False,
 ) -> AsyncIterator[bytes]:
     projection = initial
     fingerprint: tuple[object, ...] | None = None
@@ -648,12 +658,14 @@ async def _session_stream(
             yield b"event: unavailable\ndata: {}\n\n"
             return
         for item in activity:
-            yield _encode_agent_activity(item)
             previous_sequence = activity_cursor.setdefault(item.turn_id, 0)
             activity_cursor[item.turn_id] = max(
                 previous_sequence,
                 item.sequence,
             )
+            if item.kind == "output_text_snapshot" and not output_text_snapshot:
+                continue
+            yield _encode_agent_activity(item)
             elapsed_since_keepalive = 0.0
         if (
             next_fingerprint == fingerprint

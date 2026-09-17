@@ -10,6 +10,7 @@ from branespace.kernel.domain.agent_tools.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     TOOL_COORDINATE_FIELDS,
     SavedToolBindingSet,
+    _definition_payload,
     validate_connection_commitments,
 )
 from branespace.kernel.domain.agent_tools.definitions import tool_definition_set_digest
@@ -27,6 +28,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 )
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
 from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
@@ -36,10 +38,15 @@ FUNCTION_TOOLS_PROFILE = "agent.run.sequential.conversation_function_tools_trust
 CONTEXTUAL_FUNCTION_TOOLS_PROFILE = (
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1"
 )
+OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE = (
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2"
+)
 MODEL_TOOLS_SCOPE_ID = "model.infer.tools.authority_scope.v1"
 CONTEXTUAL_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v1"
+OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v2"
 TOOL_USE_SCOPE_ID = "agent.run.tool_use.authority_scope.v1"
 CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v3"
+STABLE_CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v4"
 DEFINITION_DISCLOSURE_CLASS = "untrusted_tool_definitions"
 RESULT_DISCLOSURE_CLASS = "untrusted_tool_results"
 _MODEL_BASE_FIELDS = frozenset({"schema_version", "provider", "model", "data_egress", "connection"})
@@ -57,6 +64,10 @@ _PROFILE_MODEL = {
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
         CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
         MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
+    ),
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+        MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
     ),
 }
 _AGENT_PROVIDER_FIELDS = frozenset(
@@ -133,6 +144,16 @@ def _profile(value: Any) -> tuple[str, str]:
     return _PROFILE_MODEL[value]
 
 
+def function_tool_profile_accepts_artifacts(execution_profile: str, has_artifacts: bool) -> bool:
+    """Check the fixed profile mode without selecting or authorizing a contract."""
+    _profile(execution_profile)
+    if type(has_artifacts) is not bool:
+        _invalid()
+    return execution_profile == OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE or has_artifacts == (
+        execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+    )
+
+
 def _connection(value: Mapping[str, Any], *, source_class: str) -> None:
     authentication = (
         "oauth_bearer"
@@ -150,7 +171,8 @@ class ModelToolsAuthorityScope:
     payload: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        if self.schema_id not in (MODEL_TOOLS_SCOPE_ID, CONTEXTUAL_MODEL_TOOLS_SCOPE_ID):
+        expected = dict(_PROFILE_MODEL.values()).get(self.schema_id)
+        if expected is None:
             _invalid()
         value = _object(bounded_json_value(self.payload), _MODEL_BASE_FIELDS | {"tool_context"})
         _version(value)
@@ -164,11 +186,6 @@ class ModelToolsAuthorityScope:
         if value["model"]["model_id"] == "*":
             _invalid()
         context = _object(value["tool_context"], _MODEL_CONTEXT_FIELDS)
-        expected = (
-            MODEL_INFER_TOOLS_CONTRACT_ID
-            if self.schema_id == MODEL_TOOLS_SCOPE_ID
-            else MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID
-        )
         if (
             context["model_contract_id"] != expected
             or context["definition_disclosure_class"] != DEFINITION_DISCLOSURE_CLASS
@@ -193,15 +210,17 @@ class ModelToolsAuthorityScope:
             or type(bindings) is not SavedToolBindingSet
         ):
             _invalid()
+        binding_set_digest = bindings.digest
         return cls(
             schema_id,
             dict(model.payload)
             | {
                 "tool_context": {
                     "model_contract_id": contract_id,
-                    "saved_profile_tool_binding_set_digest": bindings.digest,
+                    "saved_profile_tool_binding_set_digest": binding_set_digest,
                     "tool_definition_set_digest": tool_definition_set_digest(
-                        bindings.digest, [item.definition.payload for item in bindings.bindings]
+                        binding_set_digest,
+                        [_definition_payload(item.payload) for item in bindings.bindings],
                     ),
                     "definition_disclosure_class": DEFINITION_DISCLOSURE_CLASS,
                     "result_disclosure_class": RESULT_DISCLOSURE_CLASS,
@@ -217,10 +236,11 @@ class ModelToolsAuthorityScope:
         if type(bindings) is not SavedToolBindingSet:
             _invalid()
         context = self.payload["tool_context"]
-        if context["saved_profile_tool_binding_set_digest"] != bindings.digest or context[
+        binding_set_digest = bindings.digest
+        if context["saved_profile_tool_binding_set_digest"] != binding_set_digest or context[
             "tool_definition_set_digest"
         ] != tool_definition_set_digest(
-            bindings.digest, [item.definition.payload for item in bindings.bindings]
+            binding_set_digest, [_definition_payload(item.payload) for item in bindings.bindings]
         ):
             _invalid()
 
@@ -360,26 +380,36 @@ class FunctionToolContextEgressAuthorityScope:
     payload: Mapping[str, Any]
 
     def __post_init__(self) -> None:
+        payload = bounded_json_value(self.payload)
+        if not isinstance(payload, Mapping):
+            _invalid()
+        version = payload.get("schema_version")
+        if type(version) is not int or version not in {3, 4}:
+            _invalid()
+        binding_field = (
+            "agent_run_binding_v2_digest"
+            if version == 3
+            else "agent_run_disclosure_binding_v1_digest"
+        )
         value = _object(
-            bounded_json_value(self.payload),
+            payload,
             {
                 "schema_version",
                 "execution_profile",
                 "agent_provider",
                 "model_tools_authority_scope",
-                "agent_run_binding_v2_digest",
+                binding_field,
                 "saved_profile_tool_binding_set_digest",
                 "history_disclosure",
                 "selection_contract",
                 "artifact_selection_contract",
             },
         )
-        _version(value, 3)
         model_schema_id, _ = _profile(value["execution_profile"])
         provider = _object(value["agent_provider"], {"provider_id", "provider_plugin_id"})
         for item in provider.values():
             require_identifier(item)
-        require_digest(value["agent_run_binding_v2_digest"])
+        require_digest(value[binding_field])
         root = require_digest(value["saved_profile_tool_binding_set_digest"])
         nested = _object(
             value["model_tools_authority_scope"], {"schema_id", "canonical_scope", "digest"}
@@ -409,7 +439,11 @@ class FunctionToolContextEgressAuthorityScope:
 
     @property
     def schema_id(self) -> str:
-        return CONTEXT_EGRESS_SCOPE_ID
+        return (
+            CONTEXT_EGRESS_SCOPE_ID
+            if self.payload["schema_version"] == 3
+            else STABLE_CONTEXT_EGRESS_SCOPE_ID
+        )
 
     @property
     def digest(self) -> str:

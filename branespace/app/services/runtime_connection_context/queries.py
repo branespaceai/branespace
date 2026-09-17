@@ -25,6 +25,8 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretValue,
 )
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 from .dtos import RuntimeConnectionResolutionError
 
@@ -303,6 +305,8 @@ class ModelProviderOptionsContext:
         plugin_source_roots: Iterable[Path],
         selected_provider_plugin_id: str,
         bound_connection_type_id: str | None,
+        _source_discovery: SourcePluginDiscovery | None = None,
+        _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -316,6 +320,8 @@ class ModelProviderOptionsContext:
                     plugin_source_roots=resolved_source_roots,
                     selected_provider_plugin_id=selected_provider_plugin_id,
                     bound_connection_type_id=bound_connection_type_id,
+                    _source_discovery=_source_discovery,
+                    _activation_candidates=_activation_candidates,
                 )
             )
 
@@ -493,6 +499,7 @@ def _resolve_default_connection(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
+            _resolved_connection_type=resolved_type,
         )
     except ConnectionQueryError:
         raise RuntimeConnectionResolutionError("connection unavailable") from None
@@ -530,6 +537,8 @@ def _resolve_bound_connection_settings(
     plugin_source_roots: tuple[Path, ...],
     selected_provider_plugin_id: str,
     bound_connection_type_id: str | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> Mapping[str, Any]:
     if bound_connection_type_id is None:
         raise RuntimeConnectionResolutionError("connection unavailable") from None
@@ -538,6 +547,8 @@ def _resolve_bound_connection_settings(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=bound_connection_type_id,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         )
         if resolved_type.plugin_id != selected_provider_plugin_id:
             raise RuntimeConnectionResolutionError("connection unavailable")
@@ -545,6 +556,7 @@ def _resolve_bound_connection_settings(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=bound_connection_type_id,
+            _resolved_connection_type=resolved_type,
         )
         connection = default.connection
         if (

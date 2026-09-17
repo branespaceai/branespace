@@ -669,3 +669,200 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         self.assertEqual(result.observation.payload["effect_certainty"], "no_effect")
         self.assertEqual(self.invocation().settlement["settlement"], "succeeded")
+
+
+class OAuthRemoteCustodyClosureTests(unittest.TestCase):
+    """Actual callback cleanup releases credential use, never uncertain effects."""
+
+    def prepare(self):
+        from tests.integration.agents.function_tools import test_oauth_remote_execution as oauth
+
+        self.fixture = oauth.OAuthRemoteToolExecutionTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.prepare()
+        self.f, self.h, self.oauth = self.fixture.f, self.fixture.h, self.fixture.base
+        return self.f.proposal(index=0)
+
+    def closures(self):
+        return self.h.events.list_events_by_type(
+            event_types=("kernel.agent_tool.invocation.custody_closed",)
+        )
+
+    def require_held_without_closure(self):
+        from branespace.data_layer.sqlite.authorizations.resource_use import (
+            OAuthResourceUseUnavailable,
+        )
+
+        self.assertEqual(self.closures(), ())
+        with self.assertRaises(OAuthResourceUseUnavailable):
+            self.oauth.check_use()
+
+    def require_closed_without_settlement(self, command):
+        self.f.assert_unknown_prefix(command)
+        current = self.f.invocation()
+        events = self.closures()
+        self.assertEqual(len(events), 1)
+        (event,) = events
+        self.assertEqual(
+            event.payload["invocation_id"], current.reservation.payload["invocation_id"]
+        )
+        self.assertEqual(event.payload["receipt_record"]["closure_method"], "provider_call_ended")
+        self.oauth.check_use()
+        self.oauth.check_use(recipient=True)
+        self.f.executor.close()
+        self.assertEqual(self.closures(), (event,))
+        self.assertEqual(self.f.invocation(), current)
+        self.assertEqual(len(self.h.requests()), 1)
+
+    def test_actual_unknown_callback_exit_releases_only_credential_use(self):
+        command = self.prepare()
+        captured = []
+        read = self.oauth.gateway["wire"].read_response
+
+        def read_while_active(*args):
+            context = self.f.executor._live
+            self.assertTrue(context._provider_open)
+            self.require_held_without_closure()
+            captured.append(context)
+            return read(*args)
+
+        with (
+            fault_server(
+                self.oauth.http, lambda body, _: (200, "application/json", b'{"jsonrpc":', [])
+            ) as seen,
+            patch.object(
+                self.oauth.gateway["wire"], "read_response", side_effect=read_while_active
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        (context,) = captured
+        self.assertFalse(context._open or context._provider_open)
+        self.assertFalse(context._bearer._open)
+        self.require_closed_without_settlement(command)
+        self.assertEqual(len(seen), 1)
+
+    def _active_callback_cannot_release(self, stop):
+        command = self.prepare()
+        read = self.oauth.gateway["wire"].read_response
+        stopped = []
+
+        def read_after_stop(*args):
+            context = self.f.executor._live
+            self.assertTrue(context._provider_open)
+            stop(context)
+            with self.assertRaises(RemoteToolExecutionUnavailable):
+                context.require_arguments_schema()
+            self.require_held_without_closure()
+            stopped.append(True)
+            return read(*args)
+
+        with (
+            fault_server(self.oauth.http, lambda body, _: reply(body, {"content": []})) as seen,
+            patch.object(self.oauth.gateway["wire"], "read_response", side_effect=read_after_stop),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(stopped, [True])
+        self.assertEqual(len(seen), 1)
+        self.require_closed_without_settlement(command)
+
+    def test_cancellation_does_not_release_credential_use_inside_active_callback(self):
+        self._active_callback_cannot_release(lambda context: context._owner.close())
+
+    def test_expired_deadline_does_not_release_credential_use_inside_active_callback(self):
+        # Expire only this context's existing monotonic fence, not global clocks.
+        self._active_callback_cannot_release(lambda context: setattr(context, "_cutoff", 0))
+
+    def test_failed_bearer_cleanup_cannot_prove_credential_use_closed(self):
+        from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
+
+        command = self.prepare()
+        read = self.oauth.gateway["wire"].read_response
+        close = McpBearerResponseCustody.close
+        captured = []
+
+        def read_and_capture(*args):
+            context = self.f.executor._live
+            self.addCleanup(close, context._bearer)
+            captured.append(context)
+            return read(*args)
+
+        with (
+            fault_server(
+                self.oauth.http, lambda body, _: (200, "application/json", b'{"jsonrpc":', [])
+            ) as seen,
+            patch.object(self.oauth.gateway["wire"], "read_response", side_effect=read_and_capture),
+            patch.object(
+                McpBearerResponseCustody,
+                "close",
+                side_effect=RuntimeError("fixture cleanup failed"),
+            ) as attempted,
+            patch(
+                "branespace.app.services.connections.remote_tool_execution.logging.Logger.warning",
+                side_effect=RuntimeError("fixture logging observer failed"),
+            ) as logging_attempted,
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertTrue(attempted.called)
+        self.assertTrue(logging_attempted.called)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(len(seen), 1)
+        self.require_held_without_closure()
+        self.f.assert_unknown_prefix(command)
+
+    def test_successful_settlement_does_not_add_redundant_custody_closure(self):
+        command = self.prepare()
+        with fault_server(
+            self.oauth.http,
+            lambda body, _: reply(body, {"content": [{"type": "text", "text": "fixture success"}]}),
+        ) as seen:
+            result = self.f.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(result.observation.payload["settlement"], "succeeded")
+        self.assertIsNotNone(self.f.invocation().settlement)
+        self.oauth.check_use()
+        self.f.executor.close()
+        self.assertEqual(self.closures(), ())
+
+    def test_reflection_without_durable_rejection_cannot_release_credential_use(self):
+        from branespace.data_layer.sqlite.authorizations import resource_use
+        from tests.integration.agents.function_tools.test_oauth_remote_execution import TOKEN
+
+        command = self.prepare()
+        invalidate = resource_use.invalidate_tool_recipient
+        attempted = []
+
+        def reject_then_rollback(*args, **kwargs):
+            context = self.f.executor._live
+            self.assertTrue(context._reflection_blocked)
+            receipt = invalidate(*args, **kwargs)
+            attempted.append(receipt["invocation_id"])
+            raise RuntimeError("fixture rejection write rolled back")
+
+        with (
+            fault_server(
+                self.oauth.http,
+                lambda body, _: reply(body, {"content": [{"type": "text", "text": TOKEN}]}),
+            ) as seen,
+            patch.object(
+                resource_use, "invalidate_tool_recipient", side_effect=reject_then_rollback
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        current = self.f.invocation()
+        invocation_id = current.reservation.payload["invocation_id"]
+        self.assertEqual(attempted, [invocation_id])
+        self.assertEqual(len(seen), 1)
+        with self.assertRaises(resource_use.OAuthResourceUseUnavailable):
+            resource_use.inspect_tool_recipient_rejection(
+                self.h.connection, self.h.transactions, invocation_id
+            )
+        self.require_held_without_closure()
+        self.f.assert_unknown_prefix(command)
+        self.assertEqual(self.f.invocation(), current)
+        self.assertNotIn(TOKEN, repr(self.h.requests()))
+        self.assertNotIn(TOKEN, repr(self.h.events.list_events()))

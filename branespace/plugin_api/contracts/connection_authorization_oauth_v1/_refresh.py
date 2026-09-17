@@ -194,8 +194,9 @@ class OAuthRefreshValidation:
     payload: object
 
     def __post_init__(self):
+        payload = bounded_value(self.payload, maximum_bytes=32768)
         v = record(
-            bounded_value(self.payload, maximum_bytes=32768),
+            payload,
             {
                 "schema_id",
                 "schema_version",
@@ -254,7 +255,7 @@ class OAuthRefreshValidation:
             {k: item for k, item in v.items() if k != "currentness_observation_digest"},
         ):
             raise ValueError("oauth_refresh_validation_invalid")
-        object.__setattr__(self, "payload", bounded_value(v, maximum_bytes=32768))
+        object.__setattr__(self, "payload", payload)
 
     @property
     def digest(self):

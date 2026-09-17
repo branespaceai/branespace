@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -48,6 +49,7 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -113,6 +115,7 @@ from tests.support.agents.session_run_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
 )
+from tests.support.connections.sqlite_contention import held_read_snapshot
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 CORE_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT / "plugins"
@@ -123,6 +126,45 @@ TEST_COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("c" * 64))
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_idle_claim_does_not_acquire_a_writer_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, _, _ = configured_service(Path(tmpdir))
+            with (
+                held_read_snapshot(service.app_home),
+                patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 50),
+            ):
+                self.assertIsNone(service.claim_next_turn(generation_id=new_worker_generation_id()))
+
+    def test_concurrent_queue_prechecks_still_claim_a_turn_only_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            submitted = create_and_submit(
+                service, preset_id=preset_id, preset_revision=preset_revision, suffix="claim-race"
+            )
+            barrier = threading.Barrier(2)
+            original = SQLiteAgentSessionTurnStore.next_queued
+
+            def next_queued(store):
+                result = original(store)
+                if not store._connection.in_transaction:
+                    barrier.wait(timeout=2)
+                return result
+
+            with (
+                patch.object(SQLiteAgentSessionTurnStore, "next_queued", next_queued),
+                ThreadPoolExecutor(max_workers=2) as workers,
+            ):
+                results = list(
+                    workers.map(
+                        lambda _: service.claim_next_turn(generation_id=new_worker_generation_id()),
+                        range(2),
+                    )
+                )
+            claimed = [result for result in results if result is not None]
+            self.assertEqual(len(claimed), 1)
+            self.assertEqual(claimed[0].turn_id, submitted.turn_id)
+            self.assertEqual(claimed[0].state, AgentSessionTurnState.RUNNING)
+
     def test_sequential_completion_publishes_with_optional_v5_tool_bindings(self) -> None:
         for tools_profile in (False, True):
             with self.subTest(tools_profile=tools_profile), tempfile.TemporaryDirectory() as tmpdir:

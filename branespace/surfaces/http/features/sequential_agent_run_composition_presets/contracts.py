@@ -14,6 +14,12 @@ class SequentialAgentRunCompositionPresetEndpointConflict(
     pass
 
 
+class SequentialAgentRunCompositionPresetEndpointToolsChanged(
+    SequentialAgentRunCompositionPresetEndpointConflict
+):
+    """Current canonical catalog evidence requires review of the saved tools."""
+
+
 class SequentialAgentRunCompositionPresetEndpointNotFound(
     SequentialAgentRunCompositionPresetEndpointError
 ):

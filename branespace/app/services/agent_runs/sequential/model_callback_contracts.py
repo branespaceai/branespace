@@ -12,6 +12,11 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
+from branespace.kernel.domain.agent_tools.authority import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )
@@ -46,6 +51,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -187,8 +193,13 @@ class SequentialAgentResolvedModelLayout:
     references: tuple[SequentialAgentModelLayoutReference, ...]
     text_inputs: tuple[str, ...] = field(repr=False)
     memory_recall_move: Move | None = field(default=None, repr=False)
+    text_composition: str | None = None
 
     def __post_init__(self) -> None:
+        if self.text_composition is not None and (
+            type(self.text_composition) is not str or self.text_composition != "ordered_text.v1"
+        ):
+            raise ValueError("resolved model layout composition is invalid.")
         if type(self.references) is not tuple or not self.references:
             raise ValueError("resolved model layout must be a non-empty tuple.")
         if any(type(item) is not SequentialAgentModelLayoutReference for item in self.references):
@@ -355,8 +366,17 @@ def model_input_selection_payload(
 ) -> Mapping[str, Any]:
     return AgentRunSequentialModelInputSelection(
         {
-            "schema_id": "agent.run.sequential.model_input_selection.v1",
-            "schema_version": AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
+            "schema_id": (
+                "agent.run.sequential.model_input_selection.v2"
+                if layout.text_composition is not None
+                else "agent.run.sequential.model_input_selection.v1"
+            ),
+            "schema_version": 2 if layout.text_composition is not None else 1,
+            **(
+                {"text_composition": layout.text_composition}
+                if layout.text_composition is not None
+                else {}
+            ),
             "invocation_id": identity.invocation_id,
             "job_id": identity.job_id,
             "run_id": identity.run_id,
@@ -394,11 +414,11 @@ def model_inference_intent_payload(
     contextual = agent_run_sequential_execution_profile_is_contextual(identity.execution_profile)
     function_tools = identity.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
     request_schema = (
-        (
-            MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID
-            if contextual
-            else MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID
-        )
+        {
+            FUNCTION_TOOLS_PROFILE: MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+        }[identity.execution_profile]
         if function_tools
         else (
             MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
@@ -472,6 +492,11 @@ def validate_layout_for_identity(
 ) -> SequentialAgentResolvedModelLayout:
     if type(layout) is not SequentialAgentResolvedModelLayout:
         raise TypeError("layout must be an exact resolved model layout.")
+    if (
+        layout.text_composition is not None
+        and identity.execution_profile not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+    ):
+        raise SequentialAgentModelCallbackUnavailable("unavailable")
     memory_present = any(item.kind == "memory" for item in layout.references)
     if identity.memory_mode == "disabled" and memory_present:
         raise SequentialAgentModelCallbackUnavailable("unavailable")

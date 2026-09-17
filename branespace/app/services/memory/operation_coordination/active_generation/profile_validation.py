@@ -12,29 +12,31 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
 )
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryPlanSnapshot,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryObserveParticipant,
     _CertifiedUnpinnedMemoryRecallParticipant,
     _MaterializedMemoryObserveParticipant,
     _MaterializedMemoryRecallParticipant,
+    _MemoryActiveGenerationPinUnavailable,
     _MemoryObservePrebindingSelection,
     _MemoryRecallPrebindingSelection,
     _pin_unavailable,
 )
 from branespace.app.services.memory.operation_coordination.plans.currentness import (
-    _memory_provider_runtime_evidence_from_currentness,
+    _discover_memory_provider_sources,
+    _profile_memory_runtime_evidence,
+    _revalidate_profile_dependencies,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
+    MemoryObserveParticipantSelection,
+    MemoryRecallParticipantSelection,
     PreparedMemoryObserveParticipant,
     PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
-)
-from branespace.app.services.memory.operation_coordination.plans.preparation import (
-    _require_prepared_memory_profile_participant_current,
-)
-from branespace.app.services.memory.operation_coordination.plans.runtime_evidence import (
-    _compose_memory_runtime_evidence,
 )
 from branespace.app.services.memory.provider_databases.commands import (
     _MemoryProfileProviderDatabaseOperation,
@@ -78,6 +80,26 @@ from .profile_selected_cleanup import _MemoryProfileSelectedCleanupMixin
 
 class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
     __slots__ = ()
+
+    def _profile_participant_metadata(self, participant):
+        snapshot = self._profile_plan_metadata_snapshot()
+        return (
+            participant if snapshot is None else snapshot._participant(participant)._materialize()
+        )
+
+    def _profile_plan_metadata_snapshot(self) -> _PreparedMemoryPlanSnapshot | None:
+        identity = self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+        if identity is None:
+            return None
+        if type(identity) is not _MemoryProfileCallerExecutionIdentity:
+            raise _pin_unavailable()
+        plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+        snapshot = identity._snapshot_for_plan(plan)
+        if snapshot is not None and (
+            type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan
+        ):
+            raise _pin_unavailable()
+        return snapshot
 
     def _revoke(self) -> None:
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
@@ -357,6 +379,131 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             with suppress(BaseException):
                 caller_seal._revoke()
 
+    def _require_profile_pair_custody_structure(
+        self,
+        *,
+        _guard: object,
+        expected_state: str,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
+        """Authenticate retained pair custody without refreshing runtime metadata."""
+        try:
+            if (
+                _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
+                or expected_state not in {"prepared", "revoked"}
+                or prepared_owner is None
+                or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+                or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+            ):
+                raise _pin_unavailable()
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                if (
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__state != expected_state
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                    is not prepared_owner
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                    is not execution_identity
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+                    is not final_plan
+                    or (
+                        expected_state == "prepared"
+                        and (
+                            self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
+                            is not caller_seal
+                            or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
+                            is not participant_seals
+                        )
+                    )
+                ):
+                    raise _pin_unavailable()
+            if expected_state == "prepared":
+                self._validate_finalized_profile_caller(
+                    final_plan=final_plan,
+                    execution_identity=execution_identity,
+                    caller_seal=caller_seal,
+                    participant_seals=participant_seals,
+                )
+            else:
+                # Retired plans retain identity, not live caller/participant authority.
+                execution_identity._revalidate_plan_structure(final_plan)
+                self._validate_static_custody()
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                if (
+                    self._VolatileMemoryProfilePlanCoordinationCapsule__state != expected_state
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                    is not prepared_owner
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                    is not execution_identity
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+                    is not final_plan
+                    or (
+                        expected_state == "prepared"
+                        and (
+                            self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
+                            is not caller_seal
+                            or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
+                            is not participant_seals
+                        )
+                    )
+                ):
+                    raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            if expected_state == "prepared":
+                self._revoke_no_raise()
+            raise
+        except Exception:
+            if expected_state == "prepared":
+                self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            if expected_state == "prepared":
+                self._revoke_no_raise()
+            raise
+
+    def _revalidate_prepared_profile_coordination_execution_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        """Refresh one complete caller proof while retaining the owner's exact plan."""
+
+        try:
+            if _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD:
+                raise _pin_unavailable()
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                if self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan:
+                    raise _pin_unavailable()
+            self._revalidate_profile_coordination_snapshot(
+                expected_state="prepared",
+                prepared_owner=prepared_owner,
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                if self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan:
+                    raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
     def _revalidate_profile_coordination_snapshot(
         self,
         *,
@@ -514,39 +661,18 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             or type(caller_seal) is not caller_type
             or type(participant_seals) is not tuple
             or any(type(seal) is not participant_seal_type for seal in participant_seals)
+            or type(final_plan.participants) is not tuple
             or len(final_plan.participants) != len(participant_seals)
         ):
             raise _pin_unavailable()
-        if (
-            caller_seal._execution_identity_for_coordination(plan=final_plan)
-            is not execution_identity
-        ):
-            raise _pin_unavailable()
-        caller_seal._revalidate_execution_identity_and_seal_structure(
-            execution_identity=execution_identity,
-            plan=final_plan,
-        )
-        if caller_seal._ordered_participant_seals() is not participant_seals:
-            raise _pin_unavailable()
+        # Static custody invokes no provider or authority reader. Its complete
+        # caller/participant proof below is the exit fence for this same block.
         self._validate_static_custody()
-        for participant, participant_seal in zip(
-            final_plan.participants,
-            participant_seals,
-            strict=True,
-        ):
-            participant_seal._revalidate_owner_and_participant_structure(
-                caller_seal=caller_seal,
-                participant=participant,
-            )
-        caller_seal._revalidate_execution_identity_and_seal_structure(
+        caller_seal._revalidate_coordination_structure(
             execution_identity=execution_identity,
             plan=final_plan,
+            participant_seals=participant_seals,
         )
-        if (
-            caller_seal._execution_identity_for_coordination(plan=final_plan)
-            is not execution_identity
-        ):
-            raise _pin_unavailable()
 
     def _validate_runtime_currentness(self) -> None:
         self._validate_static_custody()
@@ -600,39 +726,78 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         ):
             raise _pin_unavailable()
         admission = custody.admission
+        plan_snapshot = self._profile_plan_metadata_snapshot()
         participant = _require_memory_profile_lane_admission_custody_current(
             admission=admission,
             custody=custody,
+            plan_snapshot=plan_snapshot,
+        )
+        participant_snapshot = (
+            None if plan_snapshot is None else plan_snapshot._participant(participant)
+        )
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
         )
         if len(admission.embedding_currentness) > 1:
             raise _pin_unavailable()
         embedding_seal = (
             admission.embedding_currentness[0] if admission.embedding_currentness else None
         )
-        _require_prepared_memory_profile_participant_current(
-            home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
-            plugin_source_roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
+        discovery = _discover_memory_provider_sources(admission.provider_currentness)
+        evidence = _profile_memory_runtime_evidence(
             runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
             caller_activation=self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation,
             provider_currentness=admission.provider_currentness,
-            retention_currentness=admission.retention_currentness,
-            participant=participant,
-            sealed_embedding_binding=None if embedding_seal is None else embedding_seal.binding,
+            _source_discovery=discovery,
         )
+        # Published metadata is separate from custody tokens. Dependency and
+        # handler currentness still belong to this live operation boundary.
+        _revalidate_profile_dependencies(
+            home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
+            plugin_source_roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
+            runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
+            provider_currentness=admission.provider_currentness,
+            retention_currentness=admission.retention_currentness,
+            owner_activation=evidence.provider_activation,
+            dependency=metadata.selection.dependency,
+            dependency_token=None
+            if participant_snapshot is None
+            else participant_snapshot.dependency_token,
+            sealed_embedding_binding=None if embedding_seal is None else embedding_seal.binding,
+            _source_discovery=discovery,
+        )
+        if (
+            (
+                participant.caller_activation
+                if plan_snapshot is None
+                else plan_snapshot.caller_activation_token
+            )
+            is not evidence.caller_activation
+            or metadata.provider != evidence.provider
+            or metadata.provider_activation != evidence.provider_activation
+            or metadata.provider_contract != evidence.provider_contract
+            or any(
+                getattr(metadata.provider_load_result, name)
+                != getattr(evidence.provider_load_result, name)
+                for name in (
+                    "plugin_id",
+                    "state",
+                    "detail",
+                    "provider_ids",
+                    "provider_handler_ids",
+                    "provider_contract_sidecars",
+                )
+            )
+            or object.__getattribute__(metadata.handler, "handler")
+            is not admission.provider_currentness._handler_callable
+        ):
+            raise _pin_unavailable()
         if embedding_seal is not None:
             _revalidate_profile_scoped_model_embedding_operation_binding(
                 plugin_source_roots=self._VolatileMemoryProfilePlanCoordinationCapsule__plugin_source_roots,
                 runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
                 seal=embedding_seal,
             )
-        provider_evidence = _memory_provider_runtime_evidence_from_currentness(
-            runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
-            currentness=admission.provider_currentness,
-        )
-        evidence = _compose_memory_runtime_evidence(
-            caller_activation=self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation,
-            provider_evidence=provider_evidence,
-        )
         _require_memory_profile_resolver_current(
             runtime=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
             evidence=evidence,
@@ -643,6 +808,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
         final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
         if type(final_plan) is PreparedMemoryRecallPlan:
             participant_type = PreparedMemoryRecallParticipant
+            prepared_selection_type = MemoryRecallParticipantSelection
             lane_custody_type = self._memory_recall_profile_lane_execution_custody_type()
             lane_types = (
                 _MaterializedMemoryRecallParticipant,
@@ -651,6 +817,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             selection_type = _MemoryRecallPrebindingSelection
         elif type(final_plan) is PreparedMemoryObservePlan:
             participant_type = PreparedMemoryObserveParticipant
+            prepared_selection_type = MemoryObserveParticipantSelection
             lane_custody_type = self._memory_observe_profile_lane_execution_custody_type()
             lane_types = (
                 _MaterializedMemoryObserveParticipant,
@@ -659,6 +826,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             selection_type = _MemoryObservePrebindingSelection
         else:
             raise _pin_unavailable()
+        plan_snapshot = self._profile_plan_metadata_snapshot()
         if (
             not isinstance(self._VolatileMemoryProfilePlanCoordinationCapsule__app_home, Path)
             or resolve_home(self._VolatileMemoryProfilePlanCoordinationCapsule__app_home)
@@ -702,6 +870,15 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody
             )
             is not list
+            or type(final_plan.participants) is not tuple
+            or any(
+                type(participant) is not participant_type
+                or (
+                    plan_snapshot is None
+                    and type(participant.selection) is not prepared_selection_type
+                )
+                for participant in final_plan.participants
+            )
             or len(final_plan.participants)
             != len(self._VolatileMemoryProfilePlanCoordinationCapsule__admissions)
             or len(self._VolatileMemoryProfilePlanCoordinationCapsule__admissions)
@@ -740,7 +917,6 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             )
         ):
             raise _pin_unavailable()
-        final_plan.__post_init__()
         for ordinal, (participant, admission, custody) in enumerate(
             zip(
                 final_plan.participants,
@@ -752,6 +928,7 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
             sealed_participant = _require_memory_profile_lane_admission_custody_current(
                 admission=admission,
                 custody=custody,
+                plan_snapshot=plan_snapshot,
             )
             if (
                 type(participant) is not participant_type
@@ -760,7 +937,11 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                 or type(admission.lane) not in lane_types
                 or admission.lane.participant is not participant
                 or sealed_participant is not participant
-                or participant.caller_activation
+                or (
+                    participant.caller_activation
+                    if plan_snapshot is None
+                    else plan_snapshot.caller_activation_token
+                )
                 is not self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation
             ):
                 raise _pin_unavailable()
@@ -783,6 +964,10 @@ class _MemoryProfileValidationMixin(_MemoryProfileSelectedCleanupMixin):
                     )
                 ):
                     raise _pin_unavailable()
+        # Admission validates nominal participant/selection types before the
+        # plan's cardinality and identity checks inspect their fields.
+        if plan_snapshot is None:
+            final_plan.__post_init__()
 
 
 __all__: tuple[str, ...] = ()

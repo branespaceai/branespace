@@ -156,6 +156,22 @@ def effect_payload(*, operation=None, approval=None, read_number=1, candidates=N
 
 
 class MetadataEffectRecordTests(unittest.TestCase):
+    def test_pre_amendment_effect_history_remains_decodable_without_changing_new_effects(self):
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effects import (
+            RECORDED_PRE_AMENDMENT_CONTRACTS,
+        )
+
+        value = effect_payload()
+        value["contract_digest"] = RECORDED_PRE_AMENDMENT_CONTRACTS["metadata"]
+        value["operation_seal_digest"] = metadata_operation_seal(value)
+        self.assertEqual(
+            OAuthMetadataEffect(value).payload["contract_digest"],
+            RECORDED_PRE_AMENDMENT_CONTRACTS["metadata"],
+        )
+        current = effect_payload()
+        self.assertEqual(current["contract_digest"], OAUTH_METADATA_READ.contract_digest)
+        self.assertEqual(current["authority_scope"]["maximum_reads"], 6)
+
     def test_frozen_inventories_and_independent_example_commitments(self):
         expected = frozen("Frozen metadata effect journal")
         invocation = OAuthMetadataEffect(effect_payload())

@@ -823,6 +823,9 @@ def _model_t1_identity(
     return all(
         (
             selection["invocation_id"] == metadata["invocation_id"],
+            selection["execution_profile"]
+            == intent["execution_profile"]
+            == metadata["execution_profile"],
             selection["job_id"] == intent["job_id"] == expected_job_id,
             selection["run_id"] == facts.move.run_id == intent["run_id"],
             selection["move_id"] == facts.move.id == intent["move_id"],

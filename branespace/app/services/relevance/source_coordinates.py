@@ -17,7 +17,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.domain_records.store import (
     DomainRecordProjectionConflict,
-    SQLiteDomainRecordProjectionStore,
 )
 from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
     DOMAIN_RECORD_EVENT_SOURCE,
@@ -36,6 +35,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     derive_relevance_host_projection_maintenance_route_digest,
 )
 
+from .canonical_sources import canonical_source_identity, canonical_source_revision
 from .routes import ActivatedRelevanceSource, SealedRelevanceRoute
 
 RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID = (
@@ -56,7 +56,7 @@ RELEVANCE_HOST_PROJECTION_MAINTENANCE_AUTHORITY_SCOPE_DIGEST_PROTOCOL = (
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 _AUTHORITY_PATTERN = re.compile(
-    r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)/"
+    r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*/"
     r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$"
 )
 
@@ -114,13 +114,13 @@ class RelevanceHostLocalSourceCoordinate:
             self.schema_id != RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID
             or type(self.schema_version) is not int
             or self.schema_version != 1
-            or self.source_authority_id != CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID
-            or self.source_corpus_id != CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID
             or type(self.corpus_revision) is not int
             or self.corpus_revision < 0
             or type(self.facet_set) is not RelevanceHostProjectionFacetSet
         ):
             raise ValueError("host-local relevance source coordinate is invalid")
+        _authority("source_authority_id", self.source_authority_id)
+        _identifier("source_corpus_id", self.source_corpus_id)
         for field_name in (
             "privacy_scope_digest",
             "tenant_scope_digest",
@@ -289,11 +289,12 @@ def resolve_core_local_domain_record_relevance_source_coordinate(
                 for facet in source.semantic_facets
             ),
         )
+        authority_id, corpus_id = canonical_source_identity(source)
         scope = build_relevance_source_scope_facts(
             source=source,
             selected_authority=selected_authority,
-            source_authority_id=CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
-            source_corpus_id=CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
+            source_authority_id=authority_id,
+            source_corpus_id=corpus_id,
             connection_binding_digest=None,
         )
         maintenance_scope_digest = _canonical_digest(
@@ -319,9 +320,7 @@ def resolve_core_local_domain_record_relevance_source_coordinate(
             }
         )
         with database_sessions.readonly() as connection:
-            corpus_revision, _latest_event_sequence = SQLiteDomainRecordProjectionStore(
-                connection
-            ).corpus_revision()
+            corpus_revision, _latest_event_sequence = canonical_source_revision(connection, source)
         return RelevanceHostLocalSourceCoordinate(
             schema_id=RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
             schema_version=1,

@@ -6,9 +6,9 @@ from dataclasses import (
     field,
     replace,
 )
-from inspect import getattr_static
 from pathlib import Path
 
+from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
@@ -37,6 +37,7 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
     _require_exact_contract_reference,
     _require_source_activation,
     _source_roots,
+    _static_profile_identity,
     _validate_memory_provider_runtime_evidence,
 )
 from branespace.app.services.models.embedding.bindings import (
@@ -66,6 +67,10 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     handler_ready_active_capabilities,
 )
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
+)
 from branespace.app.services.plugin_runtime.queries import (
     _ExactProviderRuntimeRouteSeal,
     _require_exact_provider_runtime_route_identity,
@@ -86,9 +91,6 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
-    MODEL_INFER_CONTRACT_DIGEST,
-    MODEL_INFER_CONTRACT_ID,
-    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -98,12 +100,11 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
-from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
-    DeclaredCapabilityContractCatalog,
+from branespace.kernel.services.plugins.source_catalog import (
+    SourcePluginDiscovery,
+    SourcePluginRecord,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -112,12 +113,14 @@ class _MemoryProviderRuntimeCurrentness:
 
     _app_home: Path = field(repr=False)
     _source_roots: tuple[Path, ...] = field(repr=False)
-    _source_plugin_ids: tuple[str, ...] = field(repr=False)
     _source_identities: tuple[tuple[str, str, str, str], ...] = field(repr=False)
     _identity: _MemoryProviderRuntimeIdentity = field(repr=False)
     _evidence: _MemoryProviderRuntimeEvidence = field(repr=False)
     _handler_callable: object = field(repr=False, compare=False)
     _runtime_route: _ExactProviderRuntimeRouteSeal = field(repr=False)
+    _published: (
+        tuple[_PublishedRuntimeParticipant, _MemorySourceEvidence, SourcePluginDiscovery] | None
+    ) = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return "<Memory provider runtime currentness>"
@@ -143,6 +146,7 @@ def _capture_memory_provider_runtime_currentness(
     runtime_snapshot: PluginRuntimeLoadingResult,
     source: _MemorySourceEvidence,
     evidence: _MemoryProviderRuntimeEvidence,
+    mounted_runtime=None,
 ) -> _MemoryProviderRuntimeCurrentness:
     if type(source) is not _MemorySourceEvidence:
         raise _plan_unavailable()
@@ -195,13 +199,31 @@ def _capture_memory_provider_runtime_currentness(
     currentness = _MemoryProviderRuntimeCurrentness(
         _app_home=app_home,
         _source_roots=roots,
-        _source_plugin_ids=source_plugin_ids,
         _source_identities=source_identities,
         _identity=identity,
         _evidence=_snapshot_memory_provider_runtime_evidence(evidence),
         _handler_callable=object.__getattribute__(evidence.handler, "handler"),
         _runtime_route=route,
     )
+    published = _capture_published_runtime_participant(
+        mounted_runtime=mounted_runtime,
+        home=app_home,
+        plugin_source_roots=roots,
+        runtime_snapshot=runtime_snapshot,
+        selected_plugin_ids=tuple(
+            dict.fromkeys(
+                item.provider_plugin_id
+                for item in runtime_snapshot.active_capabilities.descriptors()
+                if item.provider_plugin_id in source_plugin_ids
+            )
+        ),
+    )
+    if published is not None:
+        discovery = published._source_discovery()
+        prepared_source = _memory_provider_source_evidence_from_currentness(
+            currentness, _source_discovery=discovery
+        )
+        currentness = replace(currentness, _published=(published, prepared_source, discovery))
     _revalidate_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
@@ -213,7 +235,23 @@ def _revalidate_memory_provider_runtime_currentness(
     *,
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemoryProviderRuntimeIdentity:
+    identity, _, _ = _inspect_memory_provider_runtime_currentness(
+        runtime_snapshot=runtime_snapshot,
+        currentness=currentness,
+        _source_discovery=_source_discovery,
+    )
+    return identity
+
+
+def _inspect_memory_provider_runtime_currentness(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    currentness: _MemoryProviderRuntimeCurrentness,
+    _source_discovery: SourcePluginDiscovery | None = None,
+) -> tuple[_MemoryProviderRuntimeIdentity, _MemorySourceEvidence, SourcePluginDiscovery]:
+    """Return current inert evidence for subordinate checks in this callback-free call."""
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
         or type(currentness) is not _MemoryProviderRuntimeCurrentness
@@ -238,6 +276,20 @@ def _revalidate_memory_provider_runtime_currentness(
             runtime_snapshot=runtime_snapshot,
             seal=currentness._runtime_route,
         )
+        if currentness._published is not None:
+            published = currentness._published
+            if (
+                type(published) is not tuple
+                or len(published) != 3
+                or tuple(map(type, published))
+                != (_PublishedRuntimeParticipant, _MemorySourceEvidence, SourcePluginDiscovery)
+            ):
+                raise _plan_unavailable()
+            published[0]._require_current(
+                runtime_snapshot=runtime_snapshot,
+                home=currentness._app_home,
+                plugin_source_roots=currentness._source_roots,
+            )
     except Exception:
         raise _plan_unavailable() from None
     evidence = currentness._evidence
@@ -247,7 +299,19 @@ def _revalidate_memory_provider_runtime_currentness(
         or object.__getattribute__(evidence.handler, "handler") is not currentness._handler_callable
     ):
         raise _plan_unavailable()
-    source = _memory_provider_source_evidence_from_currentness(currentness)
+    if currentness._published is not None:
+        _, source, discovery = currentness._published
+        # Detached release declarations were admitted once. Exact runtime route
+        # and handler checks above remain live; this proves no grant or lane.
+        return identity, source, discovery
+    discovery = (
+        discover_source_plugins(currentness._source_roots)
+        if _source_discovery is None
+        else _source_discovery
+    )
+    source = _memory_provider_source_evidence_from_currentness(
+        currentness, _source_discovery=discovery
+    )
     contract_identity = (
         currentness._identity.contract_steward_plugin_id,
         currentness._identity.contract_id,
@@ -262,7 +326,7 @@ def _revalidate_memory_provider_runtime_currentness(
         capability_name=currentness._identity.capability_name,
         contract_identity=contract_identity,
     )
-    return currentness._identity
+    return currentness._identity, source, discovery
 
 
 def _capture_memory_retention_inference_currentness(
@@ -282,9 +346,9 @@ def _capture_memory_retention_inference_currentness(
             provider_plugin_id=dependency.provider.provider_plugin_id,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
             risk_class=RiskClass.HIGH,
-            contract_steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-            contract_id=MODEL_INFER_CONTRACT_ID,
-            contract_digest=MODEL_INFER_CONTRACT_DIGEST,
+            contract_steward_plugin_id=dependency.provider_contract.steward_plugin_id,
+            contract_id=dependency.provider_contract.contract_id,
+            contract_digest=dependency.provider_contract.contract_digest,
             require_context=False,
         )
         _require_exact_provider_runtime_route_values(
@@ -301,7 +365,7 @@ def _capture_memory_retention_inference_currentness(
             _dependency=dependency,
             _runtime_route=route,
             _authority=authority,
-            _authority_snapshot=_snapshot_model_inference_authority(authority),
+            _authority_snapshot=replace(authority),
         )
         _revalidate_memory_retention_inference_currentness(
             runtime_snapshot=runtime_snapshot,
@@ -324,17 +388,21 @@ def _revalidate_memory_retention_inference_currentness(
     owner_activation: ActivatedPluginManifestDigest,
     dependency: MemoryRetentionInferenceDependency,
     currentness: _MemoryRetentionInferenceCurrentness,
+    _dependency_token: object | None = None,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> None:
     if (
         type(runtime_snapshot) is not PluginRuntimeLoadingResult
         or type(currentness) is not _MemoryRetentionInferenceCurrentness
-        or dependency is not currentness._dependency
+        or (dependency if _dependency_token is None else _dependency_token)
+        is not currentness._dependency
         or dependency.caller_activation != owner_activation
     ):
         raise _plan_unavailable()
-    _revalidate_memory_provider_runtime_currentness(
+    _, source, _ = _inspect_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     try:
         dependency.__post_init__()
@@ -344,9 +412,9 @@ def _revalidate_memory_retention_inference_currentness(
             provider_plugin_id=dependency.provider.provider_plugin_id,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
             risk_class=RiskClass.HIGH,
-            contract_steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-            contract_id=MODEL_INFER_CONTRACT_ID,
-            contract_digest=MODEL_INFER_CONTRACT_DIGEST,
+            contract_steward_plugin_id=dependency.provider_contract.steward_plugin_id,
+            contract_id=dependency.provider_contract.contract_id,
+            contract_digest=dependency.provider_contract.contract_digest,
             require_context=False,
         )
         _require_exact_provider_runtime_route_values(
@@ -365,13 +433,12 @@ def _revalidate_memory_retention_inference_currentness(
         runtime_snapshot=runtime_snapshot,
         dependency=dependency,
     )
-    authority_snapshot = _snapshot_model_inference_authority(authority)
+    authority_snapshot = replace(authority)
     if (
         authority is not currentness._authority
         or authority_snapshot != currentness._authority_snapshot
     ):
         raise _plan_unavailable()
-    source = _memory_provider_source_evidence_from_currentness(provider_currentness)
     _revalidate_retention_inference(
         runtime_snapshot=_profile_retention_validation_runtime_snapshot(
             runtime_snapshot,
@@ -471,38 +538,13 @@ def _exact_profile_retention_authority_reference(
     return matches[0]
 
 
-def _snapshot_model_inference_authority(
-    authority: ModelInferenceProviderAuthorityDescriptor,
-) -> ModelInferenceProviderAuthorityDescriptor:
-    return ModelInferenceProviderAuthorityDescriptor(
-        provider_id=authority.provider_id,
-        provider_plugin_id=authority.provider_plugin_id,
-        provider_class=authority.provider_class,
-        data_egress_class=authority.data_egress_class,
-        connection_type_id=authority.connection_type_id,
-    )
-
-
-def _static_profile_identity(value: object, fields: tuple[str, ...]) -> tuple[str, ...] | None:
-    identity: list[str] = []
-    for field_name in fields:
-        try:
-            field_value = getattr_static(value, field_name)
-        except Exception:
-            return None
-        if type(field_value) is not str:
-            return None
-        identity.append(field_value)
-    return tuple(identity)
-
-
-def _revalidate_memory_provider_runtime_currentness_for_host(
+def _inspect_memory_provider_runtime_currentness_for_host(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
-) -> _MemoryProviderRuntimeIdentity:
+) -> tuple[_MemoryProviderRuntimeIdentity, _MemorySourceEvidence, SourcePluginDiscovery]:
     """Join a Memory route seal to its exact host before revalidation."""
 
     if (
@@ -511,7 +553,7 @@ def _revalidate_memory_provider_runtime_currentness_for_host(
         or _source_roots(plugin_source_roots) != currentness._source_roots
     ):
         raise _plan_unavailable()
-    return _revalidate_memory_provider_runtime_currentness(
+    return _inspect_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
     )
@@ -521,24 +563,45 @@ def _memory_provider_runtime_evidence_from_currentness(
     *,
     runtime_snapshot: PluginRuntimeLoadingResult,
     currentness: _MemoryProviderRuntimeCurrentness,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemoryProviderRuntimeEvidence:
     _revalidate_memory_provider_runtime_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=currentness,
+        _source_discovery=_source_discovery,
     )
     return _snapshot_memory_provider_runtime_evidence(currentness._evidence)
 
 
+def _discover_memory_provider_sources(
+    currentness: _MemoryProviderRuntimeCurrentness,
+) -> SourcePluginDiscovery:
+    """Use the loaded declaration graph; callers still inspect live currentness."""
+    if type(currentness) is not _MemoryProviderRuntimeCurrentness:
+        raise _plan_unavailable()
+    return (
+        currentness._published[2]
+        if currentness._published is not None
+        else discover_source_plugins(currentness._source_roots)
+    )
+
+
 def _memory_provider_source_evidence_from_currentness(
     currentness: _MemoryProviderRuntimeCurrentness,
+    *,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemorySourceEvidence:
     if type(currentness) is not _MemoryProviderRuntimeCurrentness:
         raise _plan_unavailable()
-    discovery = discover_source_plugins(currentness._source_roots)
-    if discovery.errors or discovery.conflicts:
+    discovery = (
+        discover_source_plugins(currentness._source_roots)
+        if _source_discovery is None
+        else _source_discovery
+    )
+    if type(discovery) is not SourcePluginDiscovery or discovery.errors or discovery.conflicts:
         raise _plan_unavailable()
     records: list[SourcePluginRecord] = []
-    for plugin_id in currentness._source_plugin_ids:
+    for plugin_id, _root, _path, _digest in currentness._source_identities:
         matches = tuple(record for record in discovery.records if record.manifest.id == plugin_id)
         if len(matches) != 1 or type(matches[0]) is not SourcePluginRecord:
             raise _plan_unavailable()
@@ -558,7 +621,7 @@ def _memory_provider_source_evidence_from_currentness(
     return _MemorySourceEvidence(
         app_home=currentness._app_home,
         records=exact_records,
-        catalog=DeclaredCapabilityContractCatalog.from_source_records(exact_records),
+        catalog=declared_contract_catalog(exact_records),
     )
 
 
@@ -587,58 +650,22 @@ def _snapshot_memory_provider_runtime_evidence(
 ) -> _MemoryProviderRuntimeEvidence:
     _validate_memory_provider_runtime_evidence(evidence)
     provider = evidence.provider
-    activation = evidence.provider_activation
     sidecar = evidence.provider_contract
     load_result = evidence.provider_load_result
     handler = evidence.handler
-    handler_callable = object.__getattribute__(handler, "handler")
     return _MemoryProviderRuntimeEvidence(
-        provider=ActiveCapabilityProviderDescriptor(
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
-            risk_class=provider.risk_class,
-        ),
-        provider_activation=ActivatedPluginManifestDigest(
-            plugin_id=activation.plugin_id,
-            manifest_digest=activation.manifest_digest,
-            runtime_artifact_revision=activation.runtime_artifact_revision,
-        ),
-        provider_contract=ProviderContractSidecarResult(
-            provider_id=sidecar.provider_id,
-            provider_plugin_id=sidecar.provider_plugin_id,
-            capability_name=sidecar.capability_name,
-            activated_manifest_digest=sidecar.activated_manifest_digest,
-            runtime_artifact_revision=sidecar.runtime_artifact_revision,
-            steward_plugin_id=sidecar.steward_plugin_id,
-            contract_id=sidecar.contract_id,
-            contract_digest=sidecar.contract_digest,
-        ),
+        provider=replace(provider),
+        provider_activation=replace(evidence.provider_activation),
+        provider_contract=replace(sidecar),
         provider_load_result=PluginRuntimeLoadResult(
             plugin_id=load_result.plugin_id,
             state=load_result.state,
             detail=load_result.detail,
             provider_ids=(provider.provider_id,),
             provider_handler_ids=(provider.provider_id,),
-            provider_contract_sidecars=(
-                ProviderContractSidecarResult(
-                    provider_id=sidecar.provider_id,
-                    provider_plugin_id=sidecar.provider_plugin_id,
-                    capability_name=sidecar.capability_name,
-                    activated_manifest_digest=sidecar.activated_manifest_digest,
-                    runtime_artifact_revision=sidecar.runtime_artifact_revision,
-                    steward_plugin_id=sidecar.steward_plugin_id,
-                    contract_id=sidecar.contract_id,
-                    contract_digest=sidecar.contract_digest,
-                ),
-            ),
+            provider_contract_sidecars=(replace(sidecar),),
         ),
-        handler=ProviderHandlerReference(
-            provider_id=handler.provider_id,
-            provider_plugin_id=handler.provider_plugin_id,
-            capability_name=handler.capability_name,
-            handler=handler_callable,
-        ),
+        handler=replace(handler, _runtime_artifact_snapshot=None),
     )
 
 
@@ -647,6 +674,7 @@ def _profile_memory_runtime_evidence(
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_activation: ActivatedPluginManifestDigest,
     provider_currentness: _MemoryProviderRuntimeCurrentness,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemoryRuntimeEvidence:
     _require_current_activation_identity(
         runtime_snapshot=runtime_snapshot,
@@ -655,6 +683,7 @@ def _profile_memory_runtime_evidence(
     provider_evidence = _memory_provider_runtime_evidence_from_currentness(
         runtime_snapshot=runtime_snapshot,
         currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     return _compose_memory_runtime_evidence(
         caller_activation=caller_activation,
@@ -672,7 +701,13 @@ def _revalidate_profile_dependencies(
     owner_activation: ActivatedPluginManifestDigest,
     dependency: MemoryDependencyProfile,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
+    dependency_token: tuple | None = None,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> None:
+    if dependency_token is not None and (
+        type(dependency_token) is not tuple or len(dependency_token) != 3
+    ):
+        raise _plan_unavailable()
     if (
         type(provider_currentness) is not _MemoryProviderRuntimeCurrentness
         or resolve_home(home) != provider_currentness._app_home
@@ -690,6 +725,8 @@ def _revalidate_profile_dependencies(
             owner_activation=owner_activation,
             dependency=dependency.retention_inference,
             currentness=retention_currentness,
+            _dependency_token=None if dependency_token is None else dependency_token[1],
+            _source_discovery=_source_discovery,
         )
     if dependency.desired_embedding_settings_revision is not None:
         _revalidate_desired_embedding_settings(
@@ -710,7 +747,9 @@ def _revalidate_profile_dependencies(
     if (
         type(sealed_embedding_binding) is not ModelEmbeddingOperationBindingContext
         or len(children) != 1
-        or children[0].binding is not sealed_embedding_binding
+        or (children[0].binding if dependency_token is None else dependency_token[2])
+        is not sealed_embedding_binding
+        or children[0].binding != sealed_embedding_binding
         or sealed_embedding_binding.caller_plugin_id != owner_activation.plugin_id
         or sealed_embedding_binding.caller_activated_manifest_digest
         != owner_activation.manifest_digest

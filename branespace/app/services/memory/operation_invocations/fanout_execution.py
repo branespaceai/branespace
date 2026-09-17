@@ -333,7 +333,8 @@ def _invoke_memory_recall_profile_plan(
         for index, (lane_custody, lane_identity) in enumerate(
             zip(lane_custodies, lane_identities, strict=True)
         ):
-            participant, operation_id = lane_identity
+            participant_token, operation_id = lane_identity
+            participant = final_plan.participants[index]
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
                 _append_unattempted_recall_lanes(
                     lanes,
@@ -355,7 +356,7 @@ def _invoke_memory_recall_profile_plan(
                     mounted_runtime=mounted_runtime,
                     prepared_owner=cleanup_owner,
                     lane_custody=lane_custody,
-                    participant=participant,
+                    participant=participant_token,
                     operation_id=operation_id,
                     text_inputs=text_inputs,
                     parent_operation_id=parent_operation_id,
@@ -500,7 +501,8 @@ def _invoke_memory_observe_profile_plan(
         for index, (lane_custody, lane_identity) in enumerate(
             zip(lane_custodies, lane_identities, strict=True)
         ):
-            participant, operation_id = lane_identity
+            participant_token, operation_id = lane_identity
+            participant = final_plan.participants[index]
             if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
                 _append_unattempted_observe_lanes(
                     lanes,
@@ -530,7 +532,7 @@ def _invoke_memory_observe_profile_plan(
                     mounted_runtime=mounted_runtime,
                     prepared_owner=cleanup_owner,
                     lane_custody=lane_custody,
-                    participant=participant,
+                    participant=participant_token,
                     operation_id=operation_id,
                     envelope=envelope,
                     command_origin=command_origin,

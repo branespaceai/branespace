@@ -188,6 +188,29 @@
   }
 }
 
+.system-action.ui-async-button {
+  position: relative;
+  /* Reserve the spinner's space so waiting never changes the button's size. */
+  padding-inline: calc(16px + 1em);
+}
+
+.ui-async-button__spinner {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: calc(50% - 0.5em);
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: ui-loading-indicator-spin 720ms linear infinite;
+}
+
+.system-action.ui-async-button[aria-busy="true"] {
+  cursor: progress;
+}
+
 @keyframes ui-loading-indicator-slide {
   0% {
     transform: translateX(0);
@@ -203,6 +226,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ui-async-button__spinner {
+    animation: none;
+  }
+
   .ui-loading-indicator--circular .ui-loading-indicator__graphic {
     border-right-color: var(--shell-accent);
     animation: none;

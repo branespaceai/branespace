@@ -32,6 +32,15 @@ normalized non-callable contribution projection already mounted; it may not
 add, replace, remove, remount, or replay that plugin. Ephemeral onboarding
 runtime construction remains wholly within the closed set.
 
+In-place amended on 2026-09-10 with ADR-140's corresponding amendment: the
+local vector relevance runtime replaces the lexical runtime in the closed
+onboarding set. Its registration declares the existing relevance query,
+planner, and worker facets; database access and model egress remain separately
+authorized by ADR-156/161. Setup activates the inert Core Conversations message
+source without requiring a Python runtime, and seeds the vector provider's
+settings from the user's selected embedding target. Existing settings are
+preserved. These steps do not grant query, maintenance, or model authority.
+
 ## Context
 
 Activation is durable administrative admission, while runtime loading is a
@@ -68,7 +77,7 @@ The operation may add only these first-party onboarding runtimes:
 ai.branespace.core.agentic_engine
 ai.branespace.provider.openai
 ai.branespace.provider.ollama
-ai.branespace.spatial.local_lexical
+ai.branespace.relevance.local_vector
 ```
 
 The eligible set is host code, not request data, registry metadata, manifest

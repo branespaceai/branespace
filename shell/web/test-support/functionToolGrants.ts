@@ -43,7 +43,7 @@ function requirement(
         role === "model_tools"
           ? "model.infer.tools.authority_scope.v1"
           : role === "conversation_context"
-            ? "agent.run.conversation_context_egress_authority_scope.v3"
+            ? "agent.run.conversation_context_egress_authority_scope.v4"
             : `${capability}.authority_scope.v1`,
       authorityScopeDigest: `sha256:${digit.repeat(64)}`,
     },

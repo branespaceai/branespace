@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
@@ -33,6 +34,48 @@ IDEMPOTENCY = {"Idempotency-Key": "memory-http-request-1"}
 
 
 class HttpMemoryRevectorizationTests(unittest.TestCase):
+    def test_preview_requires_authority_and_never_starts_a_job(self) -> None:
+        endpoint = _Endpoint()
+        endpoint.start_projection = replace(
+            _start_projection(),
+            result_state="ready",
+            result_reason="Memory collection rebuild is ready for approval.",
+            job_id=None,
+            job_state=None,
+            approval_digest="sha256:" + "a" * 64,
+            source_model_id="old",
+            target_model_id="new",
+            target_provider_id="cloud.embed",
+            external_egress=True,
+        )
+        client = self._client(endpoint)
+        denied = client.post(f"{PATH}/preview", json=_start_body())
+        self.assertEqual(denied.status_code, 401)
+        self.assertEqual(endpoint.calls, [])
+        preview = client.post(f"{PATH}/preview", headers=AUTHORIZATION, json=_start_body())
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.headers["cache-control"], "no-store")
+        self.assertEqual(preview.json()["approval_digest"], "sha256:" + "a" * 64)
+        self.assertEqual([name for name, _ in endpoint.calls], ["preview"])
+        self.assertNotIn("idempotency_key", endpoint.calls[0][1])
+        rejected = client.post(
+            f"{PATH}/preview",
+            headers=AUTHORIZATION,
+            json=_start_body() | {"approved_rebuild_digest": "sha256:" + "a" * 64},
+        )
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(len(endpoint.calls), 1)
+
+    def test_start_passes_the_exact_reviewed_collection_digest(self) -> None:
+        endpoint = _Endpoint()
+        response = self._client(endpoint).post(
+            PATH,
+            headers=AUTHORIZATION | IDEMPOTENCY,
+            json=_start_body() | {"approved_rebuild_digest": "sha256:" + "b" * 64},
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(endpoint.calls[0][1]["approved_rebuild_digest"], "sha256:" + "b" * 64)
+
     def test_authority_precedes_idempotency_body_and_path_validation(self) -> None:
         endpoint = _Endpoint()
         client = self._client(endpoint)
@@ -335,6 +378,10 @@ class _Endpoint:
         self.calls.append(("start", kwargs))
         if self.fail:
             raise RuntimeError("private failure")
+        return self.start_projection
+
+    async def preview(self, **kwargs: str) -> MemoryRevectorizationStartProjection:
+        self.calls.append(("preview", kwargs))
         return self.start_projection
 
     async def cancel(self, **kwargs: str) -> MemoryRevectorizationCancelProjection:

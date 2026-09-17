@@ -595,6 +595,8 @@ def install_and_activate(
     manifest: PluginManifest,
     runtime_artifact_revision: str | None,
 ) -> None:
+    source_root = source_root.resolve(strict=True)
+    manifest_path = manifest_path.resolve(strict=True)
     with closing(connect_database(database_path(app_home))) as connection:
         lifecycle = SQLitePluginLifecycleStore(connection)
         lifecycle.install(

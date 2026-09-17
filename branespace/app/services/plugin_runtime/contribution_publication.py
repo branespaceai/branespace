@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
@@ -57,7 +58,6 @@ from branespace.kernel.services.capabilities.registry import (
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     CapabilityContractCatalogError,
-    DeclaredCapabilityContractCatalog,
 )
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
@@ -935,7 +935,7 @@ def validate_provider_contract_claim_sources(
         if record is declaring_records[0] or record.manifest.id in steward_ids
     )
     try:
-        catalog = DeclaredCapabilityContractCatalog.from_source_records(scoped_records)
+        catalog = declared_contract_catalog(scoped_records)
     except CapabilityContractCatalogError as exc:
         return f"provider contract source catalog is invalid: {exc}"
 

@@ -56,6 +56,10 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     MAX_RUNTIME_ARTIFACT_PATHS,
 )
+from branespace.kernel.domain.extensions.skills import (
+    PluginSkillDeclaration,
+    parse_skill_declarations,
+)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
     FrozenJsonArray,
@@ -573,6 +577,7 @@ class PluginManifest:
     relevance_routes: tuple[RelevanceRouteDeclaration, ...] = ()
     view_types: tuple[PluginViewTypeDeclaration, ...] = ()
     connection_authorization_declarations: tuple[Mapping[str, Any], ...] = ()
+    skills: tuple[PluginSkillDeclaration, ...] = ()
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
@@ -605,6 +610,9 @@ class PluginManifest:
         )
         event_types = validate_identifier_sequence("event_types", value["event_types"])
         runtime_artifacts = validate_manifest_runtime_artifacts(value.get("runtime_artifacts", ()))
+        skills = parse_skill_declarations(
+            value.get("skills", ()), runtime_artifacts=runtime_artifacts
+        )
         provider_runtime_artifacts = validate_provider_runtime_artifacts(
             value.get("provider_runtime_artifacts", ()),
             capabilities=capabilities,
@@ -686,6 +694,7 @@ class PluginManifest:
             settings_actions=validate_plugin_settings_actions(value.get("settings_actions", ())),
             runtime_artifacts=runtime_artifacts,
             provider_runtime_artifacts=provider_runtime_artifacts,
+            skills=skills,
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),

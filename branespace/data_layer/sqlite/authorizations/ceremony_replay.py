@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from branespace.data_layer.sqlite.authorizations.custody import (
     CUSTODY_OBSERVED,
     CUSTODY_RESERVED,
@@ -9,6 +11,7 @@ from branespace.data_layer.sqlite.authorizations.custody import (
 )
 from branespace.data_layer.sqlite.authorizations.disconnect import (
     PROVEN,
+    REQUEST_SCHEMA,
     REQUESTED,
     RETIRED,
     DisconnectReplay,
@@ -43,6 +46,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_e
     EFFECT_EVENT_FIELDS,
     EFFECT_RESERVED_EVENT,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
+    EFFECT_OPERATION_RELATION,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_EVENTS,
@@ -51,11 +57,17 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     OAuthCallbackAdmission,
     replay_operation_event,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
+    OAUTH_AUTHORIZATION_RELATION,
+    OAUTH_OPERATION_RELATION,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
     identity,
     value_digest,
 )
 
+from .ceremony_graph import prefetch_graph
+from .ceremony_read_memo import ReplayFold, replay_for_repair
 from .ceremony_records import (
     _CONSUMED_STAGES,
     _LIFECYCLE,
@@ -67,20 +79,71 @@ from .ceremony_records import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _FoldState:
+    operations: dict
+    approvals: dict
+    reservations: dict
+    preparations: dict
+    settlements: dict
+    approval_digests: dict
+    callbacks: dict
+    lifecycle: object
+    lease: object
+    authorization_event: object
+    effects: tuple
+    custody: tuple
+    publications: tuple
+    disconnects: tuple
+
+
 def replay_ceremony(journal, authorization_id, *, repair=False):
+    if repair:
+        return replay_for_repair(journal, authorization_id, _replay_ceremony)
+    return _replay_ceremony(journal, authorization_id)
+
+
+def _replay_ceremony(journal, authorization_id, *, repair=False):
     identity(authorization_id)
     facts = journal._facts(authorization_id)
     if not facts:
         return None, ()
     operations, approvals, reservations, preparations, settlements = {}, {}, {}, {}, {}
+    # Only the exact validated prefix may carry its private approval digests.
+    approval_digests = {}
     callbacks = {}
     lifecycle, lease = ExternalAuthorizationState(), ExternalAuthorizationLease()
-    effects = MetadataEffectReplay(journal._db, journal._graph)
-    custody = CustodyReplay(journal._graph)
+    graph = journal._graph.for_replay()
+    effects = MetadataEffectReplay(journal._db, graph)
+    custody = CustodyReplay(graph)
     publications = CredentialPublicationReplay(journal._db)
-    disconnects = DisconnectReplay(journal._graph)
+    disconnects = DisconnectReplay(graph)
     authorization_event = None
-    for index, event in enumerate(facts):
+    fold = ReplayFold(journal, authorization_id)
+    resumed = fold.restore(journal, facts)
+    start = 0
+    if resumed is not None:
+        start, saved = resumed
+        operations, approvals = saved.operations, saved.approvals
+        reservations, preparations = saved.reservations, saved.preparations
+        settlements, approval_digests = saved.settlements, saved.approval_digests
+        callbacks, lifecycle, lease = saved.callbacks, saved.lifecycle, saved.lease
+        authorization_event = saved.authorization_event
+        effects.effects, effects.reservations = saved.effects
+        custody.items, custody.reservations = saved.custody
+        (
+            publications.validations,
+            publications.quarantines,
+            publications.binding,
+            publications.pointer,
+            publications._binding_event,
+            publications.binding_revision,
+            publications.pointer_revision,
+            publications._pending_pointer_event,
+        ) = saved.publications
+        disconnects.items, disconnects.events = saved.disconnects
+    for index in range(start, len(facts)):
+        event = facts[index]
         previous = None if index == 0 else facts[index - 1]
         if event.event_type == REQUESTED:
             disconnects.request(event, lifecycle=lifecycle, operations=operations)
@@ -118,7 +181,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 if v["lease_generation"] != lease.generation:
                     raise AuthorizationCeremonyUnavailable
                 if authorization_event is None:
-                    journal._require_single_identity(new.record)
+                    fold.identity(journal, new.record)
                     authorization_event = event
                 else:
                     initial = next(iter(operations.values())).record.payload
@@ -257,7 +320,12 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                     for e in effects.effects.values()
                 ):
                     raise AuthorizationCeremonyUnavailable
-                a = operation_authority(approvals.values(), old, publications.binding)
+                a = operation_authority(
+                    approvals.values(),
+                    old,
+                    publications.binding,
+                    _replay_approval_digests=approval_digests,
+                )
                 if (
                     a is None
                     or a.payload["state"] not in ("consumed", "denied", "expired", "invalidated")
@@ -316,6 +384,8 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
             elif op.state.stage != _REVIEW_STAGES[new.payload["phase"]]:
                 raise AuthorizationCeremonyUnavailable
             approvals[approval_id] = new
+            # replay_approval_event already proved this digest against new.payload.
+            approval_digests[approval_id] = (new, value["record_digest"])
         elif event.event_type in EFFECT_EVENT_FIELDS:
             if disconnects.active is not None and event.event_type in (
                 EFFECT_RESERVED_EVENT,
@@ -353,7 +423,12 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 _operation_approval(approvals.values(), op_id, "metadata_discovery"),
                 lease,
                 lifecycle,
-                operation_authority(approvals.values(), operations[op_id], publications.binding),
+                operation_authority(
+                    approvals.values(),
+                    operations[op_id],
+                    publications.binding,
+                    _replay_approval_digests=approval_digests,
+                ),
                 binding=publications.binding,
                 pointer=publications.pointer,
             )
@@ -394,7 +469,10 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 event,
                 operation=operations.get(op_id),
                 approval=operation_authority(
-                    approvals.values(), operations[op_id], publications.binding
+                    approvals.values(),
+                    operations[op_id],
+                    publications.binding,
+                    _replay_approval_digests=approval_digests,
                 ),
                 effects=tuple(effects.effects.values()),
                 custody=tuple(custody.items.values()),
@@ -454,6 +532,53 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
         else:
             # A future credential/custody/effect fact is never treated as absent.
             raise AuthorizationCeremonyUnavailable
+    checkpoint = fold.capture(
+        _FoldState(
+            operations,
+            approvals,
+            reservations,
+            preparations,
+            settlements,
+            approval_digests,
+            callbacks,
+            lifecycle,
+            lease,
+            authorization_event,
+            (effects.effects, effects.reservations),
+            (custody.items, custody.reservations),
+            (
+                publications.validations,
+                publications.quarantines,
+                publications.binding,
+                publications.pointer,
+                publications._binding_event,
+                publications.binding_revision,
+                publications.pointer_revision,
+                publications._pending_pointer_event,
+            ),
+            (disconnects.items, disconnects.events),
+        ),
+        len(facts),
+    )
+    disconnect_ids = tuple(item.request["subject_id"] for item in disconnects.items.values())
+    prefetch_graph(
+        graph,
+        branes=(
+            authorization_id,
+            *operations,
+            *(a.payload["approval_id"] for a in approvals.values()),
+            *effects.effects,
+            *custody.items,
+            *disconnect_ids,
+        ),
+        relations=(
+            (authorization_id, OAUTH_AUTHORIZATION_RELATION),
+            *((key, OAUTH_OPERATION_RELATION) for key in operations),
+            *((key, EFFECT_OPERATION_RELATION) for key in effects.effects),
+            *((key, f"{REQUEST_SCHEMA}.authorization") for key in disconnect_ids),
+        ),
+        repair=repair,
+    )
     for op_id, op in operations.items():
         if op.state.kind == "disconnect":
             d = disconnects.items.get(op_id)
@@ -463,9 +588,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 or op.state.stage not in ("disconnecting", "settled")
             ):
                 raise AuthorizationCeremonyUnavailable
-            journal._graph.operation(
-                op.record, reservations[op_id], authorization_event, repair=repair
-            )
+            graph.operation(op.record, reservations[op_id], authorization_event, repair=repair)
             continue
         if op.state.kind == "refresh":
             if op.state.outcome == "no_effect" and any(
@@ -484,9 +607,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 )
             ):
                 raise AuthorizationCeremonyUnavailable
-            journal._graph.operation(
-                op.record, reservations[op_id], authorization_event, repair=repair
-            )
+            graph.operation(op.record, reservations[op_id], authorization_event, repair=repair)
             continue
         a = _operation_approval(approvals.values(), op_id)
         if op_id in publications.quarantines and op.state.stage != "settled":
@@ -539,7 +660,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
                 )
             ):
                 raise AuthorizationCeremonyUnavailable
-        journal._graph.operation(op.record, reservations[op_id], authorization_event, repair=repair)
+        graph.operation(op.record, reservations[op_id], authorization_event, repair=repair)
     if (
         lease.operation_id is None
         and lifecycle.state not in ("absent", "ready", "action_required", "disconnected", "revoked")
@@ -550,7 +671,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
     ):
         raise AuthorizationCeremonyUnavailable
     for a in approvals.values():
-        journal._graph.approval(a, preparations[a.payload["approval_id"]], repair=repair)
+        graph.approval(a, preparations[a.payload["approval_id"]], repair=repair)
     validations, binding, pointer = publications.finish(tuple(custody.items.values()))
     if (
         disconnects.active is not None
@@ -561,7 +682,7 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
         )
     ):
         raise AuthorizationCeremonyUnavailable
-    return AuthorizationCeremonySnapshot(
+    snapshot = AuthorizationCeremonySnapshot(
         authorization_id,
         lifecycle,
         lease,
@@ -577,4 +698,6 @@ def replay_ceremony(journal, authorization_id, *, repair=False):
         publications.binding_revision,
         publications.pointer_revision,
         disconnects.finish(repair=repair),
-    ), facts
+    )
+    fold.publish(checkpoint)
+    return snapshot, facts

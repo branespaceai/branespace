@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
+from branespace.kernel.domain.capabilities import contract_manifests
 from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_digest,
 )
@@ -29,6 +31,36 @@ from tests.support.capabilities.capability_contract_fixture import (
 
 
 class DeclaredCapabilityContractCatalogTests(unittest.TestCase):
+    def test_catalog_normalizes_each_component_once_and_revalidates_each_observation(self) -> None:
+        steward = source_record(
+            "ai.branespace.fixture.contracts", contracts=[valid_package_value()]
+        )
+        with patch.object(
+            contract_manifests,
+            "normalize_capability_contract_schema",
+            wraps=contract_manifests.normalize_capability_contract_schema,
+        ) as normalize:
+            first = DeclaredCapabilityContractCatalog.from_source_records([steward])
+            self.assertEqual(normalize.call_count, 2)
+            second = DeclaredCapabilityContractCatalog.from_source_records([steward])
+            self.assertEqual(normalize.call_count, 4)
+        self.assertEqual(first.packages(), second.packages())
+        package = first.packages()[0]
+        self.assertEqual(
+            (
+                package.semantic_profile_digest,
+                package.request_schema_digest,
+                package.response_schema_digest,
+                package.contract_digest,
+            ),
+            (
+                "sha256:a9f77d9445b1a899d6f624960034d0d8bbcd92948d5b4f56c03882f7c5bfb97d",
+                "sha256:d07ac7d67ace9d62d0e70b122308207df324a3bfb86cbbe3a2cd594a1226aeb0",
+                "sha256:2eabad047ed5de2811a68858df703b432899ded13beeebc55f141528ba9967b4",
+                "sha256:c669d8c3d2d00bbe50d365505bdf73c43157aacfaa74c19b6cc7884b90154ad5",
+            ),
+        )
+
     def test_catalog_lists_package_digests_with_source_provenance(self) -> None:
         steward = source_record(
             "ai.branespace.fixture.contracts",

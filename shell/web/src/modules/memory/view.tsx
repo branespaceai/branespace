@@ -334,7 +334,7 @@ export function MemoryManagerView(props: MemoryManagerViewProps) {
                   <thead>
                     <tr>
                       <th scope="col">Memory</th>
-                      <th scope="col">Scope</th>
+                      <th scope="col">Collection</th>
                       <th scope="col">Revision</th>
                       <th scope="col">Retained</th>
                       <th scope="col"><span class="memory-manager__visually-hidden">Actions</span></th>

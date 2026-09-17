@@ -182,7 +182,7 @@ class RemoteSourceListQuery(RemoteSourceReadQuery):
 class RemoteSourceCreateRequest(RemoteClientQuery):
     public_name: str = Field(min_length=1, max_length=128)
     endpoint_setting_field: str = Field(min_length=1, max_length=128)
-    authentication_class: Literal["none", "static_bearer"]
+    authentication_class: Literal["none", "static_bearer", "oauth_bearer"]
     idempotency_key: str = Field(min_length=1, max_length=128)
 
 

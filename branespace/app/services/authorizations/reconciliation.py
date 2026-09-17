@@ -367,3 +367,206 @@ def _close_local_operation(home, snapshot, operation_id):
         return writer(lambda store, scope, current: current)
     finally:
         owner.close()
+
+
+def reconcile_stopped_tool_credential_use(
+    *,
+    home,
+    invocation_id,
+    owner_pid,
+    core_port,
+    node_will_remain_stopped,
+    wait_seconds=180,
+    owner_captured=None,
+):
+    """Recover only local use custody after witnessing this exact old Core stop.
+
+    The operator must stop every process using this home and keep it stopped
+    for the command. No remote outcome, retry, credential refresh or permission
+    is inferred. This bounded legacy entry supports macOS process witnesses.
+    """
+    from branespace.app.runtime.oauth_writer_owner import _StoppedToolOwnerWitness
+    from branespace.data_layer.sqlite.authorizations.resource_use import (
+        close_tool_credential_custody,
+        inspect_tool_custody_closure,
+    )
+    from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+    from branespace.kernel.domain.agent_tools.primitives import (
+        require_correlation_id,
+        tool_timestamp,
+    )
+
+    require_correlation_id(invocation_id)
+    if node_will_remain_stopped is not True:
+        raise OAuthDiscoveryUnavailable
+    home = resolve_home(home)
+    with closing(connect_existing_database(database_path(home))) as database:
+        transactions = SQLiteUnitOfWork(database)
+        with sqlite_read_snapshot(database):
+            before = _legacy_tool_recovery_inputs(database, transactions, invocation_id)
+            existing = inspect_tool_custody_closure(
+                database, transactions, invocation_id, required=False
+            )
+        if existing is not None:
+            return {
+                "invocation_id": invocation_id,
+                "credential_use_closed": True,
+                "already_closed": True,
+                "remote_outcome": "outcome_unknown",
+            }
+    record, authorization, binding = before
+    witness = _StoppedToolOwnerWitness(
+        home=home,
+        owner_pid=owner_pid,
+        core_port=core_port,
+        runtime_generation=binding["host_generation_id"],
+    )
+    birth_micros = witness.birth[2] * 1_000_000 + witness.birth[3]
+    if birth_micros > int(tool_timestamp(record.dispatch["dispatched_at"]).timestamp() * 1_000_000):
+        raise OAuthDiscoveryUnavailable
+    if owner_captured is not None:
+        owner_captured()
+    witness.wait_until_stopped(wait_seconds)
+    with (
+        closing(
+            OAuthWriterOwner(home=home, authorization_id=authorization.authorization_id)
+        ) as owner,
+        closing(connect_existing_database(database_path(home))) as database,
+    ):
+        transactions = SQLiteUnitOfWork(database)
+        with transactions.transaction() as scope:
+            current = _legacy_tool_recovery_inputs(database, transactions, invocation_id)
+            if current != before:
+                raise OAuthDiscoveryUnavailable
+
+            def proof(actual):
+                if actual != record:
+                    raise OAuthDiscoveryUnavailable
+                owner.require_current()
+                witness.require_stopped()
+
+            proof(record)
+            close_tool_credential_custody(
+                database,
+                transactions,
+                scope=scope,
+                expected=record,
+                closure_method="owner_reconciled",
+                require_evidence=proof,
+            )
+            proof(record)
+    return {
+        "invocation_id": invocation_id,
+        "credential_use_closed": True,
+        "already_closed": False,
+        "remote_outcome": "outcome_unknown",
+    }
+
+
+def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
+    from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+        SQLiteToolInvocationStore,
+    )
+
+    record = SQLiteToolInvocationStore(database, transactions=transactions).get(invocation_id)
+    if record is None or record.dispatch is None or record.settlement is not None:
+        raise OAuthDiscoveryUnavailable
+    from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+        function_tool_turn_for_run,
+    )
+
+    approval = record.reservation.payload["approved_record"]
+    turn_rows = function_tool_turn_for_run(
+        database, job_id=approval["job_id"], run_id=approval["run_id"]
+    )
+    if turn_rows is not None and (
+        turn_rows.turn.reason_code == "credential_reflection_blocked"
+        or any(
+            event.payload.get("reason_code") == "credential_reflection_blocked"
+            for event in turn_rows.lifecycle
+        )
+    ):
+        # A host guard may have failed to publish its recipient invalidation.
+        # Ordinary owner recovery cannot discard that separately known fence.
+        raise OAuthDiscoveryUnavailable
+    if (
+        approval["source_class"] != "remote_mcp"
+        or approval["authentication_class"] != "oauth_bearer"
+    ):
+        raise OAuthDiscoveryUnavailable
+    binding = _legacy_tool_job_binding(database, approval)
+    store = SQLiteAuthorizationCeremonyStore(
+        database,
+        transactions=transactions,
+        require_parents_current=_inspection_only,
+        require_presenter_decision=_inspection_only,
+        require_coordinator_start=_inspection_only,
+    )
+    authorization = store.get_for_binding_digest(approval["authorization_binding_digest"])
+    if (
+        authorization is None
+        or authorization.pointer is None
+        or authorization.disconnect_requested
+        or authorization.lease.operation_id is not None
+        or authorization.lease.unresolved
+        or authorization.pointer["bundle_revision"]
+        != record.reservation.payload["oauth_fences"]["credential_revision"]
+    ):
+        raise OAuthDiscoveryUnavailable
+    return record, authorization, binding
+
+
+def _legacy_tool_job_binding(database, approval):
+    from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+    from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+    from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+        validate_recorded_sequential_agent_run_job_metadata,
+    )
+    from branespace.kernel.domain.agents.sequential_session_metadata import (
+        SEQUENTIAL_AGENT_RUN_JOB_TYPE,
+    )
+    from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+    from branespace.kernel.domain.extensions.runtime import (
+        JOB_CREATED_EVENT_TYPE,
+        RUN_CREATED_EVENT_TYPE,
+        RUNTIME_EVENT_SOURCE,
+    )
+
+    runtime = SQLiteRuntimeStore(database)
+    job, run = runtime.get_job(approval["job_id"]), runtime.get_run(approval["run_id"])
+    if (
+        job is None
+        or run is None
+        or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE
+        or run.job_id != job.id
+    ):
+        raise OAuthDiscoveryUnavailable
+    metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
+    if metadata["execution_profile"] != approval["execution_profile"]:
+        raise OAuthDiscoveryUnavailable
+    history = SQLiteEventStore(database).list_events_for_job_or_run(job_id=job.id, run_id=run.id)
+    expected = {
+        JOB_CREATED_EVENT_TYPE: {
+            "job_id": job.id,
+            "job_type": job.job_type,
+            "state": "queued",
+            "payload": metadata,
+        },
+        RUN_CREATED_EVENT_TYPE: {"job_id": job.id, "run_id": run.id, "state": "queued"},
+    }
+    roots = tuple(event for event in history if event.event_type in expected)
+    if len(roots) != 2 or tuple(event.event_type for event in roots) != tuple(expected):
+        raise OAuthDiscoveryUnavailable
+    actors = {
+        JOB_CREATED_EVENT_TYPE: metadata["initiator"]["actor_id"],
+        RUN_CREATED_EVENT_TYPE: metadata["agent_provider_plugin_id"],
+    }
+    for event in roots:
+        if (
+            event.source != RUNTIME_EVENT_SOURCE
+            or event.actor_id != actors[event.event_type]
+            or canonical_json_bytes(event.payload)
+            != canonical_json_bytes(expected[event.event_type])
+        ):
+            raise OAuthDiscoveryUnavailable
+    return metadata["binding"]

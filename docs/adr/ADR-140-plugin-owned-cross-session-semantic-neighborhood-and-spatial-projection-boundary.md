@@ -6,8 +6,7 @@ Date: 2026-08-24
 
 Accepted
 
-Accepted on 2026-08-24 after the owner required the product Shell's spatial conversation to reveal semantically
-related durable messages from other Agentic sessions rather than merely rearranging the current transcript.
+Accepted on 2026-08-24 for related durable messages from other Agentic sessions.
 
 Amended in place on 2026-08-24. The initially accepted wording represented the provider
 score directly as a number in `[0, 1]` and did not close the absent `focus_turn_id`
@@ -61,8 +60,14 @@ Core-sealed process-local cursor over the still-bounded 256-message candidate
 universe. No durable index, ambient subscription, background worker, or
 Core-owned ranking algorithm follows.
 
-Amended by ADR-156 on 2026-09-04. ADR-140's bounded v1/v2 message lane remains unchanged; the separate relevance federation may discover exact brane versions
-through authority-affine persistent projections without a universal score, Core ranking algorithm, or implicit Agent-context release.
+Amended by ADR-156 on 2026-09-04, updated on 2026-09-10: shared relevance replaces
+the lexical message lane before release. Providers own whole-focus ranking and
+persistent projections; the surface retains pagination and canonical enrichment.
+No universal score, Core ranking or implicit Agent-context release follows.
+
+In-place amended on 2026-09-10 with ADR-133: onboarding selects
+`ai.branespace.relevance.local_vector` and the inert Core Conversations source.
+Registration is closed; indexing, custody and embedding remain under ADR-156/161.
 
 Amended by ADR-157 on 2026-09-04. Existing text-ranked thumbnail enrichment remains unchanged; image-only discovery is admitted only through ADR-156 claims
 backed by exact multimodal material, vector-space, custody, and authority rules.
@@ -349,9 +354,8 @@ implementation choices, not canonical state or new architecture identities.
 
 ### Rank Every Session In The Browser
 
-Rejected. It would disclose broad transcript content to a disposable surface,
-duplicate provider policy, make bounds unenforceable at the owning boundary,
-and produce browser-dependent semantic truth.
+Rejected: broad transcript disclosure, duplicated policy, unenforceable bounds,
+and browser-dependent semantic truth.
 
 ### Persist Similarity Relations Or Spatial Coordinates In Core
 
@@ -378,23 +382,19 @@ product misrepresent canonical relationships.
 
 ### Defer Cross-Session Semantics
 
-Rejected for the admitted bounded slice. The product already has multiple
-durable sessions and an explicit spatial surface, so rearranging only the
-active transcript fails the concrete product requirement.
+Rejected: rearranging only the active transcript does not meet the requirement
+to relate the product's existing durable sessions.
 
 ## Consequences
 
-Branespace gains an honest, deterministic first cross-session semantic
-neighborhood without making one ranking algorithm, vector store, or 3D layout
-canonical. Related durable messages can appear as spatial objects and remain
-navigable to their exact sessions, while refresh, renderer replacement, and
-projection loss leave conversation truth unchanged.
+Branespace gains cross-session semantic neighborhoods with replaceable ranking,
+storage and layout. Related messages remain navigable to their exact sessions;
+refresh, renderer replacement and projection loss leave conversation truth unchanged.
 
 The cost is one inert contract steward, one separately versioned provider, one
 bounded content-bearing application operation, exact result validation, and a
 clear degraded state when the provider is unavailable. Optional file descriptors
 and thumbnails add bounded local artifact re-reads, descriptor aggregation, bitmap
 budgeting, and browser-URL lifecycle, but no provider or canonical semantic schema.
-Generic semantic search,
-arbitrary brane corpora, durable user-authored semantic links, background remote embedding,
-clustering, cross-device synchronization, and persisted spatial layouts remain separate decisions.
+Further search, semantic links, remote embedding, clustering, synchronization and
+persisted layouts require their governing decisions.

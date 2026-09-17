@@ -6,6 +6,15 @@ Date: 2026-08-27
 
 Accepted
 
+Amended in place on 2026-09-13: explicit Send may capture local request defaults
+for the existing finite computer allowance and delegation lifetime. The accepted
+turn retains those values; subsequent settings changes cannot alter queued or
+active work. This adds no authority or response-construction path.
+
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Accepted on 2026-08-27 after manual product testing showed that standard
 onboarding could make Memory, a computer resource, and a sequential Agentic
 Engine preset ready while ordinary conversation turns still bypassed that
@@ -102,6 +111,7 @@ Builds on ADR-042, ADR-065, ADR-088, ADR-095, ADR-103, ADR-105, ADR-116,
 ADR-121, ADR-122, ADR-132, ADR-136, and ADR-137.
 
 Amended by ADR-159 on 2026-09-06: only the additive function-tool conversation profiles expose finite host-mediated proposals and resilient known-settlement evidence; the current-turn goal rule, exact retained roles and old execution packages remain unchanged.
+Its 2026-09-14 no-additional-effect initiation amendment applies this ADR's existing ordinary rule only to its original undelegated, unconstructed already accepted Shell turns with per-operation computer/tool approval; direct initial endpoints and independent consent remain unchanged.
 
 ## Context
 
@@ -195,6 +205,17 @@ returns a typed readiness failure; it does not silently fall back to a
 one-Move profile. Existing explicitly selected compatibility profiles retain
 their exact behavior.
 
+An explicitly captured request uses the existing allowance of 1–16 computer
+operations and lifetime of 1–3600 seconds. Its new accepted-event variant seals
+both values, and preparation and presenter runway use that same snapshot.
+Omitted legacy requests, their digests and accepted events retain their exact
+shape and fixed 16-operation/1800-second behavior. Missing or malformed new
+canonical evidence fails closed; mutable settings never supply a replacement.
+Response construction remains restricted to ADR-159's supported conversation
+profiles: any non-null selected stack, including an empty stack, rejects on this
+ordinary path before content storage or turn acceptance. The ADR-123 companion
+fixes the bounded request/event forms without changing any execution package.
+
 For a Web-submitted sequential turn, the accepted turn also seals the exact
 non-secret presenter-session selector supplied by the trusted top-level Shell.
 The selector is not command authority and cannot approve an operation. Before
@@ -269,7 +290,9 @@ outer Run challenge without a separate user prompt only when every computer
 predicate in the sealed plan is `per_operation`. That consumption grants only
 the ability to propose a later exact operation. It grants no executable,
 argument, working-directory, filesystem, network, package-installation, or
-physical-effect authority.
+physical-effect authority. ADR-159 applies the same rule to its original
+function-tool variant only under its closed per-operation restrictions; finite
+request-set and constructed variants retain explicit initial approval.
 
 Every actual computer operation therefore pauses before intent and effect and
 requires one fresh, exact, one-use decision. The trusted presenter displays at

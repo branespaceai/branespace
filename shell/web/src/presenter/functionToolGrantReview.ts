@@ -1,5 +1,10 @@
 import type { FunctionToolGrantReview } from "../contracts/functionToolGrants";
-import type { FunctionToolProfile } from "../contracts/functionTools";
+import {
+  CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS,
+  type FunctionToolProfile,
+} from "../contracts/functionTools";
 
 /** Match a read-only review to the exact saved selection before displaying readiness. */
 export function functionToolGrantReviewMatchesProfile(
@@ -9,9 +14,20 @@ export function functionToolGrantReviewMatchesProfile(
   lifetime: number,
 ): boolean {
   const required = review.requirements;
-  const modelScope = profile.executionProfile.includes("contextual_")
-    ? "model.infer.contextual_tools.authority_scope.v1"
-    : "model.infer.tools.authority_scope.v1";
+  let modelScope: string;
+  switch (profile.executionProfile) {
+    case TEXT_FUNCTION_TOOLS:
+      modelScope = "model.infer.tools.authority_scope.v1";
+      break;
+    case CONTEXTUAL_FUNCTION_TOOLS:
+      modelScope = "model.infer.contextual_tools.authority_scope.v1";
+      break;
+    case OPTIONAL_CONTEXT_FUNCTION_TOOLS:
+      modelScope = "model.infer.contextual_tools.authority_scope.v2";
+      break;
+    default:
+      return false;
+  }
   const expected = [
     { role: "model_tools", caller: profile.agentProviderPluginId, binding: null },
     { role: "conversation_context", caller: profile.agentProviderPluginId, binding: null },

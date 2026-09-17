@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 
 import type { TrustedRouteClient } from "./trustedRouteClient";
+import { ApiClientError } from "./apiClient";
 import {
   queryPagedSpatialSemanticNeighborhood,
   querySpatialSemanticNeighborhood,
@@ -16,6 +17,16 @@ const FOCUS_BRANE_ID = `brane_${"a".repeat(32)}`;
 const NEIGHBOR_BRANE_ID = `brane_${"b".repeat(32)}`;
 
 describe("spatial semantic neighborhood Core adapter", () => {
+  test("distinguishes a frozen index from a transient failure without retrying", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockRejectedValue(
+      new ApiClientError("Locked", "http", 423),
+    );
+    await expect(queryPagedSpatialSemanticNeighborhood(routeClient(post), {
+      focusSessionId: SESSION_ID,
+    })).rejects.toMatchObject({ outcome: "indexing_needs_attention" });
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
   test("requests and validates the first whole-conversation page", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>(async () =>
       pagedProjection(),
@@ -434,7 +445,7 @@ function pagedProjection(options: {
     conversation_watermark: 401,
     provider_id: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
     provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    provider_capability_name: "spatial.semantic_neighborhood.rank",
+    provider_capability_name: "relevance.query",
     candidate_snapshot_truncated: false,
     next_cursor:
       options.nextCursor === undefined ? "cursor-page-2" : options.nextCursor,

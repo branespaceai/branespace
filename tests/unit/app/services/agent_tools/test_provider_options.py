@@ -6,6 +6,9 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
+from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    prepare_sequential_native_tool,
+)
 from branespace.app.services.agent_tools.provider_options import (
     list_available_agent_tool_provider_options,
     resolve_agent_tool_provider_option,
@@ -32,6 +35,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 _PLUGIN_ID = "example.search.brave"
 _PROVIDER_ID = "example.search.brave.web_search"
@@ -129,11 +133,86 @@ class AgentToolProviderOptionsTests(TestCase):
             [SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)],
         )
 
+    def test_captured_source_keeps_connection_settings_and_secret_presence_fresh(self) -> None:
+        queries: list[dict[str, object]] = []
+        runtime = _runtime(queries, connection_type_id=_CONNECTION_TYPE_ID, read_settings=True)
+        source = SourcePluginDiscovery()
+        vault = _PresenceOnlyVault(
+            present_refs={SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)}
+        )
+        arguments = dict(
+            home=None,
+            plugin_source_roots=(),
+            mounted_runtime=runtime,
+            capability_name=WEB_SEARCH_CAPABILITY_NAME,
+            provider_id=_PROVIDER_ID,
+            provider_plugin_id=_PLUGIN_ID,
+            model_id=_TOOL_TARGET,
+            vault=vault,
+            _source_discovery=source,
+            _activation_candidates=(),
+        )
+        context_module = "branespace.app.services.runtime_connection_context.queries"
+        with (
+            _ready_connection() as (connection_type, default, contract),
+            patch(
+                f"{context_module}.resolve_activated_connection_type", return_value=connection_type
+            ) as context_contract,
+            patch(f"{context_module}.resolve_global_default_connection", return_value=default),
+        ):
+            self.assertIsNotNone(resolve_agent_tool_provider_option(**arguments))
+            default.connection.settings = {"endpoint": "https://fixture.invalid/changed"}
+            self.assertIsNotNone(resolve_agent_tool_provider_option(**arguments))
+            vault.present_refs.remove(SecretRef.parse(_SECOND_SECRET_REF))
+            self.assertIsNone(resolve_agent_tool_provider_option(**arguments))
+        self.assertEqual(
+            [query["settings"] for query in queries],
+            [
+                {"endpoint": "https://fixture.invalid/search"},
+                {"endpoint": "https://fixture.invalid/changed"},
+            ],
+        )
+        self.assertEqual(contract.call_count, 3)
+        self.assertEqual(context_contract.call_count, 2)
+        for call in (*contract.call_args_list, *context_contract.call_args_list):
+            self.assertIs(call.kwargs["_source_discovery"], source)
+            self.assertEqual(call.kwargs["_activation_candidates"], ())
+        self.assertEqual(
+            vault.inspected,
+            [SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)] * 3,
+        )
+
+    def test_native_preparation_forwards_only_its_explicit_source_observation(self) -> None:
+        runtime = _runtime([])
+        source = SourcePluginDiscovery()
+        with patch(
+            "branespace.app.services.agent_runs.sequential.native_tool_preparation."
+            "resolve_agent_tool_provider_option",
+            return_value=None,
+        ) as resolve:
+            self.assertIsNone(
+                prepare_sequential_native_tool(
+                    home=None,
+                    plugin_source_roots=(),
+                    mounted_runtime=runtime,
+                    capability_name=WEB_SEARCH_CAPABILITY_NAME,
+                    provider_id=_PROVIDER_ID,
+                    provider_plugin_id=_PLUGIN_ID,
+                    model_id=_TOOL_TARGET,
+                    _source_discovery=source,
+                    _activation_candidates=(),
+                )
+            )
+        self.assertEqual(resolve.call_count, 1)
+        self.assertIs(resolve.call_args.kwargs["_source_discovery"], source)
+        self.assertEqual(resolve.call_args.kwargs["_activation_candidates"], ())
+
 
 def _runtime(
     captured_queries: list[dict[str, object]],
     *,
     connection_type_id: str | None = None,
+    read_settings: bool = False,
 ) -> SimpleNamespace:
     provider = ActiveCapabilityProviderDescriptor(
         provider_id=_PROVIDER_ID,
@@ -162,8 +241,10 @@ def _runtime(
     )
 
     def resolver(query, context):
-        del context
-        captured_queries.append(dict(query))
+        captured = dict(query)
+        if read_settings:
+            captured["settings"] = dict(context.require_bound_connection_settings())
+        captured_queries.append(captured)
         requested = query["requested_model_id"]
         options = (
             [{"model_id": _TOOL_TARGET, "availability": "available"}]
@@ -228,6 +309,7 @@ def _ready_connection():
         connection=SimpleNamespace(
             connection_type_id=_CONNECTION_TYPE_ID,
             declaring_plugin_id=_PLUGIN_ID,
+            settings={"endpoint": "https://fixture.invalid/search"},
             secret_refs={
                 "api_key": _SECRET_REF,
                 "organization_token": _SECOND_SECRET_REF,
@@ -235,10 +317,12 @@ def _ready_connection():
         ),
     )
     with (
-        patch(f"{MODULE}.resolve_activated_connection_type", return_value=resolved_type),
+        patch(
+            f"{MODULE}.resolve_activated_connection_type", return_value=resolved_type
+        ) as contract,
         patch(f"{MODULE}.resolve_global_default_connection", return_value=default),
     ):
-        yield
+        yield resolved_type, default, contract
 
 
 class _PresenceOnlyVault:

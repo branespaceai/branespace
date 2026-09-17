@@ -1,0 +1,445 @@
+"""Prepared configuration reuse requires committed change and owner custody checks."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+from threading import Event, Thread
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from branespace.app.services.agent_tools.profile_preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
+from branespace.app.services.agent_tools.profile_preparation_index import (
+    ProfilePreparationIndex,
+    ProfilePreparationLease,
+    ProfilePreparationStale,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE as PROFILE_SOURCE,
+)
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE as PROFILE_REPLACED,
+)
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PLUGIN_SETTINGS_EVENT_SOURCE,
+    PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+)
+from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_EVENT_SOURCE,
+    CONNECTION_UPDATED_EVENT_TYPE,
+)
+
+_PROFILE = "636b1800-1bd8-4a8f-a484-85b1622bebaa"
+_OTHER_PROFILE = "434c9661-839c-4a0c-b541-9853903c682b"
+_PLUGIN = "ai.fixture.preparation"
+_CONNECTION = "c41c257f-96cb-4ea2-9a23-0566d624715e"
+
+
+@dataclass
+class _Configuration:
+    """A deliberately corruptible stand-in for the consumer's sealed configuration."""
+
+    lease: ProfilePreparationLease
+    dependency_keys: frozenset[tuple[str, str]]
+    intact: bool = True
+
+    def require_integrity(self):
+        if not self.intact:
+            raise ValueError("fixture_configuration_changed")
+
+
+class ProfilePreparationIndexTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.path = database_path(self.home)
+        self.path.parent.mkdir(parents=True)
+        self.database = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(self.database.close)
+        self.assertEqual(self.database.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        # The tracker consumes canonical event envelopes, not Profile projections.
+        self.database.execute(
+            """CREATE TABLE events (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                id TEXT NOT NULL UNIQUE,
+                event_type TEXT NOT NULL,
+                actor_id TEXT,
+                source TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT '2026-09-15T00:00:00Z'
+            )"""
+        )
+        self.generation_current = True
+        self.index = self.new_index()
+
+    def new_index(self, **kwargs):
+        index = ProfilePreparationIndex(
+            self.home, is_current=lambda: self.generation_current, **kwargs
+        )
+        self.addCleanup(index.close)
+        return index
+
+    def append(self, event_type, source, payload, *, writer=None):
+        (self.database if writer is None else writer).execute(
+            "INSERT INTO events(id,event_type,source,payload_json) VALUES(?,?,?,?)",
+            (str(uuid4()), event_type, source, json.dumps(payload)),
+        )
+
+    def profile_changed(self, profile=_PROFILE, revision="B", *, writer=None):
+        self.append(
+            PROFILE_REPLACED,
+            PROFILE_SOURCE,
+            {"preset_id": profile, "revision": revision},
+            writer=writer,
+        )
+
+    def configuration(self, lease, profile=_PROFILE, *, extra=()):
+        return _Configuration(lease, frozenset({("profile", profile), *extra}))
+
+    def prepare(self, profile=_PROFILE, revision="A", *, index=None, extra=()):
+        owner = self.index if index is None else index
+        return owner.get_or_prepare(
+            profile, revision, lambda lease: self.configuration(lease, profile, extra=extra)
+        )
+
+    def test_borrowed_lease_cannot_authenticate_a_substituted_configuration(self):
+        original = self.prepare()
+        substituted = self.configuration(original.lease)
+        original.lease.require_configuration(original)
+        with self.assertRaises(ProfilePreparationStale):
+            original.lease.require_configuration(substituted)
+        # Rejecting a caller's forgery does not invalidate the admitted object.
+        original.lease.require_configuration(original)
+
+    def start(self, operation):
+        outcome = {}
+        done = Event()
+
+        def execute():
+            try:
+                outcome["result"] = operation()
+            except BaseException as error:
+                outcome["error"] = error
+            finally:
+                done.set()
+
+        thread = Thread(target=execute, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 3)
+        return done, outcome
+
+    def result(self, task):
+        done, outcome = task
+        self.assertTrue(done.wait(3), "bounded fixture thread did not finish")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["result"]
+
+    def test_same_key_concurrent_callers_share_one_completed_build(self):
+        entered, release, waiting = Event(), Event(), Event()
+        self.addCleanup(release.set)
+        calls = []
+
+        def build(lease):
+            calls.append(lease)
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("fixture build was not released")
+            return self.configuration(lease)
+
+        original_wait = self.index._condition.wait
+
+        def observed_wait(*args, **kwargs):
+            waiting.set()
+            return original_wait(*args, **kwargs)
+
+        with patch.object(self.index._condition, "wait", side_effect=observed_wait):
+            first = self.start(lambda: self.index.get_or_prepare(_PROFILE, "A", build))
+            self.assertTrue(entered.wait(3))
+            second = self.start(lambda: self.index.get_or_prepare(_PROFILE, "A", build))
+            self.assertTrue(waiting.wait(3))
+            release.set()
+            left, right = self.result(first), self.result(second)
+        self.assertIs(left, right)
+        self.assertEqual(len(calls), 1)
+        left.lease.require_current()
+
+    def test_borrowed_build_lease_cannot_be_used_before_publication(self):
+        def build(lease):
+            with self.assertRaises(ProfilePreparationStale):
+                lease.require_current()
+
+            def borrowed_check():
+                with self.assertRaises(ProfilePreparationStale):
+                    lease.require_current()
+
+            self.result(self.start(borrowed_check))
+            return self.configuration(lease)
+
+        configuration = self.index.get_or_prepare(_PROFILE, "A", build)
+        configuration.lease.require_current()
+
+    def test_unrelated_configuration_and_many_ordinary_events_keep_same_object(self):
+        configuration = self.prepare()
+        self.profile_changed(_OTHER_PROFILE)
+        for _ in range(513):
+            self.append("kernel.run.created", "kernel.runtime", {"run_id": str(uuid4())})
+        unexpected = Mock(side_effect=AssertionError("unchanged configuration was rebuilt"))
+        self.assertIs(self.index.get_or_prepare(_PROFILE, "A", unexpected), configuration)
+        unexpected.assert_not_called()
+        configuration.lease.require_current()
+
+    def test_selected_change_and_change_back_invalidate_only_matching_leases(self):
+        first = self.prepare()
+        unrelated = self.prepare(_OTHER_PROFILE)
+        self.profile_changed(revision="B")
+        self.profile_changed(revision="A")
+        with self.assertRaises(ProfilePreparationStale):
+            first.lease.require_current()
+        self.assertIs(self.prepare(_OTHER_PROFILE), unrelated)
+        replacement = self.prepare()
+        self.assertIsNot(replacement, first)
+        with self.assertRaises(ProfilePreparationStale):
+            first.lease.require_current()
+
+    def test_selected_plugin_and_connection_changes_invalidate_dependents(self):
+        cases = (
+            (
+                ("plugin", _PLUGIN),
+                PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
+                PLUGIN_SETTINGS_EVENT_SOURCE,
+                {"plugin_id": _PLUGIN},
+            ),
+            (
+                ("connection", _CONNECTION),
+                CONNECTION_UPDATED_EVENT_TYPE,
+                CONNECTION_EVENT_SOURCE,
+                {"connection_id": _CONNECTION},
+            ),
+        )
+        for key, event_type, source, payload in cases:
+            with self.subTest(dependency=key):
+                index = self.new_index()
+                selected = self.prepare(index=index, extra=(key,))
+                unrelated = self.prepare(_OTHER_PROFILE, index=index)
+                self.append(event_type, source, payload)
+                with self.assertRaises(ProfilePreparationStale):
+                    selected.lease.require_current()
+                unrelated.lease.require_current()
+                self.assertIs(self.prepare(_OTHER_PROFILE, index=index), unrelated)
+
+    def test_other_connection_commit_invalidates_but_rollback_does_not(self):
+        configuration = self.prepare()
+        writer = sqlite3.connect(self.path, isolation_level=None)
+        self.addCleanup(writer.close)
+        writer.execute("BEGIN IMMEDIATE")
+        self.profile_changed(writer=writer)
+        self.assertIs(self.prepare(), configuration)
+        writer.rollback()
+        self.assertIs(self.prepare(), configuration)
+        self.profile_changed(writer=writer)
+        with self.assertRaises(ProfilePreparationStale):
+            configuration.lease.require_current()
+
+    def test_relevant_change_during_build_rejects_publication(self):
+        entered, release = Event(), Event()
+        self.addCleanup(release.set)
+        captured = []
+
+        def build(lease):
+            captured.append(lease)
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("fixture build was not released")
+            return self.configuration(lease)
+
+        task = self.start(lambda: self.index.get_or_prepare(_PROFILE, "A", build))
+        self.assertTrue(entered.wait(3))
+        self.profile_changed(revision="B")
+        self.profile_changed(revision="A")
+        release.set()
+        with self.assertRaises(ProfilePreparationStale):
+            self.result(task)
+        with self.assertRaises(ProfilePreparationStale):
+            captured[0].require_current()
+        self.assertIsNot(self.prepare().lease, captured[0])
+
+    def test_unrelated_change_during_build_does_not_discard_the_build(self):
+        def build(lease):
+            self.profile_changed(_OTHER_PROFILE)
+            return self.configuration(lease)
+
+        configuration = self.index.get_or_prepare(_PROFILE, "A", build)
+        self.assertIs(self.prepare(), configuration)
+
+    def test_eviction_preserves_live_lease_until_its_dependency_changes(self):
+        index = self.new_index(capacity=1)
+        evicted = self.prepare(index=index)
+        retained = self.prepare(_OTHER_PROFILE, index=index)
+        evicted.lease.require_current()
+        retained.lease.require_current()
+        self.profile_changed()
+        with self.assertRaises(ProfilePreparationStale):
+            evicted.lease.require_current()
+        retained.lease.require_current()
+        self.assertIs(self.prepare(_OTHER_PROFILE, index=index), retained)
+
+    def test_observation_failure_permanently_invalidates_existing_leases(self):
+        old = self.prepare()
+        with (
+            patch.object(
+                self.index._tracker,
+                "changes_since",
+                side_effect=ProfilePreparationChangesUnavailable("fixture"),
+            ),
+            self.assertRaises(ProfilePreparationStale),
+        ):
+            old.lease.require_current()
+        with self.assertRaises(ProfilePreparationStale):
+            old.lease.require_current()
+        self.assertIsNot(self.prepare(), old)
+
+    def test_generation_read_exception_cannot_resurrect_existing_lease(self):
+        old = self.prepare()
+        with (
+            patch.object(self.index, "_is_current", side_effect=ValueError("fixture")),
+            self.assertRaises(ProfilePreparationStale),
+        ):
+            old.lease.require_current()
+        with self.assertRaises(ProfilePreparationStale):
+            old.lease.require_current()
+        self.assertIsNot(self.prepare(), old)
+
+    def test_final_publication_read_failure_invalidates_earlier_leases(self):
+        old = self.prepare()
+        original = self.index._tracker.changes_since
+        reads = 0
+
+        def fail_final_read(cursor):
+            nonlocal reads
+            reads += 1
+            # Entry observation, post-build observation, then build-frontier join.
+            if reads == 3:
+                raise ProfilePreparationChangesUnavailable("fixture")
+            return original(cursor)
+
+        with (
+            patch.object(self.index._tracker, "changes_since", side_effect=fail_final_read),
+            self.assertRaises(ProfilePreparationStale),
+        ):
+            self.prepare(_OTHER_PROFILE)
+        self.assertEqual(reads, 3)
+        with self.assertRaises(ProfilePreparationStale):
+            old.lease.require_current()
+        self.prepare(_OTHER_PROFILE).lease.require_current()
+
+    def test_closed_or_lost_generation_remains_closed(self):
+        for close_explicitly in (True, False):
+            with self.subTest(explicit_close=close_explicitly):
+                index = self.new_index()
+                old = self.prepare(index=index)
+                connection = index._tracker._reader._connection
+                if close_explicitly:
+                    index.close()
+                else:
+                    self.generation_current = False
+                with self.assertRaises(ProfilePreparationStale):
+                    old.lease.require_current()
+                self.generation_current = True
+                with self.assertRaises(ProfilePreparationStale):
+                    old.lease.require_current()
+                with self.assertRaises(ProfilePreparationStale):
+                    self.prepare(index=index)
+                self.assertTrue(index._tracker._reader._closed)
+                self.assertIsNone(index._tracker._reader._connection)
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+
+    def test_close_during_build_never_publishes_the_result(self):
+        captured = []
+        connections = []
+
+        def build(lease):
+            captured.append(lease)
+            connections.append(self.index._tracker._reader._connection)
+            self.index.close()
+            return self.configuration(lease)
+
+        with self.assertRaises(ProfilePreparationStale):
+            self.index.get_or_prepare(_PROFILE, "A", build)
+        with self.assertRaises(ProfilePreparationStale):
+            captured[0].require_current()
+        self.assertTrue(self.index._tracker._reader._closed)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            connections[0].execute("SELECT 1")
+
+    def test_poisoned_cached_configuration_cannot_be_repaired_into_old_lease(self):
+        old = self.prepare()
+        old.intact = False
+        with self.assertRaises(ProfilePreparationStale):
+            self.prepare()
+        old.intact = True
+        with self.assertRaises(ProfilePreparationStale):
+            old.lease.require_current()
+        self.assertIsNot(self.prepare(), old)
+
+    def test_malformed_configuration_events_invalidate_all_existing_leases(self):
+        first = self.prepare()
+        second = self.prepare(_OTHER_PROFILE)
+        self.append(PROFILE_REPLACED, PROFILE_SOURCE, {"invalid": True})
+        for configuration in (first, second):
+            with self.assertRaises(ProfilePreparationStale):
+                configuration.lease.require_current()
+        # A reset frontier is not proof that a rebuild is valid: the compiler
+        # still owns canonical validation and its error must reach the caller.
+        reject_canonical_input = Mock(side_effect=ValueError("fixture_canonical_invalid"))
+        with self.assertRaisesRegex(ValueError, "fixture_canonical_invalid"):
+            self.index.get_or_prepare(_PROFILE, "A", reject_canonical_input)
+        reject_canonical_input.assert_called_once()
+
+    def test_invalid_dependency_sets_are_never_published(self):
+        cases = (
+            frozenset(),
+            {("profile", _PROFILE)},
+            frozenset({("profile", _PROFILE), ("unknown_kind", "fixture")}),
+        )
+        for dependencies in cases:
+            with self.subTest(dependencies=dependencies):
+                index = self.new_index()
+                leases = []
+
+                def build(lease, leases=leases, dependencies=dependencies):
+                    leases.append(lease)
+                    return _Configuration(lease, dependencies)
+
+                with self.assertRaises(ValueError):
+                    index.get_or_prepare(_PROFILE, "A", build)
+                with self.assertRaises(ProfilePreparationStale):
+                    leases[0].require_current()
+                self.prepare(index=index).lease.require_current()
+
+    def test_recursive_same_key_build_fails_without_retaining_failed_lease(self):
+        leases = []
+
+        def build(lease):
+            leases.append(lease)
+            return self.index.get_or_prepare(_PROFILE, "A", build)
+
+        with self.assertRaises(ProfilePreparationStale):
+            self.index.get_or_prepare(_PROFILE, "A", build)
+        self.assertEqual(len(leases), 1)
+        with self.assertRaises(ProfilePreparationStale):
+            leases[0].require_current()
+        self.prepare().lease.require_current()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,3 +1,4 @@
+import { SpatialRelevanceIndexingPending, SpatialRelevanceQueryError } from "../../contracts/spatial";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type {
@@ -50,8 +51,10 @@ import {
 import { ApiClientError } from "../../bridge/apiClient";
 import { SequentialPresetCompatibilityError } from "../../bridge/onboardingClient";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations, toolReview } from "../../../test-support/functionToolConversation";
-import { CONTEXTUAL_FUNCTION_TOOLS } from "../../contracts/functionTools";
+import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../contracts/functionTools";
 import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../test-support/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../contracts/functionToolGrants";
+import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../contracts/agenticRunDefaults";
 
 const AGENT_PROVIDER = "ai.branespace.core.agentic_engine.agent_run";
 const SEQUENTIAL_AGENT_PROVIDER =
@@ -78,16 +81,146 @@ describe("Agentic workspace interaction boundary", () => {
     }
     pdfPreviewMocks.openLocalPdfPreview.mockReset();
     document.body.replaceChildren();
+    vi.useRealTimers();
   });
 
-  test("imports and sends an attachment with its selected contextual tool Profile", async () => {
+  test.each(["submit", "receipt"] as const)("known tool change from %s preserves the draft, opens exact tools edit and stops reconciliation polling", async phase => {
     const tools = functionToolOperations();
-    const profile = { ...CONVERSATION_TOOL_PROFILE, executionProfile: CONTEXTUAL_FUNCTION_TOOLS } as const;
+    tools.submit.mockRejectedValue(phase === "submit" ? new FunctionToolProfileToolsChangedError()
+      : new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockRejectedValue(new FunctionToolProfileToolsChangedError());
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => emptySession());
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => { onSnapshot(emptySession()); });
+    const open = vi.fn(async () => "cancelled" as const);
+    vi.useFakeTimers();
+    const rendering = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      onOpenFunctionToolProfileDetails: open,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host, operations } = await rendering;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Preserve this unsent draft.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain("Tools changed. Review this profile’s tools before sending.");
+    if (phase === "submit") expect(host.textContent).toContain("Your message has not been sent.");
+    expect(goal.value).toBe("Preserve this unsent draft.");
+    expect(goal.disabled).toBe(false);
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    const reads = getAgentSession.mock.calls.length;
+    const receipts = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(reads);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(receipts);
+    queryButton(host, "Review profile tools")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(open).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
+      expectedRevision: CONVERSATION_TOOL_PROFILE.revision, computerAllowance: 16,
+      delegationLifetimeSeconds: 1800, mode: "tools" });
+    expect(goal.value).toBe("Preserve this unsent draft.");
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+  });
+
+  test.each(["submit", "receipt"] as const)("known tool change from an old %s cannot invalidate a repaired profile selected during the request", async phase => {
+    const tools = functionToolOperations();
+    const reply = deferred<never>();
+    if (phase === "submit") tools.submit.mockReturnValue(reply.promise);
+    else {
+      tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+      tools.recoverSubmission.mockReturnValue(reply.promise);
+    }
+    let invalidate!: (preferred?: string) => void;
+    vi.useFakeTimers();
+    const rendering = renderAgentic({ functionTools: tools,
+      subscribeCoreConfigurationInvalidation(listener) { invalidate = listener; return { dispose() {} }; },
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await rendering;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep my draft after repair.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const repaired = { ...CONVERSATION_TOOL_PROFILE, revision: "rev_" + "b".repeat(32), displayName: "Repaired tool profile" };
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [repaired], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockResolvedValue({ ...ACTIVE_GRANT_REVIEW, presetRevision: repaired.revision });
+    invalidate(repaired.presetId);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain("Repaired tool profile");
+    reply.reject(new FunctionToolProfileToolsChangedError());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(goal.value).toBe("Keep my draft after repair.");
+    expect(goal.disabled).toBe(false);
+    expect(host.querySelector<HTMLDetailsElement>(".agentic-run-details")!.hidden).toBe(true);
+    expect(host.textContent).not.toContain("Tools changed. Review this profile’s tools before sending.");
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+  });
+
+  test("uses the shared Agent default when that profile has selected tools", async () => {
+    const tools = functionToolOperations();
+    const profile = CONVERSATION_TOOL_PROFILE;
+    const { host } = await renderAgentic({ functionTools: tools,
+      sequentialCatalog: { defaultPresetId: profile.presetId, presets: [] } });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    expect(select.value).toBe(profile.presetId);
+    await waitFor(() => tools.inspectFunctionToolGrants.mock.calls.length > 0);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision,
+    }));
+  });
+
+  test("typing remains available and Send shares the profile permission check already in progress", async () => {
+    const tools = functionToolOperations();
+    const passive = deferred<typeof ACTIVE_GRANT_REVIEW>();
+    tools.inspectFunctionToolGrants.mockReturnValueOnce(passive.promise);
+    tools.submit.mockRejectedValue(new Error("Fixture stops after inspecting the submitted request"));
+    const { host } = await renderAgentic({ functionTools: tools,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    await waitFor(() => tools.inspectFunctionToolGrants.mock.calls.length === 1);
+    expect(goal.disabled).toBe(false);
+    const details = host.querySelector<HTMLDetailsElement>(".agentic-run-details")!;
+    expect(details.hidden).toBe(true);
+    goal.value = "Write while permissions are being checked.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    expect(send.disabled).toBe(false);
+    send.click();
+    await waitFor(() => goal.disabled);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(goal.disabled).toBe(true);
+    expect(details.hidden).toBe(true);
+    passive.resolve(ACTIVE_GRANT_REVIEW);
+    await waitFor(() => tools.submit.mock.calls.length === 1);
+    expect(tools.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+    expect(details.hidden).toBe(true);
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: CONVERSATION_TOOL_PROFILE.presetId,
+      goalTextBlocks: ["Write while permissions are being checked."],
+    }));
+  });
+
+  test.each([
+    [CONTEXTUAL_FUNCTION_TOOLS, true],
+    [OPTIONAL_CONTEXT_FUNCTION_TOOLS, true],
+    [OPTIONAL_CONTEXT_FUNCTION_TOOLS, false],
+  ] as const)("sends with exact file Profile %s and attached=%s", async (executionProfile, attached) => {
+    const tools = functionToolOperations();
+    const profile = { ...CONVERSATION_TOOL_PROFILE, executionProfile } as const;
     tools.listFunctionToolProfiles.mockResolvedValue({ presets: [profile], limit: 50, returnedCount: 1, nextAfterPresetId: null });
     tools.inspectFunctionToolGrants.mockResolvedValue({
       ...ACTIVE_GRANT_REVIEW,
       requirements: ACTIVE_GRANT_REVIEW.requirements.map((item, index) => index !== 0 ? item : {
-        ...item, grant: { ...item.grant, authorityScopeSchemaId: "model.infer.contextual_tools.authority_scope.v1" },
+        ...item, grant: { ...item.grant, authorityScopeSchemaId: executionProfile === OPTIONAL_CONTEXT_FUNCTION_TOOLS
+          ? "model.infer.contextual_tools.authority_scope.v2" : "model.infer.contextual_tools.authority_scope.v1" },
       }),
     });
     tools.submit.mockRejectedValue(new Error("Synthetic stop after inspecting the submitted request"));
@@ -98,23 +231,26 @@ describe("Agentic workspace interaction boundary", () => {
     const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
     select.value = profile.presetId;
     select.dispatchEvent(new Event("change", { bubbles: true }));
-    await waitFor(() => host.textContent?.includes("Exact permissions are active"));
-    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Read the attached context.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
-    expect(send.disabled).toBe(true);
+    expect(send.disabled).toBe(executionProfile === CONTEXTUAL_FUNCTION_TOOLS);
+    expect(host.querySelector(".agentic-attachment-status")?.textContent).not.toContain("does not support attachments");
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.disabled).toBe(false);
-    Object.defineProperty(input, "files", { configurable: true, value: [file] });
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-    await waitFor(() => importLocalArtifact.mock.calls.length === 1 && !send.disabled);
+    if (attached) {
+      Object.defineProperty(input, "files", { configurable: true, value: [file] });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(() => importLocalArtifact.mock.calls.length === 1 && !send.disabled);
+    }
     send.click();
     await waitFor(() => tools.submit.mock.calls.length === 1);
     expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
       presetId: profile.presetId, presetRevision: profile.revision,
       goalTextBlocks: ["Read the attached context."],
-      attachments: [imported.artifact], attachmentEgressConfirmed: true,
+      attachments: attached ? [imported.artifact] : [], attachmentEgressConfirmed: attached,
     }));
   });
 
@@ -148,22 +284,21 @@ describe("Agentic workspace interaction boundary", () => {
     });
     const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
     expect(select.value).toBe(SEQUENTIAL_PRESET_ID);
-    expect([...select.options].find(item => item.value === profile.presetId)?.textContent).toContain("Check permissions");
+    expect([...select.options].find(item => item.value === profile.presetId)?.textContent).not.toContain("Check permissions");
     const legacyQueries = vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length;
     const accountQueries = vi.mocked(operations.listProviderAccountModels!).mock.calls.length;
     select.value = profile.presetId;
     select.dispatchEvent(new Event("change", {bubbles: true}));
-    await waitFor(() => host.textContent?.includes("Exact permissions are active"));
+    await waitForToolPermissionRead(tools);
+    expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true);
     expect(tools.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
       presetId: profile.presetId, expectedRevision: profile.revision,
       computerAllowance: 16, delegationLifetimeSeconds: 1800,
     }));
-    const model = host.querySelector<HTMLSelectElement>(".agentic-field--model select")!;
-    expect(model.disabled).toBe(true);
-    expect(model.value).toBe(profile.modelId);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(legacyQueries);
     expect(operations.listProviderAccountModels).toHaveBeenCalledTimes(accountQueries);
-    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Use the selected tool.";
     goal.dispatchEvent(new Event("input", {bubbles: true}));
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
@@ -193,35 +328,335 @@ describe("Agentic workspace interaction boundary", () => {
     expect(tools.forgetTurn).toHaveBeenCalledWith({sessionId: SESSION_ID, turnId: turn.turnId});
   });
 
-  test("tool Profile readiness expires on changed limits and rejects incomplete permission reviews", async () => {
+  test("typed-read Profile readiness expires on changed saved defaults and rejects incomplete permission reviews", async () => {
     const tools = functionToolOperations();
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [{ ...CONVERSATION_TOOL_PROFILE,
+      functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })),
+    }], limit: 50, returnedCount: 1, nextAfterPresetId: null });
     tools.inspectFunctionToolGrants.mockResolvedValue(GRANT_REVIEW);
-    const { host, operations } = await renderAgentic({ functionTools: tools });
+    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host, operations } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source,
+      onOpenFunctionToolProfileDetails: vi.fn(async () => "closed" as const) });
     const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
     select.value = CONVERSATION_TOOL_PROFILE.presetId;
     select.dispatchEvent(new Event("change", {bubbles: true}));
-    await waitFor(() => host.textContent?.includes("4 required permissions need review"));
+    await waitFor(() => host.textContent?.includes("4 permissions need review"));
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
-    const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Run with these tools.";
     goal.dispatchEvent(new Event("input", {bubbles: true}));
     expect(send.disabled).toBe(true);
     expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
-    const refresh = host.querySelector<HTMLButtonElement>(".agentic-function-profile button")!;
     tools.inspectFunctionToolGrants.mockResolvedValue(ACTIVE_GRANT_REVIEW);
-    refresh.click();
+    queryButton(host, "Review permissions")!.click();
     await waitFor(() => !send.disabled);
-    const allowance = host.querySelector<HTMLInputElement>(".agentic-function-profile input")!;
-    allowance.value = "8";
-    allowance.dispatchEvent(new Event("input", {bubbles: true}));
-    expect(send.disabled).toBe(true);
-    allowance.dispatchEvent(new Event("change", {bubbles: true}));
-    await waitFor(() => host.textContent?.includes("Permissions could not be checked"));
-    expect(send.disabled).toBe(true);
+    defaults.publish({ computerAllowance: 8, delegationLifetimeSeconds: 1800, responseOperators: null });
+    expect(send.disabled).toBe(false);
+    expect(host.querySelector<HTMLDetailsElement>(".agentic-run-details")!.hidden).toBe(true);
+    await waitForToolPermissionRead(tools);
+    expect(send.disabled).toBe(false);
     tools.inspectFunctionToolGrants.mockResolvedValue({...ACTIVE_GRANT_REVIEW, computerAllowance: 8, requirements: []});
-    refresh.click();
-    await waitFor(() => !refresh.disabled);
-    expect(send.disabled).toBe(true);
+    expect(send.disabled).toBe(false);
+    send.click();
+    await waitFor(() => host.textContent?.includes("Your message has not been sent"));
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
+
+  test("tool Profile Send preflight has a separate budget, preserves the goal and fences duplicate sends", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
+    const { host, operations } = await renderAgentic({ functionTools: tools });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this message until accepted.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    expect(send.disabled).toBe(false);
+    expect(host.textContent).not.toContain("No permission action needed");
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    let ready!: () => void;
+    tools.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { ready = resolve; }));
+    let finishSubmit!: () => void;
+    tools.submit.mockReturnValueOnce(new Promise((_resolve, reject) => { finishSubmit = () => reject(new Error("Fixture ends after request inspection")); }));
+    vi.useFakeTimers();
+    send.click();
+    expect(goal.disabled).toBe(true);
+    expect(select.disabled).toBe(true);
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs.mock.calls[0]![0].signal?.aborted).toBe(false);
+    ready();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: CONVERSATION_TOOL_PROFILE.presetId, presetRevision: CONVERSATION_TOOL_PROFILE.revision,
+      computerAllowance: 16, delegationLifetimeSeconds: 1800, goalTextBlocks: ["Keep this message until accepted."],
+    }));
+    await vi.advanceTimersByTimeAsync(44_000);
+    expect(tools.submit.mock.calls[0]![0].signal?.aborted).toBe(false);
+    finishSubmit();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(goal.value).toBe("Keep this message until accepted.");
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("a tool permission block exposes only the exact profile review action", async () => {
+    const tools = functionToolOperations();
+    const defaults = runDefaultsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] });
+    tools.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, computerAllowance: 8, delegationLifetimeSeconds: 600 });
+    const openProfile = vi.fn(), openSettings = vi.fn();
+    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source,
+      onOpenFunctionToolProfileDetails: openProfile, onOpenAgenticSettings: openSettings });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => host.textContent?.includes("4 permissions need review"));
+    const permissionArea = host.querySelector(".agentic-function-profile")!;
+    expect(permissionArea.querySelectorAll("input, textarea")).toHaveLength(0);
+    expect(permissionArea.textContent).not.toContain("Response filters");
+    expect(permissionArea.textContent).not.toContain("Settings →");
+    queryButton(host, "Review permissions")!.click();
+    expect(openProfile).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId,
+      expectedRevision: CONVERSATION_TOOL_PROFILE.revision, computerAllowance: 8, delegationLifetimeSeconds: 600 });
+    expect(queryButton(host, "Run settings")!.hidden).toBe(true);
+    expect(openSettings).not.toHaveBeenCalled();
+    expect(defaults.refresh).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
+
+  test("tool Profile Send refreshes saved defaults before capturing exact limits and ordered filters", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockImplementation(async (query) => ({ ...ACTIVE_GRANT_REVIEW,
+      computerAllowance: query.computerAllowance, delegationLifetimeSeconds: query.delegationLifetimeSeconds }));
+    tools.submit.mockRejectedValue(new Error("Fixture ends after inspecting submitted defaults"));
+    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Use my current saved defaults.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const operators = ["fixture.second", "fixture.first", "fixture.second"];
+    defaults.refresh.mockImplementationOnce(async () => defaults.publish({ computerAllowance: 8,
+      delegationLifetimeSeconds: 600, responseOperators: operators })!);
+    host.querySelector<HTMLButtonElement>(".agentic-run-action")!.click();
+    await waitFor(() => tools.submit.mock.calls.length === 1);
+    expect(defaults.refresh).toHaveBeenCalledOnce();
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: CONVERSATION_TOOL_PROFILE.presetId, presetRevision: CONVERSATION_TOOL_PROFILE.revision,
+      computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: operators,
+      goalTextBlocks: ["Use my current saved defaults."],
+    }));
+    operators.push("fixture.later");
+    expect(tools.submit.mock.calls[0]![0].responseOperators).toEqual(["fixture.second", "fixture.first", "fixture.second"]);
+    expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+  });
+
+  test("tool Profile missing saved defaults block Send and offer settings recovery without fallback", async () => {
+    const tools = functionToolOperations();
+    const defaults = runDefaultsFixture();
+    const openSettings = vi.fn();
+    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source, onOpenAgenticSettings: openSettings });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => host.textContent?.includes("Run settings are unavailable"));
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Wait for my saved settings.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(host.querySelector<HTMLButtonElement>(".agentic-run-action")!.disabled).toBe(true);
+    queryButton(host, "Run settings")!.click();
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(tools.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
+
+  test("tool Profile saved defaults changing during catalog preparation fence the pending Send", async () => {
+    const tools = functionToolOperations();
+    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    let finish!: () => void;
+    tools.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this unsent if my defaults change.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector<HTMLButtonElement>(".agentic-run-action")!.click();
+    await waitFor(() => tools.refreshFunctionToolCatalogs.mock.calls.length === 1);
+    defaults.publish({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: ["fixture.new"] });
+    await waitFor(() => !goal.disabled);
+    expect(host.textContent).toContain("Your message has not been sent");
+    expect(goal.value).toBe("Keep this unsent if my defaults change.");
+    expect(tools.refreshFunctionToolCatalogs.mock.calls[0]![0].signal?.aborted).toBe(true);
+    finish();
+    await Promise.resolve(); await Promise.resolve();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+  });
+
+  test.each(["failure", "cancel", "profile"] as const)("tool Profile saved-default read %s preserves the message without catalog discovery or submission", async (state) => {
+    const tools = functionToolOperations();
+    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host, operations } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Preserve this message while checking settings.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    let finish: (() => void) | undefined;
+    if (state === "failure") defaults.refresh.mockRejectedValueOnce(new Error("Fixture settings read failed"));
+    else defaults.refresh.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(defaults.source.getSnapshot()!); }));
+    host.querySelector<HTMLButtonElement>(".agentic-run-action")!.click();
+    expect(goal.disabled).toBe(true);
+    expect(select.disabled).toBe(true);
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(defaults.refresh).toHaveBeenCalledOnce();
+    if (state === "cancel") queryButton(host, "Cancel settings check")!.click();
+    if (state === "profile") {
+      select.value = SEQUENTIAL_PRESET_ID;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await waitFor(() => !goal.disabled);
+    expect(host.textContent).toContain("Your message has not been sent");
+    expect(goal.value).toBe("Preserve this message while checking settings.");
+    if (state !== "failure") expect(defaults.refresh.mock.calls[0]![0]?.signal?.aborted).toBe(true);
+    finish?.();
+    await Promise.resolve(); await Promise.resolve();
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Locked pending reconciliation");
+  });
+
+  test.each(["filters", "empty_filters", "read_failure"] as const)("ordinary Profile %s offers direct settings recovery without submitting", async (failure) => {
+    const defaults = runDefaultsFixture({ computerAllowance: 8, delegationLifetimeSeconds: 600,
+      responseOperators: failure === "filters" ? ["fixture.filter"] : failure === "empty_filters" ? [] : null });
+    if (failure === "read_failure") defaults.refresh.mockRejectedValueOnce(new Error("Fixture settings unavailable"));
+    const openSettings = vi.fn();
+    const { host, operations } = await renderAgentic({ runDefaults: defaults.source, onOpenAgenticSettings: openSettings });
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this message until I review settings.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    await waitFor(() => !send.disabled);
+    send.click();
+    await waitFor(() => queryButton(host, "Open Agentic Engine settings") !== undefined);
+    queryButton(host, "Open Agentic Engine settings")!.click();
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(goal.value).toBe("Keep this message until I review settings.");
+    expect(host.textContent).toContain(failure === "read_failure" ? "Run settings could not be checked" : "This profile does not support response filters");
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Locked pending reconciliation");
+  });
+
+  test("tool Profile settings check times out without waiting for an abort-ignoring settings source", async () => {
+    const tools = functionToolOperations();
+    const defaults = runDefaultsFixture({ computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null });
+    const { host } = await renderAgentic({ functionTools: tools, runDefaults: defaults.source });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this message through settings timeout.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    let finish!: () => void;
+    defaults.refresh.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(defaults.source.getSnapshot()!); }));
+    vi.useFakeTimers();
+    host.querySelector<HTMLButtonElement>(".agentic-run-action")!.click();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(goal.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(goal.disabled).toBe(false);
+    expect(defaults.refresh.mock.calls[0]![0]?.signal?.aborted).toBe(true);
+    expect(host.textContent).toContain("Your message has not been sent");
+    expect(goal.value).toBe("Keep this message through settings timeout.");
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(tools.submit).not.toHaveBeenCalled();
+  });
+
+  test.each(["catalog", "permissions", "cancel", "profile"])("tool Profile %s preflight failure never submits or locks the message as uncertain", async (failure) => {
+    const tools = functionToolOperations();
+    if (failure === "permissions") tools.listFunctionToolProfiles.mockResolvedValue({ presets: [{ ...CONVERSATION_TOOL_PROFILE,
+      functionToolBindings: CONVERSATION_TOOL_PROFILE.functionToolBindings.map((tool) => ({ ...tool, sourceClass: "typed_capability", effectClass: "read_only" })),
+    }], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockRejectedValueOnce(new Error("Expired catalog"));
+    const { host, operations } = await renderAgentic({ functionTools: tools });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = CONVERSATION_TOOL_PROFILE.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Preserve this goal.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    let finish!: () => void;
+    if (failure === "catalog") tools.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("outcome_unknown", "fixture-key"));
+    else if (failure === "permissions") tools.inspectFunctionToolGrants.mockResolvedValueOnce(GRANT_REVIEW);
+    else tools.refreshFunctionToolCatalogs.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    send.click();
+    if (failure === "cancel") queryButton(host, "Cancel tool check")!.click();
+    if (failure === "profile") {
+      select.value = SEQUENTIAL_PRESET_ID;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await waitFor(() => host.textContent?.includes("Your message has not been sent"));
+    if (finish) { finish(); await Promise.resolve(); await Promise.resolve(); }
+    expect(goal.value).toBe("Preserve this goal.");
+    expect(goal.disabled).toBe(false);
+    expect(host.textContent).not.toContain("Locked pending reconciliation");
+    expect(host.textContent).not.toContain("acceptance response was uncertain");
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();
+    if (failure === "catalog") expect(host.textContent).toContain("The tool refresh result is unknown");
+  });
+
+  test("contextual tool Profile preflight failure preserves imported attachments", async () => {
+    const tools = functionToolOperations();
+    const profile = { ...CONVERSATION_TOOL_PROFILE, executionProfile: CONTEXTUAL_FUNCTION_TOOLS } as const;
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [profile], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockRejectedValue(new Error("Expired catalog"));
+    tools.refreshFunctionToolCatalogs.mockRejectedValueOnce(new FunctionToolCatalogReadinessError("authorization_required"));
+    const file = new File(["Synthetic context"], "context.txt", { type: "text/plain" });
+    const imported = completedArtifactImport(file);
+    const importLocalArtifact = vi.fn(async () => imported);
+    const { host } = await renderAgentic({ functionTools: tools, importLocalArtifact });
+    const select = host.querySelector<HTMLSelectElement>(".agentic-field--profile select")!;
+    select.value = profile.presetId;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Read the attached context.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    await waitFor(() => importLocalArtifact.mock.calls.length === 1 && !send.disabled);
+    send.click();
+    await waitFor(() => host.textContent?.includes("Your message has not been sent"));
+    expect(goal.value).toBe("Read the attached context.");
+    expect(host.textContent).toContain("context.txt");
+    expect(importLocalArtifact).toHaveBeenCalledOnce();
     expect(tools.submit).not.toHaveBeenCalled();
   });
 
@@ -279,10 +714,7 @@ describe("Agentic workspace interaction boundary", () => {
       host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
         ?.disabled,
     ).toBe(true);
-    expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--model select")
-        ?.disabled,
-    ).toBe(true);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
 
     sessionQuery.resolve(emptySession());
     await waitFor(() => sessionLoading.hidden === true);
@@ -306,10 +738,7 @@ describe("Agentic workspace interaction boundary", () => {
       host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
         ?.disabled,
     ).toBe(false);
-    expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--model select")
-        ?.disabled,
-    ).toBe(false);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
   });
 
   test("does not let an older profile refresh hide the current loading indicator", async () => {
@@ -563,10 +992,17 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
-  test("presents one model-planned computer command in the reader and approves it once", async () => {
+  test.each([
+    undefined, CONVERSATION_TOOL_PROFILE.executionProfile, CONTEXTUAL_FUNCTION_TOOLS,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  ].flatMap(executionProfile =>
+    (["approve", "deny"] as const).map(decision => ({ executionProfile, decision })),
+  ))("presents one model-planned computer command and sends $decision once for $executionProfile",
+    async ({ executionProfile, decision }) => {
     const runningTurn: AgentSessionTurn = {
       ...completedSessionTurn(["Print the finished summary."], completedSubmission()),
       state: "running",
+      executionProfile,
       outputMessageId: null,
       outputTextBlocks: [],
       reasonCode: "dispatch_started",
@@ -580,24 +1016,16 @@ describe("Agentic workspace interaction boundary", () => {
           AgenticViewOperations["getAgentSessionComputerOperationApproval"]
         >
       >()
-      .mockResolvedValueOnce({
-        state: "pending",
-        operation: {
-          approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
-          executable: "/usr/bin/env",
-          arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
-          cwd: "/tmp/branespace-work/outputs",
-          resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
-          principalClass: "current_user",
-          fingerprint: "aaaaaaaaaaaaaaaa",
-          expiresAt: "2026-08-27T10:05:00Z",
-        },
-      })
+      .mockResolvedValueOnce(pendingComputerOperationApproval())
       .mockResolvedValue({ state: "none", operation: null });
     const decide = vi.fn<
       NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>
-    >(async ({ approvalId }) => ({ approvalId, state: "approved" }));
+    >(async ({ approvalId }) => ({
+      approvalId, state: decision === "approve" ? "approved" : "denied",
+    }));
+    const tools = functionToolOperations();
     const { host } = await renderAgentic({
+      functionTools: tools,
       durableSession: runningSession,
       getAgentSessionComputerOperationApproval: getApproval,
       decideAgentSessionComputerOperation: decide,
@@ -607,6 +1035,8 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-operation-approval-dock > .agentic-operation-approval:not([hidden])",
     );
+    expect(host.querySelector(".agentic-session-status")?.textContent)
+      .toBe("Waiting for approval.");
     expect(panel.closest(".agentic-reader")).toBeNull();
     expect(panel.parentElement?.classList).toContain(
       "agentic-operation-approval-dock",
@@ -636,20 +1066,25 @@ describe("Agentic workspace interaction boundary", () => {
     expect(approve).not.toBe(document.activeElement);
     expect(approve?.classList.contains("ui-action--primary")).toBe(true);
     expect(queryButton(panel, "Deny")?.classList.contains("ui-action")).toBe(true);
-    approve?.click();
+    const choice = decision === "approve" ? approve : queryButton(panel, "Deny");
+    choice?.click();
+    choice?.click();
     await waitFor(() => decide.mock.calls.length === 1);
     expect(decide).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
       turnId: runningTurn.turnId,
       approvalId: "7aaaaaaa-0000-4000-8000-000000000007",
-      decision: "approve",
+      decision,
       signal: expect.any(AbortSignal),
     });
     await waitFor(() => panel.hidden === true);
     expect(document.activeElement).toBe(
       host.querySelector(".agentic-history"),
     );
-    expect(host.textContent).toContain("Approved once. The agent is continuing");
+    expect(decide).toHaveBeenCalledOnce();
+    expect(tools.decideOperation).not.toHaveBeenCalled();
+    expect(host.textContent).toContain(decision === "approve"
+      ? "Approved once. The agent is continuing" : "Operation denied.");
   });
 
   test("keeps an arriving approval above full spatial mode without adding it to spatial content", async () => {
@@ -703,10 +1138,15 @@ describe("Agentic workspace interaction boundary", () => {
     expect(document.activeElement).toBe(panel);
   });
 
-  test("keeps discovering approval while inactive and focuses the exact panel only on activation", async () => {
+  test.each([
+    undefined, CONVERSATION_TOOL_PROFILE.executionProfile, CONTEXTUAL_FUNCTION_TOOLS,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  ])("keeps native approval while inactive and clears it at terminal state for %s",
+    async executionProfile => {
     const runningTurn: AgentSessionTurn = {
       ...completedSessionTurn(["Use the computer."], completedSubmission()),
       state: "running",
+      executionProfile,
       outputMessageId: null,
       outputTextBlocks: [],
       reasonCode: "dispatch_started",
@@ -738,6 +1178,7 @@ describe("Agentic workspace interaction boundary", () => {
       await waitForAbort(signal);
     });
     const { host, controller } = await renderAgentic({
+      functionTools: functionToolOperations(),
       durableSession: sessionWithTurn(emptySession(), runningTurn),
       getAgentSessionComputerOperationApproval: getApproval,
       streamAgentSession,
@@ -767,11 +1208,14 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => document.activeElement === panel);
     expect(panel?.textContent).toContain("Allow this computer operation?");
 
+    publishSnapshot?.(sessionWithTurn(emptySession(), runningTurn));
+    expect(host.querySelector(".agentic-session-status")?.textContent)
+      .toBe("Waiting for approval.");
     await controller.deactivate?.();
-    const terminalTurn = completedSessionTurn(
-      ["Use the computer."],
-      completedSubmission(),
-    );
+    const terminalTurn = {
+      ...completedSessionTurn(["Use the computer."], completedSubmission()),
+      executionProfile,
+    };
     publishSnapshot?.(sessionWithTurn(emptySession(), terminalTurn));
     await waitFor(() =>
       attention.mock.calls.some(([, pending]) => pending === false),
@@ -2283,6 +2727,18 @@ describe("Agentic workspace interaction boundary", () => {
     ).toBe(completed.outputMessageId);
   });
 
+  test("does not expose a relevance query focus for an empty conversation", async () => {
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>();
+    const { getSpatialSurface } = await renderAgentic({
+      durableSession: emptySession(),
+      querySpatialSemanticNeighborhood: query,
+    });
+    const surface = getSpatialSurface();
+    expect(surface.getSemanticFocus?.()).toBeUndefined();
+    expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
+    expect(query).not.toHaveBeenCalled();
+  });
+
   test("advances the whole-conversation semantic fence when a new turn completes", async () => {
     const first = completedSessionTurn(
       ["A durable first topic."],
@@ -3338,7 +3794,7 @@ describe("Agentic workspace interaction boundary", () => {
       NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>
     >(async () => semanticNeighborhood(SESSION_ID, 1));
 
-    const { host } = await renderAgentic({
+    const { host, getSpatialSurface } = await renderAgentic({
       awaitReady: false,
       durableSession,
       listModelOnlyCompositionPresets: () => catalog.promise,
@@ -3352,6 +3808,8 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(host.textContent).toContain("Find related work.");
     expect(query).not.toHaveBeenCalled();
+    expect(getSpatialSurface().getSemanticNeighborhoodFreshness()).toBe("refreshing");
+    expect(getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBeUndefined();
 
     catalog.resolve(defaultCatalog());
     await waitFor(() => query.mock.calls.length === 1);
@@ -3721,7 +4179,77 @@ describe("Agentic workspace interaction boundary", () => {
         "unavailable",
     );
     expect(query).toHaveBeenCalledTimes(1);
+    expect(rendered.getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBe("unavailable");
     expect(rendered.getSpatialSurface().getSemanticNeighborhood()).toBeNull();
+  });
+
+  test.each([
+    [new ApiClientError("Snapshot changed", "http", 409), undefined],
+    [new SpatialRelevanceQueryError("no_routes", "No configured sources"), undefined],
+    [new ApiClientError("Permission needed", "http", 403), "permission_needed"],
+    [new SpatialRelevanceQueryError("indexing_needs_attention", "Indexing paused"), "indexing_needs_attention"],
+  ] as const)("distinguishes semantic read outcomes: %s", async (failure, problem) => {
+    const query = vi.fn().mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce(semanticNeighborhood(SESSION_ID, 2));
+    const rendered = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(),
+        completedSessionTurn(["Find related work."], completedSubmission())),
+      querySpatialSemanticNeighborhood: query,
+    });
+    const surface = rendered.getSpatialSurface();
+    await waitFor(() => query.mock.calls.length === 1 &&
+      surface.getSemanticNeighborhoodFreshness() === "unavailable");
+    expect(surface.getSemanticNeighborhoodProblem?.()).toBe(problem);
+    await rendered.controller.deactivate?.();
+    await rendered.controller.activate?.();
+    await waitFor(() => surface.getSemanticNeighborhoodFreshness() === "current");
+    expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
+  });
+
+  test("keeps semantic indexing quiet and loading until results arrive", async () => {
+    vi.useFakeTimers();
+    try {
+      const query = vi.fn().mockRejectedValueOnce(new SpatialRelevanceIndexingPending())
+        .mockResolvedValueOnce(semanticNeighborhood(SESSION_ID, 1));
+      const rendered = await renderAgentic({
+        awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(),
+          completedSessionTurn(["Find related work."], completedSubmission())),
+        querySpatialSemanticNeighborhood: query,
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      const surface = rendered.getSpatialSurface();
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(surface.getSemanticNeighborhoodFreshness()).toBe("refreshing");
+      expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(surface.getSemanticNeighborhoodFreshness()).toBe("current");
+      expect(surface.getSemanticNeighborhoodProblem?.()).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("settles a timed-out semantic read instead of leaving loading stuck", async () => {
+    vi.useFakeTimers();
+    try {
+      const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>(
+        ({ signal }) => new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")));
+        }),
+      );
+      const rendered = await renderAgentic({
+        awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(),
+          completedSessionTurn(["Find related work."], completedSubmission())),
+        querySpatialSemanticNeighborhood: query,
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      const surface = rendered.getSpatialSurface();
+      expect(surface.getSemanticNeighborhoodFreshness()).toBe("refreshing");
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(surface.getSemanticNeighborhoodFreshness()).toBe("unavailable");
+      expect(surface.getSemanticNeighborhoodProblem?.()).toBe("unavailable");
+    } finally { vi.useRealTimers(); }
   });
 
   test("degrades immediately on corpus monitor loss and becomes current only after recovery query", async () => {
@@ -3761,11 +4289,13 @@ describe("Agentic workspace interaction boundary", () => {
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
     ).toBe("degraded");
     expect(query).toHaveBeenCalledTimes(1);
+    expect(rendered.getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBeUndefined();
 
     // A local invalidation cannot manufacture recovery while the canonical
     // observation boundary is still unavailable.
     observeCorpus?.("changed");
     expect(query).toHaveBeenCalledTimes(1);
+    expect(rendered.getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBeUndefined();
     expect(
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
     ).toBe("degraded");
@@ -3802,8 +4332,8 @@ describe("Agentic workspace interaction boundary", () => {
       "Agent profile — gpt-4.1 · gpt-4.1",
     ]);
     expect(profile.options[1]?.textContent).not.toContain("ai.branespace");
-    expect(host.textContent).toContain("Model gpt-5.6");
-    expect(host.textContent).toContain("saved profile");
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    expect(host.textContent).toContain("Model gpt-5.6 · saved in profile");
     expect(host.querySelector<HTMLDetailsElement>("details")?.open).toBe(false);
 
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -3910,15 +4440,7 @@ describe("Agentic workspace interaction boundary", () => {
       }),
       signal: expect.any(AbortSignal),
     });
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(model.value).toBe(QWEN_MODEL_ID);
-    expect(model.disabled).toBe(false);
-    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
-      `${QWEN_MODEL_ID} · saved default`,
-    ]);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(listModelOptions).toHaveBeenLastCalledWith(
       OLLAMA_MODEL_PROVIDER,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
@@ -4276,6 +4798,74 @@ describe("Agentic workspace interaction boundary", () => {
       state,
     );
     expect(marker?.textContent).not.toContain(turn.reason);
+  });
+
+  test.each([
+    "cancellation_requested", "cancelled", "completed", "failed", "outcome_unknown",
+  ] as const)("replaces complete output snapshots atomically and suppresses them after %s", async (state) => {
+    const completed = completedSessionTurn(["A complete answer preview."], completedSubmission());
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      terminalAt: null,
+    };
+    let emitSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ onSnapshot, onActivity, signal }) => {
+        emitSnapshot = onSnapshot;
+        emitActivity = onActivity;
+        await waitForAbort(signal);
+      },
+    );
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running), streamAgentSession,
+    });
+    await waitFor(() => emitActivity !== undefined);
+    const preview = (sequence: number, blocks: readonly string[]) => emitActivity?.({
+      ...sessionActivity(running.turnId, sequence, ""),
+      kind: "output_text_snapshot", sourceClass: "core", payload: { text_blocks: blocks },
+    });
+    preview(2, ["First complete answer."]);
+    expect(host.querySelector(".agentic-session-live-output")?.textContent).toBe("First complete answer.");
+    preview(3, ["Replacement answer.", "Second block."]);
+    preview(3, ["Duplicate must not replace."]);
+    preview(1, ["Older must not replace."]);
+    emitActivity?.({
+      ...sessionActivity(running.turnId, 4, ""),
+      kind: "output_text_delta", sourceClass: "model", payload: { text: "Late delta." },
+    });
+    expect(host.querySelector(".agentic-session-live-output")?.textContent)
+      .toBe("Replacement answer.\n\nSecond block.");
+    const assistant = host.querySelector<HTMLElement>(".agentic-session-message--assistant");
+    expect(assistant?.dataset.spatialId).toBeUndefined();
+    expect(assistant?.querySelectorAll(".agentic-session-message__actions button")).toHaveLength(0);
+    expect(assistant?.textContent).toContain("Finishing…");
+    emitSnapshot?.(sessionWithTurn(emptySession(), { ...running, revision: 3 }));
+    expect(host.querySelector(".agentic-session-message--assistant small")?.textContent).toBe("Finishing…");
+    const stopped: AgentSessionTurn = {
+      ...running, state, revision: 4,
+      terminalAt: state === "cancellation_requested" ? null : completed.terminalAt,
+      outputMessageId: state === "completed" ? completed.outputMessageId : null,
+      outputTextBlocks: state === "completed" ? ["Canonical final answer."] : [],
+    };
+    emitSnapshot?.(sessionWithTurn(emptySession(), stopped));
+    preview(5, ["Late snapshot must not revive."]);
+    emitSnapshot?.(sessionWithTurn(emptySession(), running));
+    preview(6, ["Stale running state must not revive."]);
+    expect(host.querySelector(".agentic-session-live-output")).toBeNull();
+    expect(host.textContent).not.toContain("Replacement answer.");
+    expect(host.textContent).not.toContain("Finishing…");
+    expect(host.textContent).not.toContain("must not revive");
+    expect(host.querySelector(".agentic-live-output-announcer")?.textContent).toBe("");
+    if (state === "completed") {
+      expect(host.textContent).toContain("Canonical final answer.");
+      expect(host.querySelector<HTMLElement>(".agentic-session-message--assistant")?.dataset.spatialId)
+        .toBe(completed.outputMessageId);
+    }
   });
 
   test("applies streamed Core lifecycle snapshots without making the browser own the run", async () => {
@@ -5171,72 +5761,39 @@ describe("Agentic workspace interaction boundary", () => {
     expect(commands.bindAgenticView).not.toHaveBeenCalled();
   });
 
-  test("applies an advertised model override to one autonomous turn without mutating the profile", async () => {
-    const submitModelOnlyRun = vi
-      .fn<AgenticViewOperations["submitModelOnlyRun"]>()
-      .mockResolvedValue(completedSubmission());
+  test("uses the saved model even when the adapter advertises alternatives and exposes no model selector", async () => {
+    const submitModelOnlyRun = vi.fn<AgenticViewOperations["submitModelOnlyRun"]>().mockResolvedValue(completedSubmission());
     const inspectModelOnlyRunAuthority = vi.fn(
       async ({ selection }: Parameters<AgenticViewOperations["inspectModelOnlyRunAuthority"]>[0]) =>
-        authority(
-          "inspect",
-          "active",
-          selection.modelId,
-          selection.executionProfile,
-        ),
+        authority("inspect", "active", selection.modelId, selection.executionProfile),
     );
-    const { host, operations } = await renderAgentic({
-      submitModelOnlyRun,
-      inspectModelOnlyRunAuthority,
-    });
-
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
-      "gpt-5.6 · saved default",
-      "gpt-5.5",
-    ]);
-    expect(model.value).toBe(MODEL_ID);
-    expect(model.disabled).toBe(false);
-    expect(operations.listModelOptions).toHaveBeenCalledTimes(1);
-    expect(operations.listProviderAccountModels).toHaveBeenCalledTimes(1);
-
-    model.value = "gpt-5.5";
-    model.dispatchEvent(new Event("change", { bubbles: true }));
-    await waitFor(() =>
-      host.textContent?.includes("Model gpt-5.5 · this run only"),
-    );
-    expect(
-      host.querySelector<HTMLSelectElement>(".agentic-field--profile select")
-        ?.value,
-    ).toBe(SEQUENTIAL_PRESET_ID);
-
+    const { host, operations } = await renderAgentic({ submitModelOnlyRun, inspectModelOnlyRunAuthority });
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    expect(host.querySelector(".agentic-model-message")?.textContent).not.toContain("this run only");
+    expect(operations.listModelOptions).toHaveBeenCalledOnce();
+    expect(operations.listProviderAccountModels).toHaveBeenCalledOnce();
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
-    goal.value = "Use the temporary model choice.";
+    goal.value = "Use this saved profile's model.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     queryButton(host, "Send")?.click();
-
     await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
-    expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-5.5");
+    expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe(MODEL_ID);
     expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
       selection: expect.objectContaining({
         agentProviderId: SEQUENTIAL_AGENT_PROVIDER,
         expectedAgentProviderPluginId: AGENT_PLUGIN,
         modelProviderId: MODEL_PROVIDER,
         expectedModelProviderPluginId: MODEL_PLUGIN,
-        modelId: "gpt-5.5",
-        executionProfile:
-          "agent.run.sequential.conversation_tools_trusted_host.v4",
+        modelId: MODEL_ID,
+        executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4",
         conversationAuthorityAgentProviderId: AGENT_PROVIDER,
-      }),
-      signal: expect.any(AbortSignal),
+      }), signal: expect.any(AbortSignal),
     });
-    expect(defaultCatalog().presets[0]?.modelId).toBe("gpt-5.6");
+    expect(defaultCatalog().presets[0]?.modelId).toBe(MODEL_ID);
   });
 
-  test("prefers the live account catalog and revalidates a one-run model override", async () => {
+  test.each(["recommended", "adapter_supported"] as const)("uses the saved model marked %s in the live account catalog without exposing alternatives", async (classification) => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
@@ -5255,7 +5812,7 @@ describe("Agentic workspace interaction boundary", () => {
       models: [
         {
           modelId: "gpt-5.6",
-          classification: "recommended" as const,
+          classification,
           ownedBy: "openai",
           createdAt: 3,
         },
@@ -5273,7 +5830,7 @@ describe("Agentic workspace interaction boundary", () => {
         },
       ],
     }));
-    const { host } = await renderAgentic({
+    const { host, operations } = await renderAgentic({
       submitModelOnlyRun,
       listModelOptions,
       listProviderAccountModels,
@@ -5288,31 +5845,71 @@ describe("Agentic workspace interaction boundary", () => {
       ),
     });
 
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
-      "gpt-5.6 · saved default",
-      "gpt-4.1 · supported by this adapter",
-      "text-embedding-3-small · account-visible · compatibility unconfirmed",
-    ]);
-    expect(model.options[2]?.disabled).toBe(true);
-    expect(model.disabled).toBe(false);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".agentic-model-message")?.hidden).toBe(true);
     expect(listModelOptions).not.toHaveBeenCalled();
-    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
+    expect(listProviderAccountModels).toHaveBeenCalledOnce();
+    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledWith({
+      selection: expect.objectContaining({ modelId: MODEL_ID }), signal: expect.any(AbortSignal),
+    });
 
-    model.value = "gpt-4.1";
-    model.dispatchEvent(new Event("change", { bubbles: true }));
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
-    goal.value = "Use the account-visible supported model.";
+    goal.value = "Use the saved account-visible model.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     queryButton(host, "Send")?.click();
 
     await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
-    expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-4.1");
+    expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe(MODEL_ID);
     expect(defaultCatalog().presets[0]?.modelId).toBe("gpt-5.6");
+  });
+
+  test("preserves the draft and new profile's saved model when an older account catalog finishes late", async () => {
+    type AccountCatalog = Awaited<ReturnType<AgenticViewOperations["listProviderAccountModels"]>>;
+    const first = sequentialPresetV5();
+    const second = sequentialPresetV5({ presetId: `preset_${"8".repeat(32)}`, revision: `rev_${"8".repeat(32)}`, modelId: "gpt-5.5" });
+    const catalog = (modelIds: readonly string[]): AccountCatalog => ({
+      state: "ready", reason: null, requestedProviderId: MODEL_PROVIDER, providerId: MODEL_PROVIDER,
+      providerPluginId: MODEL_PLUGIN, capabilityName: "model.infer", providerClass: "cloud_api",
+      dataEgressClass: "external_provider", connectionTypeId: "ai.branespace.provider.openai.connection.account",
+      providerArtifactDigest: `sha256:${"d".repeat(64)}`,
+      models: modelIds.map((modelId) => ({ modelId, classification: "recommended", ownedBy: "openai", createdAt: 1 })),
+    });
+    const older = deferred<AccountCatalog>();
+    const listProviderAccountModels = vi.fn<AgenticViewOperations["listProviderAccountModels"]>()
+      .mockResolvedValueOnce(catalog([first.modelId, second.modelId]))
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce(catalog([second.modelId]));
+    let invalidate: ((preferredPresetId?: string) => void) | undefined;
+    const { host, operations } = await renderAgentic({
+      sequentialCatalog: { defaultPresetId: first.presetId, presets: [first, second] }, listProviderAccountModels,
+      subscribeCoreConfigurationInvalidation: (listener) => { invalidate = listener; return { dispose: vi.fn() }; },
+    });
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this draft across the profile refresh.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    invalidate?.(first.presetId);
+    await waitFor(() => listProviderAccountModels.mock.calls.length === 2);
+    invalidate?.(second.presetId);
+    await waitFor(() => listProviderAccountModels.mock.calls.length === 3 &&
+      host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+    older.resolve(catalog([]));
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value).toBe(second.presetId);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".agentic-model-message")?.hidden).toBe(true);
+    expect(goal.value).toBe("Keep this draft across the profile refresh.");
+    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+    expect(operations.inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
+      selection: expect.objectContaining({ modelId: second.modelId }), signal: expect.any(AbortSignal),
+    });
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
+    queryButton(host, "Send")?.click();
+    await waitFor(() => vi.mocked(operations.submitAgentSessionTurn!).mock.calls.length === 1);
+    expect(operations.submitAgentSessionTurn).toHaveBeenCalledWith(expect.objectContaining({
+      sequentialPresetId: second.presetId, modelId: second.modelId,
+      goalTextBlocks: ["Keep this draft across the profile refresh."],
+    }));
   });
 
   test("never submits a saved model absent from the authoritative account catalog", async () => {
@@ -5354,37 +5951,23 @@ describe("Agentic workspace interaction boundary", () => {
       listProviderAccountModels,
     });
 
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
-      "gpt-5.6 · saved default · unavailable to this account",
-      "gpt-5.5 · recommended",
-    ]);
-    expect(model.options[0]?.disabled).toBe(true);
-    expect(model.disabled).toBe(false);
-    expect(model.value).toBe("gpt-5.5");
-    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain(
-      "The saved model is unavailable to this account. gpt-5.5 was selected for this run",
-    );
-    await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length > 0);
-    expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
-      selection: expect.objectContaining({ modelId: "gpt-5.5" }),
-      signal: expect.any(AbortSignal),
-    });
-
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    const message = host.querySelector<HTMLElement>(".agentic-model-message")!;
+    expect(message.hidden).toBe(false);
+    expect(message.textContent).toBe("This profile’s saved model is unavailable for this account. Choose another profile or edit it in Settings → Profiles.");
+    expect(listProviderAccountModels).toHaveBeenCalledOnce();
+    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
-    goal.value = "Use an account-visible compatible model.";
+    goal.value = "Keep my draft until I repair the saved profile.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
-    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
     queryButton(host, "Send")?.click();
-    await waitFor(() => submitModelOnlyRun.mock.calls.length === 1);
-    expect(submitModelOnlyRun.mock.calls[0]?.[0].intent.modelId).toBe("gpt-5.5");
+    await Promise.resolve();
+    expect(submitModelOnlyRun).not.toHaveBeenCalled();
+    expect(goal.value).toBe("Keep my draft until I repair the saved profile.");
   });
 
-  test("fails closed when the account catalog has no compatible inference model", async () => {
+  test.each(["account_available", "empty"] as const)("blocks the saved model for an %s account catalog without substituting", async (state) => {
     const submitModelOnlyRun = vi
       .fn<AgenticViewOperations["submitModelOnlyRun"]>()
       .mockResolvedValue(completedSubmission());
@@ -5399,30 +5982,31 @@ describe("Agentic workspace interaction boundary", () => {
       dataEgressClass: "external_provider",
       connectionTypeId: "ai.branespace.provider.openai.connection.account",
       providerArtifactDigest: `sha256:${"d".repeat(64)}`,
-      models: [
+      models: state === "empty" ? [] : [
         {
-          modelId: "text-embedding-3-small",
+          modelId: MODEL_ID,
           classification: "account_available" as const,
           ownedBy: "openai",
           createdAt: 1,
         },
+        { modelId: "gpt-5.5", classification: "adapter_supported" as const, ownedBy: "openai", createdAt: 2 },
       ],
     }));
+    const listModelOptions = vi.fn<AgenticViewOperations["listModelOptions"]>();
+    const inspectModelOnlyRunAuthority = vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>();
     const { host } = await renderAgentic({
       submitModelOnlyRun,
-      listProviderAccountModels,
+      listProviderAccountModels, listModelOptions, inspectModelOnlyRunAuthority,
     });
 
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(model.value).toBe("");
-    expect(model.disabled).toBe(false);
-    expect(listProviderAccountModels).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain(
-      "The configured account exposes no inference model supported by this adapter.",
-    );
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    const message = host.querySelector<HTMLElement>(".agentic-model-message")!;
+    expect(message.hidden).toBe(false);
+    expect(message.textContent).toContain("saved model is unavailable for this account");
+    expect(message.textContent).toContain("Choose another profile or edit it in Settings → Profiles");
+    expect(listProviderAccountModels).toHaveBeenCalledOnce();
+    expect(listModelOptions).not.toHaveBeenCalled();
+    expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     goal.value = "This must not run.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
@@ -5460,10 +6044,7 @@ describe("Agentic workspace interaction boundary", () => {
       host,
       ".agentic-field--profile select",
     );
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
     const authorityPrompt = await waitForElement<HTMLDetailsElement>(
       host,
       ".agentic-run-details",
@@ -5480,10 +6061,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(profile.closest(".agentic-composer")).not.toBeNull();
     const composerEnd = profile.closest(".agentic-composer-footer__end");
     expect(composerEnd).not.toBeNull();
-    expect(model.closest(".agentic-composer-footer__end")).toBe(composerEnd);
     expect(Array.from(composerEnd?.querySelectorAll("select") ?? [])).toEqual([
       profile,
-      model,
     ]);
     expect(authorityPrompt.hidden).toBe(false);
     expect(authorityPrompt.open).toBe(true);
@@ -6052,13 +6631,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(
       host.querySelector<HTMLSelectElement>(".agentic-field--profile select")?.value,
     ).toBe(SEQUENTIAL_PRESET_ID);
-    const model = host.querySelector<HTMLSelectElement>(
-      ".agentic-field--model select",
-    );
-    expect(model?.disabled).toBe(true);
-    expect(Array.from(model?.options ?? []).map((item) => item.value)).toEqual([
-      MODEL_ID,
-    ]);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(inspect).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Profile unavailable");
@@ -6115,16 +6688,7 @@ describe("Agentic workspace interaction boundary", () => {
       inspectModelOnlyRunAuthority,
     });
 
-    const model = await waitForElement<HTMLSelectElement>(
-      host,
-      ".agentic-field--model select",
-    );
-    expect(Array.from(model.options).map((item) => item.textContent)).toEqual([
-      "gpt-5.6 · saved default",
-      "gpt-5.5",
-    ]);
-    expect(model.value).toBe("gpt-5.6");
-    expect(model.disabled).toBe(false);
+    expect(host.querySelector(".agentic-field--model")).toBeNull();
     expect(host.textContent).not.toContain(
       "The selected model is unavailable from the exact provider.",
     );
@@ -6258,6 +6822,88 @@ describe("Agentic workspace interaction boundary", () => {
         .uiTooltip,
     ).toBeUndefined();
   });
+
+  test.each(["completed", "failed", "cancelled", "outcome_unknown"] as const)(
+    "defers next-message authorization after an attached submission until the turn is %s",
+    async (terminalState) => {
+      const file = new File(["bounded example"], "example.txt", { type: "text/plain" });
+      const imported = completedArtifactImport(file).artifact;
+      if (imported === null) throw new TypeError("Expected imported artifact.");
+      const completed: AgentSessionTurn = {
+        ...completedSessionTurn(["Inspect this example."], completedSubmission()),
+        attachments: [{ ...imported, position: 1 }],
+        attachmentEgressConfirmed: true,
+      };
+      const running: AgentSessionTurn = {
+        ...completed,
+        state: "running",
+        revision: 2,
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "dispatch_started",
+        terminalAt: null,
+      };
+      const inspectModelOnlyRunAuthority = vi.fn<
+        AgenticViewOperations["inspectModelOnlyRunAuthority"]
+      >(async ({ selection }) => authority(
+        "inspect",
+        selection.executionProfile === "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+          ? "active" : "missing",
+        selection.modelId,
+        selection.executionProfile,
+      ));
+      const submitAgentSessionTurn = vi.fn<
+        NonNullable<AgenticViewOperations["submitAgentSessionTurn"]>
+      >(async () => ({ turn: running, duplicate: false }));
+      let emitSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+      const { host, operations } = await renderAgentic({
+        inspectModelOnlyRunAuthority,
+        submitAgentSessionTurn,
+        streamAgentSession: async ({ onSnapshot, signal }) => {
+          emitSnapshot = onSnapshot;
+          await waitForAbort(signal);
+        },
+      });
+      const attachments = await waitForElement<HTMLInputElement>(host, 'input[type="file"]');
+      Object.defineProperty(attachments, "files", { configurable: true, value: [file] });
+      attachments.dispatchEvent(new Event("change", { bubbles: true }));
+      const goal = await waitForElement<HTMLTextAreaElement>(host, ".agentic-field--goal textarea");
+      goal.value = "Inspect this example.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      await waitFor(() => queryButton(host, "Send")?.disabled === false);
+      expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+
+      queryButton(host, "Send")?.click();
+      await waitFor(() => host.querySelector(".agentic-attachment-item") === null);
+      await waitFor(() => host.textContent?.includes("Working…"));
+      const prompt = await waitForElement<HTMLDetailsElement>(host, ".agentic-run-details");
+      expect(prompt.hidden).toBe(true);
+      expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+      expect(queryButton(host, "Send")?.disabled).toBe(true);
+
+      const terminal: AgentSessionTurn = terminalState === "completed" ? completed : {
+        ...completed,
+        state: terminalState,
+        outputMessageId: null,
+        outputTextBlocks: [],
+        reasonCode: "bound_model_failed",
+      };
+      emitSnapshot?.(sessionWithTurn(emptySession(), terminal));
+      await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 3);
+      await waitFor(() => host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+      expect(inspectModelOnlyRunAuthority.mock.calls[2]?.[0].selection.executionProfile)
+        .toBe(terminalState === "completed"
+          ? "agent.run.sequential.conversation_contextual_tools_trusted_host.v5"
+          : "agent.run.sequential.conversation_tools_trusted_host.v4");
+      expect(prompt.hidden).toBe(terminalState === "completed");
+      expect(queryButton(host, "Authorize this profile")?.hidden).toBe(terminalState === "completed");
+      goal.value = "Start a separate next message.";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(queryButton(host, "Send")?.disabled).toBe(terminalState !== "completed");
+      expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+      expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
+    },
+  );
 
   test("reuses completed input attachments from transcript controls and resets a next-turn exclusion", async () => {
     const importedFile = new File(["local image bytes"], "workspace.png", {
@@ -6858,6 +7504,329 @@ describe("Agentic workspace interaction boundary", () => {
     expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
   });
 
+  test("keeps unknown function-tool acceptance locked when recovery is pending and another tab adds a canonical turn", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockResolvedValue(null);
+    const unrelated = completedSessionTurn(["Message from another tab."], completedSubmission());
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "My original message.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    visible = sessionWithTurn(emptySession(), unrelated);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(host.textContent).toContain("Message from another tab.");
+    expect(goal.value).toBe("My original message.");
+    expect(goal.disabled).toBe(true);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.recoverSubmission.mock.calls.length).toBeGreaterThan(1);
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("resumes unknown function-tool acceptance only after its exact queued receipt is recovered", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    let visible = emptySession();
+    let receiptAvailable = false;
+    tools.recoverSubmission.mockImplementation(async () => {
+      if (!receiptAvailable) return null;
+      visible = sessionWithTurn(emptySession(), turn);
+      return { turn, duplicate: true };
+    });
+    const review = toolReview("recovered-initial-review");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot, signal }) => {
+      onSnapshot(visible);
+      if (visible.summary.activeTurnId !== null) await waitForAbort(signal);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host, operations } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(goal.value).toBe("hi");
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    receiptAvailable = true;
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(tools.recoverSubmission).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, signal: expect.any(AbortSignal) }));
+    expect(tools.observeInitial).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, turnId: turn.turnId }));
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    const recoveredCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(recoveredCount);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+  });
+
+  test.each(["queued", "failed"] as const)("displays the canonical %s turn while exact receipt recovery for unknown function-tool acceptance is still pending", async (state) => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn(state);
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockImplementation(() => receipt.promise);
+    const review = toolReview("receipt-after-canonical-turn");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    visible = sessionWithTurn(emptySession(), turn);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(getAgentSession.mock.calls.length).toBeGreaterThan(2);
+    expect(host.textContent).toContain("1 exchange");
+    expect(host.querySelectorAll(`[data-turn-id="${turn.turnId}"]`).length).toBeGreaterThan(0);
+    expect(goal.value).toBe("hi");
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    receipt.resolve({ turn, duplicate: true });
+    await vi.advanceTimersByTimeAsync(750);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    if (state === "queued") {
+      const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+      expect(panel.hidden).toBe(false);
+      expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+      expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    } else {
+      expect(host.textContent).toContain(turn.reason);
+      expect(goal.disabled).toBe(false);
+      expect(queryButton(host, "Send")).toBeDefined();
+      expect(tools.observeInitial).not.toHaveBeenCalled();
+    }
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("retains an exact receipt for unknown function-tool acceptance when it arrives after the recovery read deadline", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockResolvedValue(null)
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => receipt.promise);
+    const review = toolReview("receipt-after-read-deadline");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot, signal }) => {
+      onSnapshot(visible);
+      if (visible.summary.activeTurnId !== null) await waitForAbort(signal);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(2);
+    const signal = tools.recoverSubmission.mock.calls[1]![0].signal!;
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(signal.aborted).toBe(true);
+    expect(goal.value).toBe("hi");
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    visible = sessionWithTurn(emptySession(), turn);
+    receipt.resolve({ turn, duplicate: true });
+    await vi.advanceTimersByTimeAsync(750);
+    const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    expect(tools.observeInitial).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, turnId: turn.turnId }));
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(2);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    { failedReads: 0, queuedReceipt: false },
+    { failedReads: 2, queuedReceipt: false },
+    { failedReads: 0, queuedReceipt: true },
+  ])("reconciles unknown function-tool acceptance after an empty closing stream (failed reads: $failedReads, queued receipt: $queuedReceipt)", async ({ failedReads, queuedReceipt }) => {
+    const profile = CONVERSATION_TOOL_PROFILE;
+    const failedTurn = functionToolSessionTurn("failed");
+    const terminal = sessionWithTurn(emptySession(), failedTurn);
+    let visible = emptySession();
+    let readCount = 0;
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => {
+      readCount += 1;
+      if (readCount <= 3) return emptySession();
+      if (readCount <= 3 + failedReads) throw new ApiClientError("Temporarily unavailable", "network");
+      visible = terminal;
+      return visible;
+    });
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockImplementation(async () =>
+      visible.summary.latestTurnId === failedTurn.turnId
+        ? { turn: queuedReceipt ? functionToolSessionTurn("queued") : failedTurn, duplicate: true }
+        : null);
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: profile.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(streamAgentSession).toHaveBeenCalled();
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(host.textContent).toContain(failedTurn.reason);
+    expect(host.textContent).toContain("1 exchange");
+    expect(host.querySelectorAll(`[data-turn-id="${failedTurn.turnId}"]`).length).toBeGreaterThan(0);
+    expect(goal.disabled).toBe(false);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Send")).toBeDefined();
+    expect(host.textContent).not.toContain("no new turn is yet visible");
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(tools.recoverSubmission).toHaveBeenCalled();
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    const settledReadCount = getAgentSession.mock.calls.length;
+    const settledStreamCount = streamAgentSession.mock.calls.length;
+    const settledRecoveryCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(settledReadCount);
+    expect(streamAgentSession).toHaveBeenCalledTimes(settledStreamCount);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(settledRecoveryCount);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("stops unknown function-tool acceptance recovery polls when the view is disposed", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(emptySession());
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(emptySession());
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(getAgentSession.mock.calls.length).toBeGreaterThan(2);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.recoverSubmission).toHaveBeenCalled();
+    await disposeRenderedAgenticViews();
+    const stoppedReadCount = getAgentSession.mock.calls.length;
+    const stoppedStreamCount = streamAgentSession.mock.calls.length;
+    const stoppedRecoveryCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(stoppedReadCount);
+    expect(streamAgentSession).toHaveBeenCalledTimes(stoppedStreamCount);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(stoppedRecoveryCount);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("aborts unknown function-tool acceptance recovery on disposal and ignores a late queued receipt", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockImplementation(() => receipt.promise);
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(emptySession());
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(emptySession());
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    const signal = tools.recoverSubmission.mock.calls[0]![0].signal!;
+    expect(signal.aborted).toBe(false);
+    const disposing = disposeRenderedAgenticViews();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal.aborted).toBe(true);
+    receipt.resolve({ turn, duplicate: true });
+    await disposing;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
   test("reconciles a confirmed acceptance without presenting it as uncertain", async () => {
     const acceptedTurn = completedSessionTurn(
       ["Keep the accepted message."],
@@ -7083,8 +8052,30 @@ describe("Agentic workspace interaction boundary", () => {
   });
 });
 
+function runDefaultsFixture(initial?: AgenticRunDefaults) {
+  let snapshot: AgenticRunDefaultsSnapshot | undefined = initial ? { revision: 1, defaults: initial } : undefined;
+  const listeners = new Set<() => void>();
+  const refresh = vi.fn<AgenticRunDefaultsSource["refresh"]>(async () => {
+    if (!snapshot) throw new Error("Fixture settings unavailable");
+    return snapshot;
+  });
+  const source: AgenticRunDefaultsSource = {
+    getSnapshot: () => snapshot,
+    refresh,
+    subscribe(listener) { listeners.add(listener); return { dispose() { listeners.delete(listener); } }; },
+  };
+  return { source, refresh, publish(defaults: AgenticRunDefaults | undefined) {
+    snapshot = defaults ? { revision: (snapshot?.revision ?? 0) + 1, defaults } : undefined;
+    for (const listener of listeners) listener();
+    return snapshot;
+  } };
+}
+
 interface RenderOptions {
   readonly functionTools?: AgenticViewOperations["functionTools"];
+  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly onOpenFunctionToolProfileDetails?: AgenticModuleBindings["onOpenFunctionToolProfileDetails"];
+  readonly onOpenAgenticSettings?: AgenticModuleBindings["onOpenAgenticSettings"];
   readonly awaitReady?: boolean;
   readonly catalog?: ModelOnlyCompositionPresetCatalog;
   readonly sequentialCatalog?: SequentialCompositionPresetList;
@@ -7260,6 +8251,9 @@ async function renderAgentic(options: RenderOptions = {}) {
   const module = createAgenticModule({
     runtime,
     commands,
+    runDefaults: options.runDefaults,
+    onOpenFunctionToolProfileDetails: options.onOpenFunctionToolProfileDetails,
+    onOpenAgenticSettings: options.onOpenAgenticSettings,
     onForkResponse: options.onForkResponse,
     subscribeAgentSessionSummary: options.subscribeAgentSessionSummary,
     subscribeCoreConfigurationInvalidation:
@@ -7954,6 +8948,27 @@ function completedSessionTurn(
   };
 }
 
+function functionToolSessionTurn(state: "queued" | "failed"): AgentSessionTurn {
+  const profile = CONVERSATION_TOOL_PROFILE;
+  return {
+    ...completedSessionTurn(["hi"], completedSubmission()),
+    state,
+    executionProfile: profile.executionProfile,
+    selection: {
+      presetId: profile.presetId, presetRevision: profile.revision,
+      presetDisplayName: profile.displayName, agentProviderId: profile.agentProviderId,
+      agentProviderPluginId: profile.agentProviderPluginId, modelProviderId: profile.modelProviderId,
+      modelProviderPluginId: profile.modelProviderPluginId, modelId: profile.modelId,
+    },
+    agentRunInvocationId: null, jobId: null, runId: null, moveId: null,
+    outputMessageId: null, outputTextBlocks: [], startedAt: null,
+    revision: state === "queued" ? 1 : 3,
+    terminalAt: state === "queued" ? null : "2026-08-22T10:01:02.000Z",
+    reasonCode: state === "queued" ? "accepted" : "function_tool_initial_unavailable",
+    reason: state === "queued" ? "Accepted for preparation." : "The function-tool Run could not start. Review its Profile and permissions.",
+  };
+}
+
 function sessionWithTurn(
   view: AgentSessionView,
   turn: AgentSessionTurn,
@@ -8081,7 +9096,7 @@ function semanticNeighborhood(
     sourceWatermark,
     providerId: "ai.branespace.spatial.local_lexical.default",
     providerPluginId: "ai.branespace.spatial.local_lexical",
-    providerCapabilityName: "spatial.semantic_neighborhood.rank",
+    providerCapabilityName: "relevance.query",
     truncated: false,
     nodes: [],
     edges: [],
@@ -8106,7 +9121,7 @@ function pagedSemanticNeighborhood(
     conversationWatermark: 71,
     providerId: "ai.branespace.spatial.local_lexical.neighborhood_v2",
     providerPluginId: "ai.branespace.spatial.local_lexical",
-    providerCapabilityName: "spatial.semantic_neighborhood.rank",
+    providerCapabilityName: "relevance.query",
     candidateSnapshotTruncated: false,
     nextCursor,
     nodes: [
@@ -8143,6 +9158,12 @@ function pagedSemanticNeighborhood(
       },
     ],
   };
+}
+
+async function waitForToolPermissionRead(tools: ReturnType<typeof functionToolOperations>): Promise<void> {
+  await waitFor(() => tools.inspectFunctionToolGrants.mock.calls.length > 0);
+  await tools.inspectFunctionToolGrants.mock.results.at(-1)!.value.catch(() => undefined);
+  await Promise.resolve();
 }
 
 function deferred<T>(): {

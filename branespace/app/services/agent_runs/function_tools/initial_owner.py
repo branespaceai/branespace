@@ -30,8 +30,10 @@ from branespace.app.services.agent_runs.sequential.initial_challenge import (
 )
 from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
+    SequentialRunInitialChallengePersistenceUnavailableError,
     access_durable_sequential_run_challenge,
     apply_cli_sequential_run_challenge_decision_with_receipt,
+    apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt,
     prepare_durable_sequential_run_challenge,
     read_durable_sequential_run_challenge,
 )
@@ -40,9 +42,13 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_presenter i
 )
 from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,
+    _consumption_authority_drift_in_current_transaction,
 )
 from branespace.app.services.agent_runs.sequential.session_contracts import (
     _delegation_scope_seed_for_consumed_challenge,
+)
+from branespace.app.services.agent_sessions.function_tool_run_binding import (
+    require_unbound_function_tool_turn,
 )
 from branespace.app.services.computer_executions.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
@@ -56,6 +62,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
 )
+from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_PLAN_SCHEMA_ID
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (
@@ -134,6 +141,7 @@ class FunctionToolInitialRunOwner:
         self._presented = self._consumption_attempted = False
         self._preparation_written = False
         self._initial_proof_digest = None
+        self._prepared_authority = None
         self._challenge = new_prepared_sequential_run_challenge(
             prepared.prepare_result,
             physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
@@ -163,7 +171,7 @@ class FunctionToolInitialRunOwner:
 
             def persist():
                 self._require_ready()
-                capture_function_tool_initial_authority(self._prepared)
+                self._prepared_authority = capture_function_tool_initial_authority(self._prepared)
                 return prepare_durable_sequential_run_challenge(
                     app_home=self._key["app_home"],
                     challenge=self._challenge,
@@ -211,6 +219,72 @@ class FunctionToolInitialRunOwner:
         return self._start(
             lambda: self._decide_web_and_consume(challenge_packet, decision, presenter_proof)
         )
+
+    def can_consume_web_without_effect_delegation(self):
+        """Select the original per-operation plan; this check grants no authority."""
+        self._require_ready()
+        plan = self._prepared.prepare_result.plan.payload
+        return (
+            plan["command_origin"] == "local.http"
+            and plan["schema_id"] == FUNCTION_TOOL_PLAN_SCHEMA_ID
+            and "function_tool_delegations" not in plan
+            and "response_construction" not in plan
+            and bool(plan["computer_predicates"])
+            and all(
+                predicate["approval_requirement"] == "per_operation"
+                for predicate in plan["computer_predicates"]
+            )
+            and all(
+                binding["effective_policy"]["operation_approval_class"] == "per_operation"
+                for binding in plan["function_tool_bindings"]
+            )
+        )
+
+    def consume_web_without_effect_delegation(self):
+        """Continue one accepted Shell Send without approving any later operation."""
+        if not self.can_consume_web_without_effect_delegation() or self._presented:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+        self._presented = True
+        return self._start(self._consume_web_without_effect_delegation)
+
+    def _consume_web_without_effect_delegation(self):
+        current = self._read_current()
+        if current != self._challenge or current.state is not _ChallengeState.PREPARED:
+            return _not_approved(current)
+        expected_authority = self._prepared_authority
+
+        def revalidate(connection):
+            self._require_ready()
+            # These are the original preparation's expected records, never a
+            # cached current-authority answer. The writer slot rechecks every
+            # canonical grant/participant and the exact live preparation; the
+            # unchanged consumption transaction independently checks them again.
+            if (
+                expected_authority is None
+                or self._prepared_authority is not expected_authority
+                or (
+                    _consumption_authority_drift_in_current_transaction(
+                        connection=connection, sealed=expected_authority
+                    )
+                    is not None
+                )
+            ):
+                raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+            self._prepared.require_current()
+            require_unbound_function_tool_turn(connection, consent=self._prepared)
+
+        try:
+            receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
+                app_home=self._key["app_home"],
+                expected=current,
+                prepare_result=self._prepared.prepare_result,
+                authority_revalidator=revalidate,
+            )
+        except SequentialRunInitialChallengePersistenceUnavailableError:
+            raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE) from None
+        except Exception:
+            raise FunctionToolInitialOwnerOutcomeUnknown(_UNKNOWN) from None
+        return self._consume_decision(receipt, expected_authority=expected_authority)
 
     def _start(self, operation):
         try:
@@ -290,22 +364,35 @@ class FunctionToolInitialRunOwner:
         self._initial_proof_digest = tool_value_digest(proof.schema_id, proof.to_payload())
         return self._consume_decision(receipt)
 
-    def _consume_decision(self, receipt):
+    def _consume_decision(self, receipt, *, expected_authority=None):
         if not receipt.applied or receipt.challenge.state is not _ChallengeState.APPROVED:
             return _not_approved(receipt.challenge)
         transition = claim_live_computer_challenge_owner_transition(**self._identity)
         try:
             self._require_ready()
-            return self._runtime_scope._run_while_active(lambda: self._consume(receipt.challenge))
+            return self._runtime_scope._run_while_active(
+                lambda: self._consume(receipt.challenge, expected_authority=expected_authority)
+            )
         finally:
             transition.release()
 
-    def _consume(self, approved):
+    def _consume(self, approved, *, expected_authority=None):
         current = self._read_current()
         if current != approved:
             return _not_approved(current)
         prepared = self._prepared
-        sealed = capture_function_tool_initial_authority(prepared)
+        if expected_authority is None:
+            sealed = capture_function_tool_initial_authority(prepared)
+        else:
+            if (
+                expected_authority is not self._prepared_authority
+                or expected_authority.function_tool_consent is not prepared
+            ):
+                raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
+            # Implicit approval just checked these original expected records.
+            # Consumption still compares them to fresh canonical records and
+            # revalidates the complete live consent in its own write transaction.
+            sealed = expected_authority
         initiator = AgentRunInitiator.for_local_operator(
             command_origin=prepared.prepare_result.plan.payload["command_origin"]
         )
@@ -394,6 +481,7 @@ class FunctionToolInitialRunOwner:
         with self._lock:
             self._state = "transferred"
             self._prepared = self._token = self._runtime_scope = None
+            self._prepared_authority = None
         return result
 
     def _read_current(self):
@@ -426,6 +514,7 @@ class FunctionToolInitialRunOwner:
         with self._lock:
             self._state = "revoked"
             self._prepared = self._token = self._runtime_scope = None
+            self._prepared_authority = None
 
     def close(self):
         with self._lock:

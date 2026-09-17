@@ -387,7 +387,11 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             self.refresh(previous, vault)
 
     def test_revoked_maintenance_grant_denies_before_any_vault_read_or_dns(self):
+        from branespace.app.services.authorizations.commands import inspect_oauth_authorization
+
         previous, vault = self.initial()
+        query = dict(home=self.home, connection_id=previous.binding["connection_id"])
+        self.assertTrue(inspect_oauth_authorization(**query)["refresh_available"])
         authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
         with closing(connect_existing_database(database_path(self.home))) as db:
             ScopedPermissionGrantService(
@@ -395,6 +399,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
                 events=SQLiteEventStore(db),
                 transactions=SQLiteUnitOfWork(db),
             ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
+        self.assertFalse(inspect_oauth_authorization(**query)["refresh_available"])
         with (
             patch.object(
                 OAuthCredentialVault,
@@ -410,3 +415,14 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         read.assert_not_called()
         dns.assert_not_called()
         self.assertEqual(self.inspect(), previous)
+
+    def test_refresh_token_without_operator_consent_is_not_shown_as_usable_refresh(self):
+        from branespace.app.services.authorizations.commands import inspect_oauth_authorization
+
+        previous, _ = self.initial(consent=False)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Status inspection used DNS")):
+            status = inspect_oauth_authorization(
+                home=self.home, connection_id=previous.binding["connection_id"]
+            )
+        self.assertEqual(status["lifecycle_state"], "ready")
+        self.assertFalse(status["refresh_available"])

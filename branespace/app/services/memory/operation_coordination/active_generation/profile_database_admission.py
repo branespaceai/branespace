@@ -13,6 +13,9 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
 )
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryPlanSnapshot,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryObserveParticipant,
     _CertifiedUnpinnedMemoryRecallParticipant,
@@ -148,7 +151,9 @@ def _require_memory_profile_database_lane_eligible(
     admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
     recall_lane_custody_type: type[object],
     observe_lane_custody_type: type[object],
+    plan_snapshot: _PreparedMemoryPlanSnapshot | None = None,
 ) -> PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant:
+    """Check the original lane's custody, then return its authoritative metadata."""
     if (
         type(custody) is not _MemoryProfileLaneAdmissionCustody
         or admitted_lane is not custody.lane
@@ -158,7 +163,10 @@ def _require_memory_profile_database_lane_eligible(
     participant = _require_memory_profile_lane_admission_custody_current(
         admission=custody.admission,
         custody=custody,
+        plan_snapshot=plan_snapshot,
     )
+    if plan_snapshot is not None:
+        participant = plan_snapshot._participant(participant)._materialize()
     if type(lane_custody) is recall_lane_custody_type:
         if (
             type(participant) is not PreparedMemoryRecallParticipant
@@ -219,6 +227,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             admitted_lane=admitted_lane,
             recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
             observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         if type(admission) is not _PreparedMemoryProfileProviderDatabaseAdmission:
             raise _pin_unavailable()
@@ -336,6 +345,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             admitted_lane=admitted_lane,
             recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
             observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -431,6 +441,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             admitted_lane=admitted_lane,
             recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
             observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -543,6 +554,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             admitted_lane=admitted_lane,
             recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
             observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -644,6 +656,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
                 admitted_lane=admitted_lane,
                 recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
                 observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+                plan_snapshot=self._profile_plan_metadata_snapshot(),
             )
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
                 ordinal
@@ -716,6 +729,7 @@ class _MemoryProfileDatabaseAdmissionMixin:
             admitted_lane=admitted_lane,
             recall_lane_custody_type=self._memory_recall_profile_lane_execution_custody_type(),
             observe_lane_custody_type=self._memory_observe_profile_lane_execution_custody_type(),
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
             database_custody = self._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody[
@@ -837,10 +851,14 @@ class _MemoryProfileDatabaseAdmissionMixin:
             participant_seal=participant_seal,
             ordinal=ordinal,
         )
+        plan_snapshot = self._profile_plan_metadata_snapshot()
         participant = _require_memory_profile_lane_admission_custody_current(
             admission=custody.admission,
             custody=custody,
+            plan_snapshot=plan_snapshot,
         )
+        if plan_snapshot is not None:
+            participant = plan_snapshot._participant(participant)._materialize()
         self._validate_profile_lane_runtime_currentness(
             custody=custody,
             ordinal=ordinal,

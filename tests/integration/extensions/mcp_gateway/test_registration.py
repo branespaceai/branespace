@@ -106,18 +106,27 @@ class RemoteRegistrationTests(unittest.TestCase):
     def source_fixture(self, change, *, authentication="none"):
         activated, inputs = self.fixture(OWNER)
         raw = json.loads((REPOSITORY_ROOT / "plugins/integration.mcp/plugin.json").read_text())
-        index = 0 if authentication == "none" else 1
+        facet = next(
+            item
+            for item in self.contributions[OWNER].remote_sources
+            if item.payload["authentication_class"] == authentication
+        )
+        connection_type_id = facet.payload["connection_type_id"]
+        index = next(
+            index
+            for index, item in enumerate(raw["connection_types"])
+            if item["id"] == connection_type_id
+        )
         change(raw["connection_types"][index])
         manifest = PluginManifest.from_mapping(raw)
         activated = replace(
             activated, manifest=manifest, manifest_digest=manifest_contract_digest(manifest)
         )
-        facet = self.contributions[OWNER].remote_sources[index]
         facet = AgentToolRemoteSource(
             dict(facet.payload)
             | {
                 "connection_type_declaration_digest": connection_type_digest(
-                    manifest.connection_types[index]
+                    next(item for item in manifest.connection_types if item.id == connection_type_id)
                 )
             }
         )
@@ -134,7 +143,11 @@ class RemoteRegistrationTests(unittest.TestCase):
         (client,) = gateway.remote_clients
         self.assertEqual(
             list(client.payload["connection_type_ids"]),
-            sorted(facet.payload["connection_type_id"] for facet in owner.remote_sources),
+            [OWNER + ".oauth", OWNER + ".public", OWNER + ".static_bearer"],
+        )
+        self.assertEqual(
+            sorted(facet.payload["authentication_class"] for facet in owner.remote_sources),
+            ["none", "static_bearer"],
         )
         policies = {item.payload["provider_id"]: item for item in gateway.policies}
         for role in ("catalog", "invoke"):

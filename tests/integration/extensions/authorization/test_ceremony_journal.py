@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
     SQLiteAuthorizationCeremonyStore,
 )
+from branespace.data_layer.sqlite.authorizations.writer import SQLiteAuthorizationWriter
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
@@ -200,6 +201,60 @@ class CeremonyJournalTests(unittest.TestCase):
             )
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             self.store.get_authorization(uid(2))
+
+    def test_writer_reuses_committed_replay_but_rechecks_live_expiry(self):
+        prepared = self.prepare()
+        writer = SQLiteAuthorizationWriter(self.database)
+        with patch.object(self.store, "_replay", wraps=self.store._replay) as replay:
+            for _ in range(3):
+                with writer.transaction(self.store):
+                    self.assertEqual(self.store.get_authorization(uid(2)), prepared)
+            self.assertEqual(replay.call_count, 1)
+            with writer.transaction(self.store) as scope:
+                approved = self.store.decide(
+                    scope=scope, expected=self.approval, successor="approved"
+                )
+            self.assertEqual(replay.call_count, 2)
+            with writer.transaction(self.store):
+                self.assertEqual(self.store.get_authorization(uid(2)), approved)
+            self.assertEqual(replay.call_count, 2)
+            self.clock.return_value = (EPOCH + 121_000) * 1_000_000
+            with (
+                self.assertRaises(AuthorizationCeremonyConflict),
+                writer.transaction(self.store) as scope,
+            ):
+                self.store.consume(scope=scope, expected=approved.approvals[0])
+
+    def test_writer_invalidates_replay_on_other_connection_graph_changes(self):
+        self.prepare()
+        writer = SQLiteAuthorizationWriter(self.database)
+        with writer.transaction(self.store):
+            self.store.get_authorization(uid(2))
+        with closing(connect_existing_database(self.path)) as other:
+            with (
+                self.assertRaises(AuthorizationCeremonyConflict),
+                writer.transaction(self.make_store(other, SQLiteUnitOfWork(other))),
+            ):
+                pass
+            with SQLiteUnitOfWork(other).transaction():
+                other.execute("DELETE FROM relation_adjacency")
+        with self.assertRaises(AuthorizationCeremonyUnavailable), writer.transaction(self.store):
+            self.store.get_authorization(uid(2))
+
+    def test_writer_discards_a_replayed_uncommitted_transition_after_rollback(self):
+        prepared = self.prepare()
+        writer = SQLiteAuthorizationWriter(self.database)
+        with writer.transaction(self.store):
+            self.store.get_authorization(uid(2))
+        with (
+            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
+            writer.transaction(self.store) as scope,
+        ):
+            approved = self.store.decide(scope=scope, expected=self.approval, successor="approved")
+            self.assertEqual(self.store.get_authorization(uid(2)), approved)
+            raise RuntimeError("fixture rollback")
+        with writer.transaction(self.store):
+            self.assertEqual(self.store.get_authorization(uid(2)), prepared)
 
     def test_restart_retains_prepared_approved_consumed_and_exact_predecessor(self):
         prepared = self.prepare()
@@ -500,12 +555,26 @@ class CeremonyJournalTests(unittest.TestCase):
             database.execute("PRAGMA foreign_keys = ON")
             transactions = SQLiteUnitOfWork(database)
             store = self.make_store(database, transactions)
+            writer = SQLiteAuthorizationWriter(database)
+            with writer.transaction(store):
+                self.assertEqual(store.get_authorization(uid(2)).approvals[0], approved)
             database.lose_commit = True
             with (
                 self.assertRaises(TransactionCommitOutcomeUnknownError),
-                transactions.transaction() as scope,
+                writer.transaction(store) as scope,
             ):
                 store.consume(scope=scope, expected=approved)
+                self.assertEqual(
+                    store.get_authorization(uid(2)).approvals[0].payload["state"], "consumed"
+                )
+            with (
+                patch.object(store, "_replay", wraps=store._replay) as replay,
+                writer.transaction(store),
+            ):
+                self.assertEqual(
+                    store.get_authorization(uid(2)).approvals[0].payload["state"], "consumed"
+                )
+                self.assertEqual(replay.call_count, 1)
         current = self.store.get_authorization(uid(2))
         self.assertEqual(current.approvals[0].payload["state"], "consumed")
         self.assertEqual(current.lease.operation_id, uid(1))

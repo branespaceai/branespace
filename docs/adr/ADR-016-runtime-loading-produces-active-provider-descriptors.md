@@ -6,6 +6,12 @@ Date: 2026-06-19
 
 Accepted
 
+Amended by ADR-159 on 2026-09-15: prepared Profile configuration consumes the
+published release snapshot and committed dependency changes instead of repeated
+source inspection. Out-of-band source edits leave that loaded release in use;
+explicit lifecycle changes invalidate affected preparation. New executable
+loading and worker launch still verify pinned bytes.
+
 Amended by ADR-123 on 2026-07-26 to admit one narrow exception to the
 exclusive-import rule: only the exact per-Run clean-exec child bootstrap for
 `agent.run.sequential.trusted_host.v1` may import its already-validated

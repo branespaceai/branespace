@@ -13,16 +13,21 @@ from branespace.app.services.domain_records.queries import (
     DomainRecordQueryUnavailable,
     read_domain_record_relevance_source,
 )
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
     DomainRecordRelevanceChange,
 )
+from branespace.data_layer.sqlite.relevance_projections.message_source import MessageRelevanceChange
 from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,
     semantic_facet_declaration_digest,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
+from branespace.kernel.domain.substrate.objects import ObjectId
 
+from .canonical_sources import is_message_source
 from .host_projection_contracts import (
     MAX_RELEVANCE_HOST_PROJECTION_BATCH_ITEMS,
     MAX_RELEVANCE_HOST_PROJECTION_BATCH_TOMBSTONES,
@@ -63,7 +68,7 @@ def materialize_relevance_host_projection_batch(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     prepared: PreparedRelevanceHostProjection,
-    changes: tuple[DomainRecordRelevanceChange, ...],
+    changes: tuple[DomainRecordRelevanceChange | MessageRelevanceChange, ...],
     target_generation_digest: str,
     require_current: Callable[[], None],
 ) -> RelevanceHostProjectionBatch:
@@ -73,7 +78,15 @@ def materialize_relevance_host_projection_batch(
         type(prepared) is not PreparedRelevanceHostProjection
         or type(changes) is not tuple
         or not changes
-        or not all(type(item) is DomainRecordRelevanceChange for item in changes)
+        or not all(
+            type(item)
+            is (
+                MessageRelevanceChange
+                if is_message_source(prepared.source)
+                else DomainRecordRelevanceChange
+            )
+            for item in changes
+        )
         or not _is_digest(target_generation_digest)
     ):
         raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -142,13 +155,15 @@ def _materialize_change(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     prepared: PreparedRelevanceHostProjection,
-    change: DomainRecordRelevanceChange,
+    change: DomainRecordRelevanceChange | MessageRelevanceChange,
     require_current: Callable[[], None],
 ) -> tuple[
     tuple[Mapping[str, Any], ...],
     tuple[Mapping[str, Any], ...],
     int,
 ]:
+    if isinstance(change, MessageRelevanceChange):
+        return _materialize_message(app_home, prepared, change)
     payload = _event_payload(change)
     if payload["declaring_plugin_id"] != prepared.source.source_plugin_id:
         return (), (), 0
@@ -268,6 +283,59 @@ def _materialize_change(
                 "semantic facet materialization is unavailable"
             )
     return tuple(items), tuple(tombstones), aggregate_bytes
+
+
+def _materialize_message(
+    app_home: Path, prepared: PreparedRelevanceHostProjection, change: MessageRelevanceChange
+) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...], int]:
+    source = change.source
+    if source.changed_event_sequence > change.event_sequence:
+        return (), (), 0
+    items, tombstones = [], []
+    text = ""
+    if source.eligible:
+        raw = LocalObjectStore(root=app_home / "objects").get_bounded(
+            ObjectId(source.content_object_id), max_bytes=1_048_576
+        )
+        if raw is None:
+            raise RelevanceHostProjectionMaintenanceUnavailable("message content is unavailable")
+        content = message_content_payload_from_bytes(raw)
+        text = "\n\n".join(block["text"] for block in content["blocks"])
+        if len(text) > MAX_RELEVANCE_HOST_PROJECTION_ITEM_CHARACTERS:
+            raise RelevanceHostProjectionMaintenanceUnavailable("message exceeds embedding bounds")
+    for facet in prepared.source.semantic_facets:
+        facet_value = {
+            "source_plugin_id": prepared.source.source_plugin_id,
+            "facet_id": facet.facet_id,
+            "facet_declaration_digest": semantic_facet_declaration_digest(
+                prepared.source.source_plugin_id, facet
+            ),
+        }
+        if source.eligible and text:
+            items.append(
+                freeze_json_like(
+                    {
+                        "document_text": text,
+                        "target": source.reference,
+                        "facet": facet_value,
+                        "presentable_parent": source.reference,
+                        "source_lineage": [],
+                        "evidence": {
+                            "evidence_type_id": "relevance.material.v1",
+                            "evidence_digest": _canonical_digest(
+                                {
+                                    "target": source.reference,
+                                    "content_object_id": source.content_object_id,
+                                    "facet": facet_value,
+                                }
+                            ),
+                        },
+                    }
+                )
+            )
+        else:
+            tombstones.append(freeze_json_like({"target": source.reference, "facet": facet_value}))
+    return tuple(items), tuple(tombstones), len(text.encode("utf-8")) * len(items)
 
 
 def _event_payload(change: DomainRecordRelevanceChange) -> dict[str, Any]:

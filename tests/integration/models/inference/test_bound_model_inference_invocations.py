@@ -22,6 +22,10 @@ from branespace.app.services.models.inference.bound_invocations import (
     _invoke_presealed_model_inference,
     _PresealedModelInferenceChild,
 )
+from branespace.app.services.plugin_management.lifecycle.commands import (
+    disable_plugin,
+    enable_plugin,
+)
 from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_by_type
@@ -71,6 +75,63 @@ class _FatalProbe(BaseException):
 
 
 class BoundModelInferenceInvocationTests(unittest.TestCase):
+    def test_published_child_loads_once_but_rechecks_revocation_and_changeback(self):
+        for change in ("none", "revoke", "changeback"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                fixture = _build_fixture(Path(directory))
+
+                def checkpoint(change=change, fixture=fixture):
+                    if change == "revoke":
+                        _revoke(fixture)
+                    elif change == "changeback":
+                        arguments = dict(
+                            home=fixture.app_home,
+                            plugin_source_roots=(fixture.source_root,),
+                            plugin_id=fixture.child.caller_activation.plugin_id,
+                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        )
+                        disable_plugin(**arguments)
+                        enable_plugin(**arguments)
+
+                with patch.object(
+                    bound_invocations,
+                    "load_plugin_runtime_providers",
+                    wraps=bound_invocations.load_plugin_runtime_providers,
+                ) as load:
+                    result = _invoke(fixture, checkpoint=checkpoint)
+                self.assertEqual(load.call_count, 1)
+                self.assertEqual(
+                    result.invocation_state,
+                    {
+                        "none": "succeeded",
+                        "revoke": "authority_denied",
+                        "changeback": "unavailable",
+                    }[change],
+                )
+                self.assertEqual(fixture.provider_call_count, int(change == "none"))
+
+    def test_legacy_child_keeps_full_runtime_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = _build_fixture(Path(directory))
+            runtime = bound_invocations.load_plugin_runtime_providers(
+                home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+            )
+            with patch.object(
+                bound_invocations,
+                "load_plugin_runtime_providers",
+                return_value=replace(runtime, _publication_metadata=None),
+            ) as load:
+                self.assertEqual(_invoke(fixture).invocation_state, "succeeded")
+            self.assertEqual(load.call_count, 3)
+            arguments = dict(app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,))
+            previous = bound_invocations._inspect_current_inference_child(
+                **arguments, child=fixture.child
+            )
+            copied = bound_invocations._inspect_current_inference_child(
+                **arguments, child=replace(fixture.child), _previous=previous
+            )
+            self.assertEqual(copied.state, "unavailable")
+
     def test_exact_child_succeeds_for_cli_and_private_http_parent_origins(self) -> None:
         for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
             with (
@@ -381,6 +442,10 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             def checkpoint() -> None:
                 nonlocal drift_active
                 drift_active = True
+                object.__setattr__(
+                    runtime, "provider_contract_sidecars", drifted.provider_contract_sidecars
+                )
+                object.__setattr__(runtime, "plugin_results", drifted.plugin_results)
 
             with patch.object(
                 bound_invocations,

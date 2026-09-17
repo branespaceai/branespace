@@ -90,6 +90,7 @@ def resource_document(public=None):
                 "authorization_servers": [
                     "https://z.example",
                     "https://ISSUER.example",
+                    ISSUER,
                     "https://issuer.example/",
                 ],
                 "unknown_extension": "private-raw-marker",
@@ -303,12 +304,11 @@ class OAuthIssuerCandidateTests(unittest.TestCase):
         registration, candidates, public = compatible_server_fixture()
         for field, value in (
             ("issuer", ISSUER + "/"),
+            ("issuer", "https://ISSUER.example"),
             ("response_types_supported", ["code token"]),
             ("grant_types_supported", ["refresh_token"]),
             ("code_challenge_methods_supported", ["plain"]),
             ("code_challenge_methods_supported", None),
-            ("authorization_response_iss_parameter_supported", False),
-            ("authorization_response_iss_parameter_supported", None),
             ("token_endpoint_auth_methods_supported", ["client_secret_post"]),
         ):
             altered = public | {field: value}
@@ -384,7 +384,7 @@ class OAuthIssuerCandidateTests(unittest.TestCase):
         args, candidates, second = candidate_fixture()
         self.assertEqual(
             tuple(candidates.payload["authorization_servers"]),
-            (ISSUER, ISSUER + "/", "https://z.example"),
+            ("https://ISSUER.example", ISSUER, ISSUER + "/", "https://z.example"),
         )
         self.assertEqual(
             tuple(
@@ -392,7 +392,7 @@ class OAuthIssuerCandidateTests(unittest.TestCase):
                     "authorization_servers"
                 ]
             ),
-            ("https://z.example", "https://ISSUER.example", ISSUER + "/"),
+            ("https://z.example", "https://ISSUER.example", ISSUER, ISSUER + "/"),
         )
         self.assertNotIn("private-raw-marker", repr(to_json_compatible(candidates.payload)))
         candidates.require_parents(**args)
@@ -422,7 +422,7 @@ class OAuthIssuerCandidateTests(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             resource_document(
-                {"resource": RESOURCE, "authorization_servers": [ISSUER, "https://ISSUER.example"]}
+                {"resource": RESOURCE, "authorization_servers": [ISSUER, ISSUER]}
             )
 
     def test_rehashed_document_and_other_effect_or_trace_cannot_replace_prior_evidence(self):

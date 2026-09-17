@@ -23,6 +23,8 @@ from branespace.kernel.domain.tools.image_generation_v2 import (
 )
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -41,6 +43,8 @@ def prepare_sequential_native_tool(
     provider_id: str,
     provider_plugin_id: str,
     model_id: str,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> PreparedSequentialNativeTool | None:
     resolved = resolve_agent_tool_provider_option(
         home=home,
@@ -50,6 +54,8 @@ def prepare_sequential_native_tool(
         provider_id=provider_id,
         provider_plugin_id=provider_plugin_id,
         model_id=model_id,
+        _source_discovery=_source_discovery,
+        _activation_candidates=_activation_candidates,
     )
     if resolved is None:
         return None

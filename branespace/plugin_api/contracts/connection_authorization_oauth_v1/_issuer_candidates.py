@@ -9,7 +9,11 @@ from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 from ._approvals import OAuthMetadataDiscoveryApproval
 from ._endpoints import canonical_oauth_issuer
-from ._metadata import OAuthPublicMetadataDocument, oauth_metadata_candidate_uri
+from ._metadata import (
+    OAuthPublicMetadataDocument,
+    metadata_discovery_origin,
+    oauth_metadata_candidate_uri,
+)
 from ._metadata_effects import OAuthMetadataEffect, metadata_source_digest
 from ._operation_events import OAuthOperationSnapshot
 from ._registration import OAuthClientRegistration
@@ -182,7 +186,7 @@ def metadata_document_result_digest(request_digest, document):
         {
             "request_digest": request_digest,
             "metadata_role": document.payload["metadata_role"],
-            "source_uri": document.payload["source_uri"],
+            "source_uri": metadata_discovery_origin(document),
             "outcome": "found",
             "document_digest": document.digest,
         },
@@ -243,7 +247,7 @@ class OAuthAuthorizationServerCandidates:
             != oauth_protected_resource_digest(v["protected_resource"])
             or v["registration_issuer_digest"]
             != oauth_registration_issuer_digest(v["registered_issuer"])
-            or d["source_uri"]
+            or metadata_discovery_origin(document)
             != oauth_metadata_candidate_uri(
                 v["protected_resource"], metadata_role="protected_resource"
             )
@@ -277,7 +281,7 @@ class OAuthAuthorizationServerCandidates:
             or trace["invocation_digest"] != first_effect.digest
             or trace["dispatch_classification"] != "possibly_dispatched"
             or e["authority_scope"]["source_uri_digest"]
-            != metadata_source_digest("protected_resource", document.payload["source_uri"])
+            != metadata_source_digest("protected_resource", metadata_discovery_origin(document))
         ):
             _invalid()
         # The canonical journal independently validates the full prior trace;
@@ -373,14 +377,13 @@ class OAuthAuthorizationServerCandidates:
             )
             or r["issuer"] != v["registered_issuer"]
             or d["metadata_role"] != "authorization_server"
-            or d["source_uri"]
+            or metadata_discovery_origin(document)
             != oauth_metadata_candidate_uri(r["issuer"], metadata_role="authorization_server")
         ):
             _invalid()
         public = d["public_document"]
         if (
             public["issuer"] != r["issuer"]
-            or public.get("authorization_response_iss_parameter_supported") is not True
             or "code" not in public["response_types_supported"]
             or "S256" not in public.get("code_challenge_methods_supported", ())
             or "authorization_code"
@@ -432,7 +435,7 @@ class OAuthIssuerSelectionProof:
             or v["registration_issuer_digest"] != oauth_registration_issuer_digest(v["issuer"])
             or d["public_document"]["issuer"] != v["issuer"]
             or v["authorization_server_metadata_uri"] != d["source_uri"]
-            or d["source_uri"]
+            or metadata_discovery_origin(document)
             != oauth_metadata_candidate_uri(v["issuer"], metadata_role="authorization_server")
             or v["authorization_server_metadata_digest"] != document.digest
             or v["metadata_result_commitment_digest"]

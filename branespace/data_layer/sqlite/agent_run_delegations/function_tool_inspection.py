@@ -33,6 +33,7 @@ from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snap
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.agent_tools.primitives import MAX_MODEL_ROUNDS
@@ -169,6 +170,7 @@ class SQLiteFunctionToolRunReader:
                     in {
                         FUNCTION_TOOLS_PROFILE,
                         CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                     }
                     and turn.turn.job_id is not None
                 ):

@@ -3,6 +3,29 @@
 This is an R&D workflow, not a release-qualification or production publication
 procedure. The governing ownership and trust decisions are ADR-130 and ADR-129.
 
+## Stop the development services
+
+Before restarting the local stack, run this from any directory:
+
+```sh
+bash /path/to/branespace/tools/stop-dev-services.sh
+```
+
+The script identifies Core, Web Shell, Vite and local Worker services in this
+checkout and its sibling `branespace_web` and `branespace_plugins` directories.
+It stops their launchers and workers, waits up to ten seconds for graceful
+shutdown, then force-stops identified survivors. It does not delete data or
+undo remote effects. Python 3, `ps` and `lsof` are required; it uses Core's
+virtual environment when available.
+
+Use `--dry-run` to preview selection, `--timeout 20` to allow a longer graceful
+shutdown, or `--ports 8774,5173,5179` to change which TCP ports are checked.
+Port selection does not authorize killing arbitrary owners. Success confirms
+the configured development, preview and inspector ports are free at that check.
+An unrelated owner is left running, reported by PID/address, and produces exit
+status 1. Unknown launchers and independently managed respawning services may
+require separate inspection. Repeating the command after shutdown is harmless.
+
 ## First local start: Registry, Core, and Web Shell
 
 Use this path when starting the complete developer experience for the first
@@ -104,9 +127,10 @@ branespace serve \
   --shell-url http://127.0.0.1:5173/
 ```
 
-Core prints a one-time `Trusted Web Shell launch URL`. Keep this complete URL;
-it is the primary browser entry after Vite starts. Opening the plain Shell URL
-does not provide command authority.
+Core prints a one-time `Trusted Web Shell launch URL`. Use it once to pair this
+browser profile after Vite starts. Later, bookmark the plain Shell origin or a
+conversation URL: the paired browser renews access after reload, sleep, or a
+Core restart. The bookmark itself grants no authority.
 
 ### 4. Terminal 3 — start the Web Shell
 
@@ -123,12 +147,16 @@ rerun trusted bootstrap, and the page stays read-only. The root path is the
 product Shell. Core diagnostics are available separately at
 `http://127.0.0.1:5173/developer/` when Core is launched with that path.
 
-This Vite-only topology explicitly uses the existing ADR-042 v1
-generation-bound reattachment contract. It is suitable for ordinary UI R&D,
-but it does not exercise ADR-162 durable browser bindings, stable installed
-origin, or recovery across a Core restart. Use the verified installed Shell
-runtime for those scenarios; an installed v2 failure never falls back to this
-development path.
+Vite uses ADR-162 durable browser bindings at this fixed origin, including the
+same initial pairing, renewal, revocation, and proxy Host checks. Core saves
+the home's installation identity and exact Shell port; a later different port
+fails closed instead of silently rebinding. A browser previously using v1
+reattachment needs one explicit v2 pairing after this code update. Thereafter
+neither an eight-hour presenter expiry nor a Core restart requires another
+trusted launch. Losing browser storage or explicitly revoking its binding does
+require pairing again. Saved onboarding is independent and is not repeated.
+Vite has no retained listeners or supervised process recovery, so this remains
+focused development testing rather than installed-runtime qualification.
 
 ### 5. Complete onboarding in the Shell
 
@@ -157,7 +185,7 @@ Core can expand the live runtime generation after a successful apply, so the
 new profile and spatial provider should become available without restarting
 Core. Restart is a recovery action only when the wizard explicitly reports
 that a restart is required. In that case, stop only Core, start it with the same
-command, and open the new one-time trusted launch URL in another fresh tab; the
+command, then return to the Shell; its paired browser renews access. The
 Registry and Vite processes can remain running.
 
 ### 6. Verify the result
@@ -209,13 +237,13 @@ delete the durable artifact.
 
 | Symptom | Meaning and next check |
 | --- | --- |
-| `Trusted command authority is required` or mutating controls are disabled | The plain Shell URL was opened without Core's one-time handoffs. Open the complete launch URL printed by Core in a fresh tab. |
+| `Trusted command authority is required` or mutating controls are disabled | Choose **Reconnect**. A browser that has never paired, lost its storage, or was explicitly revoked needs a trusted pairing link. Pairing does not repeat onboarding. |
 | A required API-key message appears | Supply the selected cloud provider's key, or leave its connection settings unchanged when reusing an existing default. Do not put keys in argv, URLs, logs, or ordinary settings. |
 | `The local branespace node returned HTTP 422` after updating | Do not click repeatedly. Run `branespace onboarding status` and `branespace plugins preflight`, then inspect the Core terminal. A home affected by the earlier steward-activation defect may show `core.models` enabled and blocked; rerunning current onboarding safely disables that stale steward lifecycle intent and resumes from authoritative state. |
-| The wizard explicitly reports that restart is required | Core could not safely expand the current live runtime generation. Restart Core once with the same command and use its new trusted launch URL. Do not restart merely because a separate CLI process does not report the server's mounted generation. |
+| The wizard explicitly reports that restart is required | Core could not safely expand the current live runtime generation. Restart Core once with the same command; the paired browser renews access at its existing URL. Do not restart merely because a separate CLI process does not report the server's mounted generation. |
 | `serve` refuses with `missing migration …` and prints an `init` command | Keep Core stopped and run that exact `branespace init --home …` command once, then restart Core. The command is offered only for a recognized missing migration tail. Never run it concurrently with Core. |
 | `serve` reports a checksum, unknown-history, or migration-ledger integrity problem without an `init` command | Keep the node stopped, preserve the affected home privately, and restore a separately verified pre-failure snapshot or diagnose the ledger. Do not force a migration. |
-| Core warns that an installed plugin release differs from its source release | Restarting Core remounts the durable activated artifact; it does not replace that immutable release. Stop Core and run the exact state-aware commands printed by the warning, then restart Core and use its new trusted launch URL. Replacement returns a release to `installed`; do not enable or activate a plugin unless the warning prints that command for its prior durable state. |
+| Core warns that an installed plugin release differs from its source release | Restarting Core remounts the durable activated artifact; it does not replace that immutable release. Stop Core and run the exact state-aware commands printed by the warning, then restart Core and return to the paired Shell. Replacement returns a release to `installed`; do not enable or activate a plugin unless the warning prints that command for its prior durable state. |
 | Agentic Workspace says exact authorization is required | Choose **Authorize this profile** once for the selected saved profile. This creates the exact revocable model grant and bounded prior completed-turn text grant for that destination/profile; attachments remain excluded. Onboarding and profile selection intentionally do not create these grants. |
 | The selected onboarding model is not shown | Confirm the default with `branespace onboarding status`, then use **Refresh Core**. The Workspace reads saved profiles and must not substitute the first model from a provider catalog. |
 | A provider model is visible but disabled | The configured account advertises it, but the installed provider adapter has not declared that model compatible with inference. Choose an adapter-supported model. |

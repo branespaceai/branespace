@@ -17,6 +17,11 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
+from branespace.kernel.domain.agents.skill_resources import (
+    SKILL_EXECUTION_PROFILES,
+    validate_skill_request,
+    validate_skill_result,
+)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
@@ -315,6 +320,24 @@ class _AgentRunSequentialWorkerContext:
             return self._memory_result(raw)
 
         return self._perform(operation, callback=True)
+
+    def skill_catalog(self):
+        return self._skill_operation("skill_catalog", {})
+
+    def read_skill_resource(self, *, skill_id, path="SKILL.md"):
+        return self._skill_operation("skill_read", {"skill_id": skill_id, "path": path})
+
+    def _skill_operation(self, name, payload):
+        def operation():
+            if self.execution_profile not in SKILL_EXECUTION_PROFILES:
+                raise _ContextProtocolViolation("Skills require a current conversation Run.")
+            validate_skill_request(name, payload)
+            result = self._exchange_once(name, payload)
+            self._raise_for_callback_error(result, role="model_inference")
+            validate_skill_result(name, result)
+            return _freeze_json(result)
+
+        return self._perform(operation, callback=False)
 
     def invoke_bound_model_inference(self, *, layout, generation):
         def operation() -> MappingProxyType:

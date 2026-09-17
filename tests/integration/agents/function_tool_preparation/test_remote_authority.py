@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from threading import Event
@@ -20,11 +22,19 @@ from branespace.app.services.agent_sessions.function_tool_preparation import (
 )
 from branespace.app.services.agent_tools.function_tool_options import _with_ordinal
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
+from branespace.app.services.connections import update_connection
+from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
+from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
+)
+from branespace.app.services.plugin_runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
@@ -35,11 +45,13 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
+from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope,
+    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -55,17 +67,30 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 
 
 class RemoteFunctionToolAuthorityTests(unittest.TestCase):
-    def setUp(self):
-        remote_fixture.RemoteFunctionToolPreparationTests.setUp(self, remote_only=True)
+    def setUp(self, *, with_memory=False, tool_names=("first", "second")):
+        remote_fixture.RemoteFunctionToolPreparationTests.setUp(
+            self, remote_only=True, with_memory=with_memory, tool_names=tool_names
+        )
         self.profile = prepare_function_tool_profile(
             **remote_fixture.RemoteFunctionToolPreparationTests.arguments(self)
         )
-        self.computer = profile_fixture.FunctionToolProfilePreparationTests.computer(
-            self, self.harness
-        )
+        memory = None
+        if with_memory:
+            self.grant_roles_lifetime = self.enterContext(ExitStack())
+            roles = self.grant_roles_lifetime.enter_context(
+                prepare_function_tool_cli_roles(**self.role_selectors())
+            )
+            self.profile, self.computer, memory = roles.profile, roles.computer, roles.memory
+        else:
+            self.computer = profile_fixture.FunctionToolProfilePreparationTests.computer(
+                self, self.harness
+            )
         self.clock = 100.0
         self.grants = FunctionToolProfileAuthority(
-            profile=self.profile, computer=self.computer, monotonic=lambda: self.clock
+            profile=self.profile,
+            computer=self.computer,
+            memory=memory,
+            monotonic=lambda: self.clock,
         )
         self.addCleanup(self.grants.close)
 
@@ -178,6 +203,100 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.assertEqual(self.harness.requests(), [])
         self.assertFalse(self.harness.computer_calls.exists())
 
+    def test_explicit_context_grant_survives_actual_runtime_remount_with_new_run_custody(self):
+        reviewed = self.grants.inspect()
+        self.authorize(reviewed)
+        old_binding, old_record = self.grants._binding, self.profile.record
+        before = self.harness.events.list_events()
+        self.grants.close()
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Remount performed DNS")):
+            self.profile.require_current()
+            asyncio.run(self.harness.mounted.stop())
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                self.profile.require_current()
+            self.catalog.close()
+            self.authority.close()
+            self.harness.mounted = mount_plugin_runtime(
+                home=self.harness.home,
+                source_roots=(self.harness.root,),
+                loading_result=load_plugin_runtime_providers(
+                    home=self.harness.home, plugin_source_roots=(self.harness.root,)
+                ),
+            )
+            self.authority = RemoteCatalogAuthority(
+                home=self.harness.home,
+                plugin_source_roots=(self.harness.root,),
+                mounted_runtime=self.harness.mounted,
+            )
+            self.addCleanup(self.authority.close)
+            self.catalog = RemoteCatalogDiscovery(authority=self.authority)
+            self.addCleanup(self.catalog.close)
+            with prepare_function_tool_cli_roles(
+                **self.role_selectors(
+                    mounted_runtime=self.harness.mounted, remote_catalog=self.catalog
+                )
+            ) as roles:
+                roles.require_current()
+                self.assertEqual(roles.profile.record, old_record)
+                self.assertNotEqual(roles.binding.digest, old_binding.digest)
+                for field in ("host_generation_id", "resource_reference"):
+                    self.assertNotEqual(
+                        roles.binding.computer_binding[field], old_binding.computer_binding[field]
+                    )
+                self.assertEqual(
+                    sequential_function_tool_context_egress_scope_v4(roles.binding).payload,
+                    sequential_function_tool_context_egress_scope_v4(old_binding).payload,
+                )
+                current = FunctionToolProfileAuthority.from_prepared_roles(roles)
+                self.addCleanup(current.close)
+                inspected = current.inspect()
+                self.assertEqual(
+                    [item.grant for item in inspected.requirements],
+                    [item.grant for item in reviewed.requirements],
+                )
+                self.assertTrue(
+                    all(item.grant_status == "active" for item in inspected.requirements)
+                )
+            self.assertEqual(self.harness.events.list_events(), before)
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_historical_v3_grant_never_substitutes_and_exact_revoke_preserves_v4(self):
+        current = self.grants.inspect()
+        self.assertEqual(current.requirements[1].role, "conversation_context")
+        self.assertEqual(
+            current.requirements[1].grant.authority_scope_schema_id,
+            "agent.run.conversation_context_egress_authority_scope.v4",
+        )
+        historical_scope = sequential_function_tool_context_egress_scope(self.grants._binding)
+        historical_grant = replace(
+            current.requirements[1].grant,
+            authority_scope_schema_id=historical_scope.schema_id,
+            authority_scope_digest=historical_scope.digest,
+        )
+        store = SQLiteScopedPermissionGrantStore(self.harness.connection)
+        service = ScopedPermissionGrantService(
+            grants=store, events=self.harness.events, transactions=self.harness.transactions
+        )
+        service.grant(
+            **asdict(historical_grant),
+            authority_scope=historical_scope.payload,
+            actor_id="local.node.operator",
+        )
+        before = self.harness.events.list_events()
+        fresh = self.grants.inspect()
+        self.assertEqual(fresh.requirements[1].grant_status, "missing")
+        self.assertEqual(self.harness.events.list_events(), before)
+        self.authorize(fresh)
+        service.revoke(**asdict(historical_grant), actor_id="local.node.operator")
+        self.assertEqual(
+            store.get_current_with_event_revision(**asdict(historical_grant))[0].status.value,
+            "revoked",
+        )
+        self.assertEqual(self.grants.inspect().requirements[1].grant_status, "active")
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
     def test_web_role_preparation_requires_current_presenter_and_fences_grant_writes(self):
         origin, scope = "http://127.0.0.1:18873", f"app_home:{self.profile.home}"
         generation = self.profile.mounted_runtime.computer_resources.host_generation_id
@@ -281,7 +400,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.assertEqual(self.harness.events.list_events(), events)
         self.grants.inspect()
 
-    def test_hosted_grant_review_keeps_preparation_affine_and_releases_it_on_close(self):
+    def test_hosted_grant_review_releases_preparation_before_reply_and_expires_metadata(self):
         origin, scope = "http://127.0.0.1:18873", f"app_home:{self.profile.home}"
         generation = self.profile.mounted_runtime.computer_resources.host_generation_id
         registry = InMemoryWebShellPresenterRegistry(
@@ -327,6 +446,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             "socket.getaddrinfo", side_effect=AssertionError("Grant endpoint performed DNS")
         ):
             review = service.inspect(**surface, **selection)
+            self.assertEqual(set(resources._preparations), before)
             self.assertEqual(review.computer_allowance, 1)
             self.assertEqual(review.predicate_count, 1)
             self.assertEqual(review.computer_approval_class, "per_operation")
@@ -349,11 +469,13 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
                     service.authorize_all(**changed_surface, **command)
             granted = service.authorize_all(**surface, **command)
             self.assertFalse(granted.duplicate)
+            self.assertEqual(set(resources._preparations), before)
             events = self.harness.events.list_events()
             self.assertTrue(service.authorize_all(**surface, **command).duplicate)
             self.assertEqual(self.harness.events.list_events(), events)
             current = service.inspect(**surface, **selection).inspection
             self.assertTrue(all(item.grant_status == "active" for item in current.requirements))
+            self.assertEqual(set(resources._preparations), before)
             leaf = next(item for item in current.requirements if item.role == "leaf_effect")
             result = service.revoke(
                 **surface,
@@ -364,8 +486,8 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
                 idempotency_key=str(uuid4()),
             )
             self.assertFalse(result.duplicate)
-            # Idle review expiry releases both captured computer preparations;
-            # it needs neither another request nor a server restart.
+            # Idle expiry drops detached review metadata; computer preparation
+            # was already released before each reply.
             released = Event()
             original_expire = service._expire
 
@@ -376,12 +498,52 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
 
             with patch.object(service, "_expire", expire):
                 clock[0] += 61
-                self.assertTrue(released.wait(2), "Idle review custody did not expire")
+                self.assertTrue(released.wait(2), "Idle review metadata did not expire")
             service.close()
             self.assertEqual(set(resources._preparations), before)
             with self.assertRaises(FunctionToolAuthorityUnavailable):
                 service.inspect(**surface, **selection)
         self.grants.inspect()
+        self.assertEqual(self.harness.requests(), [])
+        self.assertFalse(self.harness.computer_calls.exists())
+
+    def test_captured_role_review_rechecks_remote_recipient_before_publication(self):
+        with (
+            prepare_function_tool_cli_roles(**self.role_selectors()) as roles,
+            patch("socket.getaddrinfo", side_effect=AssertionError("Review attempted DNS")),
+        ):
+            authority = FunctionToolProfileAuthority.from_prepared_roles(roles)
+            self.addCleanup(authority.close)
+            before = self.harness.events.list_events()
+            with (
+                patch.object(
+                    SQLiteCatalogOperationStore,
+                    "_require_recipient",
+                    side_effect=ValueError("Recipient acceptance invalidated"),
+                ) as recipient,
+                self.assertRaises(FunctionToolAuthorityUnavailable),
+            ):
+                authority.inspect()
+            recipient.assert_called()
+            self.assertEqual(authority._snapshots, {})
+            self.assertEqual(self.harness.events.list_events(), before)
+            # A canonical endpoint change after capture likewise invalidates the
+            # saved recipient; reusing metadata never authorizes its replacement.
+            update_connection(
+                home=self.profile.home,
+                plugin_source_roots=self.profile.source_roots,
+                connection_id=self.connection.connection_id,
+                display_name="Changed recipient",
+                settings={"endpoint": "https://mcp.example/changed"},
+                secret_refs={},
+                command_origin="local.cli",
+            )
+            changed = self.harness.events.list_events()
+            self.assertGreater(len(changed), len(before))
+            with self.assertRaises(FunctionToolAuthorityUnavailable):
+                authority.inspect()
+            self.assertEqual(authority._snapshots, {})
+            self.assertEqual(self.harness.events.list_events(), changed)
         self.assertEqual(self.harness.requests(), [])
         self.assertFalse(self.harness.computer_calls.exists())
 
@@ -404,7 +566,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             self.assertEqual(inspected.binding_digest, binding.digest)
             self.assertEqual(
                 inspected.requirements[1].grant.authority_scope_digest,
-                sequential_function_tool_context_egress_scope(binding).digest,
+                sequential_function_tool_context_egress_scope_v4(binding).digest,
             )
             self.assertEqual(
                 [item.grant_status for item in inspected.requirements], ["missing"] * 6
@@ -780,7 +942,7 @@ class FunctionToolProfileGrantExecutionTests(unittest.TestCase):
             [item.grant.authority_scope_schema_id for item in inspection.requirements],
             [
                 "model.infer.contextual_tools.authority_scope.v1",
-                "agent.run.conversation_context_egress_authority_scope.v3",
+                "agent.run.conversation_context_egress_authority_scope.v4",
             ],
         )
         self.assertEqual(harness.events.list_events(), before)

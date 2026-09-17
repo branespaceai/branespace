@@ -1,5 +1,6 @@
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "./canonicalJson";
+import { presenterTimestampForComparison } from "./presenterTimestamp";
 
 export const TOOL_SESSION_SCHEMA =
   "agent.run.web_shell_tool_operation_session.v1";
@@ -102,11 +103,11 @@ export function parseToolPresenterDescriptor(
   const expires = timestamp(record.expires_at);
   const now = Date.now();
   if (
-    issued < timestamp(parent.issuedAt) ||
+    presenterTimestampForComparison(record.issued_at as string) < presenterTimestampForComparison(parent.issuedAt) ||
     issued > now ||
     expires <= now ||
     expires <= issued ||
-    expires > timestamp(parent.expiresAt)
+    presenterTimestampForComparison(record.expires_at as string) > presenterTimestampForComparison(parent.expiresAt)
   ) {
     throw unavailable();
   }

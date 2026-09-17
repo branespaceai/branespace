@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from branespace.app.services.authorizations.discovery_sources import (
     OAuthDiscoverySourceUnavailable,
+    inspect_oauth_discovery_source,
     resolve_oauth_discovery_source,
 )
 from branespace.app.services.connections import update_connection
@@ -27,9 +28,30 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource
 )
 from tests.integration.extensions.authorization import test_source_setup as setup_fixture
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.connections.sqlite_contention import pending_commit
 
 
 class OAuthDiscoverySourceTests(unittest.TestCase):
+    def test_read_join_uses_one_snapshot_while_another_commit_is_pending(self):
+        source, registration, selection, *_ = self.selected()
+        with (
+            pending_commit(self.home) as database,
+            patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 50),
+        ):
+            inputs = inspect_oauth_discovery_source(
+                database=database,
+                transactions=SQLiteUnitOfWork(database),
+                home=self.home,
+                plugin_source_roots=self.roots,
+                runtime=self.runtime,
+                source_id=source.source_brane_id,
+                revision=source.revision,
+                callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
+            )
+            self.assertEqual((inputs.registration, inputs.selection), (registration, selection))
+            self.assertTrue(inputs.adapter_options)
+            self.assertTrue(database.in_transaction)
+
     @classmethod
     def setUpClass(cls):
         setup_fixture.OAuthSourceSetupTests.setUpClass.__func__(cls)

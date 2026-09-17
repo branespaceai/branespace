@@ -7,7 +7,21 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolRemoteEndpointProjection,
 )
 
-__all__ = ("RemoteConnectionContextV1",)
+__all__ = ("RemoteConnectionContextV1", "is_http_bearer_credential")
+
+
+def is_http_bearer_credential(value: object) -> bool:
+    """Admit an opaque, bounded ASCII credential without interpreting its format.
+
+    Providers can use punctuation such as colons. Whitespace, controls and
+    non-ASCII bytes are excluded before forming the Authorization field.
+    This syntax check supplies no credential or destination authority.
+    """
+    return (
+        type(value) is str
+        and 1 <= len(value) <= 8192
+        and all(33 <= ord(character) <= 126 for character in value)
+    )
 
 
 class RemoteConnectionContextV1(Protocol):

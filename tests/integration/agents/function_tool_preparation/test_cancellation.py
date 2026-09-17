@@ -79,14 +79,21 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(inspection["record"]["known_unsuccessful_count"], 0)
 
     def test_cancel_at_model_delivery_preserves_known_move_without_delivering_proposal(self):
-        materialize = FunctionToolWorkerHostSession._materialize_model_frame
+        self._assert_model_delivery_cancellation("tool_model_inference")
 
-        def cancelled(host, custody, ordinal):
+    def _assert_model_delivery_cancellation(self, expected_operation):
+        materialize = FunctionToolWorkerHostSession._materialize_model_frame
+        delivered = []
+
+        def cancelled(host, custody, ordinal, operation):
+            self.assertEqual(operation, expected_operation)
+            delivered.append(operation)
             self.cancel()
-            return materialize(host, custody, ordinal)
+            return materialize(host, custody, ordinal, operation)
 
         with patch.object(FunctionToolWorkerHostSession, "_materialize_model_frame", cancelled):
             terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
+        self.assertEqual(delivered, [expected_operation])
         self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(seen, [])
@@ -191,3 +198,28 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(inspection["record"]["run_state"], "running")
         self.assertEqual(inspection["record"]["move_count"], 1)
         self.assertIsNone(inspection["record"]["quarantined_resource"])
+
+
+class FunctionToolComposedModelCancellationTests(unittest.TestCase):
+    def test_cancel_at_composed_model_delivery_withholds_settled_proposal(self):
+        case = FunctionToolCancellationTests()
+        self.addCleanup(case.doCleanups)
+        source = fixture.worker_fixture.WORKER_SOURCE.replace(
+            "context.invoke_bound_tool_model_inference(",
+            "context.invoke_bound_composed_tool_model_inference(",
+        )
+        with patch.object(fixture.worker_fixture, "WORKER_SOURCE", source):
+            case.setUp()
+        invoke = FunctionToolWorkerHostSession.invoke_bound_composed_tool_model_inference
+
+        def select_model(host, **values):
+            case.f.hosts.append(host)
+            case.f.f.owner.harness.set_response(case.f.responses.pop(0))
+            return invoke(host, **values)
+
+        with patch.object(
+            FunctionToolWorkerHostSession,
+            "invoke_bound_composed_tool_model_inference",
+            select_model,
+        ):
+            case._assert_model_delivery_cancellation("tool_model_composed_inference")

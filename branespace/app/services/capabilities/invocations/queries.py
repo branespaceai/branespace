@@ -58,14 +58,10 @@ from branespace.kernel.domain.models.model_embedding import (
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
-    ModelInferenceRequest,
     selected_model_id,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
-)
-from branespace.kernel.domain.models.model_inference_contextual import (
-    ContextualModelInferenceRequest,
 )
 from branespace.kernel.ports.secrets import SecretVault
 
@@ -82,6 +78,7 @@ from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
     _close_escaped_provider_return,
     _is_escaped_provider_return,
+    _typed_model_inference_denied_result,
     handler_missing_result,
     provider_payload_contains_revealed_secret,  # noqa: F401
     result_from_preparation,
@@ -522,6 +519,7 @@ def _invoke_typed_model_inference_provider(
     request_envelope = prepared.request_envelope
     preparation = prepared.preparation
     try:
+        from branespace.app.services.models.inference._bound_contracts import _typed_bound_request
         from branespace.app.services.models.inference.bindings import (
             MODEL_INFER_PRIMARY_PROVIDER_ROLE,
             ModelInferenceProviderBindingContext,
@@ -540,14 +538,7 @@ def _invoke_typed_model_inference_provider(
         if type(expected_authority_scope) is not ModelInferenceAuthorityScope:
             raise ValueError
         expected_authority_scope.__post_init__()
-        typed_request = (
-            ContextualModelInferenceRequest.from_payload(request_envelope.payload)
-            if any(
-                isinstance(block, Mapping) and block.get("type") == "artifact"
-                for block in request_envelope.payload.get("input", ())
-            )
-            else ModelInferenceRequest.from_payload(request_envelope.payload)
-        )
+        typed_request = _typed_bound_request(request_envelope, runtime)
         primary = binding.primary
         scope = expected_authority_scope.payload
         if (
@@ -625,7 +616,7 @@ def _invoke_typed_model_inference_provider(
         if type(handler_ref) is not ProviderHandlerReference:
             raise ValueError
     except AttributeError, KeyError, TypeError, ValueError:
-        return _typed_model_inference_denied_result(prepared)
+        return _typed_model_inference_denied_result(prepared, reason=REVALIDATION_DRIFT_REASON)
 
     return _invoke_provider_handler_membrane(
         preparation=preparation,
@@ -639,45 +630,6 @@ def _invoke_typed_model_inference_provider(
             "connection_type_id"
         ],
         provider_exception_is_outcome_unknown=True,
-    )
-
-
-def _typed_model_inference_denied_result(
-    prepared: PreparedCapabilityProviderInvocation,
-) -> CapabilityProviderInvocationResult:
-    preparation = prepared.preparation
-    app_home = getattr(preparation, "app_home", None)
-    command_name = getattr(preparation, "command_name", CAPABILITY_INVOCATION_COMMAND)
-    command_origin = getattr(preparation, "command_origin", "invalid")
-    caller_plugin_id = getattr(preparation, "caller_plugin_id", "invalid")
-    requested_provider_id = getattr(preparation, "requested_provider_id", None)
-    if not isinstance(app_home, Path):
-        app_home = None
-    if not isinstance(command_name, str) or not command_name:
-        command_name = CAPABILITY_INVOCATION_COMMAND
-    if not isinstance(command_origin, str) or not command_origin:
-        command_origin = "invalid"
-    if not isinstance(caller_plugin_id, str) or not caller_plugin_id:
-        caller_plugin_id = "invalid"
-    if not isinstance(requested_provider_id, str):
-        requested_provider_id = None
-    return CapabilityProviderInvocationResult(
-        app_home=app_home,
-        command_name=command_name,
-        command_origin=command_origin,
-        command_allowed=False,
-        command_reason=REVALIDATION_DRIFT_REASON,
-        caller_plugin_id=caller_plugin_id,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        requested_provider_id=requested_provider_id,
-        invocation_state="unavailable",
-        invocation_reason=REVALIDATION_DRIFT_REASON,
-        preparation=preparation,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
     )
 
 

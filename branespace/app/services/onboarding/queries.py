@@ -295,7 +295,7 @@ def _readiness_blocker(
             phase="source",
             code="source_not_discovered",
         )
-    if requirement != RUNTIME_READINESS:
+    if requirement == "source":
         return None
     if entry.installed is not True:
         return OnboardingReadinessBlockerResult(
@@ -315,7 +315,7 @@ def _readiness_blocker(
             phase="activation",
             code=entry.activation_failure_code or "activation_not_current",
         )
-    if not entry.runtime_loaded:
+    if requirement == RUNTIME_READINESS and not entry.runtime_loaded:
         return OnboardingReadinessBlockerResult(
             plugin_id=plugin_id,
             phase="runtime",

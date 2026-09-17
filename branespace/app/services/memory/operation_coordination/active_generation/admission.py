@@ -9,6 +9,9 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
 )
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryPlanSnapshot,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
     _CertifiedUnpinnedMemoryObserveParticipant,
@@ -386,6 +389,7 @@ def _require_memory_profile_lane_admission_custody_current(
     *,
     admission: _MemoryProfileLaneAdmission,
     custody: _MemoryProfileLaneAdmissionCustody,
+    plan_snapshot: _PreparedMemoryPlanSnapshot | None = None,
 ) -> PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant:
     if (
         type(admission) is not _MemoryProfileLaneAdmission
@@ -431,6 +435,27 @@ def _require_memory_profile_lane_admission_custody_current(
             raise _pin_unavailable()
     else:
         raise _pin_unavailable()
+    if plan_snapshot is not None:
+        if type(plan_snapshot) is not _PreparedMemoryPlanSnapshot:
+            raise _pin_unavailable()
+        plan_snapshot._participant(custody.participant)
+        if admission.selected_resolver is not None and (
+            object.__getattribute__(admission.selected_resolver, "resolver")
+            is not custody.selected_resolver_callable
+        ):
+            raise _pin_unavailable()
+        if custody.pin_state is None:
+            custody.semantic_claim._bind_certified_unpinned_wrapper(
+                participant=custody.participant, operation_nonce=custody.operation_nonce
+            )
+        else:
+            custody.semantic_claim._bind_materialized_wrapper(
+                participant=custody.participant,
+                operation_nonce=custody.operation_nonce,
+                pin_state=custody.pin_state,
+                active_pin=custody.active_pin,
+            )
+        return custody.participant
     participant = _require_memory_profile_lane_matches_sealed_selection(admission)
     if participant is not custody.participant:
         raise _pin_unavailable()

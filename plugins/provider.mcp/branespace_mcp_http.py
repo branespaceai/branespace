@@ -14,6 +14,8 @@ from queue import Empty, Queue
 from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 
+from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
+
 MAX_BYTES = 1_048_576
 MAX_HEADERS = 16_384
 _DNS_SLOTS = BoundedSemaphore(4)
@@ -175,7 +177,7 @@ def prepare_endpoint(value, budget):
     try:
         host, port = _canonical_endpoint(value)
         parsed = urlsplit(value)
-        return Endpoint(host, port, parsed.path, parsed.netloc, _resolve(host, port, budget))
+        return Endpoint(host, port, parsed.path or "/", parsed.netloc, _resolve(host, port, budget))
     except Exception:
         raise TransportRejected from None
 
@@ -194,7 +196,7 @@ def _canonical_endpoint(value):
         or parsed.username is not None
         or parsed.password is not None
         or not 1 <= port <= 65535
-        or not parsed.path.startswith("/")
+        or parsed.path and not parsed.path.startswith("/")
     ):
         raise ValueError
     if any(
@@ -381,11 +383,7 @@ def post(endpoint, body, headers, budget, before_connect, *, observed_raw=None):
             raise TransportRejected
         fields.update(headers)
         if bearer is not None:
-            if (
-                type(bearer) is not str
-                or len(bearer) > 8192
-                or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", bearer)
-            ):
+            if not is_http_bearer_credential(bearer):
                 raise TransportRejected
             fields["Authorization"] = "Bearer " + bearer
         if any(

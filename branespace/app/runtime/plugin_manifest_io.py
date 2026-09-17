@@ -37,12 +37,26 @@ def load_plugin_manifest(
         raise PluginManifestValidationError(
             f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."
         )
-    return _validated_manifest(raw_manifest, phase)
+    result = _validated_manifest(raw_manifest, phase)
+    if isinstance(result, str):
+        raise PluginManifestValidationError(result)
+    return result
 
 
 @lru_cache(maxsize=64, typed=True)
-def _validated_manifest(raw_manifest: bytes, phase: ManifestValidationPhase) -> PluginManifest:
-    """Bounded content memoization of frozen declarations, not live authority."""
+def _validated_manifest(
+    raw_manifest: bytes, phase: ManifestValidationPhase
+) -> PluginManifest | str:
+    """Memoize pure declarations or failure text, never exceptions or live authority."""
+    try:
+        return _decode_and_validate_manifest(raw_manifest, phase)
+    except PluginManifestValidationError as exc:
+        return str(exc)
+
+
+def _decode_and_validate_manifest(
+    raw_manifest: bytes, phase: ManifestValidationPhase
+) -> PluginManifest:
     try:
         value = json.loads(
             raw_manifest.decode("utf-8"),

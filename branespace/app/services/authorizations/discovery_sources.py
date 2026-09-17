@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from branespace.app.services.authorizations.source_admission import (
@@ -9,13 +10,13 @@ from branespace.app.services.authorizations.source_admission import (
     oauth_selection_parents,
     resolve_oauth_source_registration,
 )
-from branespace.app.services.plugin_management.activated_contracts.queries import (
-    list_activated_plugin_contracts,
-)
-from branespace.app.services.plugin_management.lifecycle.queries import activation_statuses_for_home
+from branespace.app.services.authorizations.source_observation import _observe_oauth_sources
 from branespace.app.services.plugin_runtime.authorization_metadata import (
     AuthorizationMetadataRuntimeFacet,
     require_current_metadata_adapter,
+)
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _borrow_published_runtime_sources,
 )
 from branespace.data_layer.sqlite.authorizations.registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
@@ -93,55 +94,65 @@ def inspect_oauth_discovery_source(
     callback_uri,
     connection_id=None,
     consumer_class="remote_mcp",
+    _mounted_runtime=None,
 ):
     """Pure input join under the caller's database snapshot and mounted-generation fence."""
     try:
-        origin, registration = resolve_oauth_source_registration(
-            database=database,
-            home=home,
-            plugin_source_roots=plugin_source_roots,
-            runtime=runtime,
-            source_id=source_id,
-            revision=revision,
-            callback_uri=callback_uri,
-            connection_id=connection_id,
-            consumer_class=consumer_class,
+        sources = (
+            _borrow_published_runtime_sources(
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=_mounted_runtime,
+                runtime=runtime,
+            )
+            if _mounted_runtime is not None
+            else nullcontext(None)
         )
-        expected = oauth_selection_parents(origin, registration)
-        slot_digest = registration_selection_slot(expected)
-        selection = SQLiteAuthorizationRegistrationSelectionStore(
-            database,
-            transactions=transactions,
-            require_choice_current=_inspection_only,
-        ).get_current(slot_digest)
-        if selection is None:
-            raise OAuthDiscoverySourceUnavailable
-        value = selection.payload
-        if any(value[k] != v for k, v in expected.items()):
-            raise OAuthDiscoverySourceUnavailable
-        adapters = _adapter_options(origin, home, plugin_source_roots, runtime)
-        return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
+        with sources as source_inputs:
+            observation = _observe_oauth_sources(
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                database=database,
+                _source_inputs=source_inputs,
+            )
+            origin, registration = resolve_oauth_source_registration(
+                database=database,
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                runtime=runtime,
+                source_id=source_id,
+                revision=revision,
+                callback_uri=callback_uri,
+                connection_id=connection_id,
+                consumer_class=consumer_class,
+                _source_observation=observation,
+            )
+            expected = oauth_selection_parents(origin, registration)
+            slot_digest = registration_selection_slot(expected)
+            selection = SQLiteAuthorizationRegistrationSelectionStore(
+                database,
+                transactions=transactions,
+                require_choice_current=_inspection_only,
+            ).get_current(slot_digest)
+            if selection is None:
+                raise OAuthDiscoverySourceUnavailable
+            value = selection.payload
+            if any(value[k] != v for k, v in expected.items()):
+                raise OAuthDiscoverySourceUnavailable
+            adapters = _adapter_options(origin, runtime, observation)
+            return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
     except Exception:
         raise OAuthDiscoverySourceUnavailable from None
 
 
-def _adapter_options(origin, home, roots, runtime):
+def _adapter_options(origin, runtime, observation):
     source = origin.source_metadata
     adapters = runtime.authorization_metadata_adapters
     if type(adapters) is not tuple or any(
         type(f) is not AuthorizationMetadataRuntimeFacet for f in adapters
     ):
         raise OAuthDiscoverySourceUnavailable
-    catalog = list_activated_plugin_contracts(home=home, plugin_source_roots=roots)
-    statuses, error = activation_statuses_for_home(home)
-    if (
-        error is not None
-        or catalog.lifecycle_error is not None
-        or catalog.activation_error is not None
-        or catalog.source_error_count
-        or catalog.source_conflict_count
-    ):
-        raise OAuthDiscoverySourceUnavailable
+    statuses = observation.activation_statuses
     wanted = {
         "connection_type_owner_plugin_id": origin.connection_owner_plugin_id,
         **{
@@ -169,7 +180,7 @@ def _adapter_options(origin, home, roots, runtime):
             profile_id=source["authorization_profile_id"],
             profile_digest=source["authorization_profile_digest"],
         )
-        owners = tuple(p for p in catalog.activated_plugins if p.plugin_id == facet.plugin_id)
+        owners = tuple(p for p in observation.activated_plugins if p.plugin_id == facet.plugin_id)
         status = statuses.get(facet.plugin_id)
         if (
             actual is not facet

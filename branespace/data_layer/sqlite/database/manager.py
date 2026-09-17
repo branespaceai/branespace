@@ -144,8 +144,11 @@ def connect_existing_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def connect_readonly_database(path: Path) -> sqlite3.Connection:
-    """Open read-only while retaining SQLite's live-database locking."""
+def connect_readonly_database(path: Path, *, check_same_thread: bool = True) -> sqlite3.Connection:
+    """Open read-only while retaining SQLite's live-database locking.
+
+    A caller disabling thread affinity must serialize use and own the close.
+    """
 
     database_file = path.expanduser().resolve()
     connection = sqlite3.connect(
@@ -153,6 +156,7 @@ def connect_readonly_database(path: Path) -> sqlite3.Connection:
         uri=True,
         isolation_level=None,
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+        check_same_thread=check_same_thread,
     )
     connection.row_factory = sqlite3.Row
     try:

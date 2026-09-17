@@ -90,6 +90,7 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         "mcp.catalog.read",
         "mcp.tool.invoke",
         "connection.authorization.oauth.metadata.read",
+        "connection.authorization.oauth.client.setup",
         "connection.authorization.oauth.browser.launch",
         "connection.authorization.oauth.code.exchange",
         "connection.authorization.oauth.token.refresh",

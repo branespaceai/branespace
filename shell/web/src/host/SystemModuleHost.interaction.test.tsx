@@ -6,7 +6,7 @@ import { createBundledSystemModules } from "../bootstrap/bundledSystemModules";
 import { ApiClientError } from "../bridge/apiClient";
 import type { FrontendContributionModule } from "../composition/contracts";
 import { NATIVE_DOM_HOST_ID } from "../composition/hostRegistry";
-import type { BundledSystemModuleRegistration } from "../composition/systemModules";
+import type { BundledSystemModuleRegistration, SystemModuleOpenRequest } from "../composition/systemModules";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
@@ -21,6 +21,67 @@ describe("System bundled module host", () => {
     for (const dispose of activeDisposers.splice(0).reverse()) dispose();
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     document.body.replaceChildren();
+  });
+
+  test("opens the exact requested compiled entry once and requires a new request after close", async () => {
+    const current = moduleNavigationFixture();
+    await waitFor(() => document.body.textContent?.includes("Private Memory manager") === true);
+    expect(current.host.querySelector<HTMLDetailsElement>(".system-menu__modules")?.open).toBe(false);
+    expect(current.loaderInvoked).toHaveBeenCalledOnce();
+    expect(current.requestCloseMenu).toHaveBeenCalledOnce();
+    expect(current.unavailable).not.toHaveBeenCalled();
+    expect(document.querySelector("#system-module-dialog-title")?.textContent).toBe("Memory manager");
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close module manager"]')!.click();
+    await waitFor(() => current.runtimeDisposed.mock.calls.length === 1);
+    current.setRequest({ ...current.request });
+    current.setInventory(readyInventory());
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(false);
+    expect(current.loaderInvoked).toHaveBeenCalledOnce();
+    expect(current.requestCloseMenu).toHaveBeenCalledOnce();
+
+    current.setRequest({ ...current.request, id: 2 });
+    await waitFor(() => current.loaderInvoked.mock.calls.length === 2);
+    await waitFor(() => document.body.textContent?.includes("Private Memory manager") === true);
+    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(true);
+    expect(current.requestCloseMenu).toHaveBeenCalledTimes(2);
+    expect(current.unavailable).not.toHaveBeenCalled();
+  });
+
+  test("holds the request while inventory loads, then opens exactly once when ready", async () => {
+    const current = moduleNavigationFixture({ inventoryLoading: true });
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(current.loaderInvoked).not.toHaveBeenCalled();
+    expect(current.requestCloseMenu).not.toHaveBeenCalled();
+    expect(current.unavailable).not.toHaveBeenCalled();
+    current.setInventory(readyInventory());
+    current.setLoading(false);
+    await waitFor(() => current.loaderInvoked.mock.calls.length === 1);
+    current.setInventory(readyInventory());
+    await waitFor(() => document.body.textContent?.includes("Private Memory manager") === true);
+    expect(current.loaderInvoked).toHaveBeenCalledOnce();
+    expect(current.requestCloseMenu).toHaveBeenCalledOnce();
+    expect(current.unavailable).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["unknown module", { request: { moduleId: "ai.branespace.shell.unknown" } }],
+    ["unknown contribution", { request: { contributionId: "unregistered-manager" } }],
+    ["safe mode", { safeMode: true }],
+    ["missing backend", { inventory: { ...readyInventory(), entries: [] } }],
+    ["missing authority", { authorityAvailable: false }],
+  ])("rejects navigation with %s without loading a runtime", async (_label, options) => {
+    const current = moduleNavigationFixture(options);
+    await waitFor(() => current.unavailable.mock.calls.length === 1);
+    expect(current.loaderInvoked).not.toHaveBeenCalled();
+    expect(current.runtimeDisposed).not.toHaveBeenCalled();
+    expect(current.requestCloseMenu).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(false);
+    current.setRequest({ ...current.request });
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(current.unavailable).toHaveBeenCalledOnce();
+    expect(current.loaderInvoked).not.toHaveBeenCalled();
   });
 
   test("opens a host-owned modal and disposes the runtime when a dependency is lost", async () => {
@@ -629,6 +690,33 @@ describe("System bundled module host", () => {
     expect(confirmation.textContent).toBe("");
   });
 });
+
+function moduleNavigationFixture(options: {
+  readonly request?: Partial<SystemModuleOpenRequest>;
+  readonly inventory?: PluginInventory;
+  readonly inventoryLoading?: boolean;
+  readonly safeMode?: boolean;
+  readonly authorityAvailable?: boolean;
+} = {}) {
+  const request = { id: 1, moduleId: "ai.branespace.shell.memory", contributionId: "manager", ...options.request };
+  const [moduleRequest, setRequest] = createSignal<SystemModuleOpenRequest>(request);
+  const [inventory, setInventory] = createSignal(options.inventory ?? readyInventory());
+  const [loading, setLoading] = createSignal(options.inventoryLoading ?? false);
+  const runtimeDisposed = vi.fn();
+  const loaderInvoked = vi.fn();
+  const requestCloseMenu = vi.fn();
+  const unavailable = vi.fn();
+  const registrations = [registration(runtimeDisposed, () => options.authorityAvailable !== false, loaderInvoked)];
+  const host = document.createElement("div");
+  document.body.append(host);
+  activeDisposers.push(render(() => (
+    <SystemModuleHost registrations={registrations} inventory={inventory()}
+      inventoryError={undefined} inventoryLoading={loading()} safeMode={options.safeMode ?? false}
+      moduleRequest={moduleRequest()} onModuleRequestUnavailable={unavailable}
+      onRequestCloseMenu={requestCloseMenu} onRequestRestoreFocus={() => undefined} />
+  ), host));
+  return { host, request, setRequest, setInventory, setLoading, runtimeDisposed, loaderInvoked, requestCloseMenu, unavailable };
+}
 
 async function mountBundledMemoryManager(
   operations: MemoryManagerOperations,

@@ -28,6 +28,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from .contract_resolution import (
     ConnectionContractResolutionError,
     ConnectionContractResolutionUnavailable,
+    ResolvedConnectionType,
     resolve_activated_connection_type,
     validate_connection_settings_against_schema,
 )
@@ -77,7 +78,15 @@ def resolve_global_default_connection(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
+    _resolved_connection_type: ResolvedConnectionType | None = None,
 ) -> ConnectionDefaultResolutionResult:
+    # Only an app-owned type resolved immediately before this callback-free
+    # read may be shared. Standalone callers still resolve the type freshly.
+    if _resolved_connection_type is not None and (
+        type(_resolved_connection_type) is not ResolvedConnectionType
+        or _resolved_connection_type.connection_type_id != connection_type_id
+    ):
+        raise ConnectionQueryError("activated connection contracts are unavailable.")
     app_home = resolve_home(home)
     db_path = database_path(app_home)
     if not db_path.is_file():
@@ -119,11 +128,15 @@ def resolve_global_default_connection(
         )
 
     try:
-        resolved = resolve_activated_connection_type(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            connection_type_id=default.connection_type_id,
-        )
+        resolved = _resolved_connection_type
+        if resolved is None:
+            resolved = resolve_activated_connection_type(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=default.connection_type_id,
+            )
+        elif resolved.connection_type_id != default.connection_type_id:
+            raise ConnectionContractResolutionError("default connection type mismatch.")
         if record.declaring_plugin_id != resolved.plugin_id:
             raise ConnectionContractResolutionError("default connection declaring plugin mismatch.")
         if record.connection_type_digest != resolved.digest:

@@ -44,10 +44,7 @@ def capture_function_tool_initial_authority(
 
 
 def _capture(prepared):
-    prepared.require_current()
-    authority = FunctionToolProfileAuthority(
-        profile=prepared.profile, computer=prepared.computer, memory=prepared.memory
-    )
+    authority = FunctionToolProfileAuthority.from_initial_consent(prepared)
     try:
         if authority._binding != prepared.binding:
             raise ValueError
@@ -103,9 +100,21 @@ def _participants(prepared):
             codes[contribution.plugin_id] = (
                 SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
             )
+    observations = {}
     for remote in profile.remote_tools:
         tool = remote.binding.payload
-        source = remote._binding_observation().selection.source_binding.payload
+        key = (
+            remote._catalog,
+            tool["observed_catalog_revision"],
+            tool["remote_client_options_snapshot_id"],
+            remote._readiness_revision,
+        )
+        if key not in observations:
+            observations[key] = remote._binding_observation()
+        # The witness is shared only in this capture; each tool still proves
+        # its own operation, retained generation and readiness deadlines.
+        remote._require_binding_observation_current(observations[key])
+        source = observations[key].selection.source_binding.payload
         for name in (
             tool["provider_plugin_id"],
             source["owner_plugin_id"],

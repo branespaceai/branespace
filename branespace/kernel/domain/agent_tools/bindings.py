@@ -204,6 +204,23 @@ def _validate_policy(value: Any, *, remote: bool) -> None:
         _invalid()
 
 
+def _definition_payload(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Project current saved fields; the receiving definition boundary validates them."""
+    return {
+        "tool_alias": f"tool_{value['ordinal']:04d}",
+        **{
+            key: value[key]
+            for key in (
+                "public_name",
+                "public_description",
+                "arguments_schema_digest",
+                "arguments_schema_canonical_json",
+                "definition_digest",
+            )
+        },
+    }
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class SavedToolBinding:
     payload: Mapping[str, Any]
@@ -274,21 +291,7 @@ class SavedToolBinding:
         else:
             require_identifier(value["projection_id"])
         _validate_policy(value["effective_policy"], remote=remote)
-        definition = AgentToolDefinition(
-            {
-                "tool_alias": f"tool_{value['ordinal']:04d}",
-                **{
-                    key: value[key]
-                    for key in (
-                        "public_name",
-                        "public_description",
-                        "arguments_schema_digest",
-                        "arguments_schema_canonical_json",
-                        "definition_digest",
-                    )
-                },
-            }
-        )
+        definition = AgentToolDefinition(_definition_payload(value))
         if (value["result_schema_digest"] is None) != (
             value["result_schema_canonical_json"] is None
         ):
@@ -328,21 +331,7 @@ class SavedToolBinding:
 
     @property
     def definition(self) -> AgentToolDefinition:
-        return AgentToolDefinition(
-            {
-                "tool_alias": f"tool_{self.payload['ordinal']:04d}",
-                **{
-                    key: self.payload[key]
-                    for key in (
-                        "public_name",
-                        "public_description",
-                        "arguments_schema_digest",
-                        "arguments_schema_canonical_json",
-                        "definition_digest",
-                    )
-                },
-            }
-        )
+        return AgentToolDefinition(_definition_payload(self.payload))
 
     def request_commitment(self, arguments: Any) -> str:
         schema = AgentToolArgumentsSchema.from_canonical_json(

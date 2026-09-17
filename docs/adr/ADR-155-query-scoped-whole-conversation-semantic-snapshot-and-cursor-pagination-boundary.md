@@ -12,10 +12,12 @@ remain progressively reachable beyond one twenty-four-result response without
 making an unbounded browser query, persistent semantic index, or Core-owned
 ranking algorithm.
 
-Amended by ADR-156 on 2026-09-04. The query-scoped v2 snapshot lanes and their
-256-target bounds remain unchanged. The separate relevance federation admits
-persistent authority-affine projections, background indexing, and broader
-declared brane facets without reinterpreting an existing contract or cursor.
+Amended by ADR-156 on 2026-09-04, updated on 2026-09-10: the active message
+surface uses provider-owned indexed retrieval over the entire retained focus
+and candidate corpus. The former lexical provider snapshot is retired before
+publication. A bounded 256-result presentation snapshot and opaque cursor pages
+remain; that presentation bound no longer truncates the candidate corpus before
+ranking. Cursors validate focus, corpus, feedback, generation and current authority.
 
 Amended by ADR-157 on 2026-09-04. Existing v2 provider snapshots remain
 text-only; image-only discovery is admitted only through ADR-156 relevance

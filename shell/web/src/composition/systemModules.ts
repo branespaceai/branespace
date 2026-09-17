@@ -3,6 +3,12 @@ import type {
   FrontendModuleLoader,
 } from "./contracts";
 
+export interface SystemModuleOpenRequest {
+  readonly id: number;
+  readonly moduleId: string;
+  readonly contributionId: string;
+}
+
 export interface HostDestructiveConfirmationRequest<Result> {
   readonly title: string;
   readonly subject: string;

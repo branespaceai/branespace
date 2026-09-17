@@ -1,6 +1,7 @@
 import {
   For,
   Show,
+  createEffect,
   createMemo,
   createSignal,
   onCleanup,
@@ -18,6 +19,7 @@ import {
 } from "../bridge/stableShellAuthority";
 import type { ShellBootstrapResult } from "../bootstrap/trustedShellBootstrap";
 import { createBundledSystemModules } from "../bootstrap/bundledSystemModules";
+import { createAgenticRunDefaultsState } from "../bootstrap/agenticRunDefaultsState";
 import type {
   FullRestartRecoveryNotice,
   ManagedRuntimeReconciler,
@@ -68,7 +70,9 @@ export function ShellRoot(props: ShellRootProps) {
   const authority =
     session === undefined
       ? undefined
-      : createStableShellAuthorityController(session, recovery);
+      : createStableShellAuthorityController(session, recovery, {
+          runtimeKind: import.meta.env.DEV ? "development" : "installed",
+        });
   const initialAuthoritySnapshot = authority?.snapshot();
   const [authorityState, setAuthorityState] = createSignal<ShellAuthorityState>(
     initialAuthoritySnapshot?.state ?? "unpaired",
@@ -121,6 +125,8 @@ export function ShellRoot(props: ShellRootProps) {
 
   const recoveryRegion = () => (
     <ShellRecoveryRegion
+      bootstrapUnavailable={session === undefined}
+      manualReconnect={authorityState() === "reconnecting" && recovery === undefined}
       guidance={recoveryGuidance()}
       notice={recoveryNotice()}
       noticeError={recoveryNoticeError()}
@@ -146,6 +152,8 @@ export function ShellRoot(props: ShellRootProps) {
 }
 
 interface ShellRecoveryRegionProps {
+  bootstrapUnavailable: boolean;
+  manualReconnect: boolean;
   guidance: ShellAuthorityRecoveryGuidance | undefined;
   notice: FullRestartRecoveryNotice | undefined;
   noticeError: string | undefined;
@@ -155,6 +163,29 @@ interface ShellRecoveryRegionProps {
 function ShellRecoveryRegion(props: ShellRecoveryRegionProps) {
   return (
     <div class="shell-recovery-region">
+      <Show when={props.bootstrapUnavailable}>
+        <div class="status-message" data-shell-connect-browser role="alert">
+          <span>
+            This browser is not connected to Branespace. Try reconnecting, or use
+            a browser pairing link from Branespace. Your saved work and setup
+            remain on this computer.
+          </span>
+          <a class="system-action system-action--quiet" href={window.location.href}>
+            Reconnect
+          </a>
+        </div>
+      </Show>
+      <Show when={props.manualReconnect}>
+        <div class="status-message" data-shell-manual-reconnect role="alert">
+          <span>
+            Reload this page to reconnect to Branespace. Your saved work and
+            setup remain on this computer.
+          </span>
+          <a class="system-action system-action--quiet" href={window.location.href}>
+            Reload page
+          </a>
+        </div>
+      </Show>
       <Show when={props.guidance}>
         {(guidance) => (
           <div
@@ -217,7 +248,11 @@ interface ProductShellProps extends ShellApplicationProps {
 }
 
 function ProductShell(props: ProductShellProps) {
+  const runDefaults = createAgenticRunDefaultsState();
+  createEffect(() => runDefaults.setAuthority(props.commands));
+  onCleanup(() => runDefaults.dispose());
   const systemModules = createBundledSystemModules({
+    agenticRunDefaults: () => props.commands ? runDefaults.operations : undefined,
     memoryManager: () => props.commands,
     defaultConnectionCredentials: () => props.commands,
   });
@@ -225,11 +260,13 @@ function ProductShell(props: ProductShellProps) {
     <div class="shell-root shell-root--product">
       <main class="shell-main">
         <ProductSurfaceHost
+          agenticRunDefaults={runDefaults.source}
           onboarding={props.commands}
           pluginLifecycle={props.commands}
           recoveryRegion={props.recoveryRegion}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
           pluginSettings={props.commands}
+          memoryRebuilds={props.commands}
           pluginRegistries={props.commands}
           connections={props.commands}
           remoteTools={props.commands}
@@ -242,6 +279,7 @@ function ProductShell(props: ProductShellProps) {
           domainRecords={props.commands}
           pluginViews={props.commands}
           spatialSemanticRecords={props.commands}
+          feedback={props.commands}
           workspaceCommands={props.workspaceCommands}
           workspaceAuthorityState={props.workspaceAuthorityState}
           systemModules={systemModules}

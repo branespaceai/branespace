@@ -53,6 +53,32 @@ from tests.support.architecture.web_shell import (
 )
 from tests.support.plugins.catalog import conformance_plugin_directory
 
+# ADR-160's exact OAuth surface is separate from connection CRUD.
+OAUTH_ROUTE_METHODS = frozenset(
+    (f"/connections/{{connection_id}}/oauth/{action}", "post")
+    for action in (
+        "prepare",
+        "select",
+        "inspect",
+        "decide",
+        "actions/disconnect",
+        "actions/cancel",
+        "actions/reconcile",
+    )
+)
+
+# ADR-159/160 compose registered runtime and credential custody here. These
+# are effect owners, not the inert connection lifecycle service.
+REMOTE_EFFECT_COMPOSITION = {
+    "remote_catalog_authority.py",
+    "remote_catalog_bindings.py",
+    "remote_catalog_discovery.py",
+    "remote_client_options.py",
+    "remote_sources.py",
+    "remote_catalog_credentials.py",
+    "remote_tool_credentials.py",
+}
+
 
 class ConnectionLifecycleArchitectureTests(unittest.TestCase):
     def test_connection_route_mutation_guard_allows_read_only_connection_routes(
@@ -201,6 +227,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                     allowed_routes=(
                         ADR_074_CONNECTION_MUTATION_ROUTE_METHODS
                         | ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
+                        | OAUTH_ROUTE_METHODS
                     ),
                 )
             )
@@ -224,6 +251,13 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                     )
 
         self.assertEqual(offenders, [])
+
+    def test_oauth_route_inventory_remains_exact(self):
+        path = HTTP_FEATURES_ROOT / "connections/oauth_routes.py"
+        self.assertEqual(
+            registered_http_mutating_route_path_methods(path),
+            frozenset(("/api/v1" + route, method) for route, method in OAUTH_ROUTE_METHODS),
+        )
 
     def test_connection_lifecycle_paths_do_not_import_top_level_plugins_package(
         self,
@@ -259,6 +293,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                 "onboarding.py",
                 "secret_cleanup.py",
             }
+            and path.name not in REMOTE_EFFECT_COMPOSITION
         )
         data_layer_paths = tuple(
             sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
@@ -323,6 +358,8 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
         onboarding_bridge_paths = {
             SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.ts",
             SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.test.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "connectionClient.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "connectionClient.test.ts",
         }
         default_credential_route_literals = (
             "/api/v1/connections/default-credential-status",

@@ -6,6 +6,7 @@ import type {
   RuntimeReconciliation,
 } from "../contracts/pluginLifecycle";
 import type { TrustedRouteClient } from "./trustedRouteClient";
+import { createSkillOperations } from "./skillsClient";
 
 const MAX_RESPONSE_BYTES = 16_384;
 const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
@@ -15,6 +16,7 @@ export function createPluginLifecycleOperations(
   client: TrustedRouteClient,
 ): PluginLifecycleOperations {
   return Object.freeze({
+    skills: createSkillOperations(client),
     installPlugin: (options: PluginLifecycleMutationOptions) =>
       mutatePlugin(client, "install", options),
     enablePlugin: (options: PluginLifecycleMutationOptions) =>

@@ -224,7 +224,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 165)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 167)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -234,7 +234,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `165`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `167`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -548,7 +548,7 @@ class ProjectMetadataTests(unittest.TestCase):
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.ollama",
-                "ai.branespace.spatial.local_lexical",
+                "ai.branespace.relevance.local_vector",
             }
         )
         self.assertEqual(
@@ -738,6 +738,16 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         self.assertIn("never invokes destructive view retirement", decision)
         self.assertIn("unmounts privileged ADR-153 iframe contexts", decision)
 
+    def test_development_entry_uses_durable_binding_without_implicit_pairing(self) -> None:
+        decision = self.normalized()
+        self.assertIn("In-place amendment, 2026-09-13", decision)
+        self.assertIn("an existing different origin is a conflict", decision)
+        self.assertIn("onboarding-completed state cannot authorize migration", decision)
+        start = (PROJECT_ROOT / "shell/web/src/bootstrap/startShell.tsx").read_text()
+        self.assertNotIn("development_reattachment_v1", start)
+        proxy = (PROJECT_ROOT / "shell/web/vite.config.ts").read_text()
+        self.assertIn("server.middlewares.use(validateDevelopmentShellProxy)", proxy)
+
     def test_browser_binding_companion_fixes_protocol_crypto_and_projection(self) -> None:
         companion = self.normalized(BROWSER_BINDING_COMPANION_FILE)
 
@@ -770,8 +780,8 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `165`", register)
-        self.assertIn("The next eligible number is `165`", legacy)
+        self.assertIn("The next eligible number is `167`", register)
+        self.assertIn("The next eligible number is `167`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
@@ -798,6 +808,9 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
             "durably proven successful projection",
             "Only a Core child launched by the installed Web Shell supervisor",
             "manual development-runtime restart required",
+            "development retains manual runtime ownership even with ADR-162 v2 browser recovery",
+            "distinguishes development from installed runtime independently of credential version",
+            "Ambiguous results or failed hold cleanup remain locked in both modes",
             "`release_replaced`",
             "marks the request only after durable lifecycle success",
             "after response handling returns or raises",
@@ -920,8 +933,8 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-162 -> ADR-164", register)
         self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
-        self.assertIn("The next eligible number is `165`", register)
-        self.assertIn("The next eligible number is `165`", legacy)
+        self.assertIn("The next eligible number is `167`", register)
+        self.assertIn("The next eligible number is `167`", legacy)
         for clause in (
             "only after an authenticated plugin lifecycle command has durably succeeded",
             "request is one-shot and occurs only after durable lifecycle success",

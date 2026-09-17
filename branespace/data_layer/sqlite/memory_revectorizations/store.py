@@ -115,6 +115,15 @@ class SQLiteMemoryRevectorizeJobAuthorizationStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def latest_job_id(self, *, provider_id: str, memory_scope_id: str) -> str | None:
+        row = self._connection.execute(
+            """SELECT job_id FROM memory_revectorization_job_authorizations
+               WHERE provider_id = ? AND memory_scope_id = ?
+               ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+            (provider_id, memory_scope_id),
+        ).fetchone()
+        return None if row is None else row["job_id"]
+
     def create(
         self,
         *,

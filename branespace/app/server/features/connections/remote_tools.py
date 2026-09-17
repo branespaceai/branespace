@@ -61,7 +61,9 @@ class AppRemoteToolEndpoint:
             home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
         )
         self._source_commands = CustomRemoteSourceCommands(
-            home=app_home, plugin_source_roots=plugin_source_roots
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
         )
 
     def list_sources(self, **query):

@@ -41,14 +41,57 @@ const publicSession = {
   expires_at: "2026-09-08T10:05:00Z",
 };
 
-function descriptor(value: unknown = publicSession) {
+function descriptor(value: unknown = publicSession, parentMetadata = parent) {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T10:02:00Z"));
-  return parseToolPresenterDescriptor(value, parent, GENERATION, JOB);
+  return parseToolPresenterDescriptor(value, parentMetadata, GENERATION, JOB);
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe("Job-specific tool presenter", () => {
+  test("accepts the browser v2 parent interval without changing the v1 child descriptor", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T10:02:00Z"));
+    const browserParent = {
+      ...parent,
+      issuedAt: parent.issuedAt.replace("Z", ".000000Z"),
+      expiresAt: parent.expiresAt.replace("Z", ".000000Z"),
+    };
+    const child = { ...publicSession, issued_at: parent.issuedAt, expires_at: parent.expiresAt };
+    const parsed = parseToolPresenterDescriptor(child, browserParent, GENERATION, JOB);
+    expect(parsed).toEqual(child);
+    expect(canonicalJsonV1Bytes({ ...parsed })).toEqual(canonicalJsonV1Bytes(child));
+    expect(browserParent.issuedAt).toBe("2026-09-08T10:00:00.000000Z");
+    expect(browserParent.expiresAt).toBe("2026-09-08T10:10:00.000000Z");
+  });
+
+  test("preserves exact microsecond parent containment and rejects malformed parent timestamps", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-08T10:02:00Z"));
+    const child = { ...publicSession, issued_at: parent.issuedAt, expires_at: parent.expiresAt };
+    const browserParent = {
+      ...parent, issuedAt: parent.issuedAt.replace("Z", ".000000Z"), expiresAt: parent.expiresAt.replace("Z", ".000000Z"),
+    };
+    for (const change of [
+      { issuedAt: "2026-09-08T10:00:00.000001Z" },
+      { expiresAt: "2026-09-08T10:09:59.999999Z" },
+    ]) {
+      expect(() => parseToolPresenterDescriptor(child, { ...browserParent, ...change }, GENERATION, JOB)).toThrow();
+    }
+    expect(parseToolPresenterDescriptor(child, {
+      ...browserParent, issuedAt: "2026-09-08T09:59:59.999999Z", expiresAt: "2026-09-08T10:10:00.000001Z",
+    }, GENERATION, JOB)).toEqual(child);
+    for (const malformed of [
+      "2026-09-08T10:00:00.000Z", "2026-09-08T10:00:00.00000Z", "2026-09-08T10:00:00.0000000Z",
+      "2026-09-08T10:00:00+00:00", "2026-09-08T10:00:00.000000z", "2026-02-31T10:00:00.000000Z",
+      "2026-09-08T24:00:00.000000Z", "2026-09-08T10:00:00.000000Z\n", "2026-09-08T10:00:00Z\n",
+    ]) {
+      for (const field of ["issuedAt", "expiresAt"] as const) {
+        expect(() => parseToolPresenterDescriptor(child, { ...browserParent, [field]: malformed }, GENERATION, JOB)).toThrow();
+      }
+    }
+    expect(() => parseToolPresenterDescriptor({ ...child, issued_at: browserParent.issuedAt }, browserParent, GENERATION, JOB)).toThrow();
+    expect(() => parseToolPresenterDescriptor({ ...child, expires_at: browserParent.expiresAt }, browserParent, GENERATION, JOB)).toThrow();
+  });
+
   test("matches the Core HKDF-Expand preimage and keeps both keys non-extractable", async () => {
     const metadata = descriptor();
     const rootKey = await crypto.subtle.importKey(
@@ -110,7 +153,10 @@ describe("Job-specific tool presenter", () => {
     );
   });
 
-  test("rejects foreign provenance, extra signing material and expired descriptors", () => {
+  test.each(["whole-second", "browser v2"])("rejects foreign provenance, extra signing material and expired descriptors with a %s parent", format => {
+    const parentMetadata = format === "browser v2" ? {
+      ...parent, issuedAt: parent.issuedAt.replace("Z", ".000000Z"), expiresAt: parent.expiresAt.replace("Z", ".000000Z"),
+    } : parent;
     for (const change of [
       { job_id: CHILD_ID },
       { host_generation_id: JOB },
@@ -130,12 +176,12 @@ describe("Job-specific tool presenter", () => {
       { issued_at: "2026-09-08T10:01:00.000Z" },
       { expires_at: "2026-02-31T10:05:00Z" },
     ]) {
-      expect(() => descriptor({ ...publicSession, ...change })).toThrow(
+      expect(() => descriptor({ ...publicSession, ...change }, parentMetadata)).toThrow(
         "presenter is unavailable",
       );
     }
     const source = { ...publicSession };
-    const parsed = descriptor(source);
+    const parsed = descriptor(source, parentMetadata);
     source.job_id = CHILD_ID;
     expect(parsed.job_id).toBe(JOB);
     expect(Object.isFrozen(parsed)).toBe(true);

@@ -13,7 +13,6 @@ from branespace.app.runtime.plugin_sources import (
 from branespace.app.services.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
-    resolve_domain_record_authority,
 )
 from branespace.app.services.domain_records.catalog import (
     ActivatedDomainRecordType,
@@ -64,6 +63,7 @@ from branespace.kernel.services.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
 
+from .canonical_sources import is_message_source, resolve_canonical_source_authority
 from .catalog import RelevanceSourceCatalogUnavailable, list_activated_relevance_sources
 from .host_projection_authorization import (
     build_relevance_host_projection_maintenance_authority_scope,
@@ -368,27 +368,13 @@ class RelevanceHostProjectionPlanner:
         SealedRelevanceRoute,
         RelevanceHostLocalSourceCoordinate,
     ]:
-        if not records:
-            raise RelevanceHostProjectionRouteDrifted(
-                "relevance source has no current domain-record declaration"
-            )
-        activated = records[0]
-        if any(
-            item.authority != activated.authority
-            or item.plugin_version != source.source_plugin_version
-            or item.manifest_digest != source.source_manifest_digest
-            or item.runtime_artifact_revision != source.source_runtime_artifact_revision
-            for item in records
-        ):
-            raise RelevanceHostProjectionRouteDrifted(
-                "relevance record declarations no longer share one authority"
-            )
         try:
-            selected = resolve_domain_record_authority(
+            selected = resolve_canonical_source_authority(
                 app_home=self._app_home,
-                activated=activated,
+                source=source,
+                records=records,
             )
-        except DomainRecordAuthorityUnavailable as exc:
+        except (DomainRecordAuthorityUnavailable, ValueError) as exc:
             if not isinstance(exc.__cause__, PluginSettingsQueryError):
                 raise RelevanceHostProjectionRouteDrifted(
                     "relevance source authority is no longer current"
@@ -497,6 +483,13 @@ class RelevanceHostProjectionPlanner:
         prepared: PreparedRelevanceHostProjection,
     ) -> None:
         for facet in prepared.source.semantic_facets:
+            if is_message_source(prepared.source):
+                if (
+                    facet.material_kind is not SemanticMaterialKind.TEXT
+                    or facet.representation_recipe_id != "message.text.v1"
+                ):
+                    raise RelevanceHostProjectionRouteDrifted("message facet is unsupported")
+                continue
             if (
                 facet.material_kind is not SemanticMaterialKind.TEXT
                 or facet.representation_recipe_id != TEXT_FIELD_REPRESENTATION_RECIPE_ID

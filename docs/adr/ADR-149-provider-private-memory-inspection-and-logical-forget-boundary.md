@@ -33,6 +33,9 @@ Amends: ADR-040, ADR-121
 Builds on ADR-004, ADR-006, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
 ADR-064, ADR-117, ADR-118, and ADR-126.
 
+Amended in place on 2026-09-13: ADR-159's host-owned Agentic Engine request-default manager is a third compiled
+consumer of the same exact-dependency and narrow-facade convention. It adds no installed-plugin frontend lane.
+
 ## Context
 
 ADR-121 gives each selected Memory provider private authority over its own
@@ -192,6 +195,12 @@ Every later bundled manager requires deliberate compiled Shell source, an
 exact dependency, and the smallest manager-specific typed facade. Installing,
 activating, or loading a backend plugin cannot register a menu item or transfer
 frontend authority by itself.
+
+The Agentic Engine settings manager is compiled with the Shell and depends on the exact active
+`ai.branespace.core.agentic_engine` backend. Its facade has only inspect and compare-and-replace operations
+for ADR-159's host-owned saved request defaults. It receives no settings namespace, capability invoker,
+generic transport, permission writer, or plugin object. The host owns direct module navigation, availability,
+safe-mode fences, dialog lifecycle, and focus restoration just as for the other compiled managers.
 
 This placement does not admit executable frontend bytes from installed
 plugins, a public frontend manifest family, marketplace UI, dynamic URL,

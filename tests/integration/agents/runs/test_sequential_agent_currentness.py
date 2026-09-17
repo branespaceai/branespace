@@ -665,7 +665,7 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
             ),
             patch.object(
                 computer_currentness_module,
-                "load_plugin_runtime_providers",
+                "_require_mounted_runtime_current",
                 return_value=loading,
             ),
             patch.object(

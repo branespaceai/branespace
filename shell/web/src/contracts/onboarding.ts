@@ -4,7 +4,7 @@ export interface OnboardingPluginStatus {
   readonly pluginId: string;
   readonly label: string;
   readonly required: boolean;
-  readonly readinessRequirement: "source" | "runtime";
+  readonly readinessRequirement: "source" | "activation" | "runtime";
   readonly sourceDiscovered: boolean;
   readonly installed: boolean | null;
   readonly enabled: boolean | null;

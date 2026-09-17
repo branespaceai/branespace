@@ -180,7 +180,11 @@ class SequentialAgentRunCompositionPresetService:
                 )
             current_default = (
                 self._presets.get_default()
-                if family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
+                if family
+                in {
+                    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+                    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+                }
                 else None
             )
             exact_current_default = (
@@ -296,7 +300,11 @@ class SequentialAgentRunCompositionPresetService:
                 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
                 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
             )
-            if not is_restart_stable_selection_upgrade:
+            is_tool_selection_upgrade = family_transition == (
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+                SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+            )
+            if not (is_restart_stable_selection_upgrade or is_tool_selection_upgrade):
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
                     "composition preset family replacement requires an exact successor."
                 )
@@ -472,10 +480,10 @@ class SequentialAgentRunCompositionPresetService:
         with self._transactions.transaction():
             preset = self._required_active(preset_id)
             self._require_revision(preset, expected_revision)
-            if (
-                sequential_preset_family(preset.document)
-                != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
-            ):
+            if sequential_preset_family(preset.document) not in {
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+                SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+            }:
                 raise SequentialAgentRunCompositionPresetRevisionConflict(
                     "historical sequential composition presets cannot become the default."
                 )

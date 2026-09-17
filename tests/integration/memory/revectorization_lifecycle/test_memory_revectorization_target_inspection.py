@@ -73,26 +73,38 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             eligibility.model_id = "changed"
 
-    def test_rejects_cloud_null_duplicate_malformed_and_non_embedding_runtime_evidence(
+    def test_cloud_and_saved_credentials_are_eligible_without_options_or_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, runtime, calls = _ollama_runtime(Path(tmpdir))
+            authority = replace(
+                _embedding_authority(runtime),
+                provider_class="cloud_api",
+                data_egress_class="external_provider",
+            )
+            runtime = replace(runtime, model_embedding_authorities=(authority,))
+            with patch(
+                "branespace.app.services.memory.revectorizations.queries.resolve_activated_connection_type",
+                return_value=_resolved_connection(
+                    required=frozenset({"token"}), allowed=frozenset({"token"})
+                ),
+            ):
+                result = _inspect_memory_revectorization_target_eligibility(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    runtime_snapshot=runtime,
+                    provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,
+                    model_id=OLLAMA_EMBEDDING_MODEL_ID,
+                )
+            self.assertEqual(result.provider_class, "cloud_api")
+            self.assertEqual(calls, [])
+
+    def test_rejects_null_duplicate_malformed_and_non_embedding_runtime_evidence(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, runtime, resolver_calls = _ollama_runtime(Path(tmpdir))
             authority = _embedding_authority(runtime)
             invalid_runtimes_and_provider_ids = (
-                (
-                    replace(
-                        runtime,
-                        model_embedding_authorities=(
-                            replace(
-                                authority,
-                                provider_class="cloud_api",
-                                data_egress_class="external_provider",
-                            ),
-                        ),
-                    ),
-                    OLLAMA_EMBEDDING_PROVIDER_ID,
-                ),
                 (
                     replace(
                         runtime,
@@ -138,17 +150,12 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
         resolve_connection_type.assert_not_called()
         self.assertEqual(resolver_calls, [])
 
-    def test_rejects_secretful_foreign_wrong_malformed_and_duplicate_connection_evidence(
+    def test_rejects_foreign_wrong_malformed_and_duplicate_connection_evidence(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, runtime, resolver_calls = _ollama_runtime(Path(tmpdir))
             connection_cases = (
-                _resolved_connection(required=frozenset(), allowed=frozenset({"token"})),
-                _resolved_connection(
-                    required=frozenset({"token"}),
-                    allowed=frozenset({"token"}),
-                ),
                 _resolved_connection(plugin_id="ai.branespace.provider.foreign"),
                 _resolved_connection(
                     connection_type_id="ai.branespace.provider.ollama.connection.other"

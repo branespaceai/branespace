@@ -29,15 +29,17 @@ export interface OAuthConnectionOperations {
     readonly expectedSourceRevision: number | null;
     readonly consumerClass?: "remote_mcp" | "typed_capability";
     readonly replaceExisting: boolean;
+    readonly configureClient?: boolean;
   }): Promise<OAuthSetupView>;
   selectOAuthSetup(options: OAuthTarget & {
     readonly requestId: string;
     readonly optionId: string;
     readonly allowRefresh: boolean;
+    readonly clientSetupInput?: OAuthClientSetupInput;
   }): Promise<OAuthSetupView>;
   decideOAuthSetup(options: OAuthTarget & {
     readonly requestId: string;
-    readonly review: OAuthReview;
+    readonly review: OAuthReview | OAuthClientSetupView;
     readonly decision: "approve" | "deny";
   }): Promise<OAuthSetupView>;
   disconnectOAuth(options: OAuthTarget & {
@@ -74,10 +76,39 @@ export interface OAuthReview {
   readonly display_text: string;
 }
 
+export type OAuthClientSetupInput = { readonly cancel: true } | { readonly issuer: string } | {
+  readonly method: "metadata_document" | "dynamic" | "manual";
+  readonly client_id: string | null;
+  readonly metadata_uri: string;
+  readonly scopes: readonly string[];
+};
+
+export interface OAuthClientSetupView {
+  readonly operation_id: string;
+  readonly record_digest: string;
+  readonly rendering_digest: string;
+  readonly state: "metadata_review" | "reading_metadata" | "issuer_selection" | "client_configuration" | "registration_review" | "registering" | "ready" | "declined" | "failed_no_effect" | "outcome_unknown";
+  readonly configuration?: {
+    readonly issuers: readonly string[];
+    readonly issuer: string | null;
+    readonly methods: readonly ("metadata_document" | "dynamic" | "manual")[];
+    readonly metadata_uri: string;
+    readonly scopes: readonly string[];
+  } | null;
+  readonly display_text: string;
+  readonly presenter_session_id: string;
+  readonly host_generation_id: string;
+  readonly nonce: string;
+  readonly issued_at_epoch_ms: number;
+  readonly expires_at_epoch_ms: number;
+  readonly reason: string | null;
+}
+
 export interface OAuthSetupView {
   readonly connectionId: string;
   readonly requestId: string | null;
-  readonly step: "idle" | "registration" | "options" | "review";
+  readonly step: "idle" | "registration_required" | "client_setup" | "registration" | "options" | "review";
+  readonly clientSetup?: OAuthClientSetupView | null;
   readonly registrationOptions?: {
     readonly expiresAtEpochMs: number;
     readonly items: readonly {

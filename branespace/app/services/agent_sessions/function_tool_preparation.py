@@ -30,6 +30,7 @@ from branespace.app.services.agent_runs.sequential.preparation_surface import (
     _web_presenter_context,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
     prepare_function_tool_profile,
 )
@@ -50,6 +51,10 @@ class FunctionToolRunRolesUnavailable(RuntimeError):
     """Content-free pre-Run refusal; no implied settlement or retry authority."""
 
 
+class FunctionToolRunRolesToolsChanged(FunctionToolRunRolesUnavailable):
+    """Profile preparation stopped because its saved catalog lineage changed."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class PreparedFunctionToolRunRoles:
     profile: PreparedFunctionToolProfile = field(repr=False)
@@ -66,21 +71,21 @@ class PreparedFunctionToolRunRoles:
             if self._owner_thread != get_ident():
                 raise ValueError
             self._scope._run_while_active(self._require_current)
+        except FunctionToolProfileToolsChanged:
+            raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
         except Exception:
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
 
     def _require_current(self):
-        if datetime.now(UTC) >= self._challenge_expires:
-            raise ValueError
-        _surface_authority_scope(self._surface, app_home=self.profile.home)
-        _resolve_presenter_session(
-            self._surface,
-            mounted_runtime=self.profile.mounted_runtime,
-            challenge_expires=self._challenge_expires,
-            delegation_lifetime_seconds=self.computer.policy.payload["delegation_lifetime_seconds"],
+        self._require_context_current()
+        self.profile.require_binding_current(
+            self.binding, computer=self.computer, memory=self.memory
         )
-        if self.profile.bind(computer=self.computer, memory=self.memory) != self.binding:
+
+    def _require_context_current(self):
+        if self._owner_thread != get_ident():
             raise ValueError
+        _require_role_context(self.profile, self.computer, self._surface, self._challenge_expires)
 
     def __repr__(self):
         return "<private prepared function-tool Run roles>"
@@ -93,6 +98,18 @@ class PreparedFunctionToolRunRoles:
 
     def __reduce_ex__(self, protocol):
         raise TypeError(_UNAVAILABLE)
+
+
+def _require_role_context(profile, computer, surface, expires):
+    if datetime.now(UTC) >= expires:
+        raise ValueError
+    _surface_authority_scope(surface, app_home=profile.home)
+    _resolve_presenter_session(
+        surface,
+        mounted_runtime=profile.mounted_runtime,
+        challenge_expires=expires,
+        delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
+    )
 
 
 def prepare_function_tool_cli_roles(**selectors):
@@ -217,17 +234,23 @@ def _prepare_roles(
                     observe_selection=selections[1],
                 )
                 resources.callback(memory.revoke)
+
+            def checked_binding():
+                _require_role_context(profile, computer, surface, expires)
+                return profile.bind(computer=computer, memory=memory)
+
             roles = PreparedFunctionToolRunRoles(
                 profile,
                 computer,
-                profile.bind(computer=computer, memory=memory),
+                scope._run_while_active(checked_binding),
                 scope,
                 surface,
                 expires,
                 get_ident(),
                 memory,
             )
-            roles.require_current()
+        except FunctionToolProfileToolsChanged:
+            raise FunctionToolRunRolesToolsChanged("profile_tools_changed") from None
         except Exception:
             raise FunctionToolRunRolesUnavailable(_UNAVAILABLE) from None
         yield roles

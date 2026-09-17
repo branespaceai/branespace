@@ -279,17 +279,17 @@ panels remain developer-only.
 
 Vite uses port `5173` with `strictPort: true`. If the port is already occupied,
 first determine whether the expected Shell is already running and reuse it when
-appropriate. If an alternate port is genuinely required, Core's trusted Shell
-origin must use that exact same origin. Stop Core, restart it with
-`--shell-url http://127.0.0.1:5174/`, and then start Vite explicitly:
+appropriate. A development home retains its exact paired Shell origin, including
+the port. For an alternate-port experiment, use a separate disposable home with
+Core's `--shell-url http://127.0.0.1:5174/`, then start Vite explicitly:
 
 ```sh
 BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev -- --port 5174
 ```
 
 Open only the new one-time trusted launch URL printed by that Core process.
-Changing Vite's port without changing Core's `--shell-url` produces an origin
-mismatch and cannot create trusted Shell authority.
+Changing Vite's port does not rebind an existing home's origin. A conflicting
+`--shell-url` fails closed; restarting the same home does not replace its pairing.
 
 ## JetBrains / PyCharm
 

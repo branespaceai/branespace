@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from ._ceremony_approvals import ceremony_allows_granted_scopes
 from ._operations import positive_integer
 from ._registration import _scopes
 from ._values import (
@@ -57,7 +58,8 @@ class OAuthCredentialBundleMetadata:
     payload: object
 
     def __post_init__(self):
-        v = record(bounded_value(self.payload, maximum_bytes=16384), _BUNDLE_FIELDS)
+        payload = bounded_value(self.payload, maximum_bytes=16384)
+        v = record(payload, _BUNDLE_FIELDS)
         if (
             v["schema_id"] != BUNDLE_METADATA_SCHEMA_ID
             or type(v["schema_version"]) is not int
@@ -73,7 +75,7 @@ class OAuthCredentialBundleMetadata:
         _scopes(v["granted_scopes"])
         if not 0 < v["expires_at_epoch_ms"] - v["issued_at_epoch_ms"] <= 86400000:
             _invalid()
-        object.__setattr__(self, "payload", bounded_value(v, maximum_bytes=16384))
+        object.__setattr__(self, "payload", payload)
 
     @property
     def digest(self):
@@ -189,7 +191,9 @@ class OAuthCredentialValidation:
             or effect.trace["terminal_state"] != "succeeded"
             or custody.state.status != "written"
             or operation.state.stage != "exchanging"
-            or not set(c["granted_scopes"]) <= set(p["requested_scopes"])
+            or not ceremony_allows_granted_scopes(
+                approval=approval, granted_scopes=c["granted_scopes"]
+            )
             or not c["issued_at_epoch_ms"]
             <= observed_at_epoch_ms
             < min(c["expires_at_epoch_ms"], effect.record.payload["deadline_epoch_ms"])

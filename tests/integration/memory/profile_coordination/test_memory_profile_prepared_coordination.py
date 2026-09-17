@@ -57,6 +57,108 @@ class _FatalProbe(BaseException):
 
 
 class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
+    def test_provider_currentness_borrows_exact_mount_reader_and_keeps_live_failures(self):
+        from branespace.app.services.memory.operation_coordination.plans import currentness
+        from branespace.app.services.memory.operation_coordination.plans.models import (
+            MemoryOperationPlanError,
+        )
+        from branespace.app.services.plugin_management.lifecycle.commands import (
+            disable_plugin,
+            enable_plugin,
+        )
+        from branespace.data_layer.sqlite import profile_preparation_changes as changes
+        from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+        from tests.support.memory.operation_plans import _total_calls
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = profile_fixtures._build_fixture(Path(tmpdir))
+            admitted = None
+            try:
+                captured = []
+                original = plan_admission._admit_memory_recall_profile_participant
+
+                def capture(**kwargs):
+                    admission = original(**kwargs)
+                    captured.append(admission)
+                    return admission
+
+                with patch.object(
+                    plan_admission, "_admit_memory_recall_profile_participant", new=capture
+                ):
+                    admitted = _admit_recall(fixture, count=2)
+                self.assertEqual(len(captured), 2)
+                providers = tuple(item.provider_currentness for item in captured)
+                proofs = tuple(item._published[0] for item in providers)
+                reader = fixture.mounted_runtime._published_currentness.reader
+                for proof in proofs:
+                    self.assertIs(proof._mounted, fixture.mounted_runtime)
+                    self.assertIs(proof._state.reader, reader)
+                    self.assertFalse(proof._state.owns_reader)
+                self.assertIsNot(proofs[0]._state, proofs[1]._state)
+                self.assertIsNot(proofs[0]._state.invalidated, proofs[1]._state.invalidated)
+
+                def revalidate(index):
+                    return currentness._revalidate_memory_provider_runtime_currentness(
+                        runtime_snapshot=fixture.runtime, currentness=providers[index]
+                    )
+
+                cursors = tuple(proof._state.cursor for proof in proofs)
+                expected = revalidate(0)
+                self.assertIsNot(proofs[0]._state.cursor, cursors[0])
+                self.assertIs(proofs[1]._state.cursor, cursors[1])
+                with (
+                    patch.object(
+                        changes,
+                        "connect_readonly_database",
+                        wraps=changes.connect_readonly_database,
+                    ) as opened,
+                    patch.object(changes, "_snapshot", wraps=changes._snapshot) as snapshots,
+                ):
+                    self.assertEqual(revalidate(0), expected)
+                    revalidate(1)
+                self.assertEqual(opened.call_count, 0)
+                self.assertEqual(snapshots.call_count, 2)
+
+                with (
+                    patch.object(
+                        changes, "_snapshot", side_effect=RuntimeError("fixture read fault")
+                    ),
+                    self.assertRaises(MemoryOperationPlanError),
+                ):
+                    revalidate(0)
+                self.assertIsNone(reader._connection)
+                self.assertFalse(reader._closed)
+                self.assertEqual(revalidate(0), expected)
+                self.assertIsNotNone(reader._connection)
+
+                for change in (disable_plugin, enable_plugin):
+                    change(
+                        home=fixture.memory.app_home,
+                        plugin_source_roots=(fixture.memory.source_root,),
+                        plugin_id=providers[0]._identity.provider_owner_plugin_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+                with self.assertRaises(MemoryOperationPlanError):
+                    revalidate(0)
+                with self.assertRaises(MemoryOperationPlanError):
+                    revalidate(0)
+                revalidate(1)
+                self.assertTrue(proofs[0]._state.invalidated)
+                self.assertIsNot(proofs[0]._state.invalidated, proofs[1]._state.invalidated)
+                proofs[0]._state.close()
+                self.assertFalse(reader._closed)
+                revalidate(1)
+                asyncio.run(fixture.mounted_runtime.stop())
+                self.assertTrue(reader._closed)
+                self.assertIsNone(reader._connection)
+                with self.assertRaises(MemoryOperationPlanError):
+                    revalidate(1)
+                self.assertEqual(_total_calls(fixture.memory), 0)
+            finally:
+                if admitted is not None:
+                    admitted._revoke()
+                asyncio.run(fixture.mounted_runtime.stop())
+
     def test_zero_one_and_many_lane_admissions_transfer_exactly_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = profile_fixtures._build_fixture(Path(tmpdir))

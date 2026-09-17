@@ -6,6 +6,11 @@ Date: 2026-08-29
 
 Accepted
 
+Amended by ADR-159 on 2026-09-15 for function-tool Profile preparation only:
+native-tool options may be retained as configuration observations for unchanged
+release, settings and selected connection dependencies. Credential access,
+operation validation and permission checks remain current at invocation.
+
 Accepted on 2026-08-29 after a real durable conversation asked an OpenAI model with native image generation for a picture, but the Agent could reach only text inference and trusted-host computer execution. It wrote an SVG approximation; the same missing boundary prevents provider-native Web search.
 
 Amended by ADR-163 on 2026-09-05. Current sequential configuration uses preset family v5 with restart-stable computer selection; family v4 becomes exact legacy state under ADR-163's bounded migration and nonterminal-turn compatibility rules. The text-v4/contextual-v5 Agent packages and every native-tool selection, contract, credential, egress, and authority rule remain unchanged.

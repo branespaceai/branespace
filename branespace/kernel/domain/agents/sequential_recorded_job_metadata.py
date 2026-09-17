@@ -27,6 +27,8 @@ from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     ModelToolsAuthorityScope,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
@@ -136,7 +138,13 @@ _TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_bindin
 _FUNCTION_TOOL_BINDING_FIELDS = frozenset(
     {"function_tool_bindings", "function_tool_binding_set_digest", "model_tools_authority_scope"}
 )
-_FUNCTION_TOOL_PROFILES = frozenset({FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE})
+_FUNCTION_TOOL_PROFILES = frozenset(
+    {
+        FUNCTION_TOOLS_PROFILE,
+        CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    }
+)
 _JOB_METADATA_FIELDS = frozenset(
     {
         "schema_id",
@@ -301,6 +309,12 @@ _RECORDED_PROFILE_PACKAGES = {
         "model.infer.tools.v1",
         "sha256:cf4eb3448dec1a4c23c96311733add8a2a9dc3a6394f871d246eb3f6e7c52556",
         "sha256:aed689d03bcc34d66a3ac94c1f6b1db6116d3c6b832403efd2af08828f194df4",
+    ),
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        "sha256:5998b02048cdac48d59957704f2f88b09f06fdd60e41e234fa397da8e0bc7ea2",
+        "model.infer.contextual_tools.v2",
+        "sha256:7e30ebd748ae99242ed60010f9b71297f12547e8250ebfa793c3bcd9e3912062",
+        "sha256:2e06336710e7425770f4ed4106e8182be130600740fa80409095e150be6656ed",
     ),
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
         "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
@@ -527,11 +541,11 @@ def _validate_recorded_binding(payload: Any, *, profile: str) -> Mapping[str, An
     )
     model_scope_id = "model.infer.authority_scope.v1"
     if function_tools:
-        model_scope_id = (
-            CONTEXTUAL_MODEL_TOOLS_SCOPE_ID
-            if profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-            else MODEL_TOOLS_SCOPE_ID
-        )
+        model_scope_id = {
+            FUNCTION_TOOLS_PROFILE: MODEL_TOOLS_SCOPE_ID,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+        }[profile]
         _validate_recorded_function_tools(exact, model_scope_id=model_scope_id)
     _require_literal(
         "model_authority_scope_schema_id",

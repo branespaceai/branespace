@@ -8,6 +8,7 @@ from typing import Any
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.delegation_requests import (
@@ -124,7 +125,19 @@ _PLAN_FIELDS = (
 _PROFILE_REQUEST_SCHEMAS = {
     FUNCTION_TOOLS_PROFILE: "agent.run.request.sequential_conversation.v2",
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "agent.run.request.sequential_conversation_contextual.v3",
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+        "agent.run.request.sequential_conversation_contextual.v4"
+    ),
 }
+
+
+def function_tool_request_schema_id(execution_profile: str) -> str:
+    try:
+        return _PROFILE_REQUEST_SCHEMAS[execution_profile]
+    except (KeyError, TypeError) as exc:
+        raise SequentialRunChallengeValidationError(
+            "function-tool execution profile is unsupported."
+        ) from exc
 
 
 def is_function_tool_variant(payload, kind):
@@ -229,7 +242,10 @@ def validate_function_tool_displayed_plan_payload(value: Any) -> Mapping[str, An
             payload["response_construction"]
         )
     _validate_common_displayed_plan_fields(payload)
-    if _PROFILE_REQUEST_SCHEMAS.get(payload["execution_profile"]) != payload["request_schema_id"]:
+    if (
+        function_tool_request_schema_id(payload["execution_profile"])
+        != payload["request_schema_id"]
+    ):
         raise SequentialRunChallengeValidationError(
             "function-tool profile and request schema differ."
         )

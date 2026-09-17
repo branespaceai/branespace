@@ -15,7 +15,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
     MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
-    SQLiteDomainRecordRelevanceChangeStore,
 )
 from branespace.data_layer.sqlite.relevance_projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
@@ -37,6 +36,7 @@ from branespace.kernel.ports.relevance_projections import (
 )
 from branespace.kernel.ports.secrets import SecretVault
 
+from .canonical_sources import canonical_source_changes
 from .host_projection_authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
     list_active_relevance_host_projection_maintenance_scopes,
@@ -861,7 +861,7 @@ class RelevanceHostProjectionMaintenanceService:
 
         require_current()
         with self._database_sessions.readonly() as connection:
-            changes = SQLiteDomainRecordRelevanceChangeStore(connection).list_changes(
+            changes = canonical_source_changes(connection, prepared.source).list_changes(
                 after_revision=record.checkpoint.indexed_through_revision,
                 through_revision=record.checkpoint.target_corpus_revision,
                 limit=MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,

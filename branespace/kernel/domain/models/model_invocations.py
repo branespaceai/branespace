@@ -7,6 +7,7 @@ from typing import Any
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 from branespace.kernel.domain.capabilities.provider_failures import (
     normalize_legacy_model_provider_failure_code,
@@ -16,12 +17,15 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
+    MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
+    MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -42,6 +46,9 @@ MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE = "kernel.model.invocation.response
 MODEL_INVOCATION_TERMINAL_STATES = frozenset(("completed", "failed", "response_invalid"))
 MODEL_INVOCATION_RECORD_FAILED_REASON = "model_invocation_record_failed"
 MODEL_RESPONSE_VALID_REASON = "model_response_valid"
+MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON = "model_result_max_output_tokens"
+MODEL_RESULT_PROVIDER_STOPPED_REASON = "model_result_provider_stopped"
+MODEL_RESULT_REFUSED_REASON = "model_result_refused"
 MODEL_PROVIDER_FAILED_REASON = "model_provider_failed"
 MODEL_RESPONSE_CONTRACT_INVALID_REASON = "model_response_contract_invalid"
 MODEL_GENERIC_RESPONSE_INVALID_REASON = "model_generic_response_invalid"
@@ -54,11 +61,13 @@ _SECRET_REF_NAMESPACES = frozenset(("os", "env", "dotenv", "local"))
 _TOOL_REQUEST_SCOPES = {
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID: MODEL_TOOLS_SCOPE_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 }
 _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS = frozenset(
     (
         MODEL_INFER_REQUEST_SCHEMA_ID,
         MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
         *_TOOL_REQUEST_SCOPES,
     )
 )
@@ -390,6 +399,8 @@ def _validate_model_contract_fields(payload: Mapping[str, Any]) -> None:
     response_schema = (
         MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID if tool_scope else MODEL_INFER_RESPONSE_SCHEMA_ID
     )
+    if payload["request_schema_id"] == MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID:
+        response_schema = MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID
     if payload["response_schema_id"] != response_schema:
         raise ModelInvocationValidationError("response_schema_id is unsupported.")
     if tool_scope is not None and payload["authority_scope_schema_id"] != tool_scope:

@@ -20,6 +20,13 @@ class MemoryRevectorizationStartProjection:
     idempotency_reason: str | None
     idempotency_record_state: str | None
 
+    approval_digest: str | None = None
+    source_model_id: str | None = None
+    target_provider_id: str | None = None
+    target_model_id: str | None = None
+    external_egress: bool = False
+    latest_job_id: str | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class MemoryRevectorizationCancelProjection:
@@ -64,6 +71,16 @@ class MemoryRevectorizationEndpoint(Protocol):
         *,
         authority_scope: str,
         idempotency_key: str,
+        memory_provider_id: str,
+        memory_scope_id: str,
+        expected_settings_revision: str,
+        approved_rebuild_digest: str | None = None,
+    ) -> MemoryRevectorizationStartProjection: ...
+
+    async def preview(
+        self,
+        *,
+        authority_scope: str,
         memory_provider_id: str,
         memory_scope_id: str,
         expected_settings_revision: str,

@@ -36,6 +36,10 @@ describe("Web Shell bootstrap progress", () => {
 
     const started = startShell({ state: "absent" });
 
+    // A root bookmark uses durable pairing even when served by Vite. An
+    // expired generation-bound credential must never be the normal entry.
+    expect(mocks.bootstrapShellSession).toHaveBeenCalledWith({ state: "absent" });
+
     const indicator = root.querySelector<HTMLElement>(
       '.ui-loading-indicator[role="status"]',
     );

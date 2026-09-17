@@ -62,6 +62,8 @@ class FunctionToolOptionProjection:
     remote_tool_id: str | None
     catalog_operation_id: str | None
     connection_id: str | None
+    selection_key: str
+    review_digest: str
 
 
 @dataclass(frozen=True, slots=True)

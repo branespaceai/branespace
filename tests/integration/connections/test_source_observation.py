@@ -1,0 +1,248 @@
+"""Connection reads share one local observation without retaining later authority."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from dataclasses import replace
+from unittest.mock import patch
+
+from branespace.app.services.agent_tools.provider_options import _connection_is_ready
+from branespace.app.services.connections import contract_resolution as contracts
+from branespace.app.services.connections import disable_connection
+from branespace.app.services.connections import queries as defaults
+from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.app.services.plugin_runtime.agent_tool_facets import (
+    AgentToolProviderAuthorityDescriptor,
+)
+from branespace.app.services.runtime_connection_context import (
+    ModelProviderOptionsContext,
+    RuntimeConnectionResolutionError,
+)
+from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from tests.integration.connections.test_runtime_connection_context import (
+    RecordingReadableVault,
+    create_openai_default_connection,
+    openai_context,
+)
+from tests.support.connections.fixtures import (
+    OPENAI_CONNECTION_TYPE_ID,
+    OPENAI_PLUGIN_ID,
+    PLUGIN_SOURCE_ROOTS,
+    activate_openai_plugin,
+    initialized_home,
+    read_events,
+)
+
+
+class ConnectionSourceObservationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="branespace-connection-observation-")
+        self.addCleanup(temporary.cleanup)
+        self.home = initialized_home(temporary.name)
+        activate_openai_plugin(self.home)
+        self.created = create_openai_default_connection(self.home)
+        self.vault = RecordingReadableVault({"env:OPENAI_API_KEY": "fixture-only-secret"})
+
+    def resolved_type(self, **extra):
+        return contracts.resolve_activated_connection_type(
+            self.home, PLUGIN_SOURCE_ROOTS, OPENAI_CONNECTION_TYPE_ID, **extra
+        )
+
+    def default(self, **extra):
+        return defaults.resolve_global_default_connection(
+            home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            **extra,
+        )
+
+    def settings_context(self):
+        context = ModelProviderOptionsContext(
+            app_home=self.home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+            bound_connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        )
+        self.addCleanup(context._invalidate_operation_scope)
+        return context
+
+    def test_runtime_settings_and_native_reads_discover_once_per_new_resolution(self):
+        before = read_events(self.home)
+        runtime = openai_context(self.home, self.vault)
+        self.addCleanup(runtime._invalidate_operation_scope)
+        authority = AgentToolProviderAuthorityDescriptor(
+            provider_id=OPENAI_PLUGIN_ID + ".web_search",
+            provider_plugin_id=OPENAI_PLUGIN_ID,
+            capability_name="web.search",
+            provider_class="cloud_api",
+            data_egress_class="external_provider",
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        )
+
+        def settings():
+            return self.settings_context().require_bound_connection_settings()
+
+        def native():
+            self.assertTrue(
+                _connection_is_ready(
+                    app_home=self.home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    authority=authority,
+                    vault=self.vault,
+                )
+            )
+
+        for name, invoke in (
+            ("runtime", lambda: runtime.require_default_connection(OPENAI_CONNECTION_TYPE_ID)),
+            ("settings", settings),
+            ("native", native),
+        ):
+            for count in (1, 8):
+                with (
+                    self.subTest(path=name, count=count),
+                    patch.object(
+                        contracts,
+                        "discover_source_plugins",
+                        wraps=contracts.discover_source_plugins,
+                    ) as discover,
+                ):
+                    for _ in range(count):
+                        invoke()
+                    self.assertEqual(discover.call_count, count)
+        self.assertEqual(read_events(self.home), before)
+        self.assertEqual(self.vault.read_refs, [])
+
+    def test_next_provider_callback_observes_disabled_default(self):
+        runtime = openai_context(self.home, self.vault)
+        self.addCleanup(runtime._invalidate_operation_scope)
+        runtime.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+        disable_connection(
+            home=self.home,
+            connection_id=self.created.connection_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        with (
+            patch.object(
+                contracts, "discover_source_plugins", wraps=contracts.discover_source_plugins
+            ) as discover,
+            self.assertRaises(RuntimeConnectionResolutionError),
+        ):
+            runtime.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(discover.call_count, 1)
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            self.settings_context().require_bound_connection_settings()
+        self.assertEqual(self.vault.read_refs, [])
+
+    def test_shared_inert_discovery_still_reads_current_plugin_lifecycle(self):
+        discovery = contracts.discover_source_plugins(PLUGIN_SOURCE_ROOTS)
+        expected = self.resolved_type()
+        with patch.object(contracts, "discover_source_plugins") as repeated:
+            self.assertEqual(self.resolved_type(_source_discovery=discovery), expected)
+            repeated.assert_not_called()
+        disable_plugin(
+            home=self.home,
+            plugin_id=OPENAI_PLUGIN_ID,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        with (
+            patch.object(contracts, "discover_source_plugins") as repeated,
+            self.assertRaises(contracts.ConnectionContractResolutionError),
+        ):
+            self.resolved_type(_source_discovery=discovery)
+        repeated.assert_not_called()
+
+    def test_shared_discovery_requires_exact_immutable_container_shape(self):
+        for observation in (
+            object(),
+            SourcePluginDiscovery(records=[]),
+            SourcePluginDiscovery(errors=[]),
+            SourcePluginDiscovery(conflicts=[]),
+            SourcePluginDiscovery(records=(object(),)),
+        ):
+            with (
+                self.subTest(observation=type(observation).__name__),
+                self.assertRaises(contracts.ConnectionContractResolutionUnavailable),
+            ):
+                self.resolved_type(_source_discovery=observation)
+
+    def test_wrong_shared_connection_type_is_rejected_without_rediscovery(self):
+        resolved = self.resolved_type()
+        for observed in (
+            object(),
+            replace(resolved, connection_type_id=OPENAI_PLUGIN_ID + ".other"),
+        ):
+            with (
+                self.subTest(observed=type(observed).__name__),
+                patch.object(defaults, "resolve_activated_connection_type") as rediscover,
+                self.assertRaises(defaults.ConnectionQueryError),
+            ):
+                self.default(_resolved_connection_type=observed)
+            rediscover.assert_not_called()
+
+    def test_shared_type_preserves_default_metadata_validation(self):
+        resolved = self.resolved_type()
+        original = {
+            "display_name": self.created.display_name,
+            "connection_type_id": self.created.connection_type_id,
+            "declaring_plugin_id": self.created.declaring_plugin_id,
+            "connection_type_digest": self.created.connection_type_digest,
+            "settings": self.created.settings,
+            "secret_refs": self.created.secret_refs,
+        }
+        for changes in (
+            {"declaring_plugin_id": "ai.example.other"},
+            {"connection_type_digest": "sha256:" + "b" * 64},
+            {"settings": {"unexpected_setting": True}},
+            {"secret_refs": {}},
+        ):
+            with self.subTest(changes=tuple(changes)):
+                with closing(connect_database(database_path(self.home))) as connection:
+                    SQLiteConnectionStore(connection).update(
+                        connection_id=self.created.connection_id, **(original | changes)
+                    )
+                with patch.object(defaults, "resolve_activated_connection_type") as rediscover:
+                    result = self.default(_resolved_connection_type=resolved)
+                rediscover.assert_not_called()
+                self.assertFalse(result.available)
+                self.assertIsNone(result.connection)
+                self.assertEqual(result.default_connection_id, self.created.connection_id)
+
+    def test_standalone_missing_default_still_needs_no_type_discovery(self):
+        with patch.object(defaults, "resolve_activated_connection_type") as resolve:
+            result = defaults.resolve_global_default_connection(
+                home=self.home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_PLUGIN_ID + ".unconfigured",
+            )
+        self.assertFalse(result.available)
+        self.assertEqual(result.reason, "no default connection")
+        resolve.assert_not_called()
+
+    def test_pure_activated_projection_preserves_absence_and_duplicate_rejection(self):
+        current = contracts.currently_activated_plugin_manifests
+        captured = []
+
+        def capture(**kwargs):
+            activated = current(**kwargs)
+            captured.append(activated)
+            return activated
+
+        with patch.object(contracts, "currently_activated_plugin_manifests", capture):
+            expected = self.resolved_type()
+        activated = captured[0]
+        self.assertEqual(
+            contracts._resolve_connection_type_from_activated(activated, OPENAI_CONNECTION_TYPE_ID),
+            expected,
+        )
+        for rows in ((), activated + activated):
+            with (
+                self.subTest(records=len(rows)),
+                self.assertRaises(contracts.ConnectionContractResolutionError),
+            ):
+                contracts._resolve_connection_type_from_activated(rows, OPENAI_CONNECTION_TYPE_ID)

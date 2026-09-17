@@ -1,6 +1,9 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { RememberedToolConsent, RememberedToolConsentOperations } from "../contracts/functionToolGrants";
 import { UiAlert } from "./UiPrimitives";
+
+const UNKNOWN = "Revocation could not be confirmed. Refresh this list and inspect the affected approval before taking another action.";
+
 export function RememberedToolConsents(props: {
   profileId: string;
   operations: RememberedToolConsentOperations | undefined;
@@ -11,63 +14,108 @@ export function RememberedToolConsents(props: {
   const [busy, setBusy] = createSignal(false);
   const [notice, setNotice] = createSignal("");
   const [loaded, setLoaded] = createSignal(false);
+  // A page that omits the affected consent cannot resolve its uncertain outcome.
+  const [unconfirmed, setUnconfirmed] = createSignal<ReadonlyMap<string, string>>(new Map());
+  const uncertain = () => unconfirmed().has(props.profileId);
   let epoch = 0,
     disposed = false;
-  const abort = new AbortController();
-  createEffect(() => {
-    props.profileId;
+  let request: AbortController | undefined;
+  let mutation: RememberedToolConsent | undefined;
+  function markUnconfirmed(record: RememberedToolConsent) {
+    setUnconfirmed((previous) => new Map(previous).set(record.profileId, record.consentId));
+  }
+  createEffect(on(() => [props.profileId, props.operations], () => {
     epoch++;
+    if (mutation) markUnconfirmed(mutation);
+    request?.abort();
+    request = undefined;
+    mutation = undefined;
+    setBusy(false);
+    props.onBusyChange?.(false);
     setRecords([]);
     setLoaded(false);
     setCursor(null);
-    setNotice("");
-  });
+    setNotice(uncertain() ? UNKNOWN : "");
+  }));
   onCleanup(() => {
     disposed = true;
-    abort.abort();
+    epoch++;
+    request?.abort();
+    request = undefined;
+    mutation = undefined;
     props.onBusyChange?.(false);
   });
   async function read(more = false) {
-    if (!props.operations || busy()) return;
+    const operations = props.operations;
+    if (!operations || busy() || (more && !cursor())) return;
     const version = epoch,
       profile = props.profileId;
+    const active = (request = new AbortController());
+    const timeout = window.setTimeout(() => active.abort(), 8_000);
     setBusy(true);
-    setNotice("");
+    setNotice(uncertain() ? UNKNOWN : "");
     try {
-      const page = await props.operations.listRememberedToolConsents({
+      const page = await untilAborted(operations.listRememberedToolConsents({
         presetId: profile,
         afterId: more ? cursor() ?? undefined : undefined,
-        signal: abort.signal
-      });
-      if (disposed || version !== epoch) return;
+        signal: active.signal
+      }), active.signal);
+      if (disposed || version !== epoch || request !== active || active.signal.aborted) return;
       setRecords(more ? [...records(), ...page.approvals] : page.approvals);
       setCursor(page.nextCursor);
       setLoaded(true);
+      const affected = unconfirmed().get(profile);
+      if (affected && page.approvals.some((record) => record.profileId === profile && record.consentId === affected)) {
+        setUnconfirmed((previous) => {
+          const current = new Map(previous);
+          current.delete(profile);
+          return current;
+        });
+      }
+      setNotice(uncertain() ? UNKNOWN : "");
     } catch {
-      if (!disposed && version === epoch) setNotice("Remembered approvals could not be loaded. Refresh to inspect their current state.");
+      if (!disposed && version === epoch && request === active)
+        setNotice(`${uncertain() ? `${UNKNOWN} ` : ""}Remembered approvals could not be loaded. Refresh to inspect their current state.`);
     } finally {
-      if (!disposed) setBusy(false);
+      window.clearTimeout(timeout);
+      if (request === active) {
+        request = undefined;
+        setBusy(false);
+      }
     }
   }
   async function revoke(record: RememberedToolConsent) {
-    if (!props.operations || busy()) return;
+    const operations = props.operations;
+    if (!operations || busy() || uncertain() || !records().includes(record) || record.state !== "active") return;
     const version = epoch;
+    const active = (request = new AbortController());
+    const timeout = window.setTimeout(() => active.abort(), 15_000);
+    mutation = record;
     setBusy(true);
     setNotice("");
     props.onBusyChange?.(true);
     try {
-      const result = await props.operations.revokeRememberedToolConsent({
+      const result = await untilAborted(operations.revokeRememberedToolConsent({
         presetId: record.profileId,
         consentId: record.consentId,
         expectedRevision: record.revision,
-        signal: abort.signal
-      });
-      if (!disposed && version === epoch) setRecords(records().map(item => item.consentId === result.consentId ? result : item));
+        signal: active.signal
+      }), active.signal);
+      if (!disposed && version === epoch && request === active && !active.signal.aborted)
+        setRecords(records().map(item => item.consentId === result.consentId ? result : item));
     } catch {
-      if (!disposed && version === epoch) setNotice("Revocation could not be confirmed. Refresh this list before taking another action.");
+      if (!disposed && version === epoch && request === active) {
+        markUnconfirmed(record);
+        setNotice(UNKNOWN);
+      }
     } finally {
-      if (!disposed) setBusy(false);
-      props.onBusyChange?.(false);
+      window.clearTimeout(timeout);
+      if (request === active) {
+        request = undefined;
+        mutation = undefined;
+        setBusy(false);
+        props.onBusyChange?.(false);
+      }
     }
   }
   return <section aria-label="Remembered MCP approvals" aria-busy={busy()}>
@@ -78,8 +126,17 @@ export function RememberedToolConsents(props: {
     <Show when={loaded() && records().length === 0}><p>No remembered approvals for this Profile.</p></Show>
     <ul><For each={records()}>{record => <li>
       <strong>{record.toolName}</strong><span> · {record.sourceId} · {record.scope === "profile" ? "This Profile" : `Conversation ${record.conversationId}`} · {record.state}</span>
-      <button class="system-action" type="button" disabled={busy() || record.state === "revoked"} onClick={() => void revoke(record)}>Revoke {record.toolName}</button>
+      <button class="system-action" type="button" disabled={!props.operations || busy() || uncertain() || record.state === "revoked"} onClick={() => void revoke(record)}>Revoke {record.toolName}</button>
     </li>}</For></ul>
-    <Show when={cursor()}><button class="system-action" type="button" disabled={busy()} onClick={() => void read(true)}>Show more approvals</button></Show>
+    <Show when={cursor()}><button class="system-action" type="button" disabled={!props.operations || busy()} onClick={() => void read(true)}>Show more approvals</button></Show>
   </section>;
+}
+
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("Approval request cancelled.", "AbortError"));
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }

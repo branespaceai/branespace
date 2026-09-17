@@ -12,276 +12,273 @@ Amends: ADR-004, ADR-007, ADR-012, ADR-028, ADR-034, ADR-040, ADR-042, ADR-064, 
 
 Builds on ADR-003, ADR-010, ADR-016, ADR-023, ADR-079, ADR-117, ADR-118, ADR-137, ADR-139, ADR-162, and ADR-164.
 
-Accepted jointly with ADR-159 on the owner's instruction to implement the
-reviewed tools/MCP plan. The joint change includes both companions, reciprocal
-metadata, spine, security disclosure, and executable invariants. Architecture
-acceptance is distinct from implementation evidence and release qualification.
-The complexity review extracted mechanical detail and retained one durable
-authorization choice here, below 300 lines.
+Accepted jointly with ADR-159 on the owner's reviewed tools/MCP instruction. The change includes both
+companions, reciprocal metadata, spine, security and invariants. Acceptance is distinct from implementation
+evidence and release qualification. Mechanical detail lives in the companion; one durable authorization choice
+remains here.
+
+Amended on 2026-09-11 with the owner’s approval of URL-based MCP onboarding: reviewed public-client
+registration replaces the pre-registration-only restriction.
+
+Further amended on 2026-09-11 to implement the documented MCP authorization standard. The standards amendment
+below supersedes earlier fixed-discovery and mandatory-issuer restrictions; the companion records its
+mechanical rules.
+
+Further amended on 2026-09-11 for the owner's live MCP sign-in repair: when the reviewed authorization request
+names no scopes, permission selection occurs at the provider's consent page. The returned set binds the new
+generation; named requests and all refreshes retain their existing scope fences.
+
+Further amended on 2026-09-11 for the owner's recurring MCP discovery failure: a host-terminal catalog
+rejection releases ordinary credential use after context closure. Unfinished dispatch and credential
+reflection retain their fences. This corrects the earlier rule that held every dispatched rejection forever.
+
+Further amended on 2026-09-16 on the owner's explicit recovery instruction: canonical proof that an exact
+OAuth MCP tool request's host credential custody has ended may release its ordinary use fence without
+settling its unknown external outcome. Active custody, credential reflection and unknown token mutation retain
+their independent fences. Historical recovery requires proved owner quiescence, never elapsed-time inference.
 
 ## Context
 
-On 2026-09-09, inert `connection_authorization_declarations` were placed in the
-owning manifest, independently of type digests. Discovery freezes them; host
-validation and exact activation precede catalog publication, including for
-connection-only plugins. No runtime loading or effect authority is added.
+On 2026-09-09, inert `connection_authorization_declarations` entered the owning manifest, independently of
+type digests. Discovery freezes them; validation and activation precede catalog publication, including for
+connection-only plugins. This grants no runtime or effect authority.
 
-Remote MCP and typed integrations need expiring, rotating authorization.
-ADR-074's static-secret connection lifecycle cannot also mean that an external
-authorization is ready. Browser ceremonies race with restart, connection edits,
-refresh, and disconnect. Separate token writes can tear a credential set;
-automatic refresh/replay after 401 can duplicate an external effect.
+MCP and typed integrations need expiring authorization independently of ADR-074's connection lifecycle.
+Browser ceremonies race with restart, edits, refresh and disconnect; separate token writes can tear a bundle.
+Automatic refresh/replay after 401 can duplicate an external effect.
 
-The admission gate is met: these two consumers require a durable choice about
-authorization identity, browser authority, custody, concurrency, and uncertain
-settlement. Host coordination, plugin-owned authorization, and deferral have
-materially different tradeoffs independent of a provider or token endpoint.
+The admission gate is met: these two consumers require a durable choice about authorization identity, browser
+authority, custody, concurrency, and uncertain settlement. Host coordination, plugin-owned authorization, and
+deferral have materially different tradeoffs independent of a provider or token endpoint.
 
 ## Decision
 
+### Standards interoperability amendment (2026-09-11)
+
+The fixed first-party OAuth implementation follows MCP 2026-07-28's baseline authorization requirements.
+Reviewed discovery supports a bounded unauthenticated resource challenge, its advertised resource-metadata
+URL, resource path/root fallbacks, and the RFC 8414/OpenID Connect issuer discovery sequence. Each network
+destination is derived from the saved source, selected issuer or validated public evidence under the same
+registered capability and live approval. Exact retrieval provenance remains inspectable; no redirect,
+credential, private-address or unbounded network authority is introduced.
+
+Registration prefers an existing client bound to the selected issuer, then a validated operator-controlled
+HTTPS Client ID Metadata Document when advertised, then public dynamic registration. The local browser
+application declares native application type. Multiple advertised issuers require an explicit local choice;
+credentials and registrations are never reused across issuer identities. Manual public-client setup remains
+available through the same reviewed UI. An explicit client-settings change uses the existing immutable
+registration slot CAS; old setup history stays readable and supplies no renewed authority. New runtime
+contributions and dispatches require the current schemas and packages.
+
+RFC 9207 validation follows the server's authenticated metadata: an advertised issuer parameter is mandatory;
+any supplied issuer must match exactly, including on errors; absence is allowed only when support was not
+advertised. The selected issuer, PKCE verifier and state remain bound to the same pending ceremony. Issuer
+identifiers retain their exact string spelling. Root HTTPS resources are valid; the HTTP wire sends `/` for an
+empty path without changing that identity.
+
+Validated scope challenges are permission requests, never authority. The user may review expanded scopes in a
+new authorization ceremony that preserves previously granted scopes. No challenge silently grants permissions,
+refreshes a credential, resumes a Run or replays an uncertain tool effect. Hosted client metadata contains
+public application identity and loopback callbacks only; publishing it is independent of private local
+conversation and credential data.
+
 ### Independent authorization, fixed protocol ownership
 
-Core owns one external-authorization lifecycle for an exact connection. Its
-event-backed brane, operation branes, typed relations, lease, custody inventory,
-and pointer metadata are canonical facts with rebuildable projections. Existing
-connection `active | disabled | deleted` lifecycle is unchanged. Authorization
-does not grant a capability, select a Profile, approve an effect, permit model
-egress, or prove a provider current. These gates remain conjunctive.
+Core owns one external-authorization lifecycle for an exact connection. Its brane, operation branes,
+relations, lease, custody inventory and pointer metadata are canonical event-backed facts with rebuildable
+projections. Connection `active | disabled | deleted` remains independent. Authorization grants no capability,
+Profile selection, effect approval, model egress or provider currentness.
 
-Typed-resource clarification (2026-09-09): the endpoint is a read-only context property. Closed
-dispatch commitments precede token release in existing Agent facts or the ordinary capability trace family.
-Both lanes require raw and normalized admission before settlement or disclosure; neither creates a substitute Run.
+Clarifications on 2026-09-08 and 2026-09-09 require complete closed records in the events introducing them,
+with recomputed digests and repeated coordinates. Registration, selection, approval, validation, binding and
+trace history must be replayable without private material, raw remote documents or mutable caches. Pure
+adapters publish atomically under exact activation; runtime registration, historical decoding and expired
+approvals supply no effect authority.
 
-Clarification on 2026-09-08: a canonical event introducing a validated metadata
-record carries that complete closed record as well as its digest. Replay
-recomputes the digest and checks the event's repeated coordinates. A digest
-alone cannot reconstruct registration, approval, validation, binding, pointer,
-or trace metadata. This clarifies the existing event-backed ownership; private
-protocol material and raw remote documents remain outside the journal.
+The issuer-evidence amendment on 2026-09-08 seals the complete candidates, protected-resource projection and
+exact issuer into the second metadata effect, joined to the first successful trace. Each role has one reserved
+attempt and metadata-only settlement, including failures and uncertain acknowledgements. Approval, exclusive
+writer generation, live source/runtime, exact destination, DNS, TLS, policy and pre-I/O dispatch CAS are
+rechecked before each effect. The companion fixes schemas, public membranes and presenter commitments.
 
-Same-date companion clarifications close the standard public membrane and
-deterministic candidates, preserving complete evidence, independent host
-validation and the exact private/public result pair. Registration/provenance
-and both selection variants retain monotone slots, immutable choice identity,
-presenter/snapshot provenance and exact historical relations. Empty slots,
-publication replay, inspection and repair never revive currentness or authority.
+The proof-lifetime amendment on 2026-09-08 bounds consumption of the second approval. It freezes validated
+evidence for the bounded browser ceremony; proof expiry does not subsequently expire a published credential
+generation. Local-parent drift, credential expiry, scopes, maintenance grants and network fences continue to
+govern readiness and refresh without renewing consent.
 
-The sole inert profile retains its separate activated owner. Pure adapter
-descriptors, acyclic runtime commitments and normalizers publish atomically;
-runtime registration supplies no effect context. Discovery still requires the first
-consumed approval, its explicit adapter choice and complete reserved attempt.
-Both approvals use one protocol-neutral state graph. Exclusive writer
-generations cannot be stolen on deadline; mechanical records supply no consent.
+The kernel owns protocol-neutral identities, states, CAS, leases, custody metadata and ports; it has no OAuth,
+endpoint, browser, token or PKCE vocabulary. The activated first-party plugin `ai.branespace.core.connections`
+owns the profiles, protocol construction/parsing and five fixed effect packages. App services compose runtime,
+transactions, vault, transport and presenter proofs. Metadata read and browser launch have fixed high risk;
+code exchange, refresh and reviewed client setup have fixed critical risk. Generic invocation and payload
+tracing reject all five. One-shot local-operator envelopes gate the first four except refresh, whose sole
+active manifest caller is this plugin with its exact five-field maintenance grant. Client setup uses signed
+reviews.
 
-Metadata invocation, reservation/dispatch CAS and terminal trace close one
-attempt per role, including failures and uncertain acknowledgements. The
-pre-I/O marker, bounded GET, TLS identity and exact public-address/DNS/read
-policy are rechecked before dispatch; neither a caller's arbitrary policy
-digest nor a reentrant operation stage grants an effect. Resource/endpoint
-commitments remain deterministic exact-ancestor projections. Host-issued
-terminal options, rendering and attempt commitments require the controlling
-terminal's decision; historical readback never restarts discovery.
-The issuer-evidence amendment on 2026-09-08 replaces the effect-journal's
-underspecified identical scopes for both reads: the second scope also seals
-the complete candidate record, protected-resource projection and exact issuer.
-Its reservation embeds the closed normalized evidence and joins the first
-read's successful trace. This makes the already required issuer ancestry
-replayable. Raw documents and unknown extensions remain outside the journal;
-the trace itself still contains no response data. Missing prototype evidence
-is rejected, never reconstructed from a mutable cache or a new network read.
-The standard-server clarification applies the fixed profile to RFC metadata
-defaults and explicit PKCE/client-authentication support. Advertised scope
-lists remain incomplete descriptions; the local registration governs requests.
-
-The proof-lifetime amendment on 2026-09-08 resolves the previously unassigned
-consumer of issuer-proof expiry: it bounds consumption of the second approval.
-That approval freezes the exact validated evidence for its bounded ceremony.
-Published generations retain the proof as historical lineage; its old admission
-timestamp is not a recurring reconnect timer. Existing local-parent drift,
-credential expiry, exact scopes, maintenance grants and network fences still
-govern readiness and refresh. This preserves the already chosen same-generation
-maintenance behavior without renewing consent or rediscovering metadata.
-
-The kernel owns protocol-neutral identities, states, transition and CAS rules,
-lease reservations, custody metadata, and ports. It contains no OAuth, browser,
-endpoint, token, or PKCE vocabulary. The activated first-party plugin
-`ai.branespace.core.connections` owns OAuth profiles, four exact public packages,
-standard protocol construction/parsing, and fixed handlers. App services compose
-runtime, transactions, vault, approved transport, and presenter proofs without
-owning lifecycle rules.
-
-The four dedicated capabilities are OAuth metadata read, browser launch, code
-exchange, and token refresh. The first two have fixed high risk; credential
-mutations have fixed critical risk. Metadata/launch/exchange use one-shot local-
-operator initiator envelopes. Refresh has the sole active manifest-declared
-caller `ai.branespace.core.connections` and its exact five-field maintenance
-grant. Generic invocation and payload tracing reject all four. Each admitted
-effect has a dedicated metadata-only causal trace.
-
-Fixed first-party providers receive effect-affine private wrappers, four
-specific sealed transport methods, and a one-use private result sink. Public
-requests/results contain operation coordinates and commitments, never protocol
-payload or credential bytes. Plugin success cannot publish a credential; the
-host independently validates custody and settlement. This first-party secret-
-handling code is part of the trusted computing base.
+Fixed providers receive effect-affine wrappers, sealed transport and a one-use private result sink. Public
+messages contain coordinates and commitments, never protocol payload or credentials. Host custody validation
+precedes publication. Typed-resource dispatch commits in the existing capability trace; Agent dispatch uses
+existing Agent facts. Both require raw/normalized response admission. This first-party secret-handling code is
+part of the trusted computing base.
 
 ### Trusted registration and two approvals
 
-Authorization Code plus PKCE is the sole v1 profile. It requires one exact RFC
-8707 resource on authorization, exchange, and refresh, plus advertised RFC 9207
-support and exactly one matching issuer on every callback, including errors.
-Unsupported providers remain non-ready without an adapter exception.
+Authorization Code plus PKCE is the sole v1 profile. One exact RFC 8707 resource binds authorization, exchange
+and refresh; RFC 9207 follows the standards amendment above. Unsupported providers remain non-ready without an
+exception.
 
-Client registrations are host-validated immutable event-backed records from
-an exact connection-owner plugin declaration or an explicit controlling-terminal
-operator ceremony for a custom source. Registration fixes issuer, resource
-constraints, client class/id, exact callback, authentication, scope ceiling,
-endpoint field, and provenance. No remote discovery, Shell form, or HTTP caller
-can create client identity. Registration is independent of a source's downstream
-explicit selection.
+Client registrations are immutable event-backed records from a validated connection-owner declaration or an
+explicit local operator ceremony. They bind issuer, resource constraints, client class/id, callback,
+authentication, requested scopes, endpoint field and provenance. A form or remote document alone grants no
+client identity. The fixed public-client setup capability performs reviewed discovery and then exact client
+configuration under two signed local decisions. Its operation brane retains ancestry, runtime, approval and
+pre-dispatch facts. Repeated requests join it; an unresolved registration dispatch is never retried. No client
+secret or registration-management token is requested or persisted.
 
-Stable slots separate registration lineage from release/source revisions. One
-exact-CAS publication fact atomically supersedes that slot's prior current
-record. Every event prefix has at most one current record per slot. Standalone
-retirement targets one exact current record. History and custody persist.
-Source, registration, selection, resource/endpoint binding, observations,
-issuer proof, and authorization form an acyclic commitment graph.
+Stable slots separate lineage from release/source revisions. Publication uses exact CAS to supersede at most
+one current record atomically; retirement targets one exact record. History and custody persist. Source,
+registration, selections, resource/endpoint binding, observations, proof and authorization remain acyclic.
+Registration publication is independent of its downstream explicit selection. An empty requested scope set
+means the user chooses account permissions at the provider, as the local browser review explicitly states. A
+successful exchange may publish the exact bounded scope set returned from that consent. It supplies no later
+expansion authority: named requests still cap returned scopes, and refresh remains pinned to the exact
+published set. A token response alone, without the consumed browser ceremony and its current parents, grants
+nothing. Browser, exchange, refresh and tool gates still follow.
 
-Connect/Reconnect requires two distinct approvals. The first authorizes only
-bounded public metadata discovery. Core preserves the complete candidate set
-and proves exactly one registration-constrained issuer using deterministic
-discovery and exact matching. The second presents those results and authorizes
-browser navigation, exchange, and the proposed same-scope maintenance grant.
-Neither approval substitutes for the other. An explicitly selected pure
-metadata adapter may normalize bounded public documents but cannot select an
-issuer, invent endpoints, access secrets, or perform network effects.
+Connect/Reconnect requires two approvals. The first authorizes bounded public metadata discovery, preserving
+the complete candidate set and proving one registration-constrained issuer. The second reviews those results,
+browser navigation, exchange and the proposed maintenance grant. An explicitly selected pure adapter may
+normalize bounded public documents but cannot select an issuer, invent endpoints, access secrets or perform
+effects. Neither approval substitutes for the other.
 
-Web decisions use phase-specific authenticated presenter proof bound to exact
-rendering, operation revision, evidence, Origin, session, nonce, and expiry.
-HTTP bearer authority is not consent. CLI decisions require the controlling
-terminal. ADR-162 renewal cannot resurrect expired/invalidated approval;
-independent transport loss is neither denial nor expiry.
+Web decisions use phase-specific authenticated presenter proofs bound to exact rendering, revision, evidence,
+Origin, session, nonce and expiry. HTTP bearer authority is not consent. CLI decisions require the controlling
+terminal. ADR-162 renewal cannot resurrect expired/invalidated approval; independent transport loss is neither
+denial nor expiry.
 
 ### Browser state and exact resource fences
 
-State and PKCE are privately bundled before releasing the authorization URL.
-The pending ceremony survives restart. Callback handling requires exact state,
-single issuer validation, pending generation, and one-use CAS before exchange.
-The exact callback is the only bearer exception. Its fixed no-store/no-referrer
-completion page clears browser history coordinates and echoes no state, code,
-or diagnostics. Cancellation/restart is permitted only while Core proves no
-exchange bytes left. Later uncertainty uses local inspection/reconciliation,
-never repeated exchange.
+State and PKCE are privately bundled before releasing the authorization URL. The pending ceremony survives
+restart. Callback handling requires exact state, single issuer validation, pending generation, and one-use CAS
+before exchange. The exact callback is the only bearer exception. Its fixed no-store/no-referrer completion
+page clears browser history coordinates and echoes no state, code, or diagnostics. Cancellation/restart is
+permitted only while Core proves no exchange bytes left. Later uncertainty uses local
+inspection/reconciliation, never repeated exchange.
 
-OAuth control plane, typed bearer data plane, and MCP data plane use separate
-strict public-HTTPS policies. Each validates all approved public A/AAAA answers,
-pins IP and TLS identity, and rejects private/mixed/changed answers, redirects,
-ambient proxies, and unsealed targets. Resource and endpoint must have the exact
-canonical origin and equal or slash-descendant path; string-prefix, origin-only,
-or plugin-invented audience proof is insufficient.
+OAuth control plane, typed bearer data plane, and MCP data plane use separate strict public-HTTPS policies.
+Each validates all approved public A/AAAA answers, pins IP and TLS identity, and rejects private/mixed/changed
+answers, redirects, ambient proxies, and unsealed targets. Resource and endpoint must have the exact canonical
+origin and equal or slash-descendant path; string-prefix, origin-only, or plugin-invented audience proof is
+insufficient.
 
-Only two exact-instance credential contexts are admitted: an already-admitted
-same-plugin typed protected-resource provider or ADR-159's normalized cross-
-plugin MCP gateway. Both bind connection, profile, registration selection,
-resource/endpoint, authorization generation, provider/package, operation,
-deadline, network policy, and currentness. A durable one-use dispatch marker
-must succeed before credential release or any bytes. Typed access is one Bearer
-request to the sealed target; no arbitrary header, URL, credential selector,
-vault reference, or generic secret accessor is exposed.
+Only two exact-instance credential contexts are admitted: an already-admitted same-plugin typed
+protected-resource provider or ADR-159's normalized cross- plugin MCP gateway. Both bind connection, profile,
+registration selection, resource/endpoint, authorization generation, provider/package, operation, deadline,
+network policy, and currentness. A durable one-use dispatch marker must succeed before credential release or
+any bytes. Typed access is one Bearer request to the sealed target; no arbitrary header, URL, credential
+selector, vault reference, or generic secret accessor is exposed.
 
 ### Bearer-recipient trust and response admission
 
-`connection.bearer_response_guard.v1` applies to every new static/OAuth bearer
-MCP catalog/invoke response and OAuth typed protected-resource response. The
-trusted presenter and host policy explicitly accept the exact recipient into
-the credential-confidentiality TCB. Remote content remains untrusted for
-instructions. Exact-token and fixed reversible-wrapper scanning of bounded raw
-and normalized responses is defense in depth, not proof against a malicious
-recipient or arbitrary encodings.
+`connection.bearer_response_guard.v1` applies to every new static/OAuth bearer MCP catalog/invoke response and
+OAuth typed protected-resource response. The trusted presenter and host policy explicitly accept the exact
+recipient into the credential-confidentiality TCB. Remote content remains untrusted for instructions.
+Exact-token and fixed reversible-wrapper scanning of bounded raw and normalized responses is defense in depth,
+not proof against a malicious recipient or arbitrary encodings.
 
-Clarification on 2026-09-07: the finite comparison policy decodes each supported
-wrapper in one independent pass over the original bounded bytes. JSON byte
-escapes and percent escapes map to single bytes; numeric HTML entities map
-Unicode scalar values to UTF-8. It never chains passes or normalizes arbitrary
-remote content. The companion fixes malformed-input handling and vectors;
-these checks grant no release authority and retain the same confidentiality
-limitations.
+Clarification on 2026-09-07: the finite comparison policy decodes each supported wrapper in one independent
+pass over the original bounded bytes. JSON byte escapes and percent escapes map to single bytes; numeric HTML
+entities map Unicode scalar values to UTF-8. It never chains passes or normalizes arbitrary remote content.
+The companion fixes malformed-input handling and vectors; these checks grant no release authority and retain
+the same confidentiality limitations.
 
-Clarification on 2026-09-08: the companion fixes the existing guard-policy
-digest preimage and static-MCP host-only raw/normalized admission commitment.
-Neither digest is a credential derivative or independent release authority;
-the exact live context and recipient acceptance remain mandatory. OAuth's
-credential-use fence and revision joins are unchanged.
+Clarification on 2026-09-08: the companion fixes the existing guard-policy digest preimage and static-MCP
+host-only raw/normalized admission commitment. Neither digest is a credential derivative or independent
+release authority; the exact live context and recipient acceptance remain mandatory. OAuth's credential-use
+fence and revision joins are unchanged.
 
-The private raw-response handle and normalized result digest join in one
-host-only response-admission commitment before catalog/result custody,
-projection, ordinary caller release, presentation, or model egress. Reflection
-rejects material and atomically invalidates exact recipient acceptance. It
-records only `credential_reflection_blocked`, not matched bytes. This guard
-never proves absence of an effect. Automatic retry/refresh cannot repair
-acceptance. OAuth repair requires full two-stage reauthorization and a new
-generation followed by rebind/regrant; static MCP requires explicit fresh
-recipient acceptance over the revalidated credential binding.
+The private raw-response handle and normalized result digest join in one host-only response-admission
+commitment before catalog/result custody, projection, ordinary caller release, presentation, or model egress.
+Reflection rejects material and atomically invalidates exact recipient acceptance. It records only
+`credential_reflection_blocked`, not matched bytes. This guard never proves absence of an effect. Automatic
+retry/refresh cannot repair acceptance. OAuth repair requires full two-stage reauthorization and a new
+generation followed by rebind/regrant; static MCP requires explicit fresh recipient acceptance over the
+revalidated credential binding.
 
-ADR-159's 2026-09-08 static-recipient clarification fixes that existing MCP
-acceptance as an event-backed brane and closes its revision/proof metadata,
-including its separate generation-bound Web recipient-review signature.
-It introduces no OAuth same-generation repair or replacement acceptance path.
+ADR-159's 2026-09-08 static-recipient clarification fixes that existing MCP acceptance as an event-backed
+brane and closes its revision/proof metadata, including its separate generation-bound Web recipient-review
+signature. It introduces no OAuth same-generation repair or replacement acceptance path.
 
 ### Durable credentials, concurrency, and recovery
 
-States are exactly `absent`, `authorizing`, `ready`, `refreshing`,
-`action_required`, `disconnected`, `revoked`, and `outcome_unknown`. Readiness
-is a separate content-free recomputation and reads no token. A ceremony retains
-its exact predecessor and all unresolved quarantine. Known-no-effect failure
-or cancellation returns to that predecessor. Replacement from unknown cannot
-erase uncertainty until a newly admitted generation commits. Only provider-
-proven revocation means revoked. Only proved deletion of all local custody
+States are exactly `absent`, `authorizing`, `ready`, `refreshing`, `action_required`, `disconnected`,
+`revoked`, and `outcome_unknown`. Readiness is a separate content-free recomputation and reads no token. A
+ceremony retains its exact predecessor and all unresolved quarantine. Known-no-effect failure or cancellation
+returns to that predecessor. Replacement from unknown cannot erase uncertainty until a newly admitted
+generation commits. Only provider- proven revocation means revoked. Only proved deletion of all local custody
 means disconnected; neither makes a remote-revocation claim.
 
-Pending and credential bundles use only ADR-074's writable OS vault at private
-deterministic coordinates. There is no env/plaintext fallback, public SecretRef,
-field-at-a-time token mutation, or secret-bearing event. Reserve custody before
-each write; inventory spans every generation, pending bundle, candidate,
-current/superseded revision, quarantine, and unproven deletion. Publication
-requires a complete immutable bundle, an eligible validation fact, and exact
-local pointer/event CAS. Unproved cleanup stays inspectable.
+Pending and credential bundles use only ADR-074's writable OS vault at private deterministic coordinates.
+There is no env/plaintext fallback, public SecretRef, field-at-a-time token mutation, or secret-bearing event.
+Reserve custody before each write; inventory spans every generation, pending bundle, candidate,
+current/superseded revision, quarantine, and unproven deletion. Publication requires a complete immutable
+bundle, an eligible validation fact, and exact local pointer/event CAS. Unproved cleanup stays inspectable.
 
-All writers—authorization, refresh, reconciliation, and disconnect—share one
-durable revision-fenced mutation lease. Resource credential-use and refresh
-publication serialize: a dispatch winner retains its revision until settlement;
-a refresh winner invalidates stale contexts before token release. Crash or
-unknown settlement retains the fence for explicit reconciliation, never guessed
-timeout release. Disconnect fences new use, cannot overtake in-flight mutation,
-and proves removal of the entire custody inventory.
+All writers—authorization, refresh, reconciliation, and disconnect—share one durable revision-fenced mutation
+lease. Resource credential-use and refresh publication serialize: a dispatch winner retains its revision until
+known settlement or the separate proved host-custody closure below; a refresh winner invalidates stale contexts
+before token release. Crash or unknown settlement without that proof retains the fence for explicit
+reconciliation, never guessed timeout release. Disconnect fences new use,
+cannot overtake in-flight mutation, and proves removal of the entire custody inventory.
 
-Refresh is proactive, pre-dispatch, and single-flight only. It preserves the
-authorization binding only if every public binding and the exact effective
-scope set remain equal. An omitted refresh token inherits only within that
-same unchanged generation; exchange never inherits. A complete scope-change
-candidate is quarantined and requires action; unprovable post-dispatch outcome
-stays unknown. Neither 401/403, headers, plugin claims, nor OAuth error prose
-authorizes reactive refresh, scope step-up, or tool replay.
+For catalog reads, a canonical terminal rejection proves that the host has ended this request's credential
+custody, not that no network request or external effect occurred. The host closes its context before recording
+ordinary rejection; that terminal fact permits a later independently admitted proactive refresh. A missing
+terminal fact remains fenced even after timeout or restart. `credential_reflection_blocked` still retains its
+use fence and invalidates recipient acceptance until explicit replacement. Replaying existing terminal catalog
+rejections applies the same distinction; it neither rewrites their outcomes nor automatically retries them.
 
-Reconciliation is local-only: recognize an already-published exact bundle,
-publish an eligible validated candidate under original preconditions, or abandon
-a proved-undispatched operation with no candidate. All other cases remain
-quarantined/unknown. It cannot manufacture validation or repeat a token request.
-Reauthorization prepares a new Run with explicit Profile rebind/regrant; v1
-has no same-Run pause/resume.
+The owner-approved 2026-09-16 recovery amendment applies that separation to OAuth MCP tool use: a canonical
+host-custody closure fact may release its ordinary use fence while the external result remains unknown. The
+fact joins the existing invocation brane, exact dispatch, authorization binding and credential-use revision/fence.
+It proves the actual local use has ended and cannot resume, either after synchronous provider-call cleanup
+and context revocation or through exact old-owner quiescence. A cancellation request or closed flag during a
+running call is insufficient. Recording and consuming this fact preserve the existing serialized writer/dispatch
+checks. Direct-capability unknown-use rules are unchanged. No new lease, credential authority, tool settlement,
+result disclosure, Run resume or automatic retry is introduced.
 
-Only two closed versioned plugin API leaves expose exact packages, pure adapter,
-effect context/transport/sink, and protected-resource context. They expose no
-coordinator, general network client, storage writer, reusable token response,
-vault, or dispatcher. Existing direct typed static-secret calls remain unchanged
-and are not eligible new function tools.
+Normal host unwinding may record this cleanup automatically after actual closure. Explicit local recovery of
+a historical orphan instead requires exact owner-generation quiescence and exclusion of resumed or concurrent
+use. Missing evidence, timeout, a changed generation, process restart, or an absent in-memory owner alone does
+not prove closure. Existing unknown Job/Run/Move and dispatch facts remain unchanged. Reflection still requires
+explicit recipient replacement, and unknown token exchange/refresh remains subject to the stricter writer
+reconciliation below. Later independent refreshes and calls retain all their ordinary live authority checks.
+The tradeoff is additional content-free closure evidence instead of either permanent unrelated blockage or
+fabricated effect certainty; the cooperative same-user trust model is unchanged.
+
+Refresh is proactive, pre-dispatch, and single-flight only. It preserves the authorization binding only if
+every public binding and the exact effective scope set remain equal. An omitted refresh token inherits only
+within that same unchanged generation; exchange never inherits. A complete scope-change candidate is
+quarantined and requires action; unprovable post-dispatch outcome stays unknown. Neither 401/403, headers,
+plugin claims, nor OAuth error prose authorizes reactive refresh, scope step-up, or tool replay.
+
+Reconciliation is local-only: recognize an already-published exact bundle, publish an eligible validated
+candidate under original preconditions, or abandon a proved-undispatched operation with no candidate. All
+other cases remain quarantined/unknown. It cannot manufacture validation or repeat a token request.
+Reauthorization prepares a new Run with explicit Profile rebind/regrant; v1 has no same-Run pause/resume.
+
+Only two closed versioned plugin API leaves expose exact packages, pure adapter, effect
+context/transport/sink, and protected-resource context. They expose no coordinator, general network client,
+storage writer, reusable token response, vault, or dispatcher. Existing direct typed static-secret calls
+remain unchanged and are not eligible new function tools.
 
 ## Alternatives Considered
 
 - Per-integration OAuth ownership spreads browser, custody, durable state, and
   retry authority across incompatible plugins.
-- Automatic dynamic client registration lets remote output establish trusted
-  client identity, callback, and refresh authority.
+- Unreviewed dynamic registration lets remote output establish client identity,
+  callback and refresh authority; accepted onboarding binds these to local
+  review, fixed provider policy and independently validated evidence.
 - Refresh-and-replay after 401 may duplicate effects and cannot safely resolve
   rotating credentials.
 - Deferral preserves static-only connections but leaves both consumers without
@@ -289,11 +286,9 @@ and are not eligible new function tools.
 
 ## Consequences
 
-OAuth serves typed and MCP tools with explicit reconnect and consistent
-recovery. Protocol mechanics remain plugin code in a fixed first-party trust
-boundary; durable authority and custody remain host-owned. The cost is strict
-compatibility, two approvals, private bundles and leases, and conservative
-uncertainty handling. The companion fixes schemas, limits, transitions,
-endpoint rules, and vectors. V1 excludes dynamic registration, device/password
-grants, token exchange, passthrough, remote revocation, account sync, private
+OAuth serves typed and MCP tools with explicit reconnect and consistent recovery. Protocol mechanics remain
+plugin code in a fixed first-party trust boundary; durable authority and custody remain host-owned. The cost
+is strict compatibility, two approvals, private bundles and leases, and conservative uncertainty handling. The
+companion fixes schemas, limits, transitions, endpoint rules, and vectors. V1 excludes confidential dynamic
+registration, device/password grants, token exchange, passthrough, remote revocation, account sync, private
 endpoints, and same-Run continuation.

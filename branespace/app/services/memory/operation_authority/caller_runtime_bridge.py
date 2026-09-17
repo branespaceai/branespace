@@ -6,7 +6,7 @@ from pathlib import Path
 
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _ProfileScopedCallerEvidence,
-    _revalidate_evidence_outer,
+    _require_evidence_outer,
     _unavailable,
 )
 from branespace.app.services.plugin_runtime import (
@@ -24,29 +24,14 @@ def _caller_activation_for_exact_mounted_runtime(
     app_home: Path,
     source_roots: tuple[Path, ...],
 ) -> ActivatedPluginManifestDigest:
-    _revalidate_evidence_outer(evidence)
-    if evidence.profile == "memory_aware":
-        from branespace.app.services.agent_runs.memory_aware.bindings import (
-            _AgentRunMemoryAwareOuterPrebinding,
-        )
-
-        outer = evidence.outer_prebinding
-        if type(outer) is not _AgentRunMemoryAwareOuterPrebinding:
-            raise _unavailable()
-        return outer._caller_activation_for_exact_mounted_runtime(
-            mounted_runtime=mounted_runtime,
-            app_home=app_home,
-            source_roots=source_roots,
-        )
-    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
-        _AgentRunSequentialMemoryOuterPrebinding,
-    )
-
-    outer = evidence.outer_prebinding
-    if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
-        raise _unavailable()
-    return outer._caller_activation_for_exact_mounted_runtime(
+    # Dispatch only to an exact admitted owner; its bridge already performs
+    # fresh currentness between the host/generation custody checks.
+    outer = _require_evidence_outer(evidence)
+    activation = outer._caller_activation_for_exact_mounted_runtime(
         mounted_runtime=mounted_runtime,
         app_home=app_home,
         source_roots=source_roots,
     )
+    if _require_evidence_outer(evidence) is not outer:
+        raise _unavailable()
+    return activation

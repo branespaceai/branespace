@@ -29,6 +29,7 @@ from branespace.surfaces.http.transport.trusted_shell_headers import (
 from .function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
 )
 from .function_tool_schemas import (
@@ -42,6 +43,7 @@ from .function_tool_schemas import (
     FunctionToolOperationDecisionResponse,
     FunctionToolPresenterResponse,
     FunctionToolPresenterRetirementResponse,
+    FunctionToolSubmissionReceiptResponse,
     FunctionToolTurnSubmitRequest,
     RememberedToolConsentPage,
     RememberedToolConsentQuery,
@@ -137,7 +139,39 @@ async def submit_function_tool_turn(session_id: str, request: Request, controls:
             raise ValueError
     except Exception:
         _response_unavailable()
+
     return _json(response, status=202)
+
+
+@router.get(
+    "/api/v1/agent-sessions/{session_id}/function-tool-turns/submission",
+    response_model=FunctionToolSubmissionReceiptResponse,
+)
+async def read_function_tool_submission(session_id: str, request: Request, controls: Controls):
+    services, endpoint, surface = controls
+    _id(session_id)
+    _no_query(request)
+    await _no_body(request)
+    projection = await _call(
+        endpoint.read_submission,
+        **surface,
+        session_id=session_id,
+        idempotency_key=_key(request, services),
+    )
+    try:
+        submitted = (
+            None
+            if projection is None
+            else AgentSessionTurnSubmissionResponse.from_projection(projection)
+        )
+        if submitted is not None and submitted.turn.session_id != session_id:
+            raise ValueError
+        response = FunctionToolSubmissionReceiptResponse(
+            state="pending" if submitted is None else "accepted", submission=submitted
+        )
+    except Exception:
+        _response_unavailable()
+    return _json(response)
 
 
 @router.get(
@@ -293,6 +327,8 @@ async def decide_function_tool_operation(
 async def _call(operation, **inputs):
     try:
         return await run_in_threadpool(operation, **inputs)
+    except FunctionToolWebEndpointToolsChanged:
+        raise_http_error(409, "profile_tools_changed")
     except FunctionToolWebEndpointConflict:
         raise_http_error(
             409, "The function-tool control request conflicts with its earlier request."

@@ -21,6 +21,11 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     lifecycle_records_for_home,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.profile_preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+    read_profile_preparation_changes,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
@@ -81,6 +86,7 @@ from .lifecycle import AppLifecycleHookHandlerReference
 from .model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
+from .publication_metadata import capture_runtime_publication_metadata
 from .queries import PluginRuntimeLoadingResult as PluginRuntimeLoadingResult
 from .queries import (
     runtime_inspection_from_loading_result as runtime_inspection_from_loading_result,
@@ -124,6 +130,12 @@ def load_plugin_runtime_providers(
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     included = _included_plugin_ids(included_plugin_ids)
+    try:
+        publication_cursor = read_profile_preparation_changes(
+            database_path(app_home), runtime_only=True
+        ).cursor
+    except ProfilePreparationChangesUnavailable:
+        publication_cursor = None
     discovery = discover_source_plugins(source_roots)
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
     activation_statuses, activation_error = activation_statuses_for_home(app_home)
@@ -137,10 +149,22 @@ def load_plugin_runtime_providers(
         )
     else:
         activated_plugins = ()
+    activation_namespace = activated_plugins
     if included is not None:
         activated_plugins = tuple(
             activated for activated in activated_plugins if activated.plugin_id in included
         )
+    publication_metadata = (
+        capture_runtime_publication_metadata(
+            publication_cursor,
+            discovery,
+            activated_plugins,
+            activation_namespace=activation_namespace,
+            activation_candidates=activation_candidates,
+        )
+        if publication_cursor is not None
+        else None
+    )
 
     active_plugins = tuple(
         active_plugin_descriptor_from_activated_manifest(activated)
@@ -282,6 +306,7 @@ def load_plugin_runtime_providers(
     )
 
     return PluginRuntimeLoadingResult(
+        _publication_metadata=publication_metadata,
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
         activated_manifest_digests=tuple(

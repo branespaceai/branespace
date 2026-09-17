@@ -6,8 +6,7 @@ from threading import RLock
 from typing import NoReturn
 
 from branespace.app.services.memory.operation_authority.authority_checks import (
-    _inspect_memory_observe_plan_authority,
-    _inspect_memory_recall_plan_authority,
+    _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
@@ -18,6 +17,10 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
     _FinalizedMemoryRecallCallerSeal,
     _MemoryObserveParticipantCallerSeal,
     _MemoryRecallParticipantCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryParticipantSnapshot,
+    _PreparedMemoryPlanSnapshot,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -31,20 +34,22 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
     _VolatileMemoryProfilePlanCoordinationCapsule,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
+    PreparedMemoryObserveParticipant,
     PreparedMemoryObservePlan,
+    PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
 from branespace.app.services.memory.operation_invocations.profile_coordination_failures import (
     _UNAVAILABLE_REASON,
     _MemoryProfileCoordinationUnavailable,
     _revoke_failed_profile_coordination_no_raise,
+    _revoke_on_profile_coordination_failure,
     _unavailable,
 )
 from branespace.app.services.memory.operation_invocations.profile_coordination_routes import (
     _bind_prepared_coordination_route,
     _ordered_lane_custodies_route,
     _prepare_profile_coordination_route,
-    _revalidate_finalized_caller_route,
     _revalidate_prepared_coordination_route,
     _revalidate_retired_coordination_route,
 )
@@ -164,7 +169,7 @@ class _PreparedMemoryProfileCoordination:
         self.__plan = plan
         self.__state = "ready"
         self.__lock = RLock()
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             _bind_prepared_coordination_route(
                 capsule=capsule,
                 guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
@@ -176,15 +181,6 @@ class _PreparedMemoryProfileCoordination:
                 legacy_backed=self.__legacy_backed,
             )
             self.__revalidate_snapshot(expected_state="ready")
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     @property
     def __binding(self) -> AgentRunMemoryAwareBinding:
@@ -209,17 +205,8 @@ class _PreparedMemoryProfileCoordination:
         return authority_scope
 
     def _revalidate_ready(self) -> None:
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             self.__revalidate_snapshot(expected_state="ready")
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _revalidate_agent_execution_join(
         self,
@@ -231,7 +218,7 @@ class _PreparedMemoryProfileCoordination:
         authority_scope: AgentRunMemoryAwareAuthorityScope,
     ) -> None:
         """Legacy ADR-121 adapter for one exact outer execution owner."""
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             if (
                 type(binding) is not AgentRunMemoryAwareBinding
                 or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
@@ -249,15 +236,6 @@ class _PreparedMemoryProfileCoordination:
                 mounted_runtime=mounted_runtime,
                 execution_identity=execution_identity,
             )
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _revalidate_agent_execution_identity_join(
         self,
@@ -268,7 +246,7 @@ class _PreparedMemoryProfileCoordination:
         execution_identity: _MemoryProfileCallerExecutionIdentity,
     ) -> None:
         """Prove this coordination belongs to one exact closed execution identity."""
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             if (
                 not isinstance(app_home, Path)
                 or type(source_roots) is not tuple
@@ -304,15 +282,6 @@ class _PreparedMemoryProfileCoordination:
                     or execution_identity is not self.__execution_identity
                 ):
                     raise _unavailable()
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _revalidate_agent_execution_pair(
         self,
@@ -398,6 +367,50 @@ class _PreparedMemoryProfileCoordination:
         self._revalidate_agent_execution_pair(counterpart)
         return (*common, recall_plan, observe_plan)
 
+    def _profile_pair_phase_custody(
+        self,
+        *,
+        snapshot: tuple[object, ...],
+        phase: str,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        """Check exact phase and custody around a callback-free pair inspection."""
+        if phase not in {"ready", "claimed", "retired_terminal"}:
+            raise _unavailable()
+        expected_state = "revoked" if phase == "retired_terminal" else phase
+        capsule = self.__require_profile_pair_currentness_snapshot(
+            snapshot=snapshot, expected_state=expected_state
+        )
+        if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
+            raise _unavailable()
+        with self.__lock:
+            caller_seal = self.__caller_seal
+            participant_seals = self.__participant_seals
+        capsule._require_profile_pair_custody_structure(
+            _guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
+            expected_state="revoked" if phase == "retired_terminal" else "prepared",
+            prepared_owner=self,
+            execution_identity=snapshot[4],
+            final_plan=snapshot[5],
+            caller_seal=caller_seal,
+            participant_seals=participant_seals,
+        )
+        if (
+            self.__require_profile_pair_currentness_snapshot(
+                snapshot=snapshot, expected_state=expected_state
+            )
+            is not capsule
+        ):
+            raise _unavailable()
+        with self.__lock:
+            if (
+                self.__state != expected_state
+                or self.__capsule is not capsule
+                or self.__caller_seal is not caller_seal
+                or self.__participant_seals is not participant_seals
+            ):
+                raise _unavailable()
+        return capsule
+
     def _revalidate_profile_pair_currentness_seal(
         self,
         *,
@@ -408,8 +421,9 @@ class _PreparedMemoryProfileCoordination:
             raise _unavailable()
         live_phase = phase in {"ready", "claimed"}
         expected_state = phase if live_phase else "revoked"
-        if live_phase:
-            self.__revalidate_snapshot(expected_state=expected_state)
+        # Join the exact sealed pair before the full runtime check. The local
+        # capsule reference only fences custody across that check; it does not
+        # carry currentness into another inspection or across a callback.
         capsule = self.__require_profile_pair_currentness_snapshot(
             snapshot=snapshot,
             expected_state=expected_state,
@@ -458,22 +472,13 @@ class _PreparedMemoryProfileCoordination:
             return self.__capsule
 
     def _claim_for_fanout(self) -> None:
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             self.__revalidate_snapshot(expected_state="ready")
             with self.__lock:
                 if self.__state != "ready":
                     raise _unavailable()
                 self.__state = "claimed"
             self.__revalidate_snapshot(expected_state="claimed")
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _inspect_current_plan_authority(
         self,
@@ -481,7 +486,7 @@ class _PreparedMemoryProfileCoordination:
         app_home: Path,
     ) -> _MemoryOperationAuthorityInspectionState:
         """Inspect every exact lane and child grant before lifecycle creation."""
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             if not isinstance(app_home, Path):
                 raise _unavailable()
             self.__revalidate_snapshot(expected_state="ready")
@@ -489,48 +494,99 @@ class _PreparedMemoryProfileCoordination:
                 if self.__state != "ready" or app_home != self.__app_home:
                     raise _unavailable()
                 plan = self.__plan
-            if type(self) is _PreparedMemoryRecallProfileCoordination:
-                if type(plan) is not PreparedMemoryRecallPlan:
-                    raise _unavailable()
-                state = _inspect_memory_recall_plan_authority(
-                    app_home=app_home,
-                    plan=plan,
-                )
-            elif type(self) is _PreparedMemoryObserveProfileCoordination:
-                if type(plan) is not PreparedMemoryObservePlan:
-                    raise _unavailable()
-                state = _inspect_memory_observe_plan_authority(
-                    app_home=app_home,
-                    plan=plan,
-                )
-            else:
-                raise _unavailable()
+            state = _inspect_memory_plan_snapshot_authority(
+                app_home=app_home, snapshot=self._plan_snapshot(), plan=plan
+            )
             if type(state) is not _MemoryOperationAuthorityInspectionState:
                 raise _unavailable()
             self.__revalidate_snapshot(expected_state="ready")
             return state
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
+
+    def _plan_snapshot(self) -> _PreparedMemoryPlanSnapshot | None:
+        with self.__lock:
+            if self.__state not in ("ready", "claimed"):
+                raise _unavailable()
+            plan, identity = self.__plan, self.__execution_identity
+        snapshot = identity._snapshot_for_plan(plan)
+        if snapshot is not None and (
+            type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan
+        ):
+            raise _unavailable()
+        return snapshot
+
+    def _participant_snapshot(
+        self, participant: object
+    ) -> _PreparedMemoryParticipantSnapshot | None:
+        snapshot = self._plan_snapshot()
+        return None if snapshot is None else snapshot._participant(participant)
 
     def _revalidate_for_fanout(self) -> None:
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             self.__revalidate_snapshot(expected_state="claimed")
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
+
+    def _fanout_inputs(
+        self,
+    ) -> tuple[
+        PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
+        | tuple[_MemoryObserveProfileLaneExecutionCustody, ...],
+        tuple[tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str], ...],
+    ]:
+        """Read exact local inputs and refresh their runtime once before returning."""
+        with _revoke_on_profile_coordination_failure(self):
+            with self.__lock:
+                if self.__state != "claimed":
+                    raise _unavailable()
+                app_home = self.__app_home
+                source_roots = self.__source_roots
+                mounted_runtime = self.__mounted_runtime
+                pair_identity = self.__pair_identity
+                capsule = self.__capsule
+                execution_identity = self.__execution_identity
+                caller_seal = self.__caller_seal
+                participant_seals = self.__participant_seals
+                plan = self.__plan
+            if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
+                raise _unavailable()
+            arguments = dict(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=self,
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+                final_plan=plan,
+            )
+            lane_custodies, identities = capsule._profile_fanout_inputs_structure(**arguments)
+            # The collector invokes no provider or caller callback. Refresh after
+            # collection, then fence only exact local custody again before return.
+            self.__revalidate_snapshot(expected_state="claimed")
+            current_lanes, current_identities = capsule._profile_fanout_inputs_structure(
+                **arguments
+            )
+            if (
+                current_lanes is not lane_custodies
+                or len(current_identities) != len(identities)
+                or any(
+                    current[0] is not captured[0] or current[1] != captured[1]
+                    for current, captured in zip(current_identities, identities, strict=True)
+                )
+            ):
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "claimed"
+                    or self.__app_home != app_home
+                    or self.__source_roots != source_roots
+                    or self.__mounted_runtime is not mounted_runtime
+                    or self.__pair_identity is not pair_identity
+                    or self.__capsule is not capsule
+                    or self.__execution_identity is not execution_identity
+                    or self.__caller_seal is not caller_seal
+                    or self.__participant_seals is not participant_seals
+                    or self.__plan is not plan
+                ):
+                    raise _unavailable()
+            return plan, lane_custodies, identities
 
     def _plan_for_fanout(self) -> PreparedMemoryRecallPlan | PreparedMemoryObservePlan:
         self._revalidate_for_fanout()
@@ -557,7 +613,7 @@ class _PreparedMemoryProfileCoordination:
         tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
         | tuple[_MemoryObserveProfileLaneExecutionCustody, ...]
     ):
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             self._revalidate_for_fanout()
             with self.__lock:
                 if self.__state != "claimed":
@@ -591,15 +647,6 @@ class _PreparedMemoryProfileCoordination:
                 raise _unavailable()
             self._revalidate_for_fanout()
             return lane_custodies
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _revalidate_profile_lane_execution_owner(
         self,
@@ -608,7 +655,7 @@ class _PreparedMemoryProfileCoordination:
         lane_custody: _MemoryRecallProfileLaneExecutionCustody
         | _MemoryObserveProfileLaneExecutionCustody,
     ) -> None:
-        try:
+        with _revoke_on_profile_coordination_failure(self):
             if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
                 raise _unavailable()
             if (
@@ -631,15 +678,6 @@ class _PreparedMemoryProfileCoordination:
             with self.__lock:
                 if self.__state != "claimed" or self.__capsule is not capsule:
                     raise _unavailable()
-        except _MemoryProfileCoordinationUnavailable:
-            self._revoke()
-            raise
-        except Exception:
-            self._revoke()
-            raise _unavailable() from None
-        except BaseException:
-            self._revoke()
-            raise
 
     def _revoke(self) -> None:
         with self.__lock:
@@ -726,12 +764,6 @@ class _PreparedMemoryProfileCoordination:
             or loading_result is not mounted_runtime.loading_result
         ):
             raise _unavailable()
-        _revalidate_finalized_caller_route(
-            caller_seal=caller_seal,
-            execution_identity=execution_identity,
-            plan=plan,
-            legacy_backed=self.__legacy_backed,
-        )
         _revalidate_prepared_coordination_route(
             capsule=capsule,
             guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
@@ -739,12 +771,6 @@ class _PreparedMemoryProfileCoordination:
             execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
-            plan=plan,
-            legacy_backed=self.__legacy_backed,
-        )
-        _revalidate_finalized_caller_route(
-            caller_seal=caller_seal,
-            execution_identity=execution_identity,
             plan=plan,
             legacy_backed=self.__legacy_backed,
         )

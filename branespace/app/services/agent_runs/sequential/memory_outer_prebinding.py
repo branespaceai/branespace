@@ -15,10 +15,11 @@ from branespace.app.runtime.agent_run_worker_recipe import (
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _exact_activation,
     _exact_provider,
+    _prepared_outer_source,
+    _PreparedMemoryOuterSource,
     _require_exact_model_contract_package,
     _require_source_activation,
     _resolve_model_role,
-    _source_evidence,
 )
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
     _AgentRunMemoryAwareModelRoleEvidence,
@@ -43,7 +44,10 @@ from branespace.app.services.agent_runs.sequential.memory_outer_prebinding_clean
     _SequentialResponseConstructionPairSourceMixin,
 )
 from branespace.app.services.agent_runs.sequential.memory_outer_values import (
-    _worker_recipe_identity,
+    _require_same_evidence,
+    _require_sequential_outer_execution_values,
+    _sequential_outer_model_scope,
+    _sequential_outer_model_scope_for_binding,
 )
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _build_sequential_caller_evidence,
@@ -97,9 +101,6 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-)
-from branespace.kernel.domain.models.model_inference_authority import (
-    ModelInferenceAuthorityScope,
 )
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -156,6 +157,9 @@ class _SequentialOuterEvidence:
     loading_result: PluginRuntimeLoadingResult = field(repr=False, compare=False)
     agent: _SequentialAgentRoleEvidence = field(repr=False)
     model: _AgentRunMemoryAwareModelRoleEvidence = field(repr=False)
+    source_preparation: _PreparedMemoryOuterSource | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFenceSourceMixin):
@@ -206,6 +210,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     worker_facet=evidence.agent.facet,
                     model_provider_id=evidence.model.provider_snapshot.provider_id,
                     model_id=evidence.model.model_id,
+                    source_preparation=evidence.source_preparation,
                 )
                 _require_same_evidence(current=current, expected=evidence)
                 self.__revalidate_memory_pair_currentness(evidence.loading_result)
@@ -344,87 +349,81 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                 payload = binding.payload
                 agent = evidence.agent
                 model = evidence.model
-                sidecar = agent.contract_sidecar
-                model_scope = ModelInferenceAuthorityScope.from_parts(
-                    provider_id=model.provider_snapshot.provider_id,
-                    provider_plugin_id=model.provider_snapshot.provider_plugin_id,
-                    provider_class=model.authority_snapshot.provider_class,
-                    model_id=model.model_id,
-                    data_egress_class=model.authority_snapshot.data_egress_class,
-                    connection_type_id=model.authority_snapshot.connection_type_id,
+                model_scope = _sequential_outer_model_scope_for_binding(model, payload)
+                _require_sequential_outer_execution_values(
+                    payload=payload,
+                    agent=agent,
+                    model=model,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                    memory_provider_ids=self.__memory_provider_ids,
+                    memory_activation_snapshot=self.__memory_activation_snapshot,
                 )
-                if payload["schema_id"] == "agent.run.sequential.binding.v2":
-                    from branespace.kernel.domain.agent_tools.authority import (
-                        ModelToolsAuthorityScope,
-                    )
-                    from branespace.kernel.domain.agent_tools.bindings import (
-                        SavedToolBinding,
-                        SavedToolBindingSet,
-                    )
-
-                    model_scope = ModelToolsAuthorityScope.from_binding_set(
-                        execution_profile=payload["execution_profile"],
-                        model=model_scope,
-                        bindings=SavedToolBindingSet(
-                            tuple(
-                                SavedToolBinding(item) for item in payload["function_tool_bindings"]
-                            )
-                        ),
-                    )
-                model_sidecar = model.contract_sidecar_snapshot
-                memory_activation_snapshot = self.__memory_activation_snapshot
-                if (
-                    self.__memory_provider_ids
-                    != (
-                        recall_plan.participants[0].provider.provider_id,
-                        observe_plan.participants[0].provider.provider_id,
-                    )
-                    or memory_activation_snapshot is None
-                    or recall_plan.participants[0].provider_activation != memory_activation_snapshot
-                    or observe_plan.participants[0].provider_activation
-                    != memory_activation_snapshot
-                ):
-                    raise _unavailable()
                 if (
                     authority_scope.payload["binding_digest"] != binding.digest
-                    or recall_plan.caller_activation is not agent.activation
-                    or observe_plan.caller_activation is not agent.activation
-                    or payload["agent_provider_id"] != agent.facet.provider.provider_id
-                    or payload["agent_provider_plugin_id"]
-                    != agent.facet.provider.provider_plugin_id
-                    or payload["agent_manifest_digest"] != agent.activation_snapshot.manifest_digest
-                    or payload["agent_runtime_artifact_revision"]
-                    != agent.activation_snapshot.runtime_artifact_revision
-                    or payload["agent_contract_steward_plugin_id"] != sidecar.steward_plugin_id
-                    or payload["agent_contract_id"] != sidecar.contract_id
-                    or payload["agent_contract_digest"] != sidecar.contract_digest
-                    or payload["agent_runtime_sidecar_steward_plugin_id"]
-                    != sidecar.steward_plugin_id
-                    or payload["agent_runtime_sidecar_contract_id"] != sidecar.contract_id
-                    or payload["agent_runtime_sidecar_contract_digest"] != sidecar.contract_digest
-                    or payload["agent_worker_handler_facet_id"] != agent.worker_recipe.facet_id
-                    or payload["runtime_requirement_digest"]
-                    != agent.runtime_requirement_snapshot.digest
-                    or payload["model_provider_id"] != model.provider_snapshot.provider_id
-                    or payload["model_provider_plugin_id"]
-                    != model.provider_snapshot.provider_plugin_id
-                    or payload["model_id"] != model.model_id
-                    or payload["model_manifest_digest"] != model.activation_snapshot.manifest_digest
-                    or payload["model_runtime_artifact_revision"]
-                    != model.activation_snapshot.runtime_artifact_revision
-                    or payload["model_contract_steward_plugin_id"]
-                    != model_sidecar.steward_plugin_id
-                    or payload["model_contract_id"] != model_sidecar.contract_id
-                    or payload["model_contract_digest"] != model_sidecar.contract_digest
-                    or payload["model_runtime_sidecar_steward_plugin_id"]
-                    != model_sidecar.steward_plugin_id
-                    or payload["model_runtime_sidecar_contract_id"] != model_sidecar.contract_id
-                    or payload["model_runtime_sidecar_contract_digest"]
-                    != model_sidecar.contract_digest
                     or payload["model_authority_scope_schema_id"] != model_scope.schema_id
                     or payload["model_authority_scope_digest"] != model_scope.digest
                 ):
                     raise _unavailable()
+        except _AgentRunSequentialMemoryOuterPrebindingUnavailable:
+            raise
+        except Exception:
+            raise _unavailable() from None
+
+    def _revalidate_retained_execution_join_structure(
+        self, *, execution_identity, binding, authority_scope, recall_plan, observe_plan
+    ) -> dict[str, object]:
+        """Join exact outer facts and return the same identity's fresh exit snapshot."""
+        try:
+            if type(execution_identity) is not _MemoryProfileCallerExecutionIdentity:
+                raise _unavailable()
+            with self.__lock:
+                evidence = self.__live_evidence()
+                payload, _ = execution_identity._require_sequential_payloads(
+                    outer_prebinding=self,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+                snapshots = (
+                    execution_identity._snapshot_for_plan(recall_plan),
+                    execution_identity._snapshot_for_plan(observe_plan),
+                )
+                model_scope = _sequential_outer_model_scope(evidence.model)
+                if payload["schema_id"] == "agent.run.sequential.binding.v2":
+                    # The full unchanged tool-set envelope was validated at mint;
+                    # rejoin every current ordinary model scope coordinate here.
+                    if any(
+                        payload["model_tools_authority_scope"][key] != value
+                        for key, value in model_scope.payload.items()
+                    ):
+                        raise _unavailable()
+                elif (
+                    payload["model_authority_scope_schema_id"] != model_scope.schema_id
+                    or payload["model_authority_scope_digest"] != model_scope.digest
+                ):
+                    raise _unavailable()
+                _require_sequential_outer_execution_values(
+                    payload=payload,
+                    agent=evidence.agent,
+                    model=evidence.model,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                    memory_provider_ids=self.__memory_provider_ids,
+                    memory_activation_snapshot=self.__memory_activation_snapshot,
+                    snapshots=snapshots,
+                )
+                current_payload, _ = execution_identity._require_sequential_payloads(
+                    outer_prebinding=self,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+                if self.__live_evidence() is not evidence:
+                    raise _unavailable()
+                return current_payload
         except _AgentRunSequentialMemoryOuterPrebindingUnavailable:
             raise
         except Exception:
@@ -744,6 +743,7 @@ def _resolve_sequential_outer_evidence(
     worker_facet: AgentRunSequentialWorkerRuntimeFacet,
     model_provider_id: str,
     model_id: str,
+    source_preparation: _PreparedMemoryOuterSource | None = None,
 ) -> _SequentialOuterEvidence:
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise _unavailable()
@@ -774,10 +774,17 @@ def _resolve_sequential_outer_evidence(
     )
     if agent_provider.provider_plugin_id == model_provider.provider_plugin_id:
         raise _unavailable()
-    source = _source_evidence(
+    source, source_preparation = _prepared_outer_source(
+        mounted_runtime=mounted_runtime,
         app_home=app_home,
         source_roots=source_roots,
-        selected_plugin_ids=(
+        runtime=runtime,
+        selected_runtime_plugin_ids=(
+            agent_provider.provider_plugin_id,
+            model_provider.provider_plugin_id,
+        ),
+        prepared=source_preparation,
+        source_plugin_ids=(
             AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
             MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
             agent_provider.provider_plugin_id,
@@ -813,6 +820,7 @@ def _resolve_sequential_outer_evidence(
         loading_result=runtime,
         agent=agent,
         model=model,
+        source_preparation=source_preparation,
     )
 
 
@@ -985,50 +993,6 @@ def _exact_sequential_sidecar(
     ):
         raise _unavailable()
     return sidecar
-
-
-def _require_same_evidence(
-    *,
-    current: _SequentialOuterEvidence,
-    expected: _SequentialOuterEvidence,
-) -> None:
-    if (
-        current.app_home != expected.app_home
-        or current.source_roots != expected.source_roots
-        or current.mounted_runtime is not expected.mounted_runtime
-        or current.loading_result is not expected.loading_result
-        or current.agent.facet is not expected.agent.facet
-        or current.agent.provider_snapshot != expected.agent.provider_snapshot
-        or current.agent.activation is not expected.agent.activation
-        or current.agent.activation_snapshot != expected.agent.activation_snapshot
-        or current.agent.load_result is not expected.agent.load_result
-        or current.agent.load_result_snapshot != expected.agent.load_result_snapshot
-        or current.agent.runtime_requirement is not expected.agent.runtime_requirement
-        or current.agent.runtime_requirement_snapshot != expected.agent.runtime_requirement_snapshot
-        or current.agent.worker_recipe is not expected.agent.worker_recipe
-        or _worker_recipe_identity(current.agent.worker_recipe_snapshot)
-        != _worker_recipe_identity(expected.agent.worker_recipe_snapshot)
-        or current.agent.contract_sidecar is not expected.agent.contract_sidecar
-        or current.agent.contract_sidecar_snapshot != expected.agent.contract_sidecar_snapshot
-        or current.agent.handler_registration is not expected.agent.handler_registration
-        or current.agent.handler_registration_snapshot
-        != expected.agent.handler_registration_snapshot
-        or current.agent.plugin_version != expected.agent.plugin_version
-        or current.model.provider is not expected.model.provider
-        or current.model.provider_snapshot != expected.model.provider_snapshot
-        or current.model.handler is not expected.model.handler
-        or current.model.handler_callable is not expected.model.handler_callable
-        or current.model.activation is not expected.model.activation
-        or current.model.activation_snapshot != expected.model.activation_snapshot
-        or current.model.load_result is not expected.model.load_result
-        or current.model.load_result_snapshot != expected.model.load_result_snapshot
-        or current.model.authority is not expected.model.authority
-        or current.model.authority_snapshot != expected.model.authority_snapshot
-        or current.model.contract_sidecar is not expected.model.contract_sidecar
-        or current.model.contract_sidecar_snapshot != expected.model.contract_sidecar_snapshot
-        or current.model.model_id != expected.model.model_id
-    ):
-        raise _unavailable()
 
 
 def _unavailable() -> _AgentRunSequentialMemoryOuterPrebindingUnavailable:

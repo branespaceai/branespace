@@ -16,6 +16,7 @@ from branespace.app.services.agent_sessions.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,
+    FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
 )
 from branespace.app.services.agent_tools.remembered_consent_management import (
@@ -43,6 +44,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
+    FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
 )
 
@@ -173,6 +175,19 @@ class AppFunctionToolWebEndpoint:
                     owner = FunctionToolWebTurn(**self._configuration, **command)
                     self._owners[key] = (digest, owner)
             return _submission_projection(owner.submit(**surface))
+
+    def read_submission(self, *, session_id, idempotency_key, **surface):
+        """Recover an acknowledgement only from its retained, exact live owner."""
+        with _errors():
+            surface = self.require_surface(**surface)
+            key = validate_idempotency_key(idempotency_key)
+            require_correlation_id(session_id)
+            with self._lock:
+                if self._closed or (entry := self._owners.get(key)) is None:
+                    raise FunctionToolWebEndpointUnavailable()
+                owner = entry[1]
+            submitted = owner.read_submission(session_id=session_id, **surface)
+            return None if submitted is None else _submission_projection(submitted)
 
     def initial(self, *, session_id, turn_id, after_revision, wait_ms, **surface):
         with _errors():
@@ -408,6 +423,8 @@ def _errors():
         yield
     except FunctionToolWebTurnOutcomeUnknown, RememberedConsentManagementOutcomeUnknown:
         raise FunctionToolWebEndpointOutcomeUnknown() from None
+    except FunctionToolWebTurnToolsChanged:
+        raise FunctionToolWebEndpointToolsChanged() from None
     except FunctionToolWebTurnDecisionConflict:
         raise FunctionToolWebEndpointConflict() from None
     except (

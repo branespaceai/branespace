@@ -142,13 +142,20 @@ class FunctionToolWorkerCallbacks:
         )
         return self._materialize_model(operation_ordinal=operation_ordinal)
 
-    def _prepare_model(self, *, operation_ordinal, payload, resolved_layout):
+    def _prepare_model(
+        self, *, operation_ordinal, payload, resolved_layout, operation="tool_model_inference"
+    ):
         """Perform one model Move and retain its settled response in host custody."""
         self._begin(operation_ordinal)
         try:
             value = bounded_json_value(payload, maximum_bytes=524_288)
-            self._protocol.admit("tool_model_inference", value)
+            self._protocol.admit(operation, value)
             layout = validate_layout_for_identity(resolved_layout, self._model._bound.identity)
+            expected_composition = (
+                "ordered_text.v1" if operation == "tool_model_composed_inference" else None
+            )
+            if layout.text_composition != expected_composition:
+                raise ValueError("function_tool_model_composition_mismatch")
             references = tuple(
                 {"kind": item.kind, "handle_ordinal": item.handle_ordinal}
                 for item in layout.references
@@ -160,7 +167,7 @@ class FunctionToolWorkerCallbacks:
                 generation=dict(value["generation"]),
                 transcript=self._custody.transcript_handle(),
             )
-            self._model_result = (operation_ordinal, result)
+            self._model_result = (operation_ordinal, operation, result)
             self._check()
         except _UNCERTAIN as exc:
             self._record_uncertainty(exc)
@@ -187,7 +194,7 @@ class FunctionToolWorkerCallbacks:
         ):
             raise FunctionToolWorkerCallbackUnavailable("function_tool_model_delivery_invalid")
         self._busy = True
-        _, result = self._model_result
+        _, operation, result = self._model_result
         self._model_result = None
         try:
             response = result.response.result
@@ -261,7 +268,7 @@ class FunctionToolWorkerCallbacks:
                 else:
                     raise ValueError
             frame = validate_worker_tool_model_response(frame, self._protocol.definitions)
-            self._protocol.observe("tool_model_inference", frame)
+            self._protocol.observe(operation, frame)
             self._check()
             return frame
         except _UNCERTAIN as exc:

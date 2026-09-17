@@ -16,6 +16,9 @@ from branespace.surfaces.http.application.services import (
 from branespace.surfaces.http.features.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
+from branespace.surfaces.http.features.agent_runs.defaults_routes import (
+    router as agent_run_defaults_router,
+)
 from branespace.surfaces.http.features.agent_runs.function_tool_routes import (
     router as function_tool_inspection_router,
 )
@@ -60,6 +63,7 @@ from branespace.surfaces.http.features.domain_record_authorities.routes import (
 from branespace.surfaces.http.features.domain_records.routes import (
     router as domain_records_router,
 )
+from branespace.surfaces.http.features.feedback.routes import router as feedback_router
 from branespace.surfaces.http.features.local_access.browser_binding_routes import (
     BrowserBindingHttpError,
     browser_binding_http_error_response,
@@ -102,6 +106,7 @@ from branespace.surfaces.http.features.plugin_management.routes import (
 from branespace.surfaces.http.features.plugin_management.runtime_reconciliation import (
     RuntimeRolloverAfterResponseMiddleware,
 )
+from branespace.surfaces.http.features.plugin_management.skills_routes import skills_router
 from branespace.surfaces.http.features.plugin_registry_sources.routes import (
     router as plugin_registry_sources_router,
 )
@@ -187,6 +192,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_runs_router)
     app.include_router(agent_sessions_router)
     app.include_router(function_tool_inspection_router)
+    app.include_router(agent_run_defaults_router)
     app.include_router(function_tool_web_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
@@ -223,6 +229,8 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(plugin_settings_router)
     app.include_router(plugin_settings_schemas_router)
     app.include_router(plugins_router)
+    app.include_router(skills_router)
+    app.include_router(feedback_router)
     app.include_router(plugin_registry_sources_router)
     app.include_router(plugin_runtime_router)
     app.include_router(plugin_views_router)
@@ -252,6 +260,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/agent-run-composition-presets",
         "/api/v1/agent-run-sequential-composition-presets",
         "/api/v1/agent-run-sequential-function-tool-composition-presets",
+        "/api/v1/agent-run-defaults",
         "/api/v1/agent-run-sequential-function-tool-options",
         "/api/v1/artifact-imports",
         "/api/v1/computer-execution-challenges",

@@ -69,3 +69,171 @@ def _worker_recipe_identity(
         recipe.handler_name,
         recipe.contract_sidecar_identity,
     )
+
+
+def _sequential_outer_model_scope(model):
+    from branespace.kernel.domain.models.model_inference_authority import (
+        ModelInferenceAuthorityScope,
+    )
+
+    return ModelInferenceAuthorityScope.from_parts(
+        provider_id=model.provider_snapshot.provider_id,
+        provider_plugin_id=model.provider_snapshot.provider_plugin_id,
+        provider_class=model.authority_snapshot.provider_class,
+        model_id=model.model_id,
+        data_egress_class=model.authority_snapshot.data_egress_class,
+        connection_type_id=model.authority_snapshot.connection_type_id,
+    )
+
+
+def _require_sequential_outer_execution_values(
+    *,
+    payload,
+    agent,
+    model,
+    recall_plan,
+    observe_plan,
+    memory_provider_ids,
+    memory_activation_snapshot,
+    snapshots=None,
+) -> None:
+    sidecar = agent.contract_sidecar
+    model_sidecar = model.contract_sidecar_snapshot
+    if snapshots is not None:
+        from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+            _PreparedMemoryPlanSnapshot,
+        )
+
+        if (
+            type(snapshots) is not tuple
+            or len(snapshots) != 2
+            or any(type(value) is not _PreparedMemoryPlanSnapshot for value in snapshots)
+        ):
+            raise ValueError
+        recall, observe = snapshots
+        if recall.plan_token is not recall_plan or observe.plan_token is not observe_plan:
+            raise ValueError
+        recall._require_tokens()
+        observe._require_tokens()
+        if (
+            memory_activation_snapshot is None
+            or memory_provider_ids != (*recall.provider_ids, *observe.provider_ids)
+            or recall.caller_activation_token is not agent.activation
+            or observe.caller_activation_token is not agent.activation
+        ):
+            raise ValueError
+        activation = (
+            memory_activation_snapshot.plugin_id,
+            memory_activation_snapshot.manifest_digest,
+            memory_activation_snapshot.runtime_artifact_revision,
+        )
+        if recall.provider_activation_values != (
+            activation,
+        ) or observe.provider_activation_values != (activation,):
+            raise ValueError
+    elif (
+        memory_provider_ids
+        != (
+            recall_plan.participants[0].provider.provider_id,
+            observe_plan.participants[0].provider.provider_id,
+        )
+        or memory_activation_snapshot is None
+        or recall_plan.participants[0].provider_activation != memory_activation_snapshot
+        or observe_plan.participants[0].provider_activation != memory_activation_snapshot
+    ):
+        raise ValueError
+    if (
+        (snapshots is None and recall_plan.caller_activation is not agent.activation)
+        or (snapshots is None and observe_plan.caller_activation is not agent.activation)
+        or payload["agent_provider_id"] != agent.facet.provider.provider_id
+        or payload["agent_provider_plugin_id"] != agent.facet.provider.provider_plugin_id
+        or payload["agent_manifest_digest"] != agent.activation_snapshot.manifest_digest
+        or payload["agent_runtime_artifact_revision"]
+        != agent.activation_snapshot.runtime_artifact_revision
+        or payload["agent_contract_steward_plugin_id"] != sidecar.steward_plugin_id
+        or payload["agent_contract_id"] != sidecar.contract_id
+        or payload["agent_contract_digest"] != sidecar.contract_digest
+        or payload["agent_runtime_sidecar_steward_plugin_id"] != sidecar.steward_plugin_id
+        or payload["agent_runtime_sidecar_contract_id"] != sidecar.contract_id
+        or payload["agent_runtime_sidecar_contract_digest"] != sidecar.contract_digest
+        or payload["agent_worker_handler_facet_id"] != agent.worker_recipe.facet_id
+        or payload["runtime_requirement_digest"] != agent.runtime_requirement_snapshot.digest
+        or payload["model_provider_id"] != model.provider_snapshot.provider_id
+        or payload["model_provider_plugin_id"] != model.provider_snapshot.provider_plugin_id
+        or payload["model_id"] != model.model_id
+        or payload["model_manifest_digest"] != model.activation_snapshot.manifest_digest
+        or payload["model_runtime_artifact_revision"]
+        != model.activation_snapshot.runtime_artifact_revision
+        or payload["model_contract_steward_plugin_id"] != model_sidecar.steward_plugin_id
+        or payload["model_contract_id"] != model_sidecar.contract_id
+        or payload["model_contract_digest"] != model_sidecar.contract_digest
+        or payload["model_runtime_sidecar_steward_plugin_id"] != model_sidecar.steward_plugin_id
+        or payload["model_runtime_sidecar_contract_id"] != model_sidecar.contract_id
+        or payload["model_runtime_sidecar_contract_digest"] != model_sidecar.contract_digest
+    ):
+        raise ValueError
+
+
+def _sequential_outer_model_scope_for_binding(model, payload):
+    model_scope = _sequential_outer_model_scope(model)
+    if payload["schema_id"] == "agent.run.sequential.binding.v2":
+        from branespace.kernel.domain.agent_tools.authority import (
+            ModelToolsAuthorityScope,
+        )
+        from branespace.kernel.domain.agent_tools.bindings import (
+            SavedToolBinding,
+            SavedToolBindingSet,
+        )
+
+        model_scope = ModelToolsAuthorityScope.from_binding_set(
+            execution_profile=payload["execution_profile"],
+            model=model_scope,
+            bindings=SavedToolBindingSet(
+                tuple(SavedToolBinding(item) for item in payload["function_tool_bindings"])
+            ),
+        )
+    return model_scope
+
+
+def _require_same_evidence(
+    *,
+    current,
+    expected,
+) -> None:
+    if (
+        current.app_home != expected.app_home
+        or current.source_roots != expected.source_roots
+        or current.mounted_runtime is not expected.mounted_runtime
+        or current.loading_result is not expected.loading_result
+        or current.agent.facet is not expected.agent.facet
+        or current.agent.provider_snapshot != expected.agent.provider_snapshot
+        or current.agent.activation is not expected.agent.activation
+        or current.agent.activation_snapshot != expected.agent.activation_snapshot
+        or current.agent.load_result is not expected.agent.load_result
+        or current.agent.load_result_snapshot != expected.agent.load_result_snapshot
+        or current.agent.runtime_requirement is not expected.agent.runtime_requirement
+        or current.agent.runtime_requirement_snapshot != expected.agent.runtime_requirement_snapshot
+        or current.agent.worker_recipe is not expected.agent.worker_recipe
+        or _worker_recipe_identity(current.agent.worker_recipe_snapshot)
+        != _worker_recipe_identity(expected.agent.worker_recipe_snapshot)
+        or current.agent.contract_sidecar is not expected.agent.contract_sidecar
+        or current.agent.contract_sidecar_snapshot != expected.agent.contract_sidecar_snapshot
+        or current.agent.handler_registration is not expected.agent.handler_registration
+        or current.agent.handler_registration_snapshot
+        != expected.agent.handler_registration_snapshot
+        or current.agent.plugin_version != expected.agent.plugin_version
+        or current.model.provider is not expected.model.provider
+        or current.model.provider_snapshot != expected.model.provider_snapshot
+        or current.model.handler is not expected.model.handler
+        or current.model.handler_callable is not expected.model.handler_callable
+        or current.model.activation is not expected.model.activation
+        or current.model.activation_snapshot != expected.model.activation_snapshot
+        or current.model.load_result is not expected.model.load_result
+        or current.model.load_result_snapshot != expected.model.load_result_snapshot
+        or current.model.authority is not expected.model.authority
+        or current.model.authority_snapshot != expected.model.authority_snapshot
+        or current.model.contract_sidecar is not expected.model.contract_sidecar
+        or current.model.contract_sidecar_snapshot != expected.model.contract_sidecar_snapshot
+        or current.model.model_id != expected.model.model_id
+    ):
+        raise ValueError("sequential Memory outer evidence changed")

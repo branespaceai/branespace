@@ -12,6 +12,8 @@ from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
@@ -53,6 +55,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -391,8 +394,27 @@ def validate_agent_run_sequential_move_metadata_payload(payload: Any) -> Mapping
 
 
 def validate_agent_run_sequential_model_input_selection_payload(payload: Any) -> Mapping[str, Any]:
-    value = exact_object(payload, _MODEL_INPUT_SELECTION_FIELDS, "model-input selection")
-    schema(value, AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID)
+    composed = (
+        isinstance(payload, Mapping)
+        and payload.get("schema_id") == "agent.run.sequential.model_input_selection.v2"
+    )
+    fields = _MODEL_INPUT_SELECTION_FIELDS | ({"text_composition"} if composed else set())
+    value = exact_object(payload, fields, "model-input selection")
+    if composed:
+        literal("schema_id", value["schema_id"], "agent.run.sequential.model_input_selection.v2")
+        literal("schema_version", value["schema_version"], 2)
+        literal("text_composition", value["text_composition"], "ordered_text.v1")
+        enum(
+            "execution_profile",
+            value["execution_profile"],
+            {
+                FUNCTION_TOOLS_PROFILE,
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            },
+        )
+    else:
+        schema(value, AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID)
     common_durable_identity(value)
     for field_name in ("job_id", "run_id", "move_id"):
         uuid(field_name, value[field_name])
@@ -455,6 +477,10 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
         CONTEXTUAL_FUNCTION_TOOLS_PROFILE: (
             MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
             CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+        ),
+        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: (
+            MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
+            OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         ),
     }.get(value["execution_profile"])
     if tool_contract is not None:

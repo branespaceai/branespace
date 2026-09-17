@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_REVIEW } from "../../test-support/functionToolGrants";
 import {
   PRESET_ID,
@@ -7,10 +7,12 @@ import {
   wire,
 } from "../../test-support/functionTools";
 import { ApiClientError } from "./apiClient";
+import { FunctionToolProfileToolsChangedError } from "../contracts/functionToolGrants";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 
 const ROOT = `/api/v1/agent-run-sequential-function-tool-composition-presets/${PRESET_ID}/grant-requirements`;
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 const query = {
   presetId: PRESET_ID,
   expectedRevision: REVISION,
@@ -42,6 +44,121 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test("known tool change distinguishes exact409 from ordinary review errors and grant uncertainty", async () => {
+    const { client, operations } = bridge();
+    client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_tools_changed"));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toBeInstanceOf(FunctionToolProfileToolsChangedError);
+    expect(client.get.mock.calls[0]![1].errorDetails).toEqual({ 409: ["profile_tools_changed"] });
+    client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 503, "profile_tools_changed"));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toBeInstanceOf(ApiClientError);
+    client.post.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_tools_changed"));
+    await expect(operations.authorizeFunctionToolGrants({ ...command, snapshotId: GRANT_REVIEW.grantRequirementsSnapshotId }))
+      .rejects.toBeInstanceOf(FunctionToolProfileToolsChangedError);
+    client.post.mockRejectedValueOnce(new ApiClientError("fixed", "http", 503, "profile_tools_changed"));
+    await expect(operations.authorizeFunctionToolGrants({ ...command, snapshotId: GRANT_REVIEW.grantRequirementsSnapshotId }))
+      .rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(2);
+  });
+  test.each(["model.infer.tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v1", "model.infer.contextual_tools.authority_scope.v2"])(
+    "requires current context authority alongside exact model scope %s", async (authorityScopeSchemaId) => {
+    const { client, operations } = bridge();
+    const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "model_tools"
+      ? { ...item, grant: { ...item.grant, authorityScopeSchemaId } } : item) };
+    client.get.mockResolvedValue(wire(review));
+    const current = await operations.inspectFunctionToolGrants(query);
+    expect(current.requirements.find((item) => item.role === "model_tools")?.grant.authorityScopeSchemaId).toBe(authorityScopeSchemaId);
+    expect(current.requirements.find((item) => item.role === "conversation_context")
+      ?.grant.authorityScopeSchemaId).toBe("agent.run.conversation_context_egress_authority_scope.v4");
+    client.get.mockResolvedValue(wire({ ...GRANT_REVIEW,
+      requirements: GRANT_REVIEW.requirements.map((item) => item.role === "conversation_context"
+        ? { ...item, grant: { ...item.grant,
+          authorityScopeSchemaId: "agent.run.conversation_context_egress_authority_scope.v3" } }
+        : item),
+    }));
+    await expect(operations.inspectFunctionToolGrants(query)).rejects.toThrow();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("shares a slow exact read, isolates cancellation and never renews a later subscriber's TTL", async () => {
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { client, operations } = bridge();
+    let finish!: (value: unknown) => void;
+    client.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const cancelled = new AbortController();
+    const first = operations.inspectFunctionToolGrants({ ...query, signal: cancelled.signal });
+    const firstResult = expect(first).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(0);
+    now = 5_000;
+    await vi.advanceTimersByTimeAsync(5_000);
+    const second = operations.inspectFunctionToolGrants(query);
+    cancelled.abort();
+    await firstResult;
+    now = 25_000;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(client.get.mock.calls[0]![1].signal.aborted).toBe(false);
+    finish(wire(GRANT_REVIEW));
+    await expect(second).resolves.toMatchObject({ expiresInSeconds: 55 });
+    client.get.mockResolvedValue(wire(GRANT_REVIEW));
+    await operations.inspectFunctionToolGrants(query);
+    expect(client.get).toHaveBeenCalledTimes(2);
+  });
+
+  test("serializes different limits and drops cancelled queued reads", async () => {
+    const { client, operations } = bridge();
+    let finish!: (value: unknown) => void;
+    client.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = operations.inspectFunctionToolGrants(query);
+    await Promise.resolve();
+    const cancelled = new AbortController();
+    const stale = operations.inspectFunctionToolGrants({ ...query, computerAllowance: 4, signal: cancelled.signal });
+    const staleResult = expect(stale).rejects.toMatchObject({ name: "AbortError" });
+    cancelled.abort();
+    await staleResult;
+    const next = operations.inspectFunctionToolGrants({ ...query, computerAllowance: 8 });
+    expect(client.get).toHaveBeenCalledTimes(1);
+    client.get.mockResolvedValue(wire({ ...GRANT_REVIEW, computerAllowance: 8 }));
+    finish(wire(GRANT_REVIEW));
+    await first;
+    await expect(next).resolves.toMatchObject({ computerAllowance: 8 });
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.get.mock.calls[1]![0]).toContain("computer_allowance=8");
+  });
+
+  test("bounds an unfinished read at sixty seconds and never retries it", async () => {
+    vi.useFakeTimers();
+    const { client, operations } = bridge();
+    client.get.mockImplementation((_path, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(new DOMException("Timed out", "AbortError")), { once: true });
+    }));
+    const reading = operations.inspectFunctionToolGrants(query);
+    const result = expect(reading).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(client.get.mock.calls[0]![1].signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await result;
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("refuses a queued read when its presenter changes", async () => {
+    const { client, presenter, operations } = bridge();
+    let finish!: (value: unknown) => void;
+    client.get.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = operations.inspectFunctionToolGrants(query);
+    const firstResult = expect(first).rejects.toThrow();
+    await Promise.resolve();
+    const queued = operations.inspectFunctionToolGrants({ ...query, computerAllowance: 8 });
+    const queuedResult = expect(queued).rejects.toMatchObject({ name: "AbortError" });
+    presenter.mockReturnValue(UUID("9"));
+    finish(wire(GRANT_REVIEW));
+    await firstResult;
+    await queuedResult;
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
   test.each(["none", "oauth_bearer"])("admits exact %s typed read grants and rejects substituted authority", async (authentication) => {
     const { client, operations } = bridge();
     const review = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map((item) => {
@@ -236,6 +353,8 @@ describe("captured function-tool grants", () => {
           { ...leaf, grantStatus: "active" },
         ],
       },
+      { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => item.role === "conversation_context"
+        ? { ...item, grant: { ...item.grant, authorityScopeSchemaId: "model.infer.contextual_tools.authority_scope.v2" } } : item) },
       { ...GRANT_REVIEW, unexpectedAuthority: "forbidden" },
     ]) {
       client.get.mockResolvedValueOnce(wire(response));

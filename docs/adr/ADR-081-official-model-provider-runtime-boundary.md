@@ -6,6 +6,11 @@ Date: 2026-07-04
 
 Accepted
 
+Amended by ADR-121 on 2026-09-15 to admit explicit provider support for
+`model.infer.structured.v1` only for the independently bound Memory retention
+child. Native schema enforcement and closed completion/refusal mapping remain
+provider-local. Ordinary and native-tools request/response behavior is unchanged.
+
 Amended by ADR-121 on 2026-07-17 to admit separate OpenAI and Ollama
 `model.embed` providers and bounded `model.provider_options.v1` contributions
 while preserving both accepted inference providers.
@@ -61,6 +66,30 @@ not become kernel or generic app-service behavior.
 The repo-local OpenAI cloud adapter and Ollama local adapter are accepted
 dogfood implementations of this boundary. Their provider-specific choices are
 not standards for unrelated providers.
+
+## Structured Memory Child Provider Support
+
+For ADR-121's 2026-09-15 focused amendment, a provider may additionally declare
+the exact `model.infer.structured.v1` package. Its existing provider identity
+and ADR-079 authority descriptor may be reused; the structured sidecar and
+selected model/schema compatibility are separately required. A model listing,
+ordinary text claim or current leaf-model grant alone is insufficient.
+
+The adapter must request native schema constraints for the exact selected
+model and endpoint, or reject before inference egress. It must not silently
+drop schema keywords, fall back to text generation, rewrite the prompt, reorder
+input blocks, change the Agent's main tool protocol, or retry an incomplete or
+uncertain inference. Provider-specific protocol wrappers may be validated and
+unwrapped before returning the exact consumer schema's value. Their names and
+grammar do not become feature semantics or kernel provider rules.
+
+Only confirmed complete generation may carry `value_canonical_json`. The
+adapter maps incomplete output, provider stops and refusals to the closed
+outcomes in ADR-071, withholding partial text and refusal prose. Core still
+checks canonical JSON, bounds and the exact requested schema before accepting
+structured success. Connection, credential, cancellation, deadline, egress and
+durable unknown-outcome rules remain unchanged. No provider/model is selected,
+activated, qualified or guaranteed available merely by accepting this boundary.
 
 ## Runtime Contribution
 
@@ -163,6 +192,13 @@ provider-specific mapping without changing their public meaning.
 Adapters use explicit bounded timeouts and do not perform automatic retries in
 the accepted v1 path. Transport failure, timeout, malformed provider data, and
 response-contract failure become coarse sanitized outcomes.
+
+For `model.infer.structured.v1`, provider-native wire and translation failures,
+including generated JSON or schema violations rejected inside the adapter,
+remain typed `provider_failed` outcomes. Invalid structured envelopes or
+complete instances returned across the plugin boundary are `response_invalid`
+at the host. Neither path returns a semantic result, fabricates an invalid
+envelope to signal failure, or permits fallback or retry.
 
 Errors must not contain prompts, model output, raw request or response bodies,
 headers, API keys, refs, connection values, file paths, backend stderr, or raw

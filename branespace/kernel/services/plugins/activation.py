@@ -330,6 +330,8 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         ]
     if manifest.runtime_artifacts:
         payload["runtime_artifacts"] = list(manifest.runtime_artifacts)
+    if manifest.skills:
+        payload["skills"] = [skill.as_mapping() for skill in manifest.skills]
     provider_runtime_artifacts = _provider_runtime_artifact_values(manifest)
     if provider_runtime_artifacts:
         payload["provider_runtime_artifacts"] = provider_runtime_artifacts

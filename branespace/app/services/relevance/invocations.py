@@ -46,6 +46,7 @@ from .provider_context import (
     RelevanceQueryOperationBindingContext,
     _seal_relevance_query_provider_context,
 )
+from .query_sources import RelevanceQuerySourceAccess
 from .routes import (
     RelevanceRouteNoLongerCurrent,
     SealedRelevanceRoute,
@@ -421,6 +422,18 @@ def _invoke_while_mounted(
             operation_binding_context=operation_binding_context,
             local_execution_binding=local_execution_binding,
             query_text_inputs=_authority_query_text_inputs(request),
+            source_access=(
+                RelevanceQuerySourceAccess(
+                    app_home=app_home,
+                    focus=request.payload["focus"],
+                    query=request.payload["query"],
+                    require_authority=operation_authority_guard,
+                    target_authority_id=request.payload["route"]["authority_id"],
+                )
+                if request.payload["query"].get("material_class")
+                == "conversation.message_references"
+                else None
+            ),
             operation_authority_guard=operation_authority_guard,
         )
     except Exception:
@@ -633,6 +646,7 @@ def _narrow_context_handler(
     operation_binding_context: RelevanceQueryOperationBindingContext,
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     query_text_inputs: tuple[str, ...],
+    source_access: RelevanceQuerySourceAccess | None = None,
     operation_authority_guard: Callable[[], bool],
 ) -> ProviderHandlerReference:
     if not handler.accepts_context or not callable(operation_authority_guard):
@@ -657,6 +671,7 @@ def _narrow_context_handler(
             operation_binding_context=operation_binding_context,
             generic_context=generic_context,
             local_execution=local_execution,
+            source_access=source_access,
         )
         try:
             return handler.handler(request_envelope, context)
@@ -678,7 +693,7 @@ def _authority_query_text_inputs(
     if request.request_mode != "authority_query":
         return ()
     query = request.payload["query"]
-    return tuple(item["text"] for item in query["items"])
+    return tuple(item["text"] for item in query.get("items", ()))
 
 
 def _require_mounted_host(

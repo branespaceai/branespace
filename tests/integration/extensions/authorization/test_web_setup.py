@@ -35,10 +35,29 @@ from tests.integration.extensions.authorization.test_discovery_attempt import (
     PendingVault,
 )
 from tests.integration.extensions.authorization.test_http_callback import callback_client
+from tests.support.connections.fixtures import last_event_sequence
 from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
+    def test_retired_presenter_requests_renewal_without_changing_saved_setup(self):
+        self.web(prepare_only=True)
+        before = last_event_sequence(self.home)
+        client = callback_client(self.endpoint, FakeAuthorityVerifier())
+        path = f"/api/v1/connections/{self.connection.connection_id}/oauth/inspect"
+        headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+        rejected = client.post(
+            path,
+            headers=headers,
+            json={"presenter": self.presenter_identity | {"presenter_session_id": str(uuid4())}},
+        )
+        self.assertEqual(rejected.status_code, 401)
+        self.assertEqual(last_event_sequence(self.home), before)
+        accepted = client.post(path, headers=headers, json={"presenter": self.presenter_identity})
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.json(), self.options)
+        self.assertEqual(last_event_sequence(self.home), before)
+
     def web(self, *, prepare_only=False):
         self.source, *_ = self.selected()
         self.origin = "http://127.0.0.1:8766"
@@ -92,6 +111,41 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             allow_refresh=True,
         )
 
+    def test_missing_registration_prepares_one_durable_review_without_network(self):
+        source = self.commands.create(**self.body).source
+        before = last_event_sequence(self.home)
+        with (
+            patch.object(self, "selected", return_value=(source,)),
+            patch("socket.getaddrinfo", side_effect=AssertionError("setup performed DNS")),
+        ):
+            result = self.web(prepare_only=True)
+            self.assertEqual(result["step"], "client_setup")
+            self.assertEqual(result["client_setup"]["state"], "metadata_review")
+            self.assertIsNotNone(result["request_id"])
+            prepared_sequence = last_event_sequence(self.home)
+            self.assertGreater(prepared_sequence, before)
+            self.assertEqual(self.setup._handles, {})
+            client = callback_client(self.endpoint, FakeAuthorityVerifier())
+            prefix = f"/api/v1/connections/{self.connection.connection_id}/oauth"
+            headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
+            body = {
+                "presenter": self.presenter_identity,
+                "source_id": source.source_brane_id,
+                "expected_source_revision": source.revision,
+                "replace_existing": False,
+            }
+            response = client.post(prefix + "/prepare", headers=headers, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), result)
+            stale = client.post(
+                prefix + "/prepare",
+                headers=headers,
+                json=body | {"expected_source_revision": source.revision + 1},
+            )
+            self.assertEqual(stale.status_code, 503)
+            self.assertEqual(last_event_sequence(self.home), prepared_sequence)
+            self.assertIsNone(self.inspect())
+
     def test_unselected_registration_requires_a_session_bound_http_choice_before_reviews(self):
         from branespace.app.services.authorizations.registration_selections import (
             inspect_oauth_registration_selection,
@@ -128,7 +182,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
                 },
                 json=body,
             )
-            self.assertEqual(rejected.status_code, 503)
+            self.assertEqual(rejected.status_code, 401)
             self.assertFalse(prepared.closed)
             response = client.post(prefix + "/select", headers=headers, json=body)
             self.assertEqual(response.status_code, 200)

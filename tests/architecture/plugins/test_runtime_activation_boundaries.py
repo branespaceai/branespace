@@ -227,6 +227,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-131 revalidates one exact provider handler before its bounded
             # account-scoped metadata read; it never invokes that handler.
             Path("app/services/models/provider_account_catalog/queries.py"),
+            # ADR-159's immutable Profile metadata preserves mounted handler
+            # identity as opaque custody; this owner does not invoke handlers.
+            Path("app/services/agent_tools/function_tool_profile_snapshot.py"),
         }
         forbidden_symbols = (
             "ProviderHandlerReference",

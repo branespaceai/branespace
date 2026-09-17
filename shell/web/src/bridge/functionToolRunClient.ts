@@ -1,4 +1,5 @@
 import type { AgenticViewAttribution } from "../contracts/agentic";
+import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../contracts/functionToolGrants";
 import type {
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
@@ -16,6 +17,7 @@ import type {
   WebShellPresenterProof,
 } from "../presenter/presenterProof";
 import { ApiClientError } from "./apiClient";
+import { isProfileToolsChangedHttp, PROFILE_TOOLS_CHANGED_HTTP } from "./functionToolProfileErrors";
 import { buildAgentSessionAttachmentRequest, parseAgentSessionTurnSubmission } from "./agentSessionClient";
 import {
   requireExactRecord,
@@ -58,6 +60,7 @@ interface OwnedTurn {
   owner: object;
   selection: FunctionToolOwnedSelection;
   parentId: string;
+  generation: string;
   jobId: string | null;
   runId: string | null;
   initialRevision: number;
@@ -71,10 +74,24 @@ interface OwnedTurn {
   toolApprovalsStopped: boolean;
   initialQuery: boolean;
   operationQuery: boolean;
-  decisions: Set<string>;
+  decisions: Map<string, FunctionToolDecisionState>;
+}
+interface PendingSubmission {
+  readonly sessionId: string;
+  readonly selection: FunctionToolRunSelection;
+  readonly nonce: string;
+  readonly parentId: string;
+  readonly generation: string;
+  submitting: boolean;
+  recovering: boolean;
 }
 
 const MAX_TURNS = 16;
+const DEFINITE_REQUEST_REJECTIONS = [400, 401, 403, 404, 409, 413, 422];
+const INITIAL_DECISION_STATES = [
+  "pending", "rejected", "initialized", "denied", "expired",
+  "already_decided", "unavailable", "outcome_unknown",
+] as const;
 const DECISION_STATES = [
   "pending",
   "rejected",
@@ -91,15 +108,14 @@ const DECISION_STATES = [
 export function createFunctionToolConversationHost(
   client: TrustedRouteClient,
   authority: FunctionToolRunAuthority,
+  grants: FunctionToolGrantOperations = createFunctionToolGrantOperations(
+    client, () => authority.current().metadata.presenterSessionId,
+  ),
 ): FunctionToolConversationHost {
   const turns = new Map<string, OwnedTurn>();
   const profiles = createFunctionToolProfileOperations(client);
   const receipts = createFunctionToolReceiptOperations(client);
-  const grants = createFunctionToolGrantOperations(
-    client,
-    () => authority.current().metadata.presenterSessionId,
-  );
-  let pendingSubmissions = 0;
+  const pendingSubmissions = new Map<object, PendingSubmission>();
   let retired = false;
 
   function current() {
@@ -125,12 +141,13 @@ export function createFunctionToolConversationHost(
     options: { sessionId: string; turnId: string },
   ): OwnedTurn {
     const turn = turns.get(uuid(options.turnId));
-    const parent = current().metadata;
+    const parent = current();
     if (
       turn === undefined ||
       turn.owner !== owner ||
       turn.selection.sessionId !== uuid(options.sessionId) ||
-      turn.parentId !== parent.presenterSessionId
+      turn.parentId !== parent.metadata.presenterSessionId ||
+      turn.generation !== parent.generation
     )
       throw unavailable();
     return turn;
@@ -156,6 +173,37 @@ export function createFunctionToolConversationHost(
         )
           throw unavailable();
       }
+      function currentSubmission(pending: PendingSubmission) {
+        requireView();
+        const parent = current();
+        if (
+          pendingSubmissions.get(owner) !== pending ||
+          pending.parentId !== parent.metadata.presenterSessionId ||
+          pending.generation !== parent.generation
+        ) throw unavailable();
+      }
+      function acceptSubmission(pending: PendingSubmission, value: unknown) {
+        currentSubmission(pending);
+        const submitted = parseAgentSessionTurnSubmission(value, pending.sessionId);
+        const turn = submitted.turn;
+        if (
+          turn.selection.presetId !== pending.selection.presetId ||
+          turn.selection.presetRevision !== pending.selection.presetRevision ||
+          submitted.duplicate || turns.has(turn.turnId)
+        ) throw unavailable();
+        turns.set(turn.turnId, {
+          owner,
+          parentId: pending.parentId,
+          generation: pending.generation,
+          selection: { ...pending.selection, sessionId: pending.sessionId, turnId: turn.turnId },
+          jobId: null, runId: null, initialRevision: 0, operationRevision: 0,
+          initial: null, operation: null, descriptor: null, key: null,
+          terminal: false, toolReady: false, toolApprovalsStopped: false,
+          initialQuery: false, operationQuery: false, decisions: new Map(),
+        });
+        pendingSubmissions.delete(owner);
+        return submitted;
+      }
       const operations: FunctionToolConversationOperations = {
         async getTurnReceipts(options) {
           requireView();
@@ -171,79 +219,59 @@ export function createFunctionToolConversationHost(
           requireView();
           return grants.inspectFunctionToolGrants(options);
         },
-        async submit(options) {
+        async refreshFunctionToolCatalogs(options) {
           requireView();
+          await grants.refreshFunctionToolCatalogs(options);
+          requireView();
+        },
+        async submit(options) {
+          if (pendingSubmissions.has(owner)) throw unavailable();
           let request;
+          let pending: PendingSubmission;
+          let requestHeaders: Record<string, string>;
           try {
+            requireView();
             request = submission(options);
+            if (options.signal?.aborted) throw unavailable();
+            for (const [id, previous] of turns) {
+              if (previous.terminal) {
+                wipe(previous);
+                turns.delete(id);
+              }
+            }
+            if (turns.size + pendingSubmissions.size >= MAX_TURNS) throw unavailable();
+            const parent = current();
+            pending = {
+              sessionId: request.sessionId,
+              selection: request.selection,
+              nonce: crypto.randomUUID(),
+              parentId: parent.metadata.presenterSessionId,
+              generation: parent.generation,
+              submitting: true,
+              recovering: false,
+            };
+            requestHeaders = { ...headers(true), "Idempotency-Key": pending.nonce };
           } catch {
             throw new ApiClientError(
-              "Function-tool turn request is invalid.",
+              "Function-tool turn request is invalid or unavailable; nothing was submitted.",
               "invalid_request",
             );
           }
-          for (const [id, previous] of turns) {
-            if (previous.terminal) {
-              wipe(previous);
-              turns.delete(id);
-            }
-          }
-          if (turns.size + pendingSubmissions >= MAX_TURNS) throw unavailable();
-          const parentId = current().metadata.presenterSessionId;
-          pendingSubmissions += 1;
+          pendingSubmissions.set(owner, pending);
           try {
-            const value = await client.post(
+            const value = await waitForSubmissionResponse(client.post(
               `/api/v1/agent-sessions/${request.sessionId}/function-tool-turns`,
               {
                 signal: options.signal,
-                headers: {
-                  ...headers(true),
-                  "Idempotency-Key": crypto.randomUUID(),
-                },
+                headers: requestHeaders,
                 maxResponseBytes: 2_097_152,
+                errorDetails: PROFILE_TOOLS_CHANGED_HTTP,
                 body: request.body,
               },
-            );
+            ), options.signal);
             try {
-              requireView();
-              if (parentId !== current().metadata.presenterSessionId)
-                throw unavailable();
-              const submitted = parseAgentSessionTurnSubmission(
-                value,
-                request.sessionId,
-              );
-              const turn = submitted.turn;
-              if (
-                turn.selection.presetId !== options.presetId ||
-                turn.selection.presetRevision !== options.presetRevision ||
-                submitted.duplicate ||
-                turns.has(turn.turnId)
-              )
-                throw unavailable();
-              turns.set(turn.turnId, {
-                owner,
-                parentId,
-                selection: {
-                  ...request.selection,
-                  sessionId: request.sessionId,
-                  turnId: turn.turnId,
-                },
-                jobId: null,
-                runId: null,
-                initialRevision: 0,
-                operationRevision: 0,
-                initial: null,
-                operation: null,
-                descriptor: null,
-                key: null,
-                terminal: false,
-                toolReady: false,
-                toolApprovalsStopped: false,
-                initialQuery: false,
-                operationQuery: false,
-                decisions: new Set(),
-              });
-              return submitted;
+              if (options.signal?.aborted) throw unavailable();
+              return acceptSubmission(pending, value);
             } catch {
               throw new ApiClientError(
                 "Core accepted the turn but its projection could not be confirmed.",
@@ -251,8 +279,66 @@ export function createFunctionToolConversationHost(
                 202,
               );
             }
+          } catch (error) {
+            if (isProfileToolsChangedHttp(error)) currentSubmission(pending);
+            if (pendingSubmissions.get(owner) === pending) {
+              if (error instanceof ApiClientError && (
+                error.kind === "invalid_request" || error.kind === "http" &&
+                error.status !== undefined && DEFINITE_REQUEST_REJECTIONS.includes(error.status)
+              )) pendingSubmissions.delete(owner);
+              else pending.submitting = false;
+            }
+            // A proxy timeout/cancellation is not a proven request rejection.
+            // Preserve uncertainty for callers that otherwise classify all 4xx
+            // responses as safe to submit again.
+            if (isProfileToolsChangedHttp(error)) throw new FunctionToolProfileToolsChangedError();
+            if (error instanceof ApiClientError && error.kind === "http" &&
+              error.status !== undefined && error.status >= 400 && error.status < 500 &&
+              !DEFINITE_REQUEST_REJECTIONS.includes(error.status)) {
+              throw new ApiClientError("The function-tool submission result is unknown. Check its saved state before continuing.", "network", error.status);
+            }
+            throw error;
+          }
+        },
+        async recoverSubmission(options) {
+          requireView();
+          const sessionId = uuid(options.sessionId);
+          const pending = pendingSubmissions.get(owner);
+          if (pending === undefined) return null;
+          currentSubmission(pending);
+          if (pending.sessionId !== sessionId || pending.recovering) throw unavailable();
+          if (options.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+          if (pending.submitting) return null;
+          pending.recovering = true;
+          try {
+            const value = await waitForSubmissionResponse(client.get(
+              `/api/v1/agent-sessions/${sessionId}/function-tool-turns/submission`,
+              {
+                signal: options.signal,
+                headers: { ...headers(), "Idempotency-Key": pending.nonce },
+                maxResponseBytes: 2_097_152,
+                errorDetails: PROFILE_TOOLS_CHANGED_HTTP,
+              },
+            ), options.signal);
+            currentSubmission(pending);
+            if (options.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+            try {
+              const response = requireExactRecord(value, ["state", "submission"]);
+              if (response.state === "pending" && response.submission === null) return null;
+              if (response.state !== "accepted") throw unavailable();
+              return acceptSubmission(pending, response.submission);
+            } catch {
+              throw new ApiClientError("The saved function-tool submission could not be confirmed.", "invalid_json");
+            }
+          } catch (error) {
+            currentSubmission(pending);
+            if (!options.signal?.aborted && isProfileToolsChangedHttp(error)) {
+              pendingSubmissions.delete(owner);
+              throw new FunctionToolProfileToolsChangedError();
+            }
+            throw error;
           } finally {
-            pendingSubmissions -= 1;
+            pending.recovering = false;
           }
         },
         async observeInitial(options) {
@@ -300,7 +386,14 @@ export function createFunctionToolConversationHost(
               turn.decisions.has(observed.review.reviewId)
             ) {
               turn.initial = null;
-              return { ...observed, state: "outcome_unknown", review: null };
+              // The same prepared read can finish after a decision is queued
+              // or acknowledged. Suppress replay without inventing uncertainty.
+              return {
+                ...observed,
+                state: turn.decisions.get(observed.review.reviewId) === "outcome_unknown"
+                  ? "outcome_unknown" : observed.state,
+                review: null,
+              };
             }
             return { ...observed, toolPresenterReady: turn.toolReady };
           } catch (error) {
@@ -323,7 +416,8 @@ export function createFunctionToolConversationHost(
             Date.parse(material.unsigned.expires_at) <= Date.now()
           )
             throw unavailable();
-          reserveDecision(turn, options.reviewId);
+          const reviewId = material.unsigned.target_id;
+          reserveDecision(turn, reviewId);
           turn.initial = null;
           let dispatched = false;
           try {
@@ -338,7 +432,7 @@ export function createFunctionToolConversationHost(
             };
             dispatched = true;
             const value = await client.post(
-              `${initialPath(turn)}/${uuid(options.reviewId)}/${decision}`,
+              `${initialPath(turn)}/${uuid(reviewId)}/${decision}`,
               {
                 signal: options.signal,
                 headers: commandHeaders,
@@ -356,18 +450,26 @@ export function createFunctionToolConversationHost(
               "job_id",
               "run_id",
             ]);
+            stillCurrent(turn);
+            const state = oneOf(response.state, INITIAL_DECISION_STATES);
             if (
-              response.challenge_id !== options.reviewId ||
-              (response.job_id === null) !== (response.run_id === null)
+              response.challenge_id !== reviewId ||
+              (response.job_id === null) !== (response.run_id === null) ||
+              (state === "initialized" && response.job_id === null) ||
+              (turn.jobId !== null && response.job_id !== null && response.job_id !== turn.jobId) ||
+              (turn.runId !== null && response.run_id !== null && response.run_id !== turn.runId)
             )
               throw unavailable();
             if (response.job_id !== null) {
               uuid(response.job_id);
               uuid(response.run_id);
             }
-            return oneOf(response.state, DECISION_STATES);
+            turn.decisions.set(reviewId, state);
+            return state;
           } catch (error) {
-            return decisionFailure(error, dispatched);
+            const state = decisionFailure(error, dispatched);
+            turn.decisions.set(reviewId, state);
+            return state;
           }
         },
         async observeOperation(options) {
@@ -572,6 +674,7 @@ export function createFunctionToolConversationHost(
         },
         clear() {
           active = false;
+          pendingSubmissions.delete(owner);
           for (const [id, turn] of turns) {
             if (turn.owner === owner) {
               wipe(turn);
@@ -586,8 +689,27 @@ export function createFunctionToolConversationHost(
       retired = true;
       for (const turn of turns.values()) wipe(turn);
       turns.clear();
+      pendingSubmissions.clear();
     },
   };
+}
+
+// A transport may ignore cancellation. Retire this wait without using its late
+// response; the original nonce remains available for a separate receipt read.
+function waitForSubmissionResponse<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return pending;
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => {
+      signal.removeEventListener("abort", abort);
+      reject(new ApiClientError("Function-tool submission check was cancelled.", "aborted"));
+    };
+    pending.then(
+      value => { signal.removeEventListener("abort", abort); resolve(value); },
+      error => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
 function decisionFailure(
@@ -598,7 +720,7 @@ function decisionFailure(
   if (
     error instanceof ApiClientError &&
     error.status !== undefined &&
-    [400, 401, 403, 404, 409, 413, 422].includes(error.status)
+    DEFINITE_REQUEST_REJECTIONS.includes(error.status)
   )
     return "rejected";
   return "outcome_unknown";
@@ -607,7 +729,7 @@ function decisionFailure(
 function reserveDecision(turn: OwnedTurn, id: string): void {
   if (turn.terminal || turn.decisions.has(id) || turn.decisions.size >= 128)
     throw unavailable();
-  turn.decisions.add(id);
+  turn.decisions.set(id, "pending");
 }
 function submission(
   options: Parameters<FunctionToolConversationOperations["submit"]>[0],
@@ -667,7 +789,7 @@ function submission(
     ...constructionSubmission(options, selection),
   };
   if (canonicalJsonV1Bytes(body).byteLength > 2_000_000) throw unavailable();
-  return { sessionId, selection, body };
+  return { sessionId, selection: Object.freeze(selection), body };
 }
 
 function constructionSubmission(options: FunctionToolRunSelection, selection: FunctionToolRunSelection): Record<string, CanonicalJsonValue> {

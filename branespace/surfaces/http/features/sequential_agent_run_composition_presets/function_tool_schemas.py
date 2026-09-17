@@ -28,6 +28,7 @@ Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 FunctionToolExecutionProfile = Literal[
     "agent.run.sequential.conversation_function_tools_trusted_host.v1",
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1",
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2",
 ]
 
 
@@ -207,6 +208,8 @@ class FunctionToolOptionsQuery(BaseModel):
 class FunctionToolOptionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     binding_id: OpaqueId
+    selection_key: Digest
+    review_digest: Digest
     source_class: Literal["typed_capability", "remote_mcp"]
     source_id: str
     public_name: str
@@ -234,8 +237,6 @@ class FunctionToolOptionResponse(BaseModel):
         typed = self.source_class == "typed_capability"
         if (self.projection_id is not None) != typed or (self.remote_tool_id is None) != typed:
             raise ValueError("Tool source identity is inconsistent.")
-        if not typed and (self.catalog_operation_id is None) != (self.connection_id is None):
-            raise ValueError("Catalog origin must be paired.")
         if typed and self.catalog_operation_id is not None:
             raise ValueError("Typed tools have no remote catalog origin.")
         if (
@@ -246,6 +247,14 @@ class FunctionToolOptionResponse(BaseModel):
             raise ValueError("A connected typed tool must disclose its external provider egress.")
         return self
 
+    @model_validator(mode="after")
+    def catalog_origin(self):
+        if self.source_class == "remote_mcp" and (
+            (self.catalog_operation_id is None) != (self.connection_id is None)
+        ):
+            raise ValueError("Catalog origin must be paired.")
+        return self
+
 
 class FunctionToolOptionsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -253,7 +262,9 @@ class FunctionToolOptionsResponse(BaseModel):
     tool_options_snapshot_id: OpaqueId
     model_provider_id: str
     model_id: str
-    model_contract_id: Literal["model.infer.tools.v1", "model.infer.contextual_tools.v1"]
+    model_contract_id: Literal[
+        "model.infer.tools.v1", "model.infer.contextual_tools.v1", "model.infer.contextual_tools.v2"
+    ]
     preset_id: PresetId | None
     preset_revision: PresetRevision | None
     options: list[FunctionToolOptionResponse] = Field(max_length=256)
@@ -273,7 +284,9 @@ class FunctionToolSelectionResponse(FunctionToolOptionResponse):
     ordinal: int = Field(ge=1, le=32)
 
     @model_validator(mode="after")
-    def saved_intent_has_no_live_origin(self):
+    def catalog_origin(self):
+        # Override the live-options pair: a saved historical connection is an
+        # inspectable target, while a live catalog operation is never restored.
         if self.catalog_operation_id is not None:
             raise ValueError("Saved intent does not project live catalog custody.")
         return self

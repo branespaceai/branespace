@@ -14,6 +14,7 @@ import {
 } from "../../test-support/functionTools";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../contracts/functionTools";
 import { ApiClientError } from "./apiClient";
@@ -107,38 +108,42 @@ describe("function-tool Profile bridge", () => {
     expect(client.delete).not.toHaveBeenCalled();
   });
 
-  test("uses isolated routes, exact selectors, explicit remote catalogs and no default mutation", async () => {
+  test.each([
+    [TEXT_FUNCTION_TOOLS, "model.infer.tools.v1"],
+    [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v1"],
+    [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
+  ] as const)("uses exact contract pair %s / %s and no default mutation", async (executionProfile, modelContractId) => {
     const { client, operations } = bridge();
     client.get
-      .mockResolvedValueOnce(wire(CHOICES))
-      .mockResolvedValueOnce(wireOptions());
+      .mockResolvedValueOnce(wire({ ...CHOICES, executionProfile }))
+      .mockResolvedValueOnce(wireOptions({ modelContractId }));
     await expect(
       operations.listFunctionToolCompositionOptions({
-        executionProfile: TEXT_FUNCTION_TOOLS,
+        executionProfile,
       }),
-    ).resolves.toEqual(CHOICES);
+    ).resolves.toEqual({ ...CHOICES, executionProfile });
     await expect(
       operations.listFunctionToolOptions({
-        executionProfile: TEXT_FUNCTION_TOOLS,
+        executionProfile,
         modelProviderId: OPTIONS.modelProviderId,
         modelId: OPTIONS.modelId,
         remoteCatalogOperationIds: [UUID("8"), UUID("9")],
       }),
-    ).resolves.toEqual(OPTIONS);
+    ).resolves.toEqual({ ...OPTIONS, modelContractId });
     const query = new URL(client.get.mock.calls[1]![0], "http://fixture.local")
       .searchParams;
     expect(query.getAll("remote_catalog_operation_ids")).toEqual([
       UUID("8"),
       UUID("9"),
     ]);
-    client.post.mockResolvedValueOnce(mutation());
+    client.post.mockResolvedValueOnce(wire({ preset: fixtureProfile({ executionProfile }), changed: true }));
     await expect(
-      operations.createFunctionToolProfile(DRAFT),
-    ).resolves.toMatchObject({ preset: fixtureProfile() });
+      operations.createFunctionToolProfile({ ...DRAFT, executionProfile }),
+    ).resolves.toMatchObject({ preset: fixtureProfile({ executionProfile }) });
     expect(client.post).toHaveBeenCalledWith(
       ROOT,
       expect.objectContaining({
-        body: wire(DRAFT),
+        body: wire({ ...DRAFT, executionProfile }),
         maxResponseBytes: 2_097_152,
       }),
     );
@@ -260,6 +265,7 @@ describe("function-tool Profile bridge", () => {
     for (const response of [
       wireOptions({ modelId: "substituted" }),
       wireOptions({ modelContractId: "model.infer.contextual_tools.v1" }),
+      wireOptions({ modelContractId: "model.infer.contextual_tools.v2" }),
       wireOptions({ presetId: PRESET_ID, presetRevision: REVISION }),
       wireOptions({ expiresInSeconds: 61 }),
       wireOptions({ options: [OPTIONS.options[0]!, OPTIONS.options[0]!] }),
@@ -272,6 +278,16 @@ describe("function-tool Profile bridge", () => {
           modelId: OPTIONS.modelId,
         }),
       ).rejects.toThrow();
+    }
+    for (const [executionProfile, modelContractId] of [
+      [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.tools.v1"],
+      [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v1"],
+      [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
+    ] as const) {
+      client.get.mockResolvedValueOnce(wireOptions({ modelContractId }));
+      await expect(operations.listFunctionToolOptions({
+        executionProfile, modelProviderId: OPTIONS.modelProviderId, modelId: OPTIONS.modelId,
+      })).rejects.toThrow();
     }
     client.get.mockResolvedValueOnce(
       wire({ ...CHOICES, executionProfile: CONTEXTUAL_FUNCTION_TOOLS }),

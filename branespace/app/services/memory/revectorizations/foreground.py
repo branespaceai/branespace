@@ -11,7 +11,10 @@ from branespace.app.services.plugin_runtime import (
 
 from .cancel_commands import cancel_memory_revectorization_from_local_operator
 from .cancel_dtos import MemoryRevectorizationCancelResult
-from .commands import start_memory_revectorization_from_local_operator
+from .commands import (
+    preview_memory_revectorization,
+    start_memory_revectorization_from_local_operator,
+)
 from .driver import _MemoryRevectorizationDriver
 from .dtos import MemoryRevectorizationStartResult, MemoryRevectorizationStatusResult
 from .queries import get_memory_revectorization_status
@@ -32,6 +35,8 @@ def start_and_drive_memory_revectorization_from_local_operator(
     expected_settings_revision: str,
     plugin_source_roots: Iterable[Path],
     actor_id: str | None = None,
+    approved_rebuild_digest: str | None = None,
+    preview_only: bool = False,
 ) -> tuple[MemoryRevectorizationStartResult, MemoryRevectorizationStatusResult | None]:
     """Start and foreground-drive one trusted local revectorization attempt."""
 
@@ -45,14 +50,28 @@ def start_and_drive_memory_revectorization_from_local_operator(
     foreground_failed = False
     try:
         asyncio.run(mounted_runtime.start())
-        command_result = start_memory_revectorization_from_local_operator(
+        operation = (
+            preview_memory_revectorization
+            if preview_only
+            else start_memory_revectorization_from_local_operator
+        )
+        command_result = operation(
             home=home,
             mounted_runtime=mounted_runtime,
             memory_provider_id=memory_provider_id,
             memory_scope_id=memory_scope_id,
             expected_settings_revision=expected_settings_revision,
             plugin_source_roots=source_roots,
-            actor_id=actor_id,
+            **(
+                {}
+                if preview_only
+                else {"actor_id": actor_id}
+                | (
+                    {"approved_rebuild_digest": approved_rebuild_digest}
+                    if approved_rebuild_digest is not None
+                    else {}
+                )
+            ),
         )
         if type(command_result) is not MemoryRevectorizationStartResult:
             raise RuntimeError("Memory revectorization start unavailable.")

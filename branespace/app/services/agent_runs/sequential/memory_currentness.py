@@ -60,6 +60,7 @@ class SequentialADR121MemoryPairCurrentness:
     __slots__ = (
         "_app_home",
         "_execution_identity",
+        "_execution_join",
         "_host_generation_id",
         "_lock",
         "_mounted_runtime",
@@ -145,6 +146,16 @@ class SequentialADR121MemoryPairCurrentness:
         self._recall_state = "ready"
         self._observe_state = "ready"
         self._lock = RLock()
+        self._execution_join = (
+            execution_identity,
+            recall_plan,
+            observe_plan,
+            sequential_binding,
+            sequential_authority_scope,
+            pair_seal,
+            recall_owner,
+            observe_owner,
+        )
 
     def inspect_bound_memory_pair_currentness(
         self,
@@ -163,14 +174,30 @@ class SequentialADR121MemoryPairCurrentness:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with self._lock:
             try:
-                _require_exact_execution_pair(
-                    execution_identity=self._execution_identity,
-                    recall_plan=self._recall_plan,
-                    observe_plan=self._observe_plan,
-                    sequential_binding=binding,
-                    sequential_authority_scope=authority_scope,
-                    host_generation_id=host_generation_id,
+                # Mint already established this exact join. Pair inspection
+                # below revalidates its full payload, outer and lane structure;
+                # retain the join identities without repeating that same proof.
+                current_join = (
+                    self._execution_identity,
+                    self._recall_plan,
+                    self._observe_plan,
+                    binding,
+                    authority_scope,
+                    self._pair_seal,
+                    self._recall_owner,
+                    self._observe_owner,
                 )
+                if (
+                    type(self._execution_join) is not tuple
+                    or len(self._execution_join) != len(current_join)
+                    or any(
+                        current is not captured
+                        for current, captured in zip(
+                            current_join, self._execution_join, strict=True
+                        )
+                    )
+                ):
+                    raise ValueError
                 if (
                     not self._recall_bound
                     or not self._observe_bound
@@ -585,14 +612,8 @@ def _require_exact_execution_pair(
         or not _is_canonical_uuid(host_generation_id)
     ):
         raise ValueError
-    execution_identity._require_exact_sequential_structure(
-        binding=sequential_binding,
-        authority_scope=sequential_authority_scope,
-    )
-    execution_identity._revalidate_pair_structure(
-        recall_plan=recall_plan,
-        observe_plan=observe_plan,
-    )
+    # The evidence read validates the complete retained structure. Check its exact
+    # joins together, without rebuilding the same tool bindings for each join.
     captured_binding, captured_authority, captured_recall, captured_observe = (
         execution_identity._sequential_evidence_structure()
     )

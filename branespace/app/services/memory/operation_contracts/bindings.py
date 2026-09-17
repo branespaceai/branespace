@@ -73,6 +73,8 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+    MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    MODEL_INFER_STRUCTURED_CONTRACT_ID,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
@@ -89,6 +91,9 @@ MEMORY_OPERATION_DEPENDENCY_INVALID_REASON = "Memory operation dependency eviden
 
 MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID = (
     "memory.operation.retention_inference_dependency.v1"
+)
+MEMORY_RETENTION_STRUCTURED_INFERENCE_DEPENDENCY_SCHEMA_ID = (
+    "memory.operation.retention_inference_dependency.structured.v1"
 )
 MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID = "memory.operation.query_embedding_dependency.v1"
 MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID = "memory.operation.document_embedding_dependency.v1"
@@ -156,8 +161,11 @@ class MemoryRetentionInferenceDependency:
             or self.provider_contract.runtime_artifact_revision
             != self.provider_activation.runtime_artifact_revision
             or self.provider_contract.steward_plugin_id != MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
-            or self.provider_contract.contract_id != MODEL_INFER_CONTRACT_ID
-            or self.provider_contract.contract_digest != MODEL_INFER_CONTRACT_DIGEST
+            or (self.provider_contract.contract_id, self.provider_contract.contract_digest)
+            not in (
+                (MODEL_INFER_CONTRACT_ID, MODEL_INFER_CONTRACT_DIGEST),
+                (MODEL_INFER_STRUCTURED_CONTRACT_ID, MODEL_INFER_STRUCTURED_CONTRACT_DIGEST),
+            )
             or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
             or primary.provider_id != self.provider.provider_id
             or primary.provider_plugin_id != self.provider.provider_plugin_id
@@ -211,7 +219,7 @@ class MemoryRetentionInferenceDependency:
             )
         payload = freeze_json_like(
             {
-                "schema_id": MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
+                "schema_id": self.schema_id,
                 "schema_version": MEMORY_OPERATION_DEPENDENCY_SCHEMA_VERSION,
                 "role": MEMORY_RETENTION_INFERENCE_ROLE,
                 "capability_name": MODEL_INFER_CAPABILITY_NAME,
@@ -243,6 +251,14 @@ class MemoryRetentionInferenceDependency:
         )
         object.__setattr__(self, "_payload", payload)
         object.__setattr__(self, "_digest", scoped_authority_scope_digest(payload))
+
+    @property
+    def schema_id(self) -> str:
+        return (
+            MEMORY_RETENTION_STRUCTURED_INFERENCE_DEPENDENCY_SCHEMA_ID
+            if self.provider_contract.contract_id == MODEL_INFER_STRUCTURED_CONTRACT_ID
+            else MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID
+        )
 
     @property
     def payload(self) -> Mapping[str, Any]:
@@ -496,7 +512,9 @@ class MemoryDependencyProfile:
                 "runtime_artifact_revision": owner_activation.runtime_artifact_revision,
             },
             "retention_inference": _dependency_reference(
-                MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
+                MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID
+                if retention_inference is None
+                else retention_inference.schema_id,
                 retention_inference,
             ),
             "query_embedding": _dependency_reference(

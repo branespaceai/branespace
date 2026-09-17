@@ -14,9 +14,8 @@ import {
   ProfileStatus,
   humanizeCapability,
   providerDisplayName,
-  providerOptionLabel,
 } from "./SystemProfilePresentation";
-import { UiLoadingIndicator } from "./UiPrimitives";
+import { EmbeddingProfileEditor } from "./EmbeddingProfileEditor";
 
 interface SystemProfileSecondaryPanelsProps
   extends SystemProfilesControllerProps {
@@ -34,11 +33,9 @@ type EmbeddingDialog =
 export function SystemProfileSecondaryPanels(
   props: SystemProfileSecondaryPanelsProps,
 ) {
-  const [embeddingDialog, setEmbeddingDialog] =
-    createSignal<EmbeddingDialog>();
+  const [embeddingDialog, setEmbeddingDialog] = createSignal<EmbeddingDialog>();
   const [makeEmbeddingDefault, setMakeEmbeddingDefault] = createSignal(true);
-  const [contractDetails, setContractDetails] =
-    createSignal<ContractProfile>();
+  const [contractDetails, setContractDetails] = createSignal<ContractProfile>();
   const {
     agenda,
     agenticProviders,
@@ -46,13 +43,8 @@ export function SystemProfileSecondaryPanels(
     clearDefaultEmbeddingPreset,
     confirmDeleteEmbeddingPreset,
     createEmbeddingPreset,
-    discoverEmbeddingOptions,
-    embeddingDisplayName,
-    embeddingModelId,
-    embeddingOptions,
     embeddingPresetError,
     embeddingPresets,
-    embeddingProviderId,
     providerError,
     replaceEmbeddingPreset,
     setDefaultEmbeddingPreset,
@@ -73,6 +65,7 @@ export function SystemProfileSecondaryPanels(
   }
 
   function dismissEmbeddingDialog(): void {
+    if (busyPresetId() !== undefined) return;
     closeEmbeddingDialog();
     setEmbeddingPresetError(undefined);
   }
@@ -87,9 +80,7 @@ export function SystemProfileSecondaryPanels(
       new Set(
         [
           embeddingEditorOpen() ? undefined : providerError(),
-          embeddingDialog() === undefined
-            ? embeddingPresetError()
-            : undefined,
+          embeddingDialog() === undefined ? embeddingPresetError() : undefined,
         ].filter((message): message is string => message !== undefined),
       ),
     ),
@@ -301,204 +292,78 @@ export function SystemProfileSecondaryPanels(
             </div>
           </Show>
 
-          <Show when={embeddingDialog()}>
-            {(dialog) => (
-              <div
-                class="profile-subdialog-layer"
-                role="presentation"
-                onClick={(event) => {
-                  if (event.target === event.currentTarget) {
-                    dismissEmbeddingDialog();
-                  }
-                }}
-              >
-                <section
-                  class="profile-subdialog"
-                  role="dialog"
-                  aria-modal="true"
-                  aria-busy={busyPresetId() === "embedding-options"}
-                  aria-labelledby={`embedding-${dialog().kind}-title`}
-                  tabIndex={-1}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") dismissEmbeddingDialog();
+            <Show when={embeddingDialog()}>
+              {(dialog) => (
+                <div
+                  class="profile-subdialog-layer"
+                  role="presentation"
+                  onClick={(event) => {
+                    if (
+                      !embeddingEditorOpen() &&
+                      event.target === event.currentTarget
+                    ) {
+                      dismissEmbeddingDialog();
+                    }
                   }}
                 >
-                  <header class="profile-subdialog__header">
-                    <div>
-                      <p class="system-chart__eyebrow">Embedding targets</p>
-                      <h4 id={`embedding-${dialog().kind}-title`}>
-                        {dialog().kind === "create"
-                          ? "Create embedding target"
-                          : dialog().kind === "edit"
-                            ? "Edit embedding target"
-                            : dialog().kind === "delete"
-                              ? "Delete embedding target?"
-                              : "Embedding target details"}
-                      </h4>
-                    </div>
-                    <button
-                      class="profile-subdialog__close"
-                      type="button"
-                      aria-label="Close embedding target dialog"
-                      onClick={dismissEmbeddingDialog}
-                    >
-                      ×
-                    </button>
-                  </header>
-
-                  <Show
-                    when={
-                      dialog().kind === "create" || dialog().kind === "edit"
-                    }
+                  <section
+                    class="profile-subdialog"
+                    classList={{
+                      "profile-subdialog--wizard": embeddingEditorOpen(),
+                    }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-busy={busyPresetId() === "embedding-options"}
+                    aria-labelledby={`embedding-${dialog().kind}-title`}
+                    tabIndex={-1}
+                    onKeyDown={(event) => {
+                      if (event.key === "Escape") dismissEmbeddingDialog();
+                    }}
                   >
-                    <div class="profile-subdialog__content">
-                      <For each={embeddingEditorErrors()}>
-                        {(message) => <ProfileError message={message} />}
-                      </For>
-                      <Show when={busyPresetId() === "embedding-options"}>
-                        <UiLoadingIndicator
-                          class="system-empty"
-                          label="Fetching available embedding models…"
-                          variant="linear"
-                        />
-                      </Show>
-                      <div class="profile-builder-fields">
-                        <label>
-                          <span>Embedding provider</span>
-                          <select
-                            value={embeddingProviderId()}
-                            disabled={
-                              props.operations === undefined ||
-                              busyPresetId() !== undefined
-                            }
-                            onChange={(event) => {
-                              setEmbeddingProviderId(event.currentTarget.value);
-                              setEmbeddingModelId("");
-                              setEmbeddingOptions([]);
-                            }}
-                          >
-                            <For
-                              each={agenticProviders()?.embeddingProviders ?? []}
-                            >
-                              {(provider) => (
-                                <option value={provider.providerId}>
-                                  {providerOptionLabel(
-                                    provider,
-                                    agenticProviders()?.embeddingProviders ?? [],
-                                  )}
-                                </option>
-                              )}
-                            </For>
-                          </select>
-                        </label>
-                        <label>
-                          <span>Embedding model</span>
-                          <Show
-                            when={embeddingOptions().length > 0}
-                            fallback={
-                              <input
-                                aria-label="Embedding model ID"
-                                placeholder="Enter an embedding model ID"
-                                value={embeddingModelId()}
-                                disabled={
-                                  props.operations === undefined ||
-                                  busyPresetId() !== undefined
-                                }
-                                onInput={(event) =>
-                                  setEmbeddingModelId(event.currentTarget.value)
-                                }
-                              />
-                            }
-                          >
-                            <select
-                              aria-label="Embedding model ID"
-                              value={embeddingModelId()}
-                              disabled={
-                                props.operations === undefined ||
-                                busyPresetId() !== undefined
-                              }
-                              onChange={(event) =>
-                                setEmbeddingModelId(event.currentTarget.value)
-                              }
-                            >
-                              <For each={embeddingOptions()}>
-                                {(option) => (
-                                  <option value={option.modelId}>
-                                    {option.modelId} · {option.dimensions}d
-                                  </option>
-                                )}
-                              </For>
-                            </select>
-                          </Show>
-                        </label>
-                        <label class="profile-builder-fields__wide">
-                          <span>Target name</span>
-                          <input
-                            aria-label="Embedding preset name"
-                            placeholder="e.g. Local semantic memory"
-                            value={embeddingDisplayName()}
-                            disabled={
-                              props.operations === undefined ||
-                              busyPresetId() !== undefined
-                            }
-                            onInput={(event) =>
-                              setEmbeddingDisplayName(event.currentTarget.value)
-                            }
-                          />
-                        </label>
+                    <header class="profile-subdialog__header">
+                      <div>
+                        <p class="system-chart__eyebrow">Embedding targets</p>
+                        <h4 id={`embedding-${dialog().kind}-title`}>
+                          {dialog().kind === "create"
+                            ? "Create embedding target"
+                            : dialog().kind === "edit"
+                              ? "Edit embedding target"
+                              : dialog().kind === "delete"
+                                ? "Delete embedding target?"
+                                : "Embedding target details"}
+                        </h4>
                       </div>
-                      <p class="profile-subdialog__note">
-                        {dialog().kind === "create"
-                          ? "Create a reusable target for this embedding family. This does not revectorize existing data."
-                          : "Saving replaces this exact Core revision. It does not revectorize existing data or change the family default."}
-                      </p>
-                      <Show when={dialog().kind === "create"}>
-                        <label class="profile-subdialog__default-choice">
-                          <input
-                            type="checkbox"
-                            checked={makeEmbeddingDefault()}
-                            disabled={busyPresetId() !== undefined}
-                            onChange={(event) =>
-                              setMakeEmbeddingDefault(event.currentTarget.checked)
-                            }
-                          />
-                          <span>
-                            Make this the explicit embedding-family default
-                          </span>
-                        </label>
-                      </Show>
-                      <div class="profile-subdialog__actions">
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          disabled={
-                            props.operations === undefined ||
-                            props.agenticHost === undefined ||
-                            !embeddingProviderId() ||
-                            busyPresetId() !== undefined
+                      <button
+                        class="profile-subdialog__close"
+                        type="button"
+                        aria-label="Close embedding target dialog"
+                        disabled={busyPresetId() !== undefined}
+                        onClick={dismissEmbeddingDialog}
+                      >
+                        ×
+                      </button>
+                    </header>
+
+                    <Show
+                      when={
+                        dialog().kind === "create" || dialog().kind === "edit"
+                      }
+                    >
+                      <div class="profile-subdialog__content">
+                        <EmbeddingProfileEditor
+                          controller={props.controller}
+                          editing={dialog().kind === "edit"}
+                          available={props.operations !== undefined}
+                          discoveryAvailable={props.agenticHost !== undefined}
+                          makeDefault={makeEmbeddingDefault()}
+                          onMakeDefault={setMakeEmbeddingDefault}
+                          onCancel={dismissEmbeddingDialog}
+                          notices={
+                            <For each={embeddingEditorErrors()}>
+                              {(message) => <ProfileError message={message} />}
+                            </For>
                           }
-                          onClick={() => void discoverEmbeddingOptions()}
-                        >
-                          Discover models
-                        </button>
-                        <button
-                          class="system-action system-action--quiet"
-                          type="button"
-                          disabled={busyPresetId() !== undefined}
-                          onClick={dismissEmbeddingDialog}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          class="system-action"
-                          type="button"
-                          disabled={
-                            props.operations === undefined ||
-                            !embeddingProviderId() ||
-                            !embeddingModelId().trim() ||
-                            busyPresetId() !== undefined
-                          }
-                          onClick={async () => {
+                          onFinish={async () => {
                             const value = dialog();
                             const succeeded =
                               value.kind === "edit" && "preset" in value
@@ -509,20 +374,11 @@ export function SystemProfileSecondaryPanels(
                                 : await createEmbeddingPreset(
                                     makeEmbeddingDefault(),
                                   );
-                            if (succeeded) {
-                              closeEmbeddingDialog();
-                            }
+                            if (succeeded) closeEmbeddingDialog();
                           }}
-                        >
-                          {dialog().kind === "edit"
-                            ? "Save changes"
-                            : makeEmbeddingDefault()
-                              ? "Create and set default"
-                              : "Create target"}
-                        </button>
+                        />
                       </div>
-                    </div>
-                  </Show>
+                    </Show>
 
                   <Show
                     when={(() => {

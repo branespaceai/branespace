@@ -9,6 +9,7 @@ from typing import Any
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.json_values import (
@@ -88,6 +89,7 @@ class ToolLeafConsumerRequirement:
         if value["execution_profile"] not in (
             FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         ):
             _invalid()
         for field in ("job_id", "run_id", "worker_generation"):

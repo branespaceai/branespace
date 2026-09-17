@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import (
     AgentSessionActivityProjection,
@@ -72,6 +73,14 @@ class AgentSessionAttachmentRequest(BaseModel):
     size_bytes: int = Field(ge=0, le=16 * 1024 * 1024)
 
 
+class AgentSessionRunDefaultsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    computer_allowance: int = Field(ge=1, le=16)
+    delegation_lifetime_seconds: int = Field(ge=1, le=3600)
+    response_operators: list[str] | None = Field(max_length=32)
+
+
 class AgentSessionTurnSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -87,6 +96,15 @@ class AgentSessionTurnSubmitRequest(BaseModel):
     goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
     attachments: list[AgentSessionAttachmentRequest] = Field(default_factory=list, max_length=8)
     attachment_egress_confirmed: bool = False
+    run_defaults: AgentSessionRunDefaultsRequest | None = None
+
+    @model_validator(mode="after")
+    def explicit_run_defaults(self):
+        if "run_defaults" in self.model_fields_set and (
+            self.run_defaults is None or self.sequential_preset_id is None
+        ):
+            raise ValueError("Captured Run defaults require an explicit Agent turn.")
+        return self
 
 
 class AgentSessionAttachmentResponse(BaseModel):
@@ -412,6 +430,7 @@ class AgentSessionActivityResponse(BaseModel):
     kind: Literal[
         "status",
         "output_text_delta",
+        "output_text_snapshot",
         "reasoning_summary",
         "tool_started",
         "tool_progress",
@@ -420,6 +439,24 @@ class AgentSessionActivityResponse(BaseModel):
     ]
     source_class: Literal["core", "agent", "model", "tool"]
     payload: dict[str, Any]
+
+    @model_validator(mode="after")
+    def exact_output_text_snapshot(self):
+        if self.kind != "output_text_snapshot":
+            return self
+        blocks = self.payload.get("text_blocks")
+        if (
+            self.source_class != "core"
+            or set(self.payload) != {"text_blocks"}
+            or not isinstance(blocks, Sequence)
+            or isinstance(blocks, str | bytes | bytearray)
+            or not blocks
+            or any(type(block) is not str for block in blocks)
+            or not any(blocks)
+        ):
+            raise ValueError("answer snapshot projection is invalid.")
+        self.payload = {"text_blocks": list(blocks)}
+        return self
 
     @classmethod
     def from_projection(

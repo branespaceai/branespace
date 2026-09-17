@@ -449,7 +449,7 @@ class _MemoryProfileDatabaseCleanupMixin:
             not self._is_exact_memory_observe_profile_lane_execution_custody(lane_custody)
             or type(participant) is not PreparedMemoryObserveParticipant
             or _resolve_memory_observe_execution_profile(
-                participant=participant
+                participant=self._profile_participant_metadata(participant)
             ).persistence_admitted
         ):
             raise _pin_unavailable()

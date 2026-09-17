@@ -11,7 +11,6 @@ import branespace.app.services.memory.operation_coordination.active_generation.b
 import branespace.app.services.memory.operation_coordination.plans.currentness as memory_operation_plans
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
-    MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
     _MemoryActiveGenerationPinState,
     _MemoryActiveGenerationPinUnavailable,
 )
@@ -320,7 +319,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         )
         self._assert_handlers_untouched()
 
-    def test_active_recall_rejects_changed_scoped_embedding_artifact_without_pin_mutation(
+    def test_active_recall_preserves_vectors_after_shared_source_edit(
         self,
     ) -> None:
         fixture = self.fixture
@@ -348,19 +347,18 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             legacy_binding.vector_space_digest,
         )
 
-        with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
-            _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=current_mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=_recall_selection(ACTIVE_SCOPE_ID),
-                operation_nonce=OPERATION_NONCES[1],
-            )
-
+        participant = _materialize_memory_recall_participant(
+            home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=current_mounted_runtime,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            selection=_recall_selection(ACTIVE_SCOPE_ID),
+            operation_nonce=OPERATION_NONCES[1],
+        )
+        self.addCleanup(participant._active_pin._revoke)
         self.assertEqual(
-            str(raised.exception),
-            MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_REASON,
+            participant.participant.selection.dependency.query_embedding.binding.vector_space_digest,
+            legacy_binding.vector_space_digest,
         )
         self.assertEqual(_active_generation_row(fixture), pin_before)
         self._assert_handlers_untouched()

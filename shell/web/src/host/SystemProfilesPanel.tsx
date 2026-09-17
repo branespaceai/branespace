@@ -1,4 +1,14 @@
-import { Show, createSignal } from "solid-js";
+import type { MemoryRebuildOperations } from "../contracts/memoryRebuild";
+import type { PluginSettingsOperations } from "../contracts/pluginSettings";
+import type { ActivatedSettingsCatalog } from "../contracts/pluginSystem";
+import type { FunctionToolProfileDetailsNavigationRequest } from "../contracts/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../contracts/agenticRunDefaults";
+import { FunctionToolProfileDetailsNavigation } from "./FunctionToolProfileDetailsNavigation";
+import {
+  SystemMemoryCollectionsPanel,
+  type MemoryCollectionChoice,
+} from "./SystemMemoryCollectionsPanel";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 
 import {
   createSystemProfilesController,
@@ -6,7 +16,7 @@ import {
 } from "./systemProfilesController";
 import { SystemProfileSecondaryPanels } from "./SystemProfileSecondaryPanels";
 import { ProfileHelpTip } from "./SystemProfilePresentation";
-import { SystemRunProfilesPanel } from "./SystemRunProfilesPanel";
+import { SystemRunProfilesPanel, type RunProfile } from "./SystemRunProfilesPanel";
 import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 import {
   createFunctionToolProfilesController,
@@ -16,14 +26,87 @@ import {
 export function SystemProfilesPanel(
   props: SystemProfilesControllerProps & {
     readonly functionTools?: FunctionToolProfileServices;
+    readonly memoryRebuilds?: MemoryRebuildOperations;
+    readonly pluginSettings?: PluginSettingsOperations;
+    readonly settingsCatalog?: ActivatedSettingsCatalog;
+    readonly profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest;
+    readonly onProfileDetailsClose?: () => void;
+    readonly agenticRunDefaults?: AgenticRunDefaultsSource;
+    readonly onOpenAgenticSettings?: () => void;
   },
 ) {
   const controller = createSystemProfilesController(props);
+  const [inspectingSavedRequest, setInspectingSavedRequest] = createSignal<number>();
+  createEffect(() => {
+    if (props.profileDetailsRequest) controller.setAgenda("run");
+  });
   const functionProfiles = createFunctionToolProfilesController({
     get operations() {
       return props.functionTools?.profiles;
     },
     onChanged: () => props.onRunProfilesChanged?.(),
+  });
+  const runProfiles = createMemo<readonly RunProfile[]>(() => {
+    const modelOnly = (controller.compositionPresets()?.presets ?? []).map(
+      (preset): RunProfile => ({
+        family: "model-only",
+        preset,
+        isDefault:
+          controller.compositionPresets()?.defaultPresetId === preset.presetId,
+      }),
+    );
+    const agents = new Map<string, RunProfile>();
+    for (const preset of controller.sequentialPresets()?.presets ?? []) {
+      agents.set(preset.presetId, {
+        family: "sequential",
+        preset,
+        isDefault:
+          controller.sequentialPresets()?.defaultPresetId === preset.presetId,
+      });
+    }
+    // An in-place upgrade moves the same Agent ID between these lists. Its tool
+    // document supersedes a cached workspace document during separate refreshes.
+    for (const preset of functionProfiles.presets()) {
+      agents.set(preset.presetId, {
+        family: "function-tools",
+        preset,
+        isDefault:
+          controller.sequentialPresets()?.defaultPresetId === preset.presetId,
+      });
+    }
+    return [...modelOnly, ...agents.values()].sort((left, right) => {
+      if (left.isDefault !== right.isDefault) return left.isDefault ? -1 : 1;
+      return left.preset.displayName.localeCompare(right.preset.displayName);
+    });
+  });
+  const collections = createMemo(() => {
+    const values = new Map<string, MemoryCollectionChoice>();
+    const providers =
+      controller.agenticProviders()?.memoryRevectorizeProviders ?? [];
+    for (const item of runProfiles()) {
+      if (item.family === "model-only") continue;
+      const profile = item.preset;
+      if (
+        profile.memoryMode !== "bound" ||
+        !profile.memoryScopeId ||
+        !profile.memoryPluginId
+      )
+        continue;
+      const matches = providers.filter(
+        (value) => value.providerPluginId === profile.memoryPluginId,
+      );
+      if (matches.length !== 1) continue;
+      const providerId = matches[0]!.providerId;
+      const key = JSON.stringify([providerId, profile.memoryScopeId]);
+      const existing = values.get(key);
+      values.set(key, {
+        providerId,
+        pluginId: profile.memoryPluginId,
+        scopeId: profile.memoryScopeId,
+        profileNames: [...(existing?.profileNames ?? []), profile.displayName],
+      });
+    }
+    return [...values.values()];
   });
   const [toolbarActionMount, setToolbarActionMount] =
     createSignal<HTMLDivElement>();
@@ -45,10 +128,7 @@ export function SystemProfilesPanel(
     compositionPresets() === undefined &&
     sequentialPresets() === undefined
       ? "…"
-      : (compositionPresets()?.presets.length ?? 0) +
-        (sequentialPresets()?.presets.length ?? 0) +
-        functionProfiles.presets().length +
-        (functionProfiles.nextAfter() ? "+" : "");
+      : runProfiles().length + (functionProfiles.nextAfter() ? "+" : "");
   const embeddingProfileCount = () =>
     presetsLoading() && embeddingPresets() === undefined
       ? "…"
@@ -67,13 +147,42 @@ export function SystemProfilesPanel(
         );
 
   function selectAgenda(value: string) {
-    if (value === "run" || value === "embedding" || value === "contracts") {
+    if (
+      value === "run" ||
+      value === "embedding" ||
+      value === "contracts" ||
+      value === "memory"
+    ) {
       setAgenda(value);
     }
   }
 
   return (
     <div class="profiles-agenda" aria-busy={loadingLabel() !== undefined}>
+      <FunctionToolProfileDetailsNavigation
+        request={props.profileDetailsRequest?.id === inspectingSavedRequest() ? undefined : props.profileDetailsRequest}
+        operations={props.functionTools?.profiles}
+        services={props.functionTools}
+        providers={controller.agenticProviders()}
+        memoryManagement={{
+          collections: collections(), operations: props.memoryRebuilds,
+          settings: props.pluginSettings, settingsCatalog: props.settingsCatalog,
+          embeddingProfiles: embeddingPresets()?.presets ?? [],
+        }}
+        onSaved={(profile) => {
+          functionProfiles.saved(profile);
+          void controller.refreshPresets();
+        }}
+        onInspectSaved={() => {
+          setInspectingSavedRequest(props.profileDetailsRequest?.id);
+          functionProfiles.inspectUncertainSave();
+        }}
+        grants={props.functionTools?.grants}
+        agenticRunDefaults={props.agenticRunDefaults}
+        onOpenAgenticSettings={props.onOpenAgenticSettings}
+        defaultPresetId={controller.sequentialPresets()?.defaultPresetId}
+        onClose={() => props.onProfileDetailsClose?.()}
+      />
       <div class="profile-agenda-toolbar">
         <div class="profile-agenda-toolbar__primary">
           <select
@@ -85,6 +194,9 @@ export function SystemProfilesPanel(
             <option value="run">Run profiles · {runProfileCount()}</option>
             <option value="embedding">
               Embedding profiles · {embeddingProfileCount()}
+            </option>
+            <option value="memory">
+              Memory collections · {collections().length}
             </option>
             <option value="contracts">
               Capability contracts · {contractProfileCount()}
@@ -135,12 +247,40 @@ export function SystemProfilesPanel(
         )}
       </Show>
 
+      <datalist id="memory-collection-names">
+        <option value="default" />
+        <For
+          each={[...new Set(collections().map((item) => item.scopeId))].filter(
+            (name) => name !== "default",
+          )}
+        >
+          {(name) => <option value={name} />}
+        </For>
+      </datalist>
+      <Show when={agenda() === "memory"}>
+        <SystemMemoryCollectionsPanel
+          collections={collections()}
+          operations={props.memoryRebuilds}
+          settings={props.pluginSettings}
+          settingsCatalog={props.settingsCatalog}
+          embeddingProfiles={embeddingPresets()?.presets ?? []}
+          onChanged={props.onRunProfilesChanged}
+        />
+      </Show>
       <Show when={agenda() === "run"}>
         <SystemRunProfilesPanel
           {...props}
           controller={controller}
           functionProfiles={functionProfiles}
+          runProfiles={runProfiles()}
           toolbarActionMount={toolbarActionMount}
+          memoryManagement={{
+            collections: collections(),
+            operations: props.memoryRebuilds,
+            settings: props.pluginSettings,
+            settingsCatalog: props.settingsCatalog,
+            embeddingProfiles: embeddingPresets()?.presets ?? [],
+          }}
         />
       </Show>
 

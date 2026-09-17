@@ -17,6 +17,7 @@ from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from ._effects import OAUTH_AUTHORIZATION_PROFILE_ID
 from ._endpoints import canonical_oauth_endpoint, canonical_oauth_issuer
 from ._values import (
+    MAX_SCOPE_COUNT,
     OAuthContractValidationError,
     bounded_value,
     digest,
@@ -110,7 +111,7 @@ def _release(value):
 
 
 def _scopes(value):
-    if not isinstance(value, FrozenJsonArray) or len(value) > 64:
+    if not isinstance(value, FrozenJsonArray) or len(value) > MAX_SCOPE_COUNT:
         _invalid()
     scopes = []
     for item in value:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -32,11 +33,20 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.services.composition_presets.sequential_agent_run import (
+    SequentialAgentRunCompositionPresetService,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
@@ -137,6 +147,67 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()["preset"]
+
+    def test_existing_agent_can_add_tools_in_place_and_share_the_agent_default(self):
+        with closing(connect_database(database_path(self.fixture.home))) as connection:
+            service = SequentialAgentRunCompositionPresetService(
+                presets=SQLiteSequentialAgentRunCompositionPresetStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            original = service.create(
+                preset_id=ID,
+                document=command_fixture._document_v5(
+                    display_name="Existing Agent", selection_digit="a"
+                ),
+                timestamp=command_fixture.TIME,
+                **command_fixture.ORIGIN,
+            ).record
+        default = self.client.put(
+            f"{LEGACY_PATH}/default",
+            json={
+                "preset_id": ID,
+                "expected_revision": original.revision,
+            },
+        )
+        self.assertEqual(default.status_code, 200, default.text)
+        options = self.options({"preset_id": ID, "revision": original.revision})
+        request = self.fixture.body() | {
+            "display_name": "Existing Agent",
+            "expected_revision": original.revision,
+            "tool_options_snapshot_id": options["tool_options_snapshot_id"],
+            "tool_binding_ids": [options["options"][0]["binding_id"]],
+        }
+        response = self.client.put(f"{PATH}/{ID}", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        upgraded = response.json()["preset"]
+        self.assertEqual(upgraded["preset_id"], original.preset_id)
+        self.assertEqual(upgraded["created_at"], original.created_at)
+        self.assertNotEqual(upgraded["revision"], original.revision)
+        self.assertEqual(self.client.get(PATH).json()["presets"], [upgraded])
+        catalog = self.client.get(LEGACY_PATH).json()
+        self.assertEqual(catalog["presets"], [])
+        self.assertEqual(catalog["default"]["preset_revision"], upgraded["revision"])
+        self.assertEqual(self.client.put(f"{PATH}/{ID}", json=request).status_code, 409)
+        cleared = self.client.request(
+            "DELETE",
+            f"{LEGACY_PATH}/default",
+            json={
+                "expected_preset_id": ID,
+                "expected_preset_revision": upgraded["revision"],
+            },
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertIsNone(cleared.json()["default"])
+        chosen = self.client.put(
+            f"{LEGACY_PATH}/default",
+            json={
+                "preset_id": ID,
+                "expected_revision": upgraded["revision"],
+            },
+        )
+        self.assertEqual(chosen.status_code, 200, chosen.text)
+        self.assertFalse(self.fixture.computer_calls.exists())
 
     def test_catalog_create_replace_and_delete_through_real_endpoint(self):
         created = self.create()
@@ -265,7 +336,7 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
         self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 1)
 
-    def test_legacy_surface_cannot_observe_mutate_or_default_new_family(self):
+    def test_catalog_surfaces_keep_exact_documents_and_share_the_agent_default(self):
         created = self.create()
         legacy = self.client.get(LEGACY_PATH)
         self.assertEqual(legacy.status_code, 200, legacy.text)
@@ -282,9 +353,9 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
             f"{LEGACY_PATH}/default",
             json={"preset_id": created["preset_id"], "expected_revision": created["revision"]},
         )
-        self.assertNotEqual(default.status_code, 200)
+        self.assertEqual(default.status_code, 200, default.text)
         self.assertEqual(self.client.get(f"{PATH}/{created['preset_id']}").json(), created)
-        self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 1)
+        self.assertEqual(len(self.fixture.events()), len(self.fixture.before) + 2)
 
     def test_closing_endpoint_invalidates_selection_without_hiding_saved_intent(self):
         created = self.create()
@@ -578,6 +649,51 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             computer_allowance=1,
             delegation_lifetime_seconds=600,
         )
+
+    def test_public_review_preserves_supported_model_scopes_and_rejects_invalid_roles(self):
+        projection = self.endpoint.inspect_grant_requirements(
+            authority_scope=self.scope,
+            shell_origin=self.origin,
+            presenter_session_id=self.headers["Branespace-Presenter-Session-Id"],
+            preset_id=self.f.profile.record.preset_id,
+            **self.query,
+        )
+        events = self.f.harness.events.list_events()
+        model, *remaining = projection.requirements
+        for scope in (
+            "model.infer.tools.authority_scope.v1",
+            "model.infer.contextual_tools.authority_scope.v1",
+            "model.infer.contextual_tools.authority_scope.v2",
+        ):
+            with self.subTest(scope=scope):
+                requirement = replace(
+                    model, grant=replace(model.grant, authority_scope_schema_id=scope)
+                )
+                public = replace(projection, requirements=(requirement, *remaining))
+                with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
+                    response = self.client.get(self.path, params=self.query)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(
+                    response.json()["requirements"][0]["grant"]["authority_scope_schema_id"],
+                    scope,
+                )
+        for scope, role in (
+            ("model.infer.contextual_tools.authority_scope.v3", "model_tools"),
+            ("model.infer.contextual_tools.authority_scope.v2", "conversation_context"),
+        ):
+            with self.subTest(scope=scope, role=role):
+                invalid = replace(
+                    model, role=role, grant=replace(model.grant, authority_scope_schema_id=scope)
+                )
+                public = replace(projection, requirements=(invalid, *remaining))
+                with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
+                    response = self.client.get(self.path, params=self.query)
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertNotIn(scope, response.text)
+        self.assertEqual(self.f.harness.events.list_events(), events)
+        self.assertEqual(self.f.harness.requests(), [])
+        self.assertFalse(self.f.harness.computer_calls.exists())
 
     def test_public_review_authorize_and_revoke_use_only_captured_selectors(self):
         events = self.f.harness.events.list_events()

@@ -60,6 +60,8 @@ can:
 - persist events, branes, typed relations, objects, settings, Jobs, Runs, and
   Moves in the local substrate;
 - discover plugin source manifests and manage durable plugin lifecycle state;
+- import, create, and edit plugin-packaged skills, available across Agent
+  Profiles with explicit `$name` / `/name` invocation and progressive loading;
 - explicitly probe, trust, enable, and browse official or custom plugin-registry
   sources without granting them package-install authority;
 - inspect capabilities, bindings, permissions, connections, and runtime state;
@@ -68,6 +70,16 @@ can:
   from the CLI or the disposable Web Shell projection;
 - run model, Memory, computer, and sequential-agent paths when their exact
   providers and authorities are configured;
+- create **Basic Inference** or **Agent** profiles in Settings → Profiles;
+  edit any current Agent to add MCP connections and tools while preserving its
+  identity, history, other selections, and Agent default. The current engine
+  plans and decomposes tasks within one worker; it does not spawn child agents;
+- retrieve related messages across the whole active conversation and adjust
+  particle priority with durable contextual feedback; see
+  [message relevance and feedback](docs/development/message-relevance-and-feedback.md);
+- manage named Memory collections in System → Settings → Profiles, preserve
+  compatible embeddings across provider updates, and rebuild with a saved local
+  or cloud embedding connection after explicit approval;
 - save inference and embedding targets independently, including cloud
   inference with local, self-hosted, or organization-plugin embeddings;
 - operate the authenticated local HTTP surface and its Web Shell integration
@@ -192,9 +204,10 @@ UI, also run Core on `8774` and the development Web Shell on `5173`, then
 open the one-time trusted launch URL printed by Core. The exact three-process
 commands and the optional local docs process are documented in
 [Plugin workspace and local Registry development](docs/development/plugin-workspace-and-local-registry.md).
-That Vite topology deliberately retains the v1 generation-bound reattachment
-contract; durable v2 binding and Core-restart recovery are exercised only by
-the installed Shell runtime.
+That fixed-origin Vite topology uses durable v2 browser pairing. After the
+initial trusted launch, the paired browser can reopen the root bookmark and
+recover across Core restarts. Development still retains manual process
+ownership; browser recovery does not add an installed runtime supervisor.
 The Registry uses a strict port: if a second launch reports that `5179` is
 already in use, verify and reuse the expected healthy Registry instead of
 moving it to an arbitrary port.
@@ -375,6 +388,8 @@ Memory content, raw computer output, or live handoff tokens in reports.
 - [Agent tools, MCP, and OAuth](docs/development/agent-tools-and-mcp.md)
   — source-development setup, remembered approvals, finite read allowances,
   CLI commands, and recovery behavior.
+- [Skills as plugins](docs/development/skills.md) — import, authoring,
+  invocation, resource limits, and Run revision provenance.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
 - [Web Shell development](shell/web/README.md) — the separate local frontend

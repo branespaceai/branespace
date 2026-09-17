@@ -7,6 +7,7 @@ import {
 } from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
+import { FunctionToolProfileMutationError, type AgentToolSelection, type FunctionToolProfileOperations } from "../contracts/functionTools";
 import { agenticRuntimeOperations } from "../bridge/agenticClient";
 import type {
   AgenticHostOperations,
@@ -82,7 +83,7 @@ export function createSystemProfilesController(
   const [busyPresetId, setBusyPresetId] = createSignal<string>();
   const [deleteConfirmation, setDeleteConfirmation] = createSignal<string>();
   const [agenda, setAgenda] = createSignal<
-    "run" | "embedding" | "contracts"
+    "run" | "embedding" | "contracts" | "memory"
   >("run");
   let providerController: AbortController | undefined;
   let presetController: AbortController | undefined;
@@ -197,7 +198,10 @@ export function createSystemProfilesController(
     }
   }
 
-  async function refreshPresets(operations = props.operations) {
+  async function refreshPresets(
+    operations = props.operations,
+    failureMessage?: string,
+  ) {
     if (operations === undefined) return;
     const sequence = presetSequence + 1;
     presetSequence = sequence;
@@ -269,7 +273,7 @@ export function createSystemProfilesController(
       }
     } catch (error) {
       if (sequence === presetSequence) {
-        const message = profileErrorMessage(error);
+        const message = failureMessage ?? profileErrorMessage(error);
         setCompositionPresetError(message);
         setSequentialPresetError(message);
         setEmbeddingPresetError(message);
@@ -306,7 +310,7 @@ export function createSystemProfilesController(
         );
       }
       setEmbeddingOptions(catalog.options);
-      if (catalog.options[0] !== undefined) {
+      if (!embeddingModelId() && catalog.options[0] !== undefined) {
         setEmbeddingModelId(catalog.options[0].modelId);
       }
     } catch (error) {
@@ -335,7 +339,7 @@ export function createSystemProfilesController(
         );
       }
       setModelOptions(catalog.options);
-      if (catalog.options[0] !== undefined) {
+      if (!modelId() && catalog.options[0] !== undefined) {
         setModelId(catalog.options[0].modelId);
       }
     } catch (error) {
@@ -372,7 +376,7 @@ export function createSystemProfilesController(
         !memoryCandidate.memoryScopeId)
     ) {
       setSequentialPresetError(
-        "Choose matching Memory providers and enter a scope before validation.",
+        "Choose matching Memory providers and enter a collection name before validation.",
       );
       return;
     }
@@ -395,7 +399,7 @@ export function createSystemProfilesController(
       if (optionController !== controller) return;
       if (includeMemory && options.memoryBoundOptions.length === 0) {
         throw new Error(
-          "That Memory provider and scope are not compatible with this Agent profile.",
+          "That Memory provider and collection are not compatible with this Agent profile.",
         );
       }
       setSequentialOptions(options);
@@ -433,91 +437,8 @@ export function createSystemProfilesController(
     }
   }
 
-  async function createSequentialPreset(makeDefault = true): Promise<boolean> {
-    const operations = props.operations;
-    const providers = agenticProviders();
-    const options = sequentialOptions();
-    const agentProvider = providers?.agentProviders.find(
-      (candidate) => candidate.providerId === agentProviderId(),
-    );
-    const modelOption = options?.modelOptions.find(
-      (candidate) =>
-        candidate.modelProviderId === modelProviderId() &&
-        candidate.modelId === modelId(),
-    );
-    const modelProvider = providers?.modelProviders.find(
-      (candidate) => candidate.providerId === modelOption?.modelProviderId,
-    );
-    const computer = options?.computerOptions.find(
-      (candidate) =>
-        candidate.computerSelectionId === computerSelectionId(),
-    );
-    const memory =
-      memoryMode() === "bound"
-        ? options?.memoryBoundOptions.find(
-            (candidate) =>
-              candidate.memoryRecallProviderId === memoryRecallProviderId() &&
-              candidate.memoryObserveProviderId === memoryObserveProviderId() &&
-              candidate.memoryScopeId === memoryScopeId().trim(),
-          )
-        : undefined;
-    if (
-      operations === undefined ||
-      agentProvider === undefined ||
-      modelProvider === undefined ||
-      modelOption === undefined ||
-      computer === undefined ||
-      (memoryMode() === "bound" && memory === undefined) ||
-      busyPresetId() !== undefined
-    ) {
-      setSequentialPresetError(
-        "Discover compatible options and complete each required capability before saving.",
-      );
-      return false;
-    }
-    const succeeded = await performPresetMutation(
-      operations,
-      "sequential",
-      "sequential-create",
-      async (signal, confirmPartialMutation) => {
-        const preset = await operations.createSequentialCompositionPreset({
-          displayName:
-            compositionDisplayName().trim() || "Autonomous workspace",
-          agentProviderId: agentProvider.providerId,
-          agentProviderPluginId: agentProvider.providerPluginId,
-          modelProviderId: modelProvider.providerId,
-          modelProviderPluginId: modelProvider.providerPluginId,
-          modelId: modelOption.modelId,
-          memoryMode: memoryMode(),
-          memoryPluginId: memory?.memoryPluginId ?? null,
-          memoryRecallProviderId: memory?.memoryRecallProviderId ?? null,
-          memoryObserveProviderId: memory?.memoryObserveProviderId ?? null,
-          memoryScopeId: memory?.memoryScopeId ?? null,
-          computerResourceReference: computer.resourceReference,
-          imageGenerationProviderId: null,
-          imageGenerationProviderPluginId: null,
-          imageGenerationModelId: null,
-          webSearchProviderId: null,
-          webSearchProviderPluginId: null,
-          webSearchModelId: null,
-          signal,
-        });
-        confirmPartialMutation();
-        if (makeDefault) {
-          await operations.setDefaultSequentialCompositionPreset({
-            presetId: preset.presetId,
-            expectedRevision: preset.revision,
-            signal,
-          });
-        }
-      },
-    );
-    if (succeeded) setCompositionDisplayName("");
-    return succeeded;
-  }
-
-  async function replaceSequentialPreset(
-    preset: SequentialCompositionPreset,
+  async function createSequentialPreset(
+    makeDefault = true, tools?: AgentToolSelection, toolOperations?: FunctionToolProfileOperations,
   ): Promise<boolean> {
     const operations = props.operations;
     const providers = agenticProviders();
@@ -547,7 +468,96 @@ export function createSystemProfilesController(
           )
         : undefined;
     if (
-      operations === undefined ||
+      operations === undefined || (tools !== undefined && toolOperations === undefined) ||
+      agentProvider === undefined ||
+      modelProvider === undefined ||
+      modelOption === undefined ||
+      computer === undefined ||
+      (memoryMode() === "bound" && memory === undefined) ||
+      busyPresetId() !== undefined
+    ) {
+      setSequentialPresetError(
+        "Discover compatible options and complete each required capability before saving.",
+      );
+      return false;
+    }
+    const succeeded = await performPresetMutation(
+      operations,
+      "sequential",
+      "sequential-create",
+      async (signal, confirmPartialMutation) => {
+        const input = {
+          displayName:
+            compositionDisplayName().trim() || "Agent",
+          agentProviderId: agentProvider.providerId,
+          agentProviderPluginId: agentProvider.providerPluginId,
+          modelProviderId: modelProvider.providerId,
+          modelProviderPluginId: modelProvider.providerPluginId,
+          modelId: modelOption.modelId,
+          memoryMode: memoryMode(),
+          memoryPluginId: memory?.memoryPluginId ?? null,
+          memoryRecallProviderId: memory?.memoryRecallProviderId ?? null,
+          memoryObserveProviderId: memory?.memoryObserveProviderId ?? null,
+          memoryScopeId: memory?.memoryScopeId ?? null,
+          computerResourceReference: computer.resourceReference,
+          imageGenerationProviderId: null,
+          imageGenerationProviderPluginId: null,
+          imageGenerationModelId: null,
+          webSearchProviderId: null,
+          webSearchProviderPluginId: null,
+          webSearchModelId: null,
+          signal,
+        };
+        const preset = tools
+          ? (await toolOperations!.createFunctionToolProfile({ ...input, ...tools })).preset
+          : await operations.createSequentialCompositionPreset(input);
+        confirmPartialMutation();
+        if (makeDefault) {
+          await operations.setDefaultSequentialCompositionPreset({
+            presetId: preset.presetId,
+            expectedRevision: preset.revision,
+            signal,
+          });
+        }
+      },
+    );
+    if (succeeded) setCompositionDisplayName("");
+    return succeeded;
+  }
+
+  async function replaceSequentialPreset(
+    preset: SequentialCompositionPreset,
+    tools?: AgentToolSelection, toolOperations?: FunctionToolProfileOperations,
+  ): Promise<boolean> {
+    const operations = props.operations;
+    const providers = agenticProviders();
+    const options = sequentialOptions();
+    const agentProvider = providers?.agentProviders.find(
+      (candidate) => candidate.providerId === agentProviderId(),
+    );
+    const modelOption = options?.modelOptions.find(
+      (candidate) =>
+        candidate.modelProviderId === modelProviderId() &&
+        candidate.modelId === modelId(),
+    );
+    const modelProvider = providers?.modelProviders.find(
+      (candidate) => candidate.providerId === modelOption?.modelProviderId,
+    );
+    const computer = options?.computerOptions.find(
+      (candidate) =>
+        candidate.computerSelectionId === computerSelectionId(),
+    );
+    const memory =
+      memoryMode() === "bound"
+        ? options?.memoryBoundOptions.find(
+            (candidate) =>
+              candidate.memoryRecallProviderId === memoryRecallProviderId() &&
+              candidate.memoryObserveProviderId === memoryObserveProviderId() &&
+              candidate.memoryScopeId === memoryScopeId().trim(),
+          )
+        : undefined;
+    if (
+      operations === undefined || (tools !== undefined && toolOperations === undefined) ||
       agentProvider === undefined ||
       modelProvider === undefined ||
       modelOption === undefined ||
@@ -564,12 +574,12 @@ export function createSystemProfilesController(
       operations,
       "sequential",
       preset.presetId,
-      (signal) =>
-        operations.replaceSequentialCompositionPreset({
+      async (signal) => {
+        const input = {
           presetId: preset.presetId,
           expectedRevision: preset.revision,
           displayName:
-            compositionDisplayName().trim() || "Autonomous workspace",
+            compositionDisplayName().trim() || "Agent",
           agentProviderId: agentProvider.providerId,
           agentProviderPluginId: agentProvider.providerPluginId,
           modelProviderId: modelProvider.providerId,
@@ -589,7 +599,11 @@ export function createSystemProfilesController(
           webSearchProviderPluginId: preset.webSearchProviderPluginId,
           webSearchModelId: preset.webSearchModelId,
           signal,
-        }),
+        };
+        return tools
+          ? toolOperations!.replaceFunctionToolProfile({ ...input, ...tools })
+          : operations.replaceSequentialCompositionPreset(input);
+      },
     );
   }
 
@@ -612,7 +626,7 @@ export function createSystemProfilesController(
     );
   }
 
-  async function clearDefaultSequentialPreset(): Promise<boolean> {
+  async function clearDefaultSequentialPreset(selected?: { readonly presetId: string; readonly revision: string }): Promise<boolean> {
     const operations = props.operations;
     const presets = sequentialPresets();
     if (
@@ -624,7 +638,7 @@ export function createSystemProfilesController(
     }
     const defaultPreset = presets.presets.find(
       (preset) => preset.presetId === presets.defaultPresetId,
-    );
+    ) ?? (selected?.presetId === presets.defaultPresetId ? selected : undefined);
     if (presets.defaultPresetId !== null && defaultPreset === undefined) {
       setSequentialPresetError(
         "Refresh profiles before clearing this family default.",
@@ -1065,7 +1079,10 @@ export function createSystemProfilesController(
         confirmedPartialMutation = true;
       });
       invalidateRunProfiles();
-      await refreshPresets(operations);
+      await refreshPresets(
+        operations,
+        "Change saved, but profiles could not be refreshed. Refresh profiles to inspect the saved state.",
+      );
       return !disposed;
     } catch (error) {
       if (!disposed) {
@@ -1096,7 +1113,7 @@ export function createSystemProfilesController(
     family: "composition" | "sequential" | "embedding",
     error: unknown,
   ) {
-    const failure = profileErrorMessage(error);
+    const failure = error instanceof FunctionToolProfileMutationError ? error.message : profileErrorMessage(error);
     await refreshPresets(operations);
     if (family === "embedding") {
       setEmbeddingPresetError(failure);
@@ -1187,6 +1204,7 @@ export function createSystemProfilesController(
 }
 
 function presetMutationMayHaveChangedState(error: unknown): boolean {
+  if (error instanceof FunctionToolProfileMutationError) return error.outcome === "outcome_unknown";
   if (error instanceof ApiClientError && error.kind === "invalid_request") {
     return false;
   }

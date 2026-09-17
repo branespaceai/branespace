@@ -1,0 +1,490 @@
+"""Closed metadata copying; these fixtures create no runtime or authority."""
+
+from __future__ import annotations
+
+import unittest
+from dataclasses import fields, replace
+from pathlib import Path
+from types import MappingProxyType, SimpleNamespace
+from unittest.mock import patch
+
+from branespace.app.services.agent_tools import function_tool_profile_snapshot as subject
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+
+
+def _dto(cls, **values):
+    instance = object.__new__(cls)
+    for name, value in values.items():
+        object.__setattr__(instance, name, value)
+    return instance
+
+
+def _fixture():
+    schemas, _, _, opaque, enums, roots = subject._schema()
+    classes = {cls.__name__: cls for cls in schemas}
+    classes.update({cls.__name__: cls for cls in (*opaque, *enums)})
+
+    def dto(name, /, **values):
+        return _dto(classes[name], **values)
+
+    digest = "sha256:" + "a" * 64
+    provider = dto(
+        "ActiveCapabilityProviderDescriptor",
+        provider_id="agent.provider",
+        provider_plugin_id="test.agent",
+        capability_name="agent.run",
+        risk_class=classes["RiskClass"].HIGH,
+    )
+    activation = dto(
+        "ActivatedPluginManifestDigest",
+        plugin_id="test.agent",
+        manifest_digest=digest,
+        runtime_artifact_revision=digest,
+    )
+    sidecar = dto(
+        "ProviderContractSidecarResult",
+        **dict(
+            zip(
+                schemas[classes["ProviderContractSidecarResult"]],
+                (
+                    "agent.provider",
+                    "test.agent",
+                    "agent.run",
+                    digest,
+                    digest,
+                    "test.steward",
+                    "test.contract",
+                    digest,
+                ),
+                strict=True,
+            )
+        ),
+    )
+    recipe = classes["AgentRunSequentialWorkerLaunchRecipe"](
+        provider_id="agent.provider",
+        provider_plugin_id="test.agent",
+        activated_manifest_digest=digest,
+        runtime_artifact_revision=digest,
+        runtime_artifact_paths=("runtime.py",),
+        staged_module_name="runtime",
+        handler_name="run",
+    )
+    requirement = classes["AgentRunSequentialRuntimeRequirementDescriptor"](
+        provider_id="agent.provider", provider_plugin_id="test.agent"
+    )
+    registration = dto(
+        "AgentRunSequentialWorkerHandlerRegistration",
+        provider_id="agent.provider",
+        provider_plugin_id="test.agent",
+        capability_name="agent.run",
+    )
+    facet = dto(
+        "AgentRunSequentialWorkerRuntimeFacet",
+        _provider=provider,
+        _requirement=requirement,
+        _recipe=recipe,
+        _handler_registration=registration,
+    )
+    load = classes["PluginRuntimeLoadResult"](
+        plugin_id="test.agent", state=classes["PluginRuntimeLoadState"].LOADED, detail="loaded"
+    )
+    role = dto(
+        "_SequentialAgentRoleEvidence",
+        facet=facet,
+        provider_snapshot=provider,
+        activation=activation,
+        activation_snapshot=activation,
+        load_result=load,
+        load_result_snapshot=load,
+        runtime_requirement=requirement,
+        runtime_requirement_snapshot=requirement,
+        worker_recipe=recipe,
+        worker_recipe_snapshot=recipe,
+        contract_sidecar=sidecar,
+        contract_sidecar_snapshot=sidecar,
+        handler_registration=registration,
+        handler_registration_snapshot=registration,
+        plugin_version="1.0.0",
+    )
+    handler = classes["ProviderHandlerReference"](
+        "model.provider", "test.model", "model.infer", lambda request: None
+    )
+    mount = object.__new__(classes["MountedPluginRuntime"])
+    generation = object.__new__(classes["PluginRuntimeLoadingResult"])
+    scope = dto(
+        "ModelToolsAuthorityScope",
+        schema_id="fixture.scope",
+        payload=MappingProxyType({"model": {"model_id": "test-model"}}),
+    )
+    context = dto(
+        "ModelInferenceProviderBindingContext",
+        state="ready",
+        downstream_required=False,
+        execution_profile="fixture",
+        binding_digest=digest,
+        primary=None,
+        downstream=None,
+        bindings=(),
+    )
+    model = dto(
+        "PreparedFunctionToolModel",
+        provider=provider,
+        provider_activation=activation,
+        provider_contract=sidecar,
+        authority_scope=scope,
+        binding_context=context,
+        model_compatibility_digest=digest,
+        handler=handler,
+        model_options_observation_digest=digest,
+        generation=generation,
+        mounted_runtime=mount,
+    )
+    capabilities = dto(
+        "PluginCapabilities", contracts=(), provides=(), requires=(), contract_requirements=()
+    )
+    manifest_fields = {field.name: () for field in fields(classes["PluginManifest"])}
+    manifest_fields.update(
+        id="test.agent",
+        name="Test",
+        version="1.0.0",
+        type="runtime",
+        entrypoints=MappingProxyType({"runtime": "runtime:register"}),
+        capabilities=capabilities,
+        domain_record_authority=None,
+        settings_schema=MappingProxyType({"choices": FrozenJsonArray(iter(["a"]))}),
+    )
+    manifest = dto("PluginManifest", **manifest_fields)
+    activated = dto(
+        "ActivatedPluginManifest",
+        plugin_id="test.agent",
+        name="Test",
+        version="1.0.0",
+        manifest_path=Path("/fixture/plugin.json"),
+        manifest_digest=digest,
+        manifest=manifest,
+        runtime_artifact_revision=digest,
+    )
+    agent = dto(
+        "PreparedFunctionToolAgent",
+        caller_activation=activated,
+        worker_facet_digest=digest,
+        role=role,
+        model=model,
+        generation=generation,
+        mounted_runtime=mount,
+    )
+    document_fields = {
+        field.name: None
+        for field in fields(classes["SequentialAgentRunFunctionToolPresetDocument"])
+    }
+    document_fields.update(
+        display_name="Profile",
+        function_tool_bindings=dto("SavedToolBindingSet", bindings=()),
+        memory_mode=classes["SequentialAgentRunMemoryMode"].DISABLED,
+        execution_profile="fixture",
+    )
+    record = dto(
+        "SequentialAgentRunCompositionPresetRecord",
+        preset_id="profile",
+        document=dto("SequentialAgentRunFunctionToolPresetDocument", **document_fields),
+        revision="revision",
+        status=classes["AgentRunCompositionPresetStatus"].ACTIVE,
+        created_at="2026-09-15T00:00:00Z",
+        updated_at="2026-09-15T00:00:00Z",
+        deleted_at=None,
+    )
+    settings = dto(
+        "AgentRunSequentialWorkerSettings", payload=MappingProxyType({"nested": [1, {"x": "a"}]})
+    )
+    return (record, agent, settings, "computer.reference", None, None, (), (activated,))
+
+
+class ProfileMetadataSnapshotTests(unittest.TestCase):
+    def test_immutable_snapshot_carrier_rejects_object_setattr(self):
+        snapshot = subject.capture_profile_metadata(*_fixture())
+        for name in ("_tree", "_leaves", "_nodes"):
+            with self.subTest(name=name), self.assertRaises(AttributeError):
+                object.__setattr__(snapshot, name, ())
+        with self.assertRaises(TypeError):
+            snapshot[0] = ()
+        snapshot.require_matches(*snapshot.materialize())
+
+    def test_real_native_and_typed_profile_metadata_acquisitions_are_detached(self):
+        from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+            prepare_function_tool_profile,
+        )
+        from tests.integration.agents.function_tool_preparation.test_profile_preparation import (
+            FunctionToolProfilePreparationTests,
+        )
+
+        case = FunctionToolProfilePreparationTests()
+        self.addCleanup(case.doCleanups)
+        harness = case.harness(native=True)
+        prepared = prepare_function_tool_profile(**case.arguments(harness))
+        snapshot = subject.capture_profile_metadata(
+            prepared.record,
+            prepared.agent,
+            prepared.worker_settings,
+            prepared.computer_resource_reference,
+            prepared.image_generation,
+            prepared.web_search,
+            prepared.projections,
+            prepared._manifests,
+        )
+        first, second = snapshot.materialize(), snapshot.materialize()
+        self.assertIsNotNone(first[4])
+        self.assertIsNotNone(first[5])
+        self.assertEqual(len(first[6]), 1)
+        snapshot.require_matches(*first)
+        self.assertIs(first[4].resolved.handler, prepared.image_generation.resolved.handler)
+        self.assertIs(first[4].resolved.resolver, prepared.image_generation.resolved.resolver)
+        schema = first[6][0].family.request_projection.arguments_schema
+        expected_digest = second[6][0].family.request_projection.arguments_schema.digest
+        object.__setattr__(schema, "digest", "forged")
+        object.__setattr__(first[4].binding, "payload", MappingProxyType({"forged": True}))
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*first)
+        snapshot.require_matches(*second)
+        self.assertEqual(
+            second[6][0].family.request_projection.arguments_schema.digest, expected_digest
+        )
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+        repeated = list(second)
+        repeated[6] = tuple(replace(second[6][0]) for _ in range(40))
+        shared = subject.capture_profile_metadata(*repeated)
+        self.assertLess(len(shared._nodes) - len(snapshot._nodes), 80)
+        acquired = shared.materialize()
+        shared.require_matches(*acquired)
+        self.assertIs(acquired[6][0].provider_contribution, acquired[6][-1].provider_contribution)
+        self.assertIs(acquired[6][0].family, acquired[6][-1].family)
+        object.__setattr__(acquired[6][0].provider_contribution, "plugin_id", "forged")
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            shared.require_matches(*acquired)
+        shared.require_matches(*shared.materialize())
+
+    def test_each_acquisition_is_detached_and_preserves_operational_identity(self):
+        original = _fixture()
+        snapshot = subject.capture_profile_metadata(*original)
+        first, second = snapshot.materialize(), snapshot.materialize()
+        snapshot.require_matches(*first)
+        snapshot.require_matches(*second)
+        self.assertIsNot(first[0], second[0])
+        self.assertIsNot(first[1].role, second[1].role)
+        self.assertIsNot(
+            first[1].role.worker_recipe_snapshot, second[1].role.worker_recipe_snapshot
+        )
+        self.assertIs(first[1].role.worker_recipe, original[1].role.worker_recipe)
+        self.assertIs(first[1].role.facet, original[1].role.facet)
+        self.assertIs(first[1].model.handler, original[1].model.handler)
+        self.assertIs(first[1].generation, original[1].generation)
+        first[2].payload["nested"][1]["x"] = "changed"
+        object.__setattr__(first[7][0].manifest.settings_schema["choices"], "_values", ("changed",))
+        self.assertEqual(second[2].payload["nested"][1]["x"], "a")
+        self.assertEqual(tuple(second[7][0].manifest.settings_schema["choices"]), ("a",))
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*first)
+        snapshot.require_matches(*second)
+
+    def test_source_dto_mutation_does_not_change_future_acquisitions(self):
+        original = _fixture()
+        snapshot = subject.capture_profile_metadata(*original)
+        object.__setattr__(original[7][0].manifest, "name", "forged")
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*original)
+        self.assertEqual(snapshot.materialize()[7][0].manifest.name, "Test")
+
+    def test_retained_handler_and_recipe_mutations_fail_integrity(self):
+        for kind in ("handler", "recipe", "registration", "requirement"):
+            with self.subTest(kind=kind):
+                original = _fixture()
+                snapshot = subject.capture_profile_metadata(*original)
+                target, name = {
+                    "handler": (original[1].model.handler, "provider_id"),
+                    "recipe": (original[1].role.worker_recipe, "_handler_name"),
+                    "registration": (original[1].role.handler_registration, "provider_id"),
+                    "requirement": (original[1].role.runtime_requirement, "_provider_id"),
+                }[kind]
+                object.__setattr__(target, name, "forged")
+                with self.assertRaises(subject._ProfileMetadataUnavailable):
+                    snapshot.materialize()
+
+    def test_handler_callable_and_equal_identity_replacements_are_rejected(self):
+        original = _fixture()
+        snapshot = subject.capture_profile_metadata(*original)
+        acquired = snapshot.materialize()
+        activation = acquired[1].role.activation
+        replacement = _dto(
+            type(activation),
+            plugin_id=activation.plugin_id,
+            manifest_digest=activation.manifest_digest,
+            runtime_artifact_revision=activation.runtime_artifact_revision,
+        )
+        object.__setattr__(acquired[1].role, "activation", replacement)
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*acquired)
+        object.__setattr__(original[1].model.handler, "handler", lambda: None)
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_integrity()
+
+    def test_foreign_dto_and_container_substitutions_fail_without_callbacks(self):
+        class ForeignMeta(type):
+            def __hash__(self):
+                raise AssertionError("foreign class executed")
+
+            def __eq__(self, other):
+                raise AssertionError("foreign class executed")
+
+        class Foreign(metaclass=ForeignMeta):
+            pass
+
+        class ForeignDict(dict):
+            def items(self):
+                raise AssertionError("foreign mapping executed")
+
+            def __len__(self):
+                raise AssertionError("foreign mapping executed")
+
+        for value in (
+            SimpleNamespace(payload={}),
+            Foreign(),
+            ForeignDict(),
+            MappingProxyType(ForeignDict()),
+        ):
+            with self.subTest(value_type=type(value)):
+                original = _fixture()
+                object.__setattr__(original[2], "payload", value)
+                with self.assertRaises(subject._ProfileMetadataUnavailable):
+                    subject.capture_profile_metadata(*original)
+
+    def test_class_index_retains_only_exact_static_vocabulary_without_foreign_callbacks(self):
+        schemas, retained, implicit, opaque, enums, _ = subject._schema()
+        index = subject._schema_index()
+        expected = {id(cls): cls for cls in (*schemas, *opaque, *enums)}
+        self.assertEqual(set(index), set(expected))
+        for identity, cls in expected.items():
+            shape = index[identity]
+            self.assertIs(shape.cls, cls)
+            self.assertEqual(shape.names, schemas.get(cls))
+            self.assertEqual(shape.retained, retained.get(cls, frozenset()))
+            self.assertEqual(shape.kind == "opaque", any(cls is item for item in opaque))
+            self.assertEqual(shape.kind == "identity", any(cls is item for item in implicit))
+
+        class ForeignMeta(type):
+            def __hash__(self):
+                raise AssertionError("foreign metaclass hash invoked")
+
+            def __eq__(self, other):
+                raise AssertionError("foreign metaclass equality invoked")
+
+            def __getattribute__(self, name):
+                raise AssertionError("foreign metaclass attribute invoked")
+
+        class ForeignScalar(str, metaclass=ForeignMeta):
+            pass
+
+        for _ in range(100):
+            foreign = ForeignMeta("PreparedFunctionToolModel", (), {})
+            for value in (object.__new__(foreign), str.__new__(ForeignScalar, "ordinary text")):
+                encoder = subject._Encoder()
+                with self.assertRaises(subject._ProfileMetadataUnavailable):
+                    encoder.encode(value)
+                with self.assertRaises(subject._ProfileMetadataUnavailable):
+                    encoder.descriptor(value, 0)
+        self.assertIs(index, subject._schema_index())
+        self.assertEqual(set(index), set(expected))
+        with self.assertRaises(TypeError):
+            index[0] = None
+
+    def test_repeated_snapshot_work_does_not_rescan_the_class_schema(self):
+        original = _fixture()
+        subject._schema_index()
+        with patch.object(subject, "_exact_class", side_effect=AssertionError("schema rescanned")):
+            snapshot = subject.capture_profile_metadata(*original)
+            snapshot.require_matches(*snapshot.materialize())
+            snapshot.require_integrity()
+
+    def test_scalar_fast_path_preserves_retention_and_all_capture_budgets(self):
+        self.assertEqual(subject._Encoder().encode(None, retain=True), ("scalar", type(None), None))
+        for value in (0, True, 1.25, "value", b"value"):
+            with self.subTest(value=value):
+                self.assertEqual(subject._Encoder().encode(value), ("scalar", type(value), value))
+                with self.assertRaises(subject._ProfileMetadataUnavailable):
+                    subject._Encoder().encode(value, retain=True)
+        for value in (1 << 256, float("inf"), float("-inf"), float("nan")):
+            with self.assertRaises(subject._ProfileMetadataUnavailable):
+                subject._Encoder().encode(value)
+        with (
+            patch.object(subject, "_MAX_BYTES", 3),
+            self.assertRaises(subject._ProfileMetadataUnavailable),
+        ):
+            subject._Encoder().encode("éé")
+        with patch.object(subject, "_MAX_BYTES", 4):
+            encoder = subject._Encoder()
+            self.assertEqual(encoder.encode("éé"), ("scalar", str, "éé"))
+            self.assertEqual(encoder.bytes, 4)
+            with self.assertRaises(subject._ProfileMetadataUnavailable):
+                encoder.encode(b"x")
+        with patch.object(subject, "_MAX_NODES", 1):
+            encoder = subject._Encoder()
+            encoder.encode(None)
+            with self.assertRaises(subject._ProfileMetadataUnavailable):
+                encoder.encode(None)
+        with (
+            patch.object(subject, "_MAX_DEPTH", 0),
+            self.assertRaises(subject._ProfileMetadataUnavailable),
+        ):
+            subject._Encoder().encode(1, depth=1)
+
+    def test_exact_scalar_container_types_and_aba(self):
+        original = _fixture()
+        snapshot = subject.capture_profile_metadata(*original)
+        acquired = snapshot.materialize()
+        acquired[2].payload["nested"][0] = True
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*acquired)
+        acquired[2].payload["nested"][0] = 1
+        snapshot.require_matches(*acquired)
+        object.__setattr__(acquired[2], "payload", {"nested": [1, {"x": "a"}]})
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_matches(*acquired)
+
+    def test_bounds_and_cycles_are_fixed_content_free_failures(self):
+        for mutation in ("depth", "bytes", "cycle"):
+            with self.subTest(mutation=mutation):
+                original = _fixture()
+                payload = original[2].payload["nested"]
+                if mutation == "cycle":
+                    payload.append(payload)
+                elif mutation == "bytes":
+                    payload.append("sentinel secret" * 100)
+                else:
+                    for _ in range(70):
+                        child = []
+                        payload.append(child)
+                        payload = child
+                with (
+                    patch.object(
+                        subject, "_MAX_BYTES", 1024 if mutation == "bytes" else 8 * 1024 * 1024
+                    ),
+                    self.assertRaises(subject._ProfileMetadataUnavailable) as caught,
+                ):
+                    subject.capture_profile_metadata(*original)
+                self.assertEqual(str(caught.exception), "Profile metadata is unavailable.")
+
+    def test_only_capture_ineligibility_is_eligible_for_cold_fallback(self):
+        original = _fixture()
+        with (
+            patch.object(subject, "_MAX_NODES", 1),
+            self.assertRaises(subject._ProfileMetadataCacheIneligible),
+        ):
+            subject.capture_profile_metadata(*original)
+        snapshot = subject.capture_profile_metadata(*original)
+        object.__setattr__(original[1].model.handler, "provider_id", "forged")
+        with self.assertRaises(subject._ProfileMetadataUnavailable) as caught:
+            snapshot.require_integrity()
+        self.assertNotIsInstance(caught.exception, subject._ProfileMetadataCacheIneligible)
+
+
+if __name__ == "__main__":
+    unittest.main()

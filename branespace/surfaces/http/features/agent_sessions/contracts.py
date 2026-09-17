@@ -284,6 +284,7 @@ class AgentSessionEndpoint(Protocol):
         preset_revision: str,
         sequential_preset_id: str | None = None,
         sequential_preset_revision: str | None = None,
+        run_defaults: Mapping[str, Any] | None = None,
         model_id: str | None,
         text_blocks: tuple[str, ...],
         attachments: tuple[AgentSessionAttachmentSelection, ...] = (),

@@ -1,5 +1,6 @@
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   FUNCTION_TOOL_FAMILY,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolCompositionOptions,
@@ -46,7 +47,7 @@ export function functionToolOneOf<const T extends string>(
   return value as T;
 }
 export const functionToolProfileKind = (value: unknown) =>
-  functionToolOneOf(value, [TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS]);
+  functionToolOneOf(value, [TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS]);
 export function functionToolInteger(
   value: unknown,
   minimum: number,
@@ -79,6 +80,8 @@ function sorted(values: readonly string[]): void {
 
 const TOOL_KEYS = [
   "binding_id",
+  "selection_key",
+  "review_digest",
   "source_class",
   "source_id",
   "provider_id",
@@ -92,9 +95,11 @@ const TOOL_KEYS = [
   "effect_class",
   "data_egress_class",
 ];
-function optionFields(record: Record<string, unknown>): FunctionToolOption {
+function optionFields(record: Record<string, unknown>, savedProfile = false): FunctionToolOption {
   const result: FunctionToolOption = {
     bindingId: functionToolOpaqueId(record.binding_id),
+    selectionKey: digest(record.selection_key),
+    reviewDigest: digest(record.review_digest),
     sourceClass: functionToolOneOf(record.source_class, [
       "typed_capability",
       "remote_mcp",
@@ -141,7 +146,7 @@ function optionFields(record: Record<string, unknown>): FunctionToolOption {
   if (
     (result.projectionId !== null) !== typed ||
     (result.remoteToolId === null) !== typed ||
-    (!typed &&
+    (!typed && !savedProfile &&
       (result.catalogOperationId === null) !== (result.connectionId === null)) ||
     (typed && result.catalogOperationId !== null) ||
     (typed &&
@@ -172,6 +177,7 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
     modelContractId: functionToolOneOf(record.model_contract_id, [
       "model.infer.tools.v1",
       "model.infer.contextual_tools.v1",
+      "model.infer.contextual_tools.v2",
     ]),
     presetId: nullable(record.preset_id, functionToolProfileId),
     presetRevision: nullable(record.preset_revision, functionToolRevision),
@@ -183,6 +189,7 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
   if ((result.presetId === null) !== (result.presetRevision === null))
     return invalidFunctionToolResponse();
   uniqueFunctionToolIds(result.options.map((item) => item.bindingId));
+  uniqueFunctionToolIds(result.options.map((item) => item.selectionKey));
   if (
     result.options.some(
       (item) =>
@@ -388,7 +395,7 @@ export function parseFunctionToolProfile(value: unknown): FunctionToolProfile {
       const binding = requireExactRecord(item, [...TOOL_KEYS, "ordinal"]);
       const ordinal = functionToolInteger(binding.ordinal, 1, 32);
       if (ordinal !== index + 1) return invalidFunctionToolResponse();
-      const option = optionFields(binding);
+      const option = optionFields(binding, true);
       if (option.catalogOperationId !== null)
         return invalidFunctionToolResponse();
       return { ...option, ordinal };
@@ -432,6 +439,7 @@ export function parseFunctionToolProfile(value: unknown): FunctionToolProfile {
   uniqueFunctionToolIds(
     result.functionToolBindings.map((item) => item.bindingId),
   );
+  uniqueFunctionToolIds(result.functionToolBindings.map((item) => item.selectionKey));
   return result;
 }
 

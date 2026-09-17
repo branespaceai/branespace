@@ -8,6 +8,7 @@ from dataclasses import asdict
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityToolsChanged,
     FunctionToolAuthorityUnavailable,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
@@ -16,6 +17,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
+    SequentialAgentRunCompositionPresetEndpointToolsChanged,
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
@@ -74,6 +76,10 @@ def _errors():
     except FunctionToolAuthorityOutcomeUnknown:
         raise SequentialAgentRunCompositionPresetEndpointOutcomeUnknown(
             "function_tool_grant_outcome_unknown"
+        ) from None
+    except FunctionToolAuthorityToolsChanged:
+        raise SequentialAgentRunCompositionPresetEndpointToolsChanged(
+            "profile_tools_changed"
         ) from None
     except FunctionToolAuthorityConflict:
         raise SequentialAgentRunCompositionPresetEndpointConflict(

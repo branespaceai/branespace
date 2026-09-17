@@ -12,7 +12,7 @@ export class ApiClientError extends Error {
   readonly kind: ApiClientErrorKind;
   readonly status: number | undefined;
 
-  constructor(message: string, kind: ApiClientErrorKind, status?: number) {
+  constructor(message: string, kind: ApiClientErrorKind, status?: number, readonly detailCode?: string) {
     super(message);
     this.name = "ApiClientError";
     this.kind = kind;
@@ -27,6 +27,7 @@ export interface JsonRequestOptions {
   headers?: Record<string, string>;
   acceptedStatuses?: readonly number[];
   maxResponseBytes?: number;
+  errorDetails?: Readonly<Record<number, readonly string[]>>;
 }
 
 export interface JsonPostRequestOptions extends JsonRequestOptions {
@@ -365,6 +366,7 @@ async function parseJsonResponse<T>(
       `The local branespace node returned HTTP ${response.status}.`,
       "http",
       response.status,
+      await allowedErrorDetail(response, options.errorDetails?.[response.status]),
     );
   }
 
@@ -411,6 +413,33 @@ async function parseJsonResponse<T>(
       response.status,
     );
   }
+}
+
+/** Opt-in codes only: never retain or display arbitrary HTTP error bodies. */
+async function allowedErrorDetail(response: Response, allowed?: readonly string[]): Promise<string | undefined> {
+  if (!allowed?.length || !response.body) return;
+  const reader = response.body.getReader();
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 1_024) return;
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    // Recognize the one literal code field, including no duplicate members.
+    // Anything else remains the original generic HTTP error.
+    const match = /^[ \t\r\n]*\{[ \t\r\n]*"detail"[ \t\r\n]*:[ \t\r\n]*"([A-Za-z0-9_.:-]+)"[ \t\r\n]*\}[ \t\r\n]*$/.exec(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    );
+    if (match?.[1] && allowed.includes(match[1])) return match[1];
+  } catch { /* An unreadable error body keeps the original HTTP classification. */ }
+  finally { void reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }
 
 function requestFailure(signal: AbortSignal | undefined): ApiClientError {

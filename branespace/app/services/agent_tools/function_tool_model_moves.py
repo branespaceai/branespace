@@ -205,7 +205,13 @@ class FunctionToolModelMoves:
                 validate_generation(generation),
             )
             # Validate all host input before a Move or transcript release exists.
-            self._bound.request(layout.text_inputs, self._bound.artifacts, generation, ())
+            self._bound.request(
+                layout.text_inputs,
+                self._bound.artifacts,
+                generation,
+                (),
+                text_composition=layout.text_composition,
+            )
             context = self._bound.context()
             move, prefix, parents, intent = self._start(layout, context)
             self._calls += 1

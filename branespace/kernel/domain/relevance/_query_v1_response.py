@@ -292,7 +292,11 @@ def _validate_claim(
         "claim.source_lineage",
         maximum=MAX_RELEVANCE_QUERY_LINEAGE_ITEMS,
     )
-    if not lineage:
+    if not lineage and not (
+        claim["target"]["brane_id"] == claim["target"]["version_brane_id"]
+        and claim["target"]["brane_type_id"] == claim["target"]["version_brane_type_id"]
+        and claim["target"] == claim["presentable_parent"]
+    ):
         raise RelevanceQueryContractValidationError(
             "relevance query claim source_lineage must not be empty."
         )
@@ -323,6 +327,10 @@ def _validate_claim(
     )
     if "score" in claim:
         _validate_score(claim["score"], trace=trace)
+    if "context_match" in claim:
+        _validate_brane_ref(claim["context_match"], field_name="claim.context_match")
+    if "priority" in claim:
+        _score_decimal(claim["priority"])
     return claim
 
 
@@ -415,10 +423,7 @@ def _validate_basis(
     return basis
 
 
-def _validate_score(value: Any, *, trace: Mapping[str, Any]) -> Mapping[str, Any]:
-    score = _json_object(value, "claim score")
-    _exact_fields(score, _SCORE_FIELDS, "claim score")
-    raw_value = score["value"]
+def _score_decimal(raw_value: Any) -> None:
     if (
         type(raw_value) is not str
         or len(raw_value) > MAX_RELEVANCE_QUERY_SCORE_CHARACTERS
@@ -428,6 +433,12 @@ def _validate_score(value: Any, *, trace: Mapping[str, Any]) -> Mapping[str, Any
         raise RelevanceQueryContractValidationError(
             "relevance query score value must be a bounded canonical decimal string."
         )
+
+
+def _validate_score(value: Any, *, trace: Mapping[str, Any]) -> Mapping[str, Any]:
+    score = _json_object(value, "claim score")
+    _exact_fields(score, _SCORE_FIELDS, "claim score")
+    _score_decimal(score["value"])
     _identifier("claim.score.ranking_space_id", score["ranking_space_id"])
     _digest("claim.score.ranking_space_digest", score["ranking_space_digest"])
     _identifier("claim.score.score_semantics_id", score["score_semantics_id"])

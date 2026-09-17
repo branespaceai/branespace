@@ -14,12 +14,18 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
 
+from branespace.app.services.authorizations.resource_authorization import (
+    _resolve_saved_catalog_snapshot,
+)
 from branespace.app.services.connections.remote_catalog_authority import (
     CATALOG_CALLER,
     CATALOG_CAPABILITY,
     RemoteCatalogAuthority,
 )
 from branespace.app.services.connections.remote_catalog_context import _CatalogContext
+from branespace.app.services.connections.remote_catalog_runtime_observation import (
+    _CatalogRuntimeObservation,
+)
 from branespace.app.services.connections.remote_network_policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
@@ -29,13 +35,20 @@ from branespace.app.services.plugin_runtime.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
+from branespace.data_layer.sqlite.connections.remote_catalog import (
+    CatalogObservationChanged,
+    SQLiteCatalogOperationStore,
+)
+from branespace.data_layer.sqlite.connections.remote_client_selections import (
+    SQLiteRemoteClientSelectionStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.json_values import bounded_text
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
@@ -61,6 +74,7 @@ from branespace.kernel.domain.remote_tools.catalog import (
     McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
+from branespace.kernel.domain.remote_tools.client_selections import remote_client_selection_id
 from branespace.kernel.domain.remote_tools.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperationRecord,
@@ -82,6 +96,10 @@ _MAX_OBSERVATIONS = 16
 
 class RemoteCatalogDiscoveryUnavailable(RuntimeError):
     """A fixed diagnostic. No provider text, endpoint, or credentials are echoed."""
+
+
+class RemoteCatalogObservationChanged(RemoteCatalogDiscoveryUnavailable):
+    """Saved tools need review against a later, different admitted catalog."""
 
 
 class RemoteCatalogDiscoveryConflict(RemoteCatalogDiscoveryUnavailable):
@@ -136,7 +154,9 @@ class _SavedBindingObservation:
     recipient: object
     authority: object
     journal: object
+    readiness_revision: int
     cutoff_ns: int
+    expires_at_epoch_ms: int
 
 
 class RemoteCatalogDiscovery:
@@ -255,10 +275,22 @@ class RemoteCatalogDiscovery:
                 self._live, self._busy = None, False
 
     def _discover(self, identity, origin, scope, command=None):
+        if command is None:
+            return self._discover_with_observation(identity, origin, scope, command, None)
+        with closing(
+            _CatalogRuntimeObservation(
+                home=self._authority._home, roots=self._authority._roots, mounted=self._mounted
+            )
+        ) as observation:
+            return self._discover_with_observation(identity, origin, scope, command, observation)
+
+    def _discover_with_observation(self, identity, origin, scope, command, observation):
         # Selecting and admitting the exact canonical grant precedes all DNS.
         with self._authority._lock:
             requirement = self._authority._require(identity)
-            self._authority._require_current(requirement, maintenance=True)
+            self._authority._require_current(
+                requirement, maintenance=True, _runtime_observation=observation
+            )
             route = self._route(requirement)
             with closing(connect_readonly_database(self._path)) as database:
                 grant, revision = SQLiteScopedPermissionGrantStore(
@@ -279,7 +311,7 @@ class RemoteCatalogDiscovery:
                     command.grant_revision,
                 ):
                     raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
-            issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
+            refresh_deadline = time.time_ns() // 1_000_000 + 60_000
         if requirement.authority.payload["authorization_binding_digest"] is not None:
             from branespace.app.services.authorizations.refresh_attempt import (
                 refresh_oauth_authorization,
@@ -294,7 +326,7 @@ class RemoteCatalogDiscovery:
             oauth = self._authority._oauth(requirement.selection, maintenance=True)
             if oauth.snapshot.lifecycle.state == "refreshing" or (
                 oauth.metadata.payload["refresh_available"]
-                and oauth.metadata.payload["expires_at_epoch_ms"] <= issued + 120000
+                and oauth.metadata.payload["expires_at_epoch_ms"] <= refresh_deadline + 60_000
             ):
                 refresh_oauth_authorization(
                     home=self._authority._home,
@@ -302,10 +334,14 @@ class RemoteCatalogDiscovery:
                     mounted_runtime=self._mounted,
                     connection_id=requirement.selection.connection_id,
                     expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
-                    operation_deadline_epoch_ms=issued + 60000,
+                    operation_deadline_epoch_ms=refresh_deadline,
                 )
         with self._authority._lock:
-            self._authority._require_current(requirement)
+            self._authority._require_current(requirement, _runtime_observation=observation)
+            # Refresh is its own bounded credential mutation. Issue the catalog
+            # operation only after it settles and its authority revalidates;
+            # never spend or extend an already-issued catalog deadline on refresh.
+            issued, cutoff = time.time_ns() // 1_000_000, time.monotonic_ns() + 60_000_000_000
             operation_fields = {
                 "schema_id": CATALOG_OPERATION_SCHEMA_ID,
                 "schema_version": 1,
@@ -342,7 +378,15 @@ class RemoteCatalogDiscovery:
                 self._write("reserve", record=record)
             else:
                 with self._authority._lock:
-                    self._write("reserve", record=record, command=command, requirement=requirement)
+                    self._write(
+                        "reserve",
+                        record=record,
+                        command=command,
+                        requirement=requirement,
+                        runtime_observation=observation,
+                    )
+            if observation is not None:
+                observation.close()
             pin = self._network.prepare(
                 requirement.selection.endpoint_projection, deadline_ns=cutoff
             )
@@ -422,6 +466,10 @@ class RemoteCatalogDiscovery:
                     return CatalogDiscoveryResult(
                         operation_id, "unavailable", "unknown", diagnostic
                     )
+            if context is not None:
+                # A terminal ordinary rejection releases credential use. End
+                # host custody first; a failed journal write retains the fence.
+                context._close()
             return self._failed(operation_id, diagnostic)
         finally:
             if context is not None:
@@ -457,7 +505,16 @@ class RemoteCatalogDiscovery:
         )
         context._require_live()
 
-    def _write(self, method, *, context=None, command=None, requirement=None, **fields):
+    def _write(
+        self,
+        method,
+        *,
+        context=None,
+        command=None,
+        requirement=None,
+        runtime_observation=None,
+        **fields,
+    ):
         with closing(connect_existing_database(self._path)) as database:
             transactions = SQLiteUnitOfWork(database)
             store = SQLiteCatalogOperationStore(database, transactions=transactions)
@@ -465,7 +522,9 @@ class RemoteCatalogDiscovery:
                 if command is not None:
                     if method != "reserve" or requirement is None:
                         raise ValueError
-                    self._authority._require_current(requirement)
+                    self._authority._require_current(
+                        requirement, _runtime_observation=runtime_observation
+                    )
                     self._reserve_command(database, command, fields["record"])
                 if context is not None:
                     self._require_current(context)
@@ -473,7 +532,9 @@ class RemoteCatalogDiscovery:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
                 if command is not None:
-                    self._authority._require_current(requirement)
+                    self._authority._require_current(
+                        requirement, _runtime_observation=runtime_observation
+                    )
                 if context is not None:
                     context._require_live()
             # Separate post-commit readback; an in-transaction projection read
@@ -648,7 +709,9 @@ class RemoteCatalogDiscovery:
             ).require_observation_current(item.journal)
         return item, revision
 
-    def _saved_binding_observation_at(self, revision, snapshot_id, *, maintenance=False):
+    def _saved_binding_observation_at(
+        self, revision, snapshot_id, *, maintenance=False, readiness_revision=None
+    ):
         """Validate a saved Profile's lineage without recovering discovery contents."""
         try:
             if self._closed.is_set() or self._authority._closed:
@@ -656,15 +719,16 @@ class RemoteCatalogDiscovery:
             with self._mounted.open_operation_scope() as scope:
 
                 def read():
+                    # Anchor before materialization: a backward wall-clock jump
+                    # must not extend the final witness's monotonic lifetime.
+                    anchor_ms, anchor_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
                     with closing(connect_readonly_database(self._path)) as database:
-                        journal = SQLiteCatalogOperationStore(
+                        preliminary = SQLiteCatalogOperationStore(
                             database, transactions=SQLiteUnitOfWork(database)
-                        ).observation_at(revision)
-                    record, fact = journal.record.payload, journal.terminal_fact
-                    now = time.time_ns() // 1_000_000
-                    if not fact["observed_at_epoch_ms"] <= now < fact["expires_at_epoch_ms"]:
-                        raise ValueError
-                    cutoff = time.monotonic_ns() + (fact["expires_at_epoch_ms"] - now) * 1_000_000
+                        ).historical_observation_at(revision)
+                    # Historical coordinates supply no currentness. Finish all
+                    # runtime materialization before the final fresh read.
+                    record = preliminary.record.payload
                     options = self._authority._options
                     saved = options.read_selection(
                         source_id=record["authority_scope"]["remote_source_id"],
@@ -688,12 +752,74 @@ class RemoteCatalogDiscovery:
                         or selected.connection_revision != record["connection_revision"]
                     ):
                         raise ValueError
-                    authority, grant, recipient = self._authority._derive_authority(
-                        selected, generation, admission=False, maintenance=maintenance
+                    oauth = (
+                        selected.endpoint_projection.payload["authentication_class"]
+                        == "oauth_bearer"
                     )
+                    if oauth:
+                        participants = self._authority._prepare_catalog_participants(
+                            selected, generation
+                        )
+                    else:
+                        authority, grant, recipient = self._authority._derive_authority(
+                            selected, generation, admission=False, maintenance=maintenance
+                        )
+                    with closing(connect_readonly_database(self._path)) as database:
+                        transactions = SQLiteUnitOfWork(database)
+                        with sqlite_read_snapshot(database):
+                            if oauth:
+                                journal, current_revision, readiness, resource = (
+                                    _resolve_saved_catalog_snapshot(
+                                        database=database,
+                                        transactions=transactions,
+                                        home=self._authority._home,
+                                        roots=self._authority._roots,
+                                        mounted=self._mounted,
+                                        selection=selected,
+                                        revision=revision,
+                                        readiness_revision=readiness_revision,
+                                        maintenance=maintenance,
+                                    )
+                                )
+                            else:
+                                journal, current_revision, readiness, _ = (
+                                    SQLiteCatalogOperationStore(
+                                        database, transactions=transactions
+                                    ).saved_observation_with_readiness_and_authorization(
+                                        revision, readiness_revision=readiness_revision
+                                    )
+                                )
+                            current_saved = SQLiteRemoteClientSelectionStore(
+                                database, transactions=transactions
+                            ).get(
+                                remote_client_selection_id(
+                                    source_id=record["authority_scope"]["remote_source_id"],
+                                    connection_id=record["connection_id"],
+                                )
+                            )
+                            if journal != preliminary or current_saved != saved:
+                                raise ValueError
+                            if oauth:
+                                authority, grant, recipient = (
+                                    self._authority._catalog_scope_from_participants(
+                                        selected,
+                                        generation,
+                                        participants,
+                                        oauth=resource,
+                                        recipient=None,
+                                    )
+                                )
+                            fact = readiness.terminal_fact
+                            if (
+                                authority.payload != record["authority_scope"]
+                                or grant != journal.record.grant
+                            ):
+                                raise ValueError
+                    # Successful snapshot and reader closure precede publication.
+                    now = time.time_ns() // 1_000_000
+                    cutoff = anchor_ns + (fact["expires_at_epoch_ms"] - anchor_ms) * 1_000_000
                     if (
-                        authority.payload != record["authority_scope"]
-                        or grant != journal.record.grant
+                        not fact["observed_at_epoch_ms"] <= now < fact["expires_at_epoch_ms"]
                         or time.monotonic_ns() >= cutoff
                     ):
                         raise ValueError
@@ -703,10 +829,14 @@ class RemoteCatalogDiscovery:
                         recipient,
                         authority,
                         journal,
+                        current_revision,
                         cutoff,
+                        fact["expires_at_epoch_ms"],
                     )
 
                 return scope._run_while_active(read)
+        except CatalogObservationChanged:
+            raise RemoteCatalogObservationChanged("profile_tools_changed") from None
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable(
                 "remote_catalog_observation_unavailable"

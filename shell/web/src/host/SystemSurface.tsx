@@ -1,3 +1,4 @@
+import type { MemoryRebuildOperations } from "../contracts/memoryRebuild";
 import {
   For,
   Show,
@@ -46,6 +47,8 @@ import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { FunctionToolProfileOperations } from "../contracts/functionTools";
 import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
+import type { FunctionToolProfileDetailsRequest } from "../contracts/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../contracts/agenticRunDefaults";
 import { parseSettingsDraft, formatSettings, systemErrorMessage } from "./systemSettingsDraft";
 import type { BrowserBindingOperations } from "../bridge/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
@@ -66,6 +69,7 @@ import {
   lifecycleOperationLabel,
 } from "./SystemPluginsPanel";
 import { SystemProfilesPanel } from "./SystemProfilesPanel";
+import { SystemSkillsPanel } from "./SystemSkillsPanel";
 import { UiRefreshIcon as RefreshIcon, UiTooltip } from "./UiPrimitives";
 import {
   pluginRuntimeInventoryMatchesCandidate,
@@ -89,6 +93,7 @@ export type SystemSection =
 export interface SystemSectionRequest {
   readonly id: number;
   readonly section: SystemSection;
+  readonly profileDetails?: FunctionToolProfileDetailsRequest;
 }
 
 export interface SystemInventoryState {
@@ -119,8 +124,11 @@ interface SystemSurfaceProps {
   pluginLifecycle: PluginLifecycleOperations | undefined;
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   pluginSettings: PluginSettingsOperations | undefined;
+  memoryRebuilds?: MemoryRebuildOperations;
   compositionPresets?: OnboardingOperations;
   agenticHost?: AgenticHostOperations;
+  agenticRunDefaults?: AgenticRunDefaultsSource;
+  onOpenAgenticSettings?: () => void;
   pluginRegistries?: PluginRegistryOperations;
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
@@ -176,7 +184,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let retryManagedRuntimeVerification: (() => Promise<void>) | undefined;
   let siblingHoldRecoveryPending = false;
   let lifecycleSequence = 0;
-  let previousSectionRequest = props.sectionRequest?.id ?? 0;
+  let previousSectionRequest = 0;
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
   let previousPluginLifecycle = props.pluginLifecycle;
@@ -819,6 +827,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="plugins" active={section() === "plugins"}>
+        <Show when={props.pluginLifecycle?.skills}>{(operations) =>
+          <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
+        }</Show>
         <SystemPluginsPanel
           authorityAvailable={props.pluginLifecycle !== undefined}
           registryOperations={props.pluginRegistries}
@@ -932,6 +943,14 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
         <SystemProfilesPanel
+          agenticRunDefaults={props.agenticRunDefaults}
+          onOpenAgenticSettings={props.onOpenAgenticSettings}
+          profileDetailsRequest={section() === "profiles" && props.sectionRequest?.profileDetails
+            ? { id: props.sectionRequest.id, target: props.sectionRequest.profileDetails } : undefined}
+          onProfileDetailsClose={props.onClose}
+          memoryRebuilds={props.memoryRebuilds}
+          pluginSettings={props.pluginSettings}
+          settingsCatalog={settingsCatalog()}
           profiles={profiles()}
           error={profilesError()}
           loading={systemLoading()}

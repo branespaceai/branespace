@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.models.inference import bound_invocations as bound
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    MODEL_INFER_STRUCTURED_CONTRACT_ID,
+    MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
+    MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
+    ModelInferenceStructuredResponse,
+)
+from branespace.kernel.domain.models.model_invocations import (
+    ModelInvocationValidationError,
+    model_invocation_terminal_payload,
+    parse_model_invocation_terminal_payload,
+)
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from tests.integration.models.inference.test_bound_model_inference_invocations import (
+    _build_fixture,
+    _model_events,
+    _revoke,
+    _runtime_with_model_contract_sidecars,
+    _runtime_with_model_handler,
+)
+from tests.integration.models.inference.test_model_invocations_domain import terminal_kwargs
+
+_SCHEMA = '{"additionalProperties":false,"properties":{"keep":{"type":"boolean"}},"required":["keep"],"type":"object"}'
+_VALUE = '{"keep":false}'
+
+
+def _structured_fixture(root: Path, *, grant: bool = True):
+    fixture = _build_fixture(root, grant=grant)
+    sidecar = replace(
+        fixture.child.provider_contract,
+        contract_id=MODEL_INFER_STRUCTURED_CONTRACT_ID,
+        contract_digest=MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    )
+    fixture = replace(fixture, child=replace(fixture.child, provider_contract=sidecar))
+    runtime = bound.load_plugin_runtime_providers(
+        home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
+    )
+    runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=(sidecar,))
+    return fixture, runtime
+
+
+def _invoke(fixture, **overrides):
+    args = dict(
+        app_home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        child=fixture.child,
+        text_inputs=("retention instruction", "original ordered input"),
+        result_schema_canonical_json=_SCHEMA,
+        max_result_bytes=128,
+        max_output_tokens=768,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=None,
+        pre_provider_revalidation=lambda: None,
+    )
+    args.update(overrides)
+    return bound._invoke_presealed_structured_model_inference(**args)
+
+
+def _complete(value=_VALUE):
+    return {"schema_version": 1, "outcome": "complete", "value_canonical_json": value}
+
+
+class BoundStructuredInferenceTests(unittest.TestCase):
+    def test_structured_terminal_schema_and_fixed_reasons_round_trip(self):
+        for outcome in ("max_output_tokens", "provider_stopped", "refused"):
+            with self.subTest(outcome=outcome):
+                kwargs = terminal_kwargs("failed") | {
+                    "request_schema_id": MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
+                    "response_schema_id": MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
+                    "terminal_reason": f"model_result_{outcome}",
+                    "provider_error_type": None,
+                    "provider_error_reason": None,
+                    "response_error": None,
+                }
+                fact = model_invocation_terminal_payload(**kwargs)
+                self.assertEqual(parse_model_invocation_terminal_payload(fact), fact)
+                with self.assertRaises(ModelInvocationValidationError):
+                    model_invocation_terminal_payload(
+                        **(kwargs | {"response_schema_id": "model.infer.response.v1"})
+                    )
+
+    def test_exact_complete_result_uses_unchanged_leaf_grant_and_content_free_facts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            captured = []
+
+            def handler(request):
+                captured.append(request.payload)
+                return _complete()
+
+            with patch.object(
+                bound,
+                "load_plugin_runtime_providers",
+                return_value=_runtime_with_model_handler(runtime, handler),
+            ):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertIs(type(result.response), ModelInferenceStructuredResponse)
+            self.assertEqual(result.response.value, {"keep": False})
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(
+                tuple(block["text"] for block in captured[0]["input"]),
+                ("retention instruction", "original ordered input"),
+            )
+            self.assertEqual(captured[0]["generation"], {"max_output_tokens": 768})
+            self.assertEqual(captured[0]["result_schema"]["schema_canonical_json"], _SCHEMA)
+            events = _model_events(fixture)
+            self.assertEqual(len(events), 2)
+            self.assertEqual(events[-1].payload["terminal_state"], "completed")
+            for event in events:
+                self.assertEqual(
+                    event.payload["request_schema_id"], MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID
+                )
+                self.assertEqual(
+                    event.payload["response_schema_id"], MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID
+                )
+                self.assertEqual(
+                    event.payload["authority_scope_schema_id"],
+                    fixture.child.authority_scope.schema_id,
+                )
+                self.assertNotIn("original ordered input", repr(event.payload))
+                self.assertNotIn(_SCHEMA, repr(event.payload))
+                self.assertNotIn(_VALUE, repr(event.payload))
+
+    def test_noncomplete_envelopes_have_known_model_failure_and_no_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            for outcome in ("max_output_tokens", "provider_stopped", "refused"):
+                with self.subTest(outcome=outcome):
+                    response = {"schema_version": 1, "outcome": outcome}
+                    calls = []
+
+                    def handler(_request, response=response, calls=calls):
+                        calls.append(True)
+                        return response
+
+                    with (
+                        patch.object(
+                            bound,
+                            "load_plugin_runtime_providers",
+                            return_value=_runtime_with_model_handler(runtime, handler),
+                        ),
+                        patch.object(bound, "trace_capability_provider_invocation_result") as trace,
+                    ):
+                        result = _invoke(fixture)
+                    self.assertEqual(result.invocation_state, outcome)
+                    self.assertIsNone(result.response)
+                    self.assertEqual(len(calls), 1)
+                    fact = _model_events(fixture)[-1]
+                    self.assertEqual(fact.payload["terminal_state"], "failed")
+                    self.assertEqual(fact.payload["terminal_reason"], f"model_result_{outcome}")
+                    self.assertIsNone(fact.payload["provider_error_reason"])
+                    self.assertIsNone(fact.payload["response_error"])
+                    # Valid handler envelope is distinct from successful structured result.
+                    self.assertEqual(trace.call_args.args[0].invocation_state, "succeeded")
+
+    def test_schema_mismatch_and_invalid_envelopes_do_not_release_result(self):
+        responses = (
+            _complete('{"keep":"false"}'),
+            _complete('{"extra":true,"keep":false}'),
+            _complete('{"keep":true,"keep":false}'),
+            _complete('{"keep": false}'),
+            {"schema_version": 1, "outcome": "refused", "value_canonical_json": _VALUE},
+            {"schema_version": 1, "output": [{"type": "text", "text": _VALUE}]},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            for response in responses:
+                with (
+                    self.subTest(response=response),
+                    patch.object(
+                        bound,
+                        "load_plugin_runtime_providers",
+                        return_value=_runtime_with_model_handler(
+                            runtime, lambda _request, response=response: response
+                        ),
+                    ),
+                ):
+                    result = _invoke(fixture)
+                    self.assertEqual(result.invocation_state, "response_invalid")
+                    self.assertIsNone(result.response)
+                    self.assertEqual(
+                        _model_events(fixture)[-1].payload["terminal_state"], "response_invalid"
+                    )
+
+    def test_result_byte_limit_and_trace_identity_are_checked_against_exact_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            responses = (
+                (_complete(), {"max_result_bytes": 1}),
+                (
+                    _complete()
+                    | {
+                        "provider_trace": {
+                            "provider_id": fixture.child.provider.provider_id,
+                            "provider_plugin_id": fixture.child.provider.provider_plugin_id,
+                            "request_schema": "model.infer.request.v1",
+                            "response_schema": "model.infer.response.v1",
+                        }
+                    },
+                    {},
+                ),
+            )
+            for response, overrides in responses:
+                with (
+                    self.subTest(overrides=overrides),
+                    patch.object(
+                        bound,
+                        "load_plugin_runtime_providers",
+                        return_value=_runtime_with_model_handler(
+                            runtime, lambda _request, response=response: response
+                        ),
+                    ),
+                ):
+                    result = _invoke(fixture, **overrides)
+                    self.assertEqual(result.invocation_state, "response_invalid")
+                    self.assertIsNone(result.response)
+
+    def test_missing_exact_structured_sidecar_stops_before_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            called = []
+            runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=())
+            runtime = _runtime_with_model_handler(
+                runtime, lambda _request, called=called: called.append(True)
+            )
+            with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "unavailable")
+            self.assertEqual(called, [])
+            self.assertEqual(_model_events(fixture), ())
+
+    def test_missing_and_checkpoint_revoked_grants_stop_before_provider(self):
+        for grant in (False, True):
+            with self.subTest(grant=grant), tempfile.TemporaryDirectory() as directory:
+                fixture, runtime = _structured_fixture(Path(directory), grant=grant)
+                called = []
+                runtime = _runtime_with_model_handler(
+                    runtime, lambda _request, called=called: called.append(True)
+                )
+
+                def checkpoint(fixture=fixture):
+                    _revoke(fixture)
+
+                with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+                    result = _invoke(fixture, pre_provider_revalidation=checkpoint)
+                self.assertEqual(result.invocation_state, "authority_denied")
+                self.assertIsNone(result.response)
+                self.assertEqual(called, [])
+                self.assertEqual(len(_model_events(fixture)), int(grant))
+
+    def test_invalid_schema_and_wrong_callback_do_not_fallback_to_ordinary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            called = []
+            runtime = _runtime_with_model_handler(
+                runtime, lambda _request, called=called: called.append(True)
+            )
+            with patch.object(bound, "load_plugin_runtime_providers", return_value=runtime):
+                self.assertEqual(
+                    _invoke(fixture, result_schema_canonical_json="{}").invocation_state,
+                    "request_invalid",
+                )
+                ordinary = bound._invoke_presealed_model_inference(
+                    app_home=fixture.app_home,
+                    plugin_source_roots=(fixture.source_root,),
+                    child=fixture.child,
+                    text_inputs=("ordinary callback",),
+                    max_output_tokens=768,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=None,
+                    pre_provider_revalidation=lambda: None,
+                )
+            self.assertEqual(ordinary.invocation_state, "request_invalid")
+            self.assertEqual(called, [])
+            self.assertEqual(_model_events(fixture), ())
+
+    def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            calls = []
+
+            def handler(_request):
+                calls.append(True)
+                return _complete()
+
+            runtime = _runtime_with_model_handler(runtime, handler)
+            with (
+                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                patch.object(
+                    bound.model_invocation_events,
+                    "record_model_invocation_terminal_event",
+                    side_effect=TransactionOutcomeUnknownError("uncertain"),
+                ),
+            ):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertIsNone(result.response)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(_model_events(fixture)), 1)
+            with (
+                patch.object(bound, "load_plugin_runtime_providers", return_value=runtime),
+                patch.object(
+                    bound,
+                    "_invoke_typed_model_inference_provider",
+                    side_effect=RuntimeError("unconfirmed provider call"),
+                ) as dispatch,
+            ):
+                result = _invoke(fixture)
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertIsNone(result.response)
+            self.assertEqual(dispatch.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

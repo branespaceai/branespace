@@ -87,12 +87,44 @@ class OAuthContractTests(unittest.TestCase):
                 with self.assertRaises(TypeError):
                     value.package["capability_name"] = "arbitrary.effect"
 
+    def test_client_setup_package_policy_and_activated_manifest_match_the_amendment(self):
+        from branespace.app.runtime.oauth_client_setup_http import (
+            PUBLIC_REGISTRATION_POLICY,
+            PUBLIC_REGISTRATION_POLICY_DIGEST,
+        )
+
+        expected = frozen("Frozen reviewed client setup package")
+        value = api.OAUTH_CLIENT_SETUP
+        self.assertEqual(value.package, expected["package"])
+        self.assertEqual(value.provider_id, expected["provider_id"])
+        self.assertEqual(value.contract_digest, expected["contract_digest"])
+        self.assertEqual(
+            capability_contract_digest(
+                steward_plugin_id=api.OAUTH_STEWARD_PLUGIN_ID,
+                package=parse_capability_contract_packages([value.package])[0],
+            ),
+            expected["contract_digest"],
+        )
+        self.assertEqual(PUBLIC_REGISTRATION_POLICY, expected["registration_network_policy"])
+        self.assertEqual(
+            PUBLIC_REGISTRATION_POLICY_DIGEST, expected["registration_network_policy_digest"]
+        )
+        manifest = json.loads(
+            (REPOSITORY_ROOT / "plugins/core.connections/plugin.json").read_text()
+        )
+        self.assertIn(expected["package"], manifest["capabilities"]["contracts"])
+        self.assertIn("connection.authorization.oauth.client_setup.v1", manifest["brane_types"])
+        self.assertIn(
+            "connection.authorization.oauth.client_setup.revised", manifest["event_types"]
+        )
+
     def test_request_classes_keep_effects_distinct_and_reject_private_fields(self):
         variants = (
             (api.OAuthMetadataReadRequest, "metadata"),
             (api.OAuthBrowserLaunchRequest, "browser_launch"),
             (api.OAuthCodeExchangeRequest, "code_exchange"),
             (api.OAuthTokenRefreshRequest, "refresh"),
+            (api.OAuthClientSetupRequest, "client_setup"),
         )
         for cls, kind in variants:
             valid = request(kind)
@@ -136,6 +168,7 @@ class OAuthContractTests(unittest.TestCase):
             api.OAuthBrowserLaunchResponse,
             api.OAuthCodeExchangeResponse,
             api.OAuthTokenRefreshResponse,
+            api.OAuthClientSetupResponse,
         ):
             self.assertEqual(cls(value).payload, value)
             for key, invalid in (
@@ -151,6 +184,7 @@ class OAuthContractTests(unittest.TestCase):
     def test_endpoint_golden_vectors_and_canonicalization_are_idempotent(self):
         values = frozen("Frozen conformance vectors")
         for item in values["canonical_endpoints"] + [
+            {"input": "https://example.com", "canonical": "https://example.com"},
             {"input": "https://example.com/a%20b/%3a", "canonical": "https://example.com/a%20b/%3A"}
         ]:
             result = api.canonical_oauth_endpoint(item["input"])
@@ -162,12 +196,11 @@ class OAuthContractTests(unittest.TestCase):
                 item["match"],
             )
         self.assertEqual(
-            api.canonical_oauth_issuer("https://EXAMPLE.com:443"), "https://example.com"
+            api.canonical_oauth_issuer("https://EXAMPLE.com:443"), "https://EXAMPLE.com:443"
         )
 
     def test_ambiguous_or_unsafe_endpoints_are_rejected_without_echoing_input(self):
         values = frozen("Frozen conformance vectors")["rejected_endpoints"] + [
-            "https://example.com",
             "https://example.com:0443/a",
             "https://example.com:/a",
             "https://example.com:65536/a",

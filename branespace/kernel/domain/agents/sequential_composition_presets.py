@@ -418,7 +418,12 @@ def replay_function_tool_preset_transition(
     """Recover exact saved intent from one closed event, without consulting runtime state."""
     try:
         if current is not None and (
-            type(current.document) is not SequentialAgentRunFunctionToolPresetDocument
+            type(current.document)
+            not in {
+                SequentialAgentRunCompositionPresetDocumentV4,
+                SequentialAgentRunCompositionPresetDocumentV5,
+                SequentialAgentRunFunctionToolPresetDocument,
+            }
             or current.status is not AgentRunCompositionPresetStatus.ACTIVE
             or payload["preset_id"] != current.preset_id
             or payload["revision"] == current.revision
@@ -445,24 +450,44 @@ def replay_function_tool_preset_transition(
                 if current is None
                 else SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE
             )
-            raw = payload["function_tool_bindings"]
-            if event_type != expected_type or (
-                not isinstance(raw, Sequence) or isinstance(raw, str | bytes) or len(raw) > 32
-            ):
+            document_type = {
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4: SequentialAgentRunCompositionPresetDocumentV4,
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5: SequentialAgentRunCompositionPresetDocumentV5,
+                SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY: SequentialAgentRunFunctionToolPresetDocument,
+            }[payload["family"]]
+            if event_type != expected_type:
                 raise ValueError
+            if current is not None:
+                transition = (type(current.document), document_type)
+                if transition[0] is not transition[1] and transition not in {
+                    (
+                        SequentialAgentRunCompositionPresetDocumentV4,
+                        SequentialAgentRunCompositionPresetDocumentV5,
+                    ),
+                    (
+                        SequentialAgentRunCompositionPresetDocumentV5,
+                        SequentialAgentRunFunctionToolPresetDocument,
+                    ),
+                }:
+                    raise ValueError
             document_fields = {
                 field.name: payload[field.name]
-                for field in fields(SequentialAgentRunFunctionToolPresetDocument)
+                for field in fields(document_type)
                 if field.name not in {"computer_selection_id", "function_tool_bindings"}
             }
+            if document_type is not SequentialAgentRunCompositionPresetDocumentV4:
+                document_fields["computer_selection_id"] = ComputerSelectionId(
+                    payload["computer_selection_id"]
+                )
+            if document_type is SequentialAgentRunFunctionToolPresetDocument:
+                raw = payload["function_tool_bindings"]
+                if not isinstance(raw, Sequence) or isinstance(raw, str | bytes) or len(raw) > 32:
+                    raise ValueError
+                document_fields["function_tool_bindings"] = SavedToolBindingSet(
+                    tuple(SavedToolBinding(item) for item in raw)
+                )
             result = SequentialAgentRunCompositionPresetRecord(
-                document=SequentialAgentRunFunctionToolPresetDocument(
-                    **document_fields,
-                    computer_selection_id=ComputerSelectionId(payload["computer_selection_id"]),
-                    function_tool_bindings=SavedToolBindingSet(
-                        tuple(SavedToolBinding(item) for item in raw)
-                    ),
-                ),
+                document=document_type(**document_fields),
                 **{
                     key: payload[key]
                     for key in (

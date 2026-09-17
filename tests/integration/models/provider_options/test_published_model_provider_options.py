@@ -1,0 +1,212 @@
+"""Published source metadata does not freeze current model connection state."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.connections import contract_resolution
+from branespace.app.services.connections.commands import (
+    create_connection,
+    delete_connection,
+    disable_connection,
+    set_global_default_connection,
+    update_connection,
+)
+from branespace.app.services.connections.queries import resolve_global_default_connection
+from branespace.app.services.models.provider_options import (
+    ModelProviderOptionsError,
+    resolve_model_provider_option,
+)
+from branespace.app.services.plugin_management.lifecycle.commands import (
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.support.models.provider_options import (
+    CONNECTION_TYPE_ID,
+    MODEL_ID,
+    PROVIDER_ID,
+    PROVIDER_PLUGIN_ID,
+    _build_fixture,
+    _event_types,
+    _expected_settings,
+    _resolver_body,
+    _write_json,
+)
+
+
+class PublishedModelProviderOptionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory(prefix="branespace-published-model-options-")
+        self.addCleanup(temporary.cleanup)
+        self.fixture = _build_fixture(
+            Path(temporary.name),
+            resolver_body=_resolver_body(
+                pre_return_source=(
+                    "_append_scope_log({'endpoint': settings['endpoint'], "
+                    "'timeout_seconds': settings['transport']['timeout_seconds']})"
+                ),
+            ),
+        )
+        self.runtime = self.fixture.load_runtime()
+        self.discovery = self.runtime._published_source_discovery
+        self.activation_candidates = self.runtime._published_activation_candidates
+        self.assertIsNotNone(self.discovery)
+        self.assertIsNotNone(self.activation_candidates)
+        self.arguments = {
+            "home": self.fixture.app_home,
+            "plugin_source_roots": (self.fixture.plugin_source_root,),
+            "runtime_snapshot": self.runtime,
+            "provider_id": PROVIDER_ID,
+            "model_id": MODEL_ID,
+        }
+        self.command = {
+            "home": self.fixture.app_home,
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+        }
+
+    def resolve(self):
+        before = _event_types(self.fixture.app_home)
+        with (
+            patch.object(
+                contract_resolution,
+                "discover_source_plugins",
+                side_effect=AssertionError("published option resolution rediscovered source files"),
+            ) as discover,
+            patch.object(
+                contract_resolution,
+                "discover_activation_manifest_candidates",
+                side_effect=AssertionError("published option resolution reread manifest files"),
+            ) as activate,
+        ):
+            try:
+                return resolve_model_provider_option(
+                    **self.arguments,
+                    _source_discovery=self.discovery,
+                    _activation_candidates=self.activation_candidates,
+                )
+            finally:
+                discover.assert_not_called()
+                activate.assert_not_called()
+                self.assertEqual(_event_types(self.fixture.app_home), before)
+                self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def assert_unavailable(self) -> None:
+        queries = self.fixture.query_log()
+        with self.assertRaises(ModelProviderOptionsError) as raised:
+            self.resolve()
+        self.assertEqual(str(raised.exception), "model provider options unavailable.")
+        self.assertEqual(self.fixture.query_log(), queries)
+
+    def edit_source_contract(self) -> None:
+        manifest = json.loads(self.fixture.provider_manifest_path.read_text(encoding="utf-8"))
+        manifest["connection_types"][0]["settings_schema"]["properties"]["optional_label"] = {
+            "type": "string"
+        }
+        _write_json(self.fixture.provider_manifest_path, manifest)
+
+    def test_first_captured_resolution_after_source_edit_uses_published_contract(self) -> None:
+        self.assertEqual(self.fixture.query_log(), [])
+        self.edit_source_contract()
+
+        option = self.resolve()
+
+        self.assertEqual((option.provider_id, option.model_id), (PROVIDER_ID, MODEL_ID))
+        self.assertEqual(option.availability, "available")
+        self.assertIsNotNone(option.vector_space)
+        self.assertEqual(
+            self.fixture.query_log(), [{"requested_model_id": MODEL_ID, "max_options": 1}]
+        )
+        before = _event_types(self.fixture.app_home)
+        for extra, expected_discoveries in (({}, 1), ({"_source_discovery": self.discovery}, 0)):
+            with (
+                self.subTest(shared_source=bool(extra)),
+                patch.object(
+                    contract_resolution,
+                    "discover_source_plugins",
+                    wraps=contract_resolution.discover_source_plugins,
+                ) as discover,
+                self.assertRaises(ModelProviderOptionsError),
+            ):
+                resolve_model_provider_option(**self.arguments, **extra)
+            self.assertEqual(discover.call_count, expected_discoveries)
+        self.assertEqual(len(self.fixture.query_log()), 1)
+        self.assertEqual(_event_types(self.fixture.app_home), before)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_cold_resolutions_read_current_settings_default_disable_and_delete(self) -> None:
+        default = resolve_global_default_connection(
+            home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            connection_type_id=CONNECTION_TYPE_ID,
+        )
+        self.assertIsNotNone(default.default_connection_id)
+        first_id = default.default_connection_id
+        self.resolve()
+        updated_settings = _expected_settings() | {"transport": {"timeout_seconds": 8.5}}
+        update_connection(
+            **self.command,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            connection_id=first_id,
+            display_name="Updated fixture default",
+            settings=updated_settings,
+            secret_refs={"api_key": "env:FIXTURE_API_KEY"},
+        )
+        self.resolve()
+        second_settings = _expected_settings() | {"endpoint": "https://second.options.invalid/v1"}
+        second = create_connection(
+            **self.command,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            connection_type_id=CONNECTION_TYPE_ID,
+            display_name="Second fixture default",
+            settings=second_settings,
+            secret_refs={"api_key": "env:FIXTURE_API_KEY"},
+        )
+        set_global_default_connection(
+            **self.command,
+            connection_type_id=CONNECTION_TYPE_ID,
+            connection_id=second.connection_id,
+        )
+        self.resolve()
+        self.assertEqual(
+            self.fixture.scope_log(),
+            [
+                {"endpoint": _expected_settings()["endpoint"], "timeout_seconds": 3.5},
+                {"endpoint": _expected_settings()["endpoint"], "timeout_seconds": 8.5},
+                {"endpoint": second_settings["endpoint"], "timeout_seconds": 3.5},
+            ],
+        )
+        disable_connection(**self.command, connection_id=second.connection_id)
+        self.assert_unavailable()
+        set_global_default_connection(
+            **self.command, connection_type_id=CONNECTION_TYPE_ID, connection_id=first_id
+        )
+        self.resolve()
+        self.assertEqual(self.fixture.scope_log()[-1]["timeout_seconds"], 8.5)
+        delete_connection(**self.command, connection_id=first_id)
+        self.assert_unavailable()
+
+    def test_captured_contract_does_not_override_plugin_disable_or_new_activation(self) -> None:
+        lifecycle = {
+            **self.command,
+            "plugin_id": PROVIDER_PLUGIN_ID,
+            "plugin_source_roots": (self.fixture.plugin_source_root,),
+        }
+        self.resolve()
+        disable_plugin(**lifecycle)
+        self.assert_unavailable()
+        enable_plugin(**lifecycle)
+        self.edit_source_contract()
+        activation = activate_plugin(**lifecycle)
+        self.assertTrue(activation.activated)
+        self.assertTrue(activation.event_appended)
+        self.assert_unavailable()
+
+
+if __name__ == "__main__":
+    unittest.main()

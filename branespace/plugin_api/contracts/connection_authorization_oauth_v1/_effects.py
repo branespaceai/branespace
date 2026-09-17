@@ -21,6 +21,17 @@ from ._values import (
 OAUTH_STEWARD_PLUGIN_ID = "ai.branespace.core.connections"
 OAUTH_AUTHORIZATION_PROFILE_ID = "connection.authorization.oauth.authorization_code_pkce.v1"
 
+# Canonical pre-amendment events remain readable. These identities are never
+# selected for a new dispatch: live admission seals the current package/manifest.
+RECORDED_PRE_AMENDMENT_CONTRACTS = freeze_json_like(
+    {
+        "metadata": "sha256:2fe7a48b49bb38d78f3b5628c749a00bed958f0cbde44a99760771d43f615fb5",
+        "browser_launch": "sha256:743069bcdced2f28e1062f0a0b220191ce35bb11224c9bc783ac3cd7346236f8",
+        "code_exchange": "sha256:851bbe70948e128fa54824aa17408c6ede1cfee01e309d3b09f677ff9ba93452",
+        "refresh": "sha256:1ca3194716cf173a57e1d5e049b708091c019c821740f8f26b2c0ac56d2c8a93",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class OAuthEffectPackage:
@@ -54,9 +65,11 @@ def _package(suffix, provider, effect, risk, contract_digest):
         "and one-use result sink only. No token, state, code, verifier, endpoint body, vault "
         "reference, client authentication, or private wrapper is serializable.\n"
         "- Protocol: exact prevalidated client registration and pure adapter, Authorization "
-        "Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and "
-        "distinct strict public network policies. No redirects, reactive replay, dynamic "
-        "registration, or scope step-up.\n"
+        "Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according "
+        "to authenticated server metadata, and distinct strict public network policies. "
+        "Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. "
+        "Client identity setup has its own reviewed capability. No redirects or automatic "
+        "replay of an external effect; expanded permissions require fresh consent.\n"
         "- Settlement: the sink privately validates one operation-affine result; its exact "
         "commitment must match the public response. Provider success cannot publish "
         "credentials. The host independently validates custody, eligible candidate fact, "
@@ -138,28 +151,28 @@ OAUTH_METADATA_READ = _package(
     "oauth_metadata",
     "metadata",
     "high",
-    "sha256:2fe7a48b49bb38d78f3b5628c749a00bed958f0cbde44a99760771d43f615fb5",
+    "sha256:53b9770a699c276036c2f15ea451ec0f10b753dc35452ea6cda48435e2c5719b",
 )
 OAUTH_BROWSER_LAUNCH = _package(
     "browser.launch",
     "oauth_browser_launch",
     "browser_launch",
     "high",
-    "sha256:743069bcdced2f28e1062f0a0b220191ce35bb11224c9bc783ac3cd7346236f8",
+    "sha256:cb765e31c9480b4741a79bd5f6c0df869cba47ed604f5758ca2497b39d39a709",
 )
 OAUTH_CODE_EXCHANGE = _package(
     "code.exchange",
     "oauth_code_exchange",
     "code_exchange",
     "critical",
-    "sha256:851bbe70948e128fa54824aa17408c6ede1cfee01e309d3b09f677ff9ba93452",
+    "sha256:094078a26ccbfb578334716c74f080d08b8a1c05bcdf47c0511756ceb0ebe6ee",
 )
 OAUTH_TOKEN_REFRESH = _package(
     "token.refresh",
     "oauth_token_refresh",
     "refresh",
     "critical",
-    "sha256:1ca3194716cf173a57e1d5e049b708091c019c821740f8f26b2c0ac56d2c8a93",
+    "sha256:63e2da8156ffa4a2528e44228a6214687076df46d1b8e798ea2cb063b2a08726",
 )
 
 

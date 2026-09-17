@@ -11,6 +11,8 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
+from branespace.app.runtime.oauth_discovery_http import _ProbeTransport
+from branespace.app.runtime.oauth_metadata_http import OAuthMetadataHttpTransport
 from branespace.app.services.authorizations import discovery_attempt as discovery
 from branespace.app.services.authorizations import discovery_review as review_module
 from branespace.app.services.authorizations.discovery_review import (
@@ -162,10 +164,15 @@ class OAuthDiscoveryScenario:
             self.sockets.append((pin, socket))
             return socket
 
+        def probe(transport):
+            transport._require_dispatch()
+            return 401, b"", None
+
         with (
+            patch.object(_ProbeTransport, "probe_once", probe),
             patch("socket.getaddrinfo", side_effect=public_dns),
             patch.object(
-                discovery.OAuthMetadataHttpTransport, "_open_connection", side_effect=connect
+                OAuthMetadataHttpTransport, "_open_connection", side_effect=connect
             ),
         ):
             yield

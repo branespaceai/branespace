@@ -17,6 +17,9 @@ from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthCodeExchangeResponse,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+    ceremony_allows_granted_scopes,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
     BUNDLE_METADATA_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
@@ -235,8 +238,8 @@ def exchange_authorization_code(attempt, validated):
             require_current=attempt._check_current,
         )
         attempt._record_vault(entry, "written", evidence)
-        if not set(material.metadata.payload["granted_scopes"]) <= set(
-            approval.payload["parents"]["requested_scopes"]
+        if not ceremony_allows_granted_scopes(
+            approval=approval, granted_scopes=material.metadata.payload["granted_scopes"]
         ):
             return _settle_failure(attempt, material=material, diagnostic_code="scope_changed")
 

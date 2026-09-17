@@ -6,6 +6,10 @@ Date: 2026-08-27
 
 Accepted
 
+Amended by ADR-159 on 2026-09-11: current Agent profiles share a default whether
+tools are selected or not. Explicitly adding tools to the same managed preset id
+makes it user-customized; onboarding and startup must not recreate or reconcile it.
+
 Accepted on 2026-08-27 after manual product testing showed that a completed
 first-run wizard could leave the Agentic Engine without Memory or a computer
 resource and therefore unable to perform ordinary complex work.

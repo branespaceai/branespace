@@ -126,7 +126,7 @@ def _parents(value):
         or parents["discovery_rules_id"] != "connection.authorization.oauth.standard_discovery.v1"
         or parents["network_policy_id"] != "oauth_public_strict.v1"
         or type(parents["maximum_reads"]) is not int
-        or parents["maximum_reads"] != 2
+        or parents["maximum_reads"] not in (2, 6)
     ):
         _invalid()
 

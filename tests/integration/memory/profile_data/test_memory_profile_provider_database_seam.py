@@ -20,10 +20,12 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _revalidate_prepared_memory_profile_provider_database,
 )
+from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_OBSERVE_CONTRACT_ID,
@@ -159,7 +161,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
                 _revalidate_prepared_memory_profile_provider_database(forged)
 
-    def test_source_contract_package_and_provider_reference_drift_fail_closed(self) -> None:
+    def test_published_contract_survives_source_drift_but_reference_drift_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("profile_contract_drift")
@@ -167,14 +169,14 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             route = _exact_route(mounted, provider)
             currentness = _profile_currentness(fixture, mounted, provider, route)
             _drift_memory_contract_package(fixture)
-            with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
-                _prepare_memory_profile_provider_database(
-                    home=fixture.app_home,
-                    plugin_source_roots=fixture.source_roots,
-                    mounted_runtime=mounted,
-                    provider_currentness=currentness,
-                    operation_binding_digest=_OPERATION_BINDING_DIGEST,
-                )
+            prepared = _prepare_memory_profile_provider_database(
+                home=fixture.app_home,
+                plugin_source_roots=fixture.source_roots,
+                mounted_runtime=mounted,
+                provider_currentness=currentness,
+                operation_binding_digest=_OPERATION_BINDING_DIGEST,
+            )
+            self.assertEqual(prepared.binding.contract_digest, route[2].contract_digest)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
@@ -202,7 +204,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                     operation_binding_digest=_OPERATION_BINDING_DIGEST,
                 )
 
-    def test_contract_package_drift_between_transactions_blocks_callback_and_revokes(
+    def test_provider_disable_between_transactions_blocks_callback_and_revokes(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -221,7 +223,12 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                     ),
                     (),
                 )
-                _drift_memory_contract_package(fixture)
+                disable_plugin(
+                    home=fixture.app_home,
+                    plugin_id=provider.plugin_id,
+                    plugin_source_roots=fixture.source_roots,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
 
                 def forbidden(_database: Any) -> None:
                     nonlocal callback_called

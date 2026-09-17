@@ -83,3 +83,215 @@ class OAuthWriterOwner:
 
     def __deepcopy__(self, memo):
         raise TypeError("oauth_writer_owner_is_private")
+
+
+class StoppedToolOwnerUnavailable(RuntimeError):
+    def __init__(self):
+        super().__init__("oauth_tool_owner_recovery_unavailable")
+
+
+def _macos_process_birth(pid):
+    """Read PID birth metadata, never process arguments or environment."""
+    import ctypes
+    import errno
+    import sys
+
+    if sys.platform != "darwin" or type(pid) is not int or pid <= 1:
+        raise StoppedToolOwnerUnavailable
+
+    class BsdInfo(ctypes.Structure):
+        _fields_ = (
+            [
+                (name, ctypes.c_uint32)
+                for name in (
+                    "flags",
+                    "status",
+                    "xstatus",
+                    "pid",
+                    "ppid",
+                    "uid",
+                    "gid",
+                    "ruid",
+                    "rgid",
+                    "svuid",
+                    "svgid",
+                    "reserved",
+                )
+            ]
+            + [("comm", ctypes.c_char * 16), ("name", ctypes.c_char * 32)]
+            + [
+                (name, ctypes.c_uint32)
+                for name in (
+                    "nfiles",
+                    "pgid",
+                    "pjobc",
+                    "tty",
+                    "tty_group",
+                )
+            ]
+            + [
+                ("nice", ctypes.c_int32),
+                ("seconds", ctypes.c_uint64),
+                ("microseconds", ctypes.c_uint64),
+            ]
+        )
+
+    library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    library.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    library.proc_pidinfo.restype = ctypes.c_int
+    value = BsdInfo()
+    size = library.proc_pidinfo(pid, 3, 0, ctypes.byref(value), ctypes.sizeof(value))
+    if size == 0 and ctypes.get_errno() == errno.ESRCH:
+        return None
+    if size != ctypes.sizeof(value) or value.pid != pid or value.uid != os.getuid():
+        raise StoppedToolOwnerUnavailable
+    return (value.pid, value.ppid, value.seconds, value.microseconds)
+
+
+def _owner_process_output(arguments):
+    import subprocess
+
+    result = subprocess.run(arguments, capture_output=True, timeout=3, check=False)
+    if result.returncode not in (0, 1) or result.stderr or len(result.stdout) > 1_048_576:
+        raise StoppedToolOwnerUnavailable
+    return result.stdout.decode("utf-8", errors="strict")
+
+
+def _core_listener_pids(port):
+    value = _owner_process_output(
+        [
+            "/usr/sbin/lsof",
+            "-nP",
+            "-t",
+            f"-iTCP:{port}",
+            "-sTCP:LISTEN",
+        ]
+    )
+    return frozenset(int(item) for item in value.splitlines())
+
+
+def _core_descendants(pid):
+    rows = _owner_process_output(["/bin/ps", "-axo", "pid=,ppid="])
+    parents = {int(p): int(parent) for p, parent in (row.split() for row in rows.splitlines())}
+    result = set()
+    while new := {p for p, parent in parents.items() if parent in result | {pid}} - result:
+        result.update(new)
+    return {p: birth for p in result if (birth := _macos_process_birth(p)) is not None}
+
+
+class _StoppedToolOwnerWitness:
+    """One live-captured owner; not serializable and not remote-outcome evidence."""
+
+    def __init__(self, *, home, owner_pid, core_port, runtime_generation):
+        import http.client
+        import json
+        from threading import get_ident
+
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+            identity,
+        )
+
+        identity(runtime_generation)
+        self._thread = get_ident()
+        if type(core_port) is not int or not 1 <= core_port <= 65535:
+            raise StoppedToolOwnerUnavailable
+        self.birth = _macos_process_birth(owner_pid)
+        if self.birth is None or _core_listener_pids(core_port) != {owner_pid}:
+            raise StoppedToolOwnerUnavailable
+        database = home / "data" / "branespace.sqlite3"
+        status = database.lstat()
+        if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1 or status.st_uid != os.getuid():
+            raise StoppedToolOwnerUnavailable
+        self._database, self._database_identity = database, (status.st_dev, status.st_ino)
+        holders = _owner_process_output(
+            [
+                "/usr/sbin/lsof",
+                "-nP",
+                "-t",
+                "-a",
+                "-p",
+                str(owner_pid),
+                str(database),
+            ]
+        )
+        if holders.splitlines() != [str(owner_pid)]:
+            raise StoppedToolOwnerUnavailable
+        connection = http.client.HTTPConnection("127.0.0.1", core_port, timeout=3)
+        try:
+            connection.request("GET", "/api/v1/plugins/runtime")
+            response = connection.getresponse()
+            body = response.read(1_048_577)
+            if response.status != 200 or len(body) > 1_048_576:
+                raise StoppedToolOwnerUnavailable
+            if json.loads(body)["runtime_generation_id"] != runtime_generation:
+                raise StoppedToolOwnerUnavailable
+        finally:
+            connection.close()
+        self._pid, self._port = owner_pid, core_port
+        self._descendants = _core_descendants(owner_pid)
+        if _macos_process_birth(owner_pid) != self.birth:
+            raise StoppedToolOwnerUnavailable
+
+    def wait_until_stopped(self, seconds):
+        from threading import get_ident
+
+        if self._thread != get_ident():
+            raise StoppedToolOwnerUnavailable
+        if type(seconds) is not int or not 1 <= seconds <= 86400:
+            raise StoppedToolOwnerUnavailable
+        deadline = time.monotonic() + seconds
+        while True:
+            current = _macos_process_birth(self._pid)
+            if current is not None:
+                if current != self.birth:
+                    raise StoppedToolOwnerUnavailable
+                self._descendants.update(_core_descendants(self._pid))
+            else:
+                try:
+                    self.require_stopped()
+                except StoppedToolOwnerUnavailable:
+                    # Child exit and final database-handle release may follow
+                    # the parent exit. Wait for all evidence; never write early.
+                    pass
+                else:
+                    return
+            if time.monotonic() >= deadline:
+                raise StoppedToolOwnerUnavailable
+            time.sleep(min(1, max(0, deadline - time.monotonic())))
+
+    def require_stopped(self):
+        from threading import get_ident
+
+        if self._thread != get_ident():
+            raise StoppedToolOwnerUnavailable
+        # The operator must keep every process for this home stopped. These
+        # observations strengthen that cooperative precondition; neither an
+        # empty port nor a lost UUID alone is evidence that custody ended.
+        if _macos_process_birth(self._pid) is not None or _core_listener_pids(self._port):
+            raise StoppedToolOwnerUnavailable
+        if any(_macos_process_birth(pid) is not None for pid in self._descendants):
+            raise StoppedToolOwnerUnavailable
+        status = self._database.lstat()
+        if (status.st_dev, status.st_ino) != self._database_identity:
+            raise StoppedToolOwnerUnavailable
+        holders = _owner_process_output(["/usr/sbin/lsof", "-nP", "-t", str(self._database)])
+        if {int(item) for item in holders.splitlines()} - {os.getpid()}:
+            raise StoppedToolOwnerUnavailable
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("stopped_tool_owner_witness_is_process_local")
+
+    def __copy__(self):
+        raise TypeError("stopped_tool_owner_witness_is_process_local")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("stopped_tool_owner_witness_is_process_local")
+
+    def __repr__(self):
+        return "<private stopped tool owner witness>"

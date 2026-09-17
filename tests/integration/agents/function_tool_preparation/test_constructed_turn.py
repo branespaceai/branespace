@@ -6,6 +6,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
 from branespace.app.services.agent_sessions.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -21,6 +22,22 @@ from tests.support.agents.sequential_runtime import RESPONSE_CONSTRUCTION_PROVID
 
 
 class ConstructedFunctionToolTurnTests(unittest.TestCase):
+    def execute_with_snapshot(self, scenario):
+        hub = AgentSessionActivityHub()
+        turn = scenario.initialized.custody._turn
+        publisher = hub.answer_snapshot_publisher_for(
+            session_id=turn.conversation_id, turn_id=turn.turn_id
+        )
+        result = scenario.execute(
+            decision=True,
+            runner=lambda custody: execute_function_tool_cli_turn(
+                custody, answer_snapshot_publisher=publisher
+            ),
+        )
+        self.assertEqual(hub.snapshot(session_id=turn.conversation_id, after_by_turn={}), ())
+        self.assertFalse(publisher._active)
+        return result
+
     def test_memory_and_mcp_keep_their_lineage_before_constructed_publication(self):
         from tests.integration.agents.function_tool_preparation import test_memory as memory
 
@@ -45,20 +62,51 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
         from tests.integration.agents.function_tool_preparation import test_web_controls as web
 
         scenario = web.FunctionToolWebHttpWorkerTests()
+        scenario.expect_answer_snapshot = False
         self.addCleanup(scenario.doCleanups)
         scenario.setUp()
         submit = web._HttpControls.submit
-        with patch.object(
-            web._HttpControls,
-            "submit",
-            lambda owner, **command: submit(
-                owner,
-                **command,
-                response_construction={
-                    "schema_id": "agent.run.sequential.response_construction_selection.v1",
-                    "schema_version": 1,
-                    "operator_provider_ids": [],
-                },
+        read_initial = scenario.initial
+
+        def approve_constructed_initial(turn, revision=0):
+            snapshot = read_initial(turn, revision)
+            if snapshot["state"] != "prepared":
+                return snapshot
+            fixture = web.endpoint_fixture
+            packet = snapshot["prepare_result"]["challenge_packet"]
+            challenge = fixture.read_durable_sequential_run_challenge(
+                app_home=scenario.h.home, challenge_id=packet["challenge_id"]
+            )
+            decision = fixture.SequentialRunApprovalDecisionValue.APPROVE
+            proof = fixture.web_fixture._proof(
+                challenge=challenge, session=scenario.f.session, decision=decision
+            )
+            scenario.endpoint.decide_initial(
+                **scenario.surface,
+                session_id=turn.session_id,
+                turn_id=turn.turn_id,
+                challenge_id=packet["challenge_id"],
+                challenge_packet=packet,
+                presenter_proof=proof.to_payload(),
+                decision=decision.value,
+                idempotency_key=str(fixture.uuid4()),
+            )
+            return read_initial(turn, snapshot["revision"])
+
+        with (
+            patch.object(scenario, "initial", approve_constructed_initial),
+            patch.object(
+                web._HttpControls,
+                "submit",
+                lambda owner, **command: submit(
+                    owner,
+                    **command,
+                    response_construction={
+                        "schema_id": "agent.run.sequential.response_construction_selection.v1",
+                        "schema_version": 1,
+                        "operator_provider_ids": [],
+                    },
+                ),
             ),
         ):
             scenario.test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
@@ -97,7 +145,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
     def test_explicit_zero_stage_tool_run_publishes_one_canonical_turn(self):
         scenario = self.scenario()
         self.assertIn("response_construction", scenario.f.prepared.prepare_result.plan.payload)
-        terminal, seen = scenario.execute(decision=True, runner=execute_function_tool_cli_turn)
+        terminal, seen = self.execute_with_snapshot(scenario)
         self.assertEqual(terminal.state.value, "completed", terminal.reason_code)
         self.assertIsNotNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
@@ -106,7 +154,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
         scenario = self.scenario(operator=True)
         original = "Before https://private.example/original after"
         scenario.responses[-1] = {**scenario.responses[-1], "assistant_text": original}
-        terminal, seen = scenario.execute(decision=True, runner=execute_function_tool_cli_turn)
+        terminal, seen = self.execute_with_snapshot(scenario)
         self.assertEqual(terminal.state.value, "completed", terminal.reason_code)
         self.assertEqual(len(seen), 1)
         home = scenario.f.prepared.profile.home
@@ -124,7 +172,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
 
     def test_required_filter_failure_withholds_output_and_preserves_successful_run(self):
         scenario = self.scenario(operator=True, fails=True)
-        terminal, seen = scenario.execute(decision=True, runner=execute_function_tool_cli_turn)
+        terminal, seen = self.execute_with_snapshot(scenario)
         self.assertEqual(terminal.state.value, "failed", terminal.reason_code)
         self.assertEqual(terminal.reason_code, "function_tool_response_withheld")
         self.assertIsNone(terminal.output_message_id)

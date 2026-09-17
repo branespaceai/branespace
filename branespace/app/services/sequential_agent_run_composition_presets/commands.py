@@ -838,7 +838,7 @@ def set_default_sequential_agent_run_composition_preset(
         actor_id,
     )
     try:
-        with _composition(home) as service:
+        with _composition(home, include_function_tools=True) as service:
             result = service.set_default(
                 preset_id=preset_id,
                 expected_revision=expected_revision,
@@ -884,7 +884,7 @@ def clear_default_sequential_agent_run_composition_preset(
         actor_id,
     )
     try:
-        with _composition(home) as service:
+        with _composition(home, include_function_tools=True) as service:
             result = service.clear_default(
                 expected_preset_id=expected_preset_id,
                 expected_preset_revision=expected_preset_revision,
@@ -1021,7 +1021,8 @@ def _require_command(
 
 
 class _composition:
-    def __init__(self, home: Path | None) -> None:
+    def __init__(self, home: Path | None, *, include_function_tools: bool = False) -> None:
+        self._include_function_tools = include_function_tools
         path = database_path(resolve_home(home))
         if not path.is_file():
             raise SequentialAgentRunCompositionPresetCommandUnavailable(
@@ -1032,7 +1033,9 @@ class _composition:
     def __enter__(self) -> SequentialAgentRunCompositionPresetService:
         connection = self._connection
         return SequentialAgentRunCompositionPresetService(
-            presets=SQLiteSequentialAgentRunCompositionPresetStore(connection, legacy_only=True),
+            presets=SQLiteSequentialAgentRunCompositionPresetStore(
+                connection, legacy_only=not self._include_function_tools
+            ),
             revision_use=SQLiteAgentSessionTurnStore(connection),
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),

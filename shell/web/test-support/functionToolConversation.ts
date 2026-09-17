@@ -25,6 +25,7 @@ export function toolReview(
 
 export function functionToolOperations() {
   return {
+    refreshFunctionToolCatalogs: vi.fn<FunctionToolConversationOperations["refreshFunctionToolCatalogs"]>().mockResolvedValue(undefined),
     getTurnReceipts: vi.fn<
       FunctionToolConversationOperations["getTurnReceipts"]
     >(({ signal }) => untilAborted(signal)),
@@ -40,6 +41,7 @@ export function functionToolOperations() {
       FunctionToolConversationOperations["inspectFunctionToolGrants"]
     >(async () => ACTIVE_GRANT_REVIEW),
     submit: vi.fn<FunctionToolConversationOperations["submit"]>(),
+    recoverSubmission: vi.fn<FunctionToolConversationOperations["recoverSubmission"]>().mockResolvedValue(null),
     observeInitial: vi.fn<FunctionToolConversationOperations["observeInitial"]>(
       ({ signal }) => untilAborted(signal),
     ),

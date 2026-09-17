@@ -5,6 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from branespace.kernel.domain.models.model_inference_authority import (
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+    MODEL_INFER_PROVIDER_CLASSES,
+)
+
 __all__ = (
     "MemoryRevectorizationStartResult",
     "MemoryRevectorizationStatusResult",
@@ -27,6 +32,9 @@ _RESULT_STATES = frozenset(
         "unavailable",
         "revision_conflict",
         "authority_denied",
+        "consent_required",
+        "ready",
+        "compatible",
         "conflict",
         "outcome_unknown",
         "idempotency_conflict",
@@ -78,6 +86,13 @@ class MemoryRevectorizationStartResult:
     idempotency_reason: str | None = None
     idempotency_record_state: str | None = None
 
+    approval_digest: str | None = None
+    source_model_id: str | None = None
+    target_provider_id: str | None = None
+    target_model_id: str | None = None
+    external_egress: bool = False
+    latest_job_id: str | None = None
+
     def __post_init__(self) -> None:
         if self.app_home is not None and not isinstance(self.app_home, Path):
             raise ValueError("app_home must be a Path or None.")
@@ -97,6 +112,15 @@ class MemoryRevectorizationStartResult:
             self.result_reason,
             maximum_utf8_bytes=256,
         )
+        if self.approval_digest is not None:
+            _require_sha256_digest(self.approval_digest)
+        for name in ("source_model_id", "target_provider_id", "target_model_id"):
+            value = getattr(self, name)
+            if value is not None:
+                _require_bounded_text(name, value)
+        if type(self.external_egress) is not bool:
+            raise ValueError("external_egress must be a boolean.")
+        _require_optional_uuid("latest_job_id", self.latest_job_id)
         _require_optional_uuid("job_id", self.job_id)
         if self.job_state is not None and self.job_state not in _JOB_STATES:
             raise ValueError("job_state is unsupported.")
@@ -223,8 +247,8 @@ class _EligibleMemoryRevectorizationEmbeddingTarget:
                 self.provider_id == self.provider_plugin_id
                 or self.capability_name != "model.embed"
                 or self.risk_class != "high"
-                or self.provider_class != "local_runtime"
-                or self.data_egress_class != "local_process"
+                or self.provider_class not in MODEL_INFER_PROVIDER_CLASSES
+                or self.data_egress_class not in MODEL_INFER_DATA_EGRESS_CLASSES
             ):
                 raise ValueError
         except Exception:

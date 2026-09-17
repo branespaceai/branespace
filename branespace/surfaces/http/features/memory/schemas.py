@@ -17,6 +17,7 @@ class MemoryRevectorizationStartRequest(BaseModel):
     memory_provider_id: str = Field(min_length=1, max_length=255)
     memory_scope_id: str = Field(min_length=1, max_length=255)
     expected_settings_revision: str = Field(min_length=1, max_length=255)
+    approved_rebuild_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
 
 class MemoryRevectorizationStartResponse(BaseModel):
@@ -33,6 +34,13 @@ class MemoryRevectorizationStartResponse(BaseModel):
     idempotency_state: str | None
     idempotency_reason: str | None
     idempotency_record_state: str | None
+
+    approval_digest: str | None = None
+    source_model_id: str | None = None
+    target_provider_id: str | None = None
+    target_model_id: str | None = None
+    external_egress: bool = False
+    latest_job_id: str | None = None
 
     @classmethod
     def from_projection(

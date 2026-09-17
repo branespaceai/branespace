@@ -40,6 +40,7 @@ from branespace.data_layer.sqlite.authorizations.refresh import (
     reserve_refresh,
 )
 from branespace.data_layer.sqlite.authorizations.resource_use import require_recipient_current
+from branespace.data_layer.sqlite.authorizations.writer import SQLiteAuthorizationWriter
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
@@ -203,6 +204,7 @@ class _RefreshAttempt:
         self._closed = self._uncertain = False
         self._end = None
         self._owner = None
+        self._database = self._journal_writer = None
 
     @property
     def operation_id(self):
@@ -210,9 +212,15 @@ class _RefreshAttempt:
 
     def close(self):
         self._closed = True
+        self._close_database()
         if self._owner is not None:
             self._owner.close()
             self._owner = None
+
+    def _close_database(self):
+        if self._database is not None:
+            self._database.close()
+            self._database = self._journal_writer = None
 
     def inspect_finished(self):
         def denied(*args):
@@ -255,82 +263,82 @@ class _RefreshAttempt:
                 self._owner.require_current()
             if live:
                 self._runtime_current()
-            with closing(connect_existing_database(database_path(self._home))) as db:
-                transactions = SQLiteUnitOfWork(db)
+            if self._database is None:
+                self._database = connect_existing_database(database_path(self._home))
+                self._journal_writer = SQLiteAuthorizationWriter(self._database)
+            db = self._database
+            transactions = SQLiteUnitOfWork(db)
 
-                def resolve():
-                    approval = self._approval
-                    source = saved_source(db, transactions, approval)
-                    return resolve_oauth_discovery_source(
-                        database=db,
-                        transactions=transactions,
-                        scope=scope,
-                        home=self._home,
-                        plugin_source_roots=self._roots,
-                        runtime=self._mounted.loading_result_for_host(
-                            app_home=self._home, source_roots=self._roots
-                        ),
-                        source_id=source["source_id"],
-                        revision=source["source_revision"],
-                        consumer_class=source["consumer_class"],
-                        connection_id=approval.payload["parents"]["connection_id"],
-                        callback_uri=approval.payload["parents"]["registration_record"][
-                            "callback_uri"
-                        ],
+            def resolve():
+                approval = self._approval
+                source = saved_source(db, transactions, approval)
+                return resolve_oauth_discovery_source(
+                    database=db,
+                    transactions=transactions,
+                    scope=scope,
+                    home=self._home,
+                    plugin_source_roots=self._roots,
+                    runtime=self._mounted.loading_result_for_host(
+                        app_home=self._home, source_roots=self._roots
+                    ),
+                    source_id=source["source_id"],
+                    revision=source["source_revision"],
+                    consumer_class=source["consumer_class"],
+                    connection_id=approval.payload["parents"]["connection_id"],
+                    callback_uri=approval.payload["parents"]["registration_record"]["callback_uri"],
+                )
+
+            def parents(operation, approval, participant_scope):
+                transactions.require_active_for_connection(participant_scope, connection=db)
+                if operation != self._operation or approval != self._approval:
+                    raise OAuthRefreshUnavailable
+                self._runtime_current()
+                inputs = resolve()
+                require_saved_ceremony_inputs(
+                    inputs=inputs,
+                    operation=self._ceremony_operation.record,
+                    approval=approval,
+                    pending=self._ceremony_effect.pending,
+                )
+                require_recipient_current(db, transactions, self._before.pointer["binding_digest"])
+                if self._invocation is not None:
+                    require_refresh_grant(
+                        db,
+                        authority=self._invocation.payload["authority_scope"],
+                        revision=self._invocation.payload["grant_event_revision"],
                     )
 
-                def parents(operation, approval, participant_scope):
-                    transactions.require_active_for_connection(participant_scope, connection=db)
-                    if operation != self._operation or approval != self._approval:
-                        raise OAuthRefreshUnavailable
-                    self._runtime_current()
-                    inputs = resolve()
-                    require_saved_ceremony_inputs(
-                        inputs=inputs,
-                        operation=self._ceremony_operation.record,
-                        approval=approval,
-                        pending=self._ceremony_effect.pending,
-                    )
-                    require_recipient_current(
-                        db, transactions, self._before.pointer["binding_digest"]
-                    )
-                    if self._invocation is not None:
-                        require_refresh_grant(
-                            db,
-                            authority=self._invocation.payload["authority_scope"],
-                            revision=self._invocation.payload["grant_event_revision"],
-                        )
+            def prohibited(*args):
+                raise OAuthRefreshUnavailable
 
-                def prohibited(*args):
+            store = SQLiteAuthorizationCeremonyStore(
+                db,
+                transactions=transactions,
+                require_parents_current=parents,
+                require_presenter_decision=prohibited,
+                require_coordinator_start=prohibited,
+            )
+
+            def current(invocation, operation, approval, lease, participant_scope):
+                # The effect store checks these parents before and after this
+                # callback; this participant owns only effect identity and policy.
+                if invocation != self._invocation or lease.operation_id != self.operation_id:
+                    raise OAuthRefreshUnavailable
+                self._require_policy()
+
+            def result(invocation, trace, participant_scope):
+                transactions.require_active_for_connection(participant_scope, connection=db)
+                if self._validated_result != (
+                    invocation.digest,
+                    trace["private_result_commitment_digest"],
+                ):
                     raise OAuthRefreshUnavailable
 
-                store = SQLiteAuthorizationCeremonyStore(
-                    db,
-                    transactions=transactions,
-                    require_parents_current=parents,
-                    require_presenter_decision=prohibited,
-                    require_coordinator_start=prohibited,
-                )
-
-                def current(invocation, operation, approval, lease, participant_scope):
-                    parents(operation.record, approval, participant_scope)
-                    if invocation != self._invocation or lease.operation_id != self.operation_id:
-                        raise OAuthRefreshUnavailable
-                    self._require_policy()
-
-                def result(invocation, trace, participant_scope):
-                    transactions.require_active_for_connection(participant_scope, connection=db)
-                    if self._validated_result != (
-                        invocation.digest,
-                        trace["private_result_commitment_digest"],
-                    ):
-                        raise OAuthRefreshUnavailable
-
-                effects = SQLiteAuthorizationMetadataEffectStore(
-                    store, require_effect_current=current, require_result=result
-                )
-                with transactions.transaction() as scope, store.coherent_reads(scope):
-                    return work(store, effects, None, scope, resolve)
+            effects = SQLiteAuthorizationMetadataEffectStore(
+                store, require_effect_current=current, require_result=result
+            )
+            with self._journal_writer.transaction(store) as scope:
+                return work(store, effects, None, scope, resolve)
 
         try:
             return self._runtime_scope._run_while_active(execute) if live else execute()
@@ -755,6 +763,4 @@ class _RefreshAttempt:
                         capsule.close()
                 refresh = None
             finally:
-                if self._owner is not None:
-                    self._owner.close()
-                    self._owner = None
+                self.close()

@@ -39,6 +39,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
     OAuthCeremonyApproval,
+    ceremony_requested_scopes,
     network_binding,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
@@ -284,7 +285,7 @@ class OAuthDiscoveryReview:
             "discovery_rules_id": "connection.authorization.oauth.standard_discovery.v1",
             "network_policy_id": PUBLIC_METADATA_POLICY_ID,
             "network_policy_digest": PUBLIC_METADATA_POLICY_DIGEST,
-            "maximum_reads": 2,
+            "maximum_reads": 6,
             "adapter_choice": choice,
             "adapter_selection_digest": value_digest(ADAPTER_SELECTION_SCHEMA_ID, choice),
         }
@@ -414,7 +415,17 @@ class OAuthCeremonyReview:
     monotonic_end: float
 
     @classmethod
-    def prepare(cls, *, discovery, first_approval, proof, candidates, allow_refresh, monotonic_end):
+    def prepare(
+        cls,
+        *,
+        discovery,
+        first_approval,
+        proof,
+        candidates,
+        allow_refresh,
+        monotonic_end,
+        previous_scopes=(),
+    ):
         if type(allow_refresh) is not bool or time.monotonic() >= monotonic_end:
             raise OAuthDiscoveryReviewUnavailable
         now = time.time_ns() // 1_000_000
@@ -436,7 +447,17 @@ class OAuthCeremonyReview:
             "issuer_selection_digest": proof.digest,
             "network_binding": binding,
             "network_binding_digest": value_digest(NETWORK_BINDING_SCHEMA_ID, binding),
-            "requested_scopes": inputs.registration.payload["default_scopes"],
+            "protected_resource_metadata_record": candidates.payload[
+                "protected_resource_metadata_record"
+            ],
+            "previously_granted_scopes": sorted(previous_scopes),
+            "requested_scopes": ceremony_requested_scopes(
+                registration=inputs.registration,
+                proof=proof,
+                resource=candidates.payload["protected_resource_metadata_record"],
+                allow_refresh=allow_refresh,
+                previous_scopes=previous_scopes,
+            ),
             "allow_refresh": allow_refresh,
             "bearer_response_guard_digest": BEARER_RESPONSE_GUARD_DIGEST,
         }

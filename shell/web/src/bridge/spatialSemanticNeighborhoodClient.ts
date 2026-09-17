@@ -1,4 +1,9 @@
 import type { TrustedRouteClient } from "./trustedRouteClient";
+import { ApiClientError } from "./apiClient";
+import {
+  SpatialRelevanceIndexingPending,
+  SpatialRelevanceQueryError,
+} from "../contracts/spatial";
 import {
   requireArray,
   requireBoolean,
@@ -7,11 +12,11 @@ import {
   requireIdentity,
   requireSequence,
   requireString,
+  requireRecord,
 } from "./agenticProjectionValidation";
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
-  SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_SCHEMA_ID,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
@@ -98,6 +103,17 @@ export async function queryPagedSpatialSemanticNeighborhood(
       signal: options.signal,
       maxResponseBytes: MAX_RESPONSE_BYTES,
       body,
+    }).catch((error: unknown) => {
+      if (error instanceof ApiClientError && error.status === 423) {
+        throw new SpatialRelevanceQueryError(
+          "indexing_needs_attention",
+          "Related-item indexing is paused after an unconfirmed request.",
+        );
+      }
+      if (error instanceof ApiClientError && error.status === 425) {
+        throw new SpatialRelevanceIndexingPending();
+      }
+      throw error;
     }),
     {
       focusSessionId,
@@ -243,7 +259,9 @@ function parsePagedSpatialSemanticNeighborhood(
     firstPage: boolean;
   },
 ): SpatialSemanticNeighborhoodV2 {
-  const record = requireExactRecord(value, [
+  const raw = requireRecord(value, "Relevance message page");
+  const record = requireExactRecord(raw, [
+    ...(Object.hasOwn(raw, "focus_version_id") ? ["focus_version_id"] : []),
     "schema_id",
     "state",
     "focus_session_id",
@@ -279,13 +297,10 @@ function parsePagedSpatialSemanticNeighborhood(
   if (focusTurnId !== expected.focusTurnId) {
     throw new TypeError("Spatial paged neighborhood turn correlation is invalid.");
   }
-  if (record.provider_id !== SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID) {
-    throw new TypeError("Spatial paged semantic provider correlation is invalid.");
-  }
-  if (record.provider_plugin_id !== SPATIAL_LOCAL_LEXICAL_PLUGIN_ID) {
-    throw new TypeError(
-      "Spatial paged semantic provider plugin correlation is invalid.",
-    );
+  const providerId = requireIdentity(record.provider_id, "Relevance provider identity");
+  const providerPluginId = requireIdentity(record.provider_plugin_id, "Relevance plugin identity");
+  if (record.provider_capability_name !== "relevance.query") {
+    throw new TypeError("Message relevance capability is invalid.");
   }
 
   const nodes = parsePagedNodes(record.nodes, expected.maximumPageItems);
@@ -333,11 +348,12 @@ function parsePagedSpatialSemanticNeighborhood(
     focusTurnId,
     sourceWatermark: conversationWatermark,
     conversationWatermark,
-    providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
-    providerPluginId: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    providerCapabilityName: requireSpatialCapability(
-      record.provider_capability_name,
-    ),
+    providerId,
+    providerPluginId,
+    providerCapabilityName: "relevance.query",
+    ...(record.focus_version_id == null ? {} : {
+      focusVersionId: requireString(record.focus_version_id, 1, 512, "Focus version"),
+    }),
     candidateSnapshotTruncated: requireBoolean(
       record.candidate_snapshot_truncated,
       "Spatial candidate snapshot truncation",
@@ -438,7 +454,7 @@ function parsePagedEdges(
     if (
       typeof edge.score !== "number" ||
       !Number.isFinite(edge.score) ||
-      edge.score < 0 ||
+      edge.score < -1 ||
       edge.score > 1
     ) {
       throw new TypeError("Spatial paged neighborhood edge score is invalid.");

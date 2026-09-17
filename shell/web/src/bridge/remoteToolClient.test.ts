@@ -55,6 +55,13 @@ describe("remote tool trusted routes", () => {
     expect(client.get).not.toHaveBeenCalled();
   });
 
+  test("accepts OAuth source intent without registering a client or starting sign-in", async () => {
+    const { client, operations } = bridge();
+    client.post.mockResolvedValue({ source: source({ authentication_class: "oauth_bearer" }), duplicate: false });
+    await operations.createRemoteSource({ connectionId: CONNECTION, publicName: "OAuth server", endpointSettingField: "endpoint", authenticationClass: "oauth_bearer", idempotencyKey: KEY });
+    expect(client.post).toHaveBeenCalledExactlyOnceWith("/api/v1/agent-tool-remote-sources", expect.objectContaining({ body: expect.objectContaining({ authentication_class: "oauth_bearer" }) }));
+  });
+
   test("saves exact gateway tokens and reads a later cleared choice on duplicate", async () => {
     const { client, operations } = bridge();
     client.get.mockResolvedValueOnce(selection());
@@ -111,7 +118,7 @@ describe("remote tool trusted routes", () => {
       () => operations.saveRemoteClientSelection({ ...TARGET, expectedRevision: 0, snapshotId: SNAPSHOT, optionId: "../gateway", idempotencyKey: KEY }),
       () => operations.clearRemoteClientSelection({ ...TARGET, connectionId: SOURCE, expectedRevision: 1, idempotencyKey: KEY }),
       () => operations.disableRemoteSource({ sourceId: "plugin.source", expectedRevision: 1, idempotencyKey: KEY }),
-      () => operations.createRemoteSource({ connectionId: CONNECTION, publicName: "Fixture", endpointSettingField: "endpoint", authenticationClass: "oauth_bearer" as "none", idempotencyKey: KEY }),
+      () => operations.createRemoteSource({ connectionId: CONNECTION, publicName: "Fixture", endpointSettingField: "endpoint", authenticationClass: "unsupported" as "none", idempotencyKey: KEY }),
       () => operations.deleteRemoteSource({ sourceId: SOURCE, expectedRevision: 1, idempotencyKey: "" }),
     ];
     for (const call of invalid) await expect(call()).rejects.toMatchObject({ outcome: "refused" });

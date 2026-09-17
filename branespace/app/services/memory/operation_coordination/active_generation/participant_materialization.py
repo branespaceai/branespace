@@ -142,6 +142,7 @@ def _materialize_memory_recall_profile_participant(
                 )
 
             embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
+                mounted_runtime=fence.mounted_runtime,
                 home=fence.app_home,
                 plugin_source_roots=fence.plugin_source_roots,
                 runtime_snapshot=fence.runtime,
@@ -265,6 +266,7 @@ def _materialize_memory_observe_profile_participant(
 
         if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
             embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
+                mounted_runtime=fence.mounted_runtime,
                 home=fence.app_home,
                 plugin_source_roots=fence.plugin_source_roots,
                 runtime_snapshot=fence.runtime,
@@ -279,6 +281,7 @@ def _materialize_memory_observe_profile_participant(
                 desired_embedding_settings_revision,
                 embedding_seal,
             ) = _resolve_desired_embedding_binding_profile(
+                mounted_runtime=fence.mounted_runtime,
                 home=fence.app_home,
                 plugin_source_roots=fence.plugin_source_roots,
                 runtime_snapshot=fence.runtime,

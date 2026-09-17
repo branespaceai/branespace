@@ -12,6 +12,11 @@ from branespace.app.services.conversations.message_graph import (
     record_message_graph_in_current_transaction,
     store_text_blocks_content,
 )
+from branespace.app.services.plugin_management.skills.catalog import installed_skills
+from branespace.app.services.plugin_management.skills.invocation import (
+    explicit_skill_references,
+    resolve_explicit_skills,
+)
 from branespace.data_layer.sqlite.agent_run_composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
 )
@@ -23,8 +28,12 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority import function_tool_profile_accepts_artifacts
 from branespace.kernel.domain.agents.composition_presets import AgentRunCompositionPresetStatus
+from branespace.kernel.domain.agents.session_run_limits import (
+    accepted_turn_event_payload,
+    captured_run_limits,
+)
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
@@ -112,7 +121,6 @@ def submit_function_tool_web_turn(
     ):
         raise commands.AgentSessionConflict("function-tool Web turn preparation is invalid.")
     try:
-        roles.require_current()
         return _submit_function_tool_turn(
             service=service,
             profile=roles.profile,
@@ -172,10 +180,8 @@ def _submit_function_tool_turn(
                     web_presenter_session_id=(
                         None if web_roles is None else web_roles._surface.presenter_session_id
                     ),
-                    web_presenter_preacceptance=(
-                        None if web_roles is None else web_roles.require_current
-                    ),
                     _function_tool_profile=profile,
+                    _function_tool_web_roles=web_roles,
                     _function_tool_generation_id=generation_id,
                 )
             )
@@ -193,6 +199,7 @@ def _submit_turn(
     preset_revision: str,
     sequential_preset_id: str | None = None,
     sequential_preset_revision: str | None = None,
+    run_defaults=None,
     web_presenter_session_id: str | None = None,
     web_presenter_preacceptance: Callable[[], None] | None = None,
     model_id: str | None,
@@ -204,13 +211,43 @@ def _submit_turn(
     idempotency_key: str,
     actor_id: str | None = commands.AGENT_SESSION_ACTOR_ID,
     _function_tool_profile=None,
+    _function_tool_web_roles=None,
     _function_tool_generation_id=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     origin = commands._command_origin(command_origin)
     session_id = validate_uuid("session_id", session_id)
+    try:
+        run_limits = None if run_defaults is None else captured_run_limits(run_defaults)
+        if run_limits is not None and (
+            sequential_preset_id is None or _function_tool_profile is not None
+        ):
+            raise AgentSessionTurnValidationError("Captured Run limits require an Agent turn.")
+    except AgentSessionTurnValidationError as exc:
+        raise commands.AgentSessionConflict(str(exc)) from None
     service._require_ready()
     service._require_source_contract()
     function_tools = _function_tool_profile is not None
+    function_tool_preparation = _function_tool_profile
+    if _function_tool_web_roles is not None:
+        from branespace.app.services.agent_sessions.function_tool_preparation import (
+            PreparedFunctionToolRunRoles,
+        )
+
+        if (
+            type(_function_tool_web_roles) is not PreparedFunctionToolRunRoles
+            or not function_tools
+            or _function_tool_web_roles.profile is not _function_tool_profile
+            or origin != LOCAL_HTTP_COMMAND_ORIGIN
+            or _function_tool_web_roles._surface.command_origin != origin
+            or web_presenter_session_id is None
+            or _function_tool_web_roles._surface.presenter_session_id != web_presenter_session_id
+            or _function_tool_web_roles._surface.authority_scope != authority_scope
+            or web_presenter_preacceptance is not None
+        ):
+            raise commands.AgentSessionConflict("function-tool Web turn preparation is invalid.")
+        function_tool_preparation = _function_tool_web_roles
+    elif function_tools and origin == LOCAL_HTTP_COMMAND_ORIGIN:
+        raise commands.AgentSessionConflict("function-tool Web turn preparation is required.")
     if function_tools:
         if (
             origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -228,7 +265,9 @@ def _submit_turn(
         ):
             raise commands.AgentSessionConflict("function-tool turn selection is invalid.")
         _function_tool_generation_id = validate_uuid("generation_id", _function_tool_generation_id)
-        _function_tool_profile.require_current()
+        # Exact Web roles include the full Profile rebind and presenter checks.
+        # Reuse that one check at each acceptance fence, never a caller callback.
+        function_tool_preparation.require_current()
         model_only_selection = commands._selection_from_record(
             _function_tool_profile.record, model_id=None
         )
@@ -303,7 +342,9 @@ def _submit_turn(
     )
     if function_tools:
         execution_profile = _function_tool_profile.record.document.execution_profile
-        if (execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE) != bool(normalized_attachments):
+        if not function_tool_profile_accepts_artifacts(
+            execution_profile, bool(normalized_attachments)
+        ):
             raise commands.AgentSessionConflict(
                 "Attachments require the exact contextual tool Profile."
             )
@@ -346,6 +387,7 @@ def _submit_turn(
                 commands._attachment_event_payload(item) for item in normalized_attachments
             ],
             "attachment_egress_confirmed": attachment_egress_confirmed,
+            **({"run_defaults": run_limits.request_defaults()} if run_limits is not None else {}),
         },
     )
 
@@ -387,7 +429,23 @@ def _submit_turn(
                     raise commands.AgentSessionUnavailable(
                         "durable turn idempotency is unavailable."
                     )
-                if presenter_binding_allowed:
+                skill_text = "\n".join(text_blocks)
+                if explicit_skill_references(skill_text):
+                    if not (function_tools or sequential_selected):
+                        raise commands.AgentSessionConflict(
+                            "Skills require an Agent Profile; the legacy single-move Profile cannot load them."
+                        )
+                    try:
+                        resolve_explicit_skills(
+                            skill_text,
+                            installed_skills(
+                                service._app_home,
+                                service._plugin_source_roots,
+                            ),
+                        )
+                    except ValueError as exc:
+                        raise commands.AgentSessionConflict(str(exc)) from None
+                if presenter_binding_allowed and not function_tools:
                     if web_presenter_preacceptance is None:
                         raise commands.AgentSessionUnavailable(
                             "trusted Web Shell presenter preacceptance is unavailable."
@@ -402,7 +460,7 @@ def _submit_turn(
                         ) from None
 
                 if function_tools:
-                    _function_tool_profile.require_current()
+                    function_tool_preparation.require_current()
                     current_preset = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
                         selection.preset_id
                     )
@@ -525,7 +583,7 @@ def _submit_turn(
                     event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
                     actor_id=actor_id,
                     source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                    payload=turn_event_payload(
+                    payload=accepted_turn_event_payload(
                         {
                             "turn_id": turn_brane.id,
                             "conversation_id": session_id,
@@ -552,7 +610,8 @@ def _submit_turn(
                             ],
                             "attachment_egress_confirmed": attachment_egress_confirmed,
                             "command_origin": origin,
-                        }
+                        },
+                        run_limits=run_limits,
                     ),
                 )
                 record = turns.insert_queued(
@@ -604,9 +663,7 @@ def _submit_turn(
                         generation_id=_function_tool_generation_id,
                         timestamp=timestamp,
                     )
-                    _function_tool_profile.require_current()
-                    if web_presenter_preacceptance is not None:
-                        web_presenter_preacceptance()
+                    function_tool_preparation.require_current()
     except commands.AgentSessionError:
         raise
     except TransactionOutcomeUnknownError as exc:

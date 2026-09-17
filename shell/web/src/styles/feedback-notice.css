@@ -1,0 +1,56 @@
+.agentic-notice {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  border: 1px solid rgba(107, 214, 220, 0.2);
+  border-radius: 9px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.agentic-notice--error {
+  border-color: rgba(226, 115, 103, 0.24);
+}
+
+.agentic-notice--warning {
+  border-color: color-mix(in srgb, var(--shell-warn) 32%, var(--shell-border));
+}
+
+.agentic-notice__icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 19px;
+  height: 19px;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 850;
+  line-height: 1;
+}
+
+.agentic-notice__message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agentic-notice--working {
+  color: var(--shell-on-accent);
+  background: var(--shell-accent);
+}
+
+.agentic-notice--warning {
+  color: var(--shell-warn);
+  background: var(--shell-warn-bg);
+}
+
+.agentic-notice--error {
+  color: var(--shell-fail);
+  background: var(--shell-fail-bg);
+}
+
+.product-shell[data-theme="light"] .agentic-notice--error {
+  border-color: color-mix(in srgb, var(--shell-fail) 30%, var(--shell-border));
+}

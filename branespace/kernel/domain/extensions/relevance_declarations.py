@@ -86,7 +86,7 @@ class SemanticFacetDeclaration:
     facet_id: str
     stable_brane_type: str
     version_brane_type: str
-    has_version_relation_type: str
+    has_version_relation_type: str | None
     material_kind: SemanticMaterialKind
     material_selector: str
     representation_recipe_id: str
@@ -97,7 +97,6 @@ class SemanticFacetDeclaration:
             "facet_id",
             "stable_brane_type",
             "version_brane_type",
-            "has_version_relation_type",
             "presentable_source_relation_type",
         ):
             object.__setattr__(
@@ -105,9 +104,13 @@ class SemanticFacetDeclaration:
                 field_name,
                 _identifier(f"semantic_facets.{field_name}", getattr(self, field_name)),
             )
-        if self.stable_brane_type == self.version_brane_type:
+        if self.has_version_relation_type is not None:
+            _identifier("semantic_facets.has_version_relation_type", self.has_version_relation_type)
+        if (self.stable_brane_type == self.version_brane_type) != (
+            self.has_version_relation_type is None
+        ):
             raise RelevanceDeclarationValidationError(
-                "semantic_facets stable and version brane types must differ."
+                "immutable semantic facets use the same brane type and no version relation."
             )
         object.__setattr__(self, "material_kind", _material_kind(self.material_kind))
         object.__setattr__(
@@ -199,7 +202,7 @@ def parse_semantic_facet_declarations(
         if not {
             declaration.has_version_relation_type,
             declaration.presentable_source_relation_type,
-        }.issubset(declared_relation_types):
+        }.difference({None}).issubset(declared_relation_types):
             raise RelevanceDeclarationValidationError(
                 "semantic_facets relation roles must also appear in relation_types."
             )

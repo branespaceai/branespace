@@ -20,10 +20,26 @@ request. The protocol reference is the official
 
 Discovery starts at page one and admits a complete catalog of at most 128 tools,
 16 pages and one MiB of total operation traffic. Every definition must fit
-Core's existing closed arguments dialect. Unsupported schema keywords,
-`x-mcp-header`, unsealed output schemas, duplicate tools, cursor cycles and
-observed list changes reject the observation. Icons and annotations supply no
-routing, authority or risk facts. There is no gateway cache.
+Core's existing closed arguments dialect. The gateway removes descriptive
+`title`/`description` schema annotations and recognized root JSON Schema dialect
+declarations (2020-12, 2019-09 and draft-07). It offers only declared object
+properties, closing objects even when the remote schema permits additional
+keys. Supported validation constraints remain intact; unsupported validation
+keywords, `x-mcp-header`, schema-valued additional properties, duplicate tools,
+cursor cycles and observed list changes reject the observation. Tool descriptions
+are bounded to 2048 UTF-8 bytes with an explicit truncation marker.
+
+Advertised `outputSchema` objects, icons and annotations supply no routing,
+authority or risk facts. Output schemas are not sealed or enforced as result
+contracts; invocation results still pass the existing bounded text/JSON contract.
+There is no gateway cache. Version 0.1.3 includes this catalog normalization.
+Version 0.1.4 also preserves finite decimal structured results as labelled JSON
+text, without rounding their numeric tokens. Canonical-compatible results keep
+their existing canonical field. Both paths retain the combined 64 KiB result
+limit and credential checks; rendered text cannot satisfy a sealed result schema.
+This follows the selected revision's [structured-result shape](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content).
+Update the plugin through its normal lifecycle to
+activate these source changes; restarting alone retains staged plugin bytes.
 
 One invocation sends the exact host-selected tool name and canonical arguments.
 The gateway validates the operation's schema before the dispatch marker, adopts
@@ -36,6 +52,13 @@ structured JSON can cross the result contract. Remote errors are correlation
 evidence; they do not prove absence of effects. A post-marker transport, parsing,
 admission or timeout failure raises the fixed `mcp_outcome_unknown` error and is
 never retried.
+
+Version 0.1.2 accepts bounded opaque bearer tokens, including punctuation such
+as colons, using Core's shared HTTP credential validator. Whitespace, controls,
+non-ASCII characters and tokens larger than 8192 bytes remain rejected. The
+token is sent unchanged only after the same dispatch and authority checks.
+Update Core and activate this plugin version together; previously staged
+runtime artifacts are immutable and are not replaced by restarting Core.
 
 Production transport accepts only one fixed public HTTPS endpoint with an exact
 nonempty path. It rechecks all observed A/AAAA addresses before each connection,

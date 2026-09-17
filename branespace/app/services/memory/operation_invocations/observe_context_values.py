@@ -181,6 +181,13 @@ class _MemoryObserveContextControllerProtocol(Protocol):
         kwargs: dict[str, object],
     ) -> Any: ...
 
+    def _infer_retention_structured(
+        self,
+        *,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> Any: ...
+
     def _embed_documents(
         self,
         *,
@@ -290,14 +297,28 @@ class _MemoryObserveEmbedDocuments:
         return "<Memory observe document embedding callback>"
 
 
-class _MemoryObserveProviderContext:
+class _MemoryObserveInferRetentionStructured:
+    """One-shot structured result callback with a presealed model target."""
+
+    __slots__ = ("__controller",)
+
+    def __init__(self, controller: _MemoryObserveContextControllerProtocol) -> None:
+        self.__controller = controller
+
+    def __call__(self, *args: object, **kwargs: object) -> Any:
+        return self.__controller._infer_retention_structured(args=args, kwargs=kwargs)
+
+    def __repr__(self) -> str:
+        return "<Memory observe structured retention callback>"
+
+
+class _MemoryObserveSharedProviderContext:
     """Narrow Memory-only context with no generic provider facilities."""
 
     __slots__ = (
         "__causal_exclusion_id",
         "__embed_documents",
         "__embedding_generation",
-        "__infer_retention",
         "__memory_scope_id",
         "__observation_id",
         "__operation_binding_digest",
@@ -318,7 +339,6 @@ class _MemoryObserveProviderContext:
         self.__observation_id = observation_id
         self.__operation_binding_digest = operation_binding_digest
         self.__provider_database = _MemoryObserveProviderDatabase(controller)
-        self.__infer_retention = _MemoryObserveInferRetention(controller)
         self.__embed_documents = _MemoryObserveEmbedDocuments(controller)
         self.__embedding_generation = _MemoryObserveEmbeddingGeneration(controller)
 
@@ -343,10 +363,6 @@ class _MemoryObserveProviderContext:
         return self.__provider_database
 
     @property
-    def infer_retention(self) -> _MemoryObserveInferRetention:
-        return self.__infer_retention
-
-    @property
     def embed_documents(self) -> _MemoryObserveEmbedDocuments:
         return self.__embed_documents
 
@@ -356,6 +372,30 @@ class _MemoryObserveProviderContext:
 
     def __repr__(self) -> str:
         return "<Memory observe provider context>"
+
+
+class _MemoryObserveProviderContext(_MemoryObserveSharedProviderContext):
+    __slots__ = ("__infer_retention",)
+
+    def __init__(self, *, controller: _MemoryObserveContextControllerProtocol, **fields) -> None:
+        super().__init__(controller=controller, **fields)
+        self.__infer_retention = _MemoryObserveInferRetention(controller)
+
+    @property
+    def infer_retention(self) -> _MemoryObserveInferRetention:
+        return self.__infer_retention
+
+
+class _MemoryObserveStructuredProviderContext(_MemoryObserveSharedProviderContext):
+    __slots__ = ("__infer_retention_structured",)
+
+    def __init__(self, *, controller: _MemoryObserveContextControllerProtocol, **fields) -> None:
+        super().__init__(controller=controller, **fields)
+        self.__infer_retention_structured = _MemoryObserveInferRetentionStructured(controller)
+
+    @property
+    def infer_retention_structured(self) -> _MemoryObserveInferRetentionStructured:
+        return self.__infer_retention_structured
 
 
 def _inspect_current_participant(
@@ -450,6 +490,9 @@ def _child_failure_state(state: str) -> str:
         "unavailable": "unavailable",
         "request_invalid": "response_invalid",
         "provider_failed": "provider_failed",
+        "max_output_tokens": "provider_failed",
+        "provider_stopped": "provider_failed",
+        "refused": "provider_failed",
         "response_invalid": "response_invalid",
         "outcome_unknown": "outcome_unknown",
     }.get(state, "unavailable")

@@ -3,6 +3,10 @@
 from typing import Protocol
 
 
+class OAuthEndpointPresenterUnavailable(RuntimeError):
+    """A setup request was denied before any review or effect was admitted."""
+
+
 class OAuthCallbackEndpoint(Protocol):
     def consume_callback(self, *, query: bytes, scheme: str, authority: bytes) -> None: ...
 

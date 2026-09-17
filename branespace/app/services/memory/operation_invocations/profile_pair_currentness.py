@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from branespace.app.services.memory.operation_authority.authority_checks import (
-    _inspect_memory_observe_plan_authority,
-    _inspect_memory_recall_plan_authority,
+    _inspect_memory_plan_snapshot_authority,
     _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
@@ -153,25 +152,39 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         ):
             return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
         try:
+            self.__require_host_structure()
+            capsules = self.__phase_custodies(
+                recall_phase=recall_phase,
+                observe_phase=observe_phase,
+            )
+            authority_states = (
+                _inspect_memory_plan_snapshot_authority(
+                    app_home=self.__app_home,
+                    snapshot=self.__execution_identity._snapshot_for_plan(self.__recall_plan),
+                    plan=self.__recall_plan,
+                ),
+                _inspect_memory_plan_snapshot_authority(
+                    app_home=self.__app_home,
+                    snapshot=self.__execution_identity._snapshot_for_plan(self.__observe_plan),
+                    plan=self.__observe_plan,
+                ),
+            )
+            # The grant readers are local, callback-free snapshot reads. Refresh
+            # published dependencies afterward so committed changes are seen.
             self.__revalidate_host_and_outer()
             self.__revalidate_phases(
                 recall_phase=recall_phase,
                 observe_phase=observe_phase,
             )
-            authority_states = (
-                _inspect_memory_recall_plan_authority(
-                    app_home=self.__app_home,
-                    plan=self.__recall_plan,
-                ),
-                _inspect_memory_observe_plan_authority(
-                    app_home=self.__app_home,
-                    plan=self.__observe_plan,
-                ),
-            )
-            self.__revalidate_phases(
+            current_capsules = self.__phase_custodies(
                 recall_phase=recall_phase,
                 observe_phase=observe_phase,
             )
+            if any(
+                current is not captured
+                for current, captured in zip(current_capsules, capsules, strict=True)
+            ):
+                raise _unavailable()
             self.__execution_identity._revalidate_pair_structure(
                 recall_plan=self.__recall_plan,
                 observe_plan=self.__observe_plan,
@@ -192,6 +205,49 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
         ):
             return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
         return _MemoryOperationAuthorityInspectionState.READY
+
+    def __phase_custodies(
+        self,
+        *,
+        recall_phase: _MemoryProfileCoordinationCurrentnessPhase,
+        observe_phase: _MemoryProfileCoordinationCurrentnessPhase,
+    ) -> tuple[object, object]:
+        common = (
+            self.__app_home,
+            self.__source_roots,
+            self.__mounted_runtime,
+            self.__pair_identity,
+            self.__execution_identity,
+        )
+        return (
+            self.__recall._profile_pair_phase_custody(
+                snapshot=(*common, self.__recall_plan), phase=recall_phase.value
+            ),
+            self.__observe._profile_pair_phase_custody(
+                snapshot=(*common, self.__observe_plan), phase=observe_phase.value
+            ),
+        )
+
+    def __require_host_structure(self) -> None:
+        if (
+            resolve_home(self.__app_home) != self.__app_home
+            or any(root.resolve() != root for root in self.__source_roots)
+            or len(self.__source_roots) != len(set(self.__source_roots))
+        ):
+            raise _unavailable()
+        self.__execution_identity._revalidate_pair_structure(
+            recall_plan=self.__recall_plan,
+            observe_plan=self.__observe_plan,
+        )
+        loading_result = self.__mounted_runtime.loading_result_for_host(
+            app_home=self.__app_home,
+            source_roots=self.__source_roots,
+        )
+        if (
+            type(loading_result) is not PluginRuntimeLoadingResult
+            or loading_result is not self.__mounted_runtime.loading_result
+        ):
+            raise _unavailable()
 
     def __revalidate_phases(
         self,
@@ -222,8 +278,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             or len(self.__source_roots) != len(set(self.__source_roots))
         ):
             raise _unavailable()
-        self.__execution_identity._revalidate_currentness()
-        self.__execution_identity._revalidate_pair_structure(
+        self.__execution_identity._revalidate_pair(
             recall_plan=self.__recall_plan,
             observe_plan=self.__observe_plan,
         )

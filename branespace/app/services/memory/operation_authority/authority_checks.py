@@ -91,6 +91,54 @@ class _MemoryOperationAuthorityInspectionState(_StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+def _memory_plan_grant_expectations(plan):
+    """Derive immutable-plan expectations once, before snapshot publication."""
+    if type(plan) not in (_PreparedMemoryRecallPlan, _PreparedMemoryObservePlan):
+        raise ValueError
+    plan.__post_init__()
+    expectations = []
+    for participant in plan.participants:
+        participant.__post_init__()
+        dependency = participant.selection.dependency
+        if type(plan) is _PreparedMemoryRecallPlan:
+            _resolve_memory_recall_execution_profile(participant=participant)
+            expectations.append(_memory_recall_grant_expectation(participant))
+            embedding = dependency.query_embedding
+        else:
+            profile = _resolve_memory_observe_execution_profile(participant=participant)
+            if not profile.persistence_admitted:
+                continue
+            expectations.append(_memory_observe_grant_expectation(participant))
+            if dependency.retention_inference is not None:
+                expectations.append(
+                    _retention_inference_grant_expectation(dependency.retention_inference)
+                )
+            embedding = dependency.document_embedding
+        if embedding is not None:
+            expectations.append(_embedding_grant_expectation(embedding))
+    return tuple(expectations)
+
+
+def _inspect_memory_plan_snapshot_authority(*, app_home, snapshot, plan):
+    """Read current grants using this exact published plan's captured scopes."""
+    from .prepared_pair_snapshot import _PreparedMemoryPlanSnapshot
+
+    try:
+        if snapshot is None:
+            if type(plan) is _PreparedMemoryRecallPlan:
+                return _inspect_memory_recall_plan_authority(app_home=app_home, plan=plan)
+            if type(plan) is _PreparedMemoryObservePlan:
+                return _inspect_memory_observe_plan_authority(app_home=app_home, plan=plan)
+            raise ValueError
+        if type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan:
+            raise ValueError
+        return _inspect_exact_memory_plan_authority(
+            app_home=app_home, expectations=snapshot._expectations()
+        )
+    except Exception:
+        return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
+
+
 def _inspect_memory_observe_plan_authority(
     *,
     app_home: _Path,

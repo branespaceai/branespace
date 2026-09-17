@@ -761,6 +761,7 @@ class AgentSessionService:
         preset_revision: str,
         sequential_preset_id: str | None = None,
         sequential_preset_revision: str | None = None,
+        run_defaults: Mapping[str, Any] | None = None,
         web_presenter_session_id: str | None = None,
         web_presenter_preacceptance: Callable[[], None] | None = None,
         model_id: str | None,
@@ -781,6 +782,7 @@ class AgentSessionService:
             preset_revision=preset_revision,
             sequential_preset_id=sequential_preset_id,
             sequential_preset_revision=sequential_preset_revision,
+            run_defaults=run_defaults,
             web_presenter_session_id=web_presenter_session_id,
             web_presenter_preacceptance=web_presenter_preacceptance,
             model_id=model_id,
@@ -1303,6 +1305,11 @@ class AgentSessionService:
         self._require_ready()
         timestamp = _timestamp_milliseconds(self._clock())
         try:
+            # An idle poll must not take a writer lock. The claim below repeats
+            # the queue read under the writer before changing any turn state.
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                if SQLiteAgentSessionTurnStore(connection).next_queued() is None:
+                    return None
             with closing(connect_database(database_path(self._app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
                 events = SQLiteEventStore(connection)

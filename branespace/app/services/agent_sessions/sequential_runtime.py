@@ -78,11 +78,15 @@ from branespace.app.services.sequential_agent_run_composition_presets.legacy_com
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.conversation_agent_turns.run_limits import (
+    read_sequential_conversation_run_limits,
+)
 from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     SQLiteAgentSessionTurnStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
+    connect_readonly_database,
     database_path,
 )
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
@@ -119,6 +123,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunPrepareRequest,
     SequentialRunSupervisedChallengeState,
 )
+from branespace.kernel.domain.agents.session_run_limits import SequentialConversationRunLimits
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
@@ -139,11 +144,7 @@ _NATIVE_TOOL_PRESET_FIELDS = (
     "web_search_provider_plugin_id",
     "web_search_model_id",
 )
-_COMPUTER_ALLOWANCE = 16
 _DELEGATION_LIFETIME_SECONDS = 1_800
-_WEB_PRESENTER_MINIMUM_REMAINING_SECONDS = (
-    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS + _DELEGATION_LIFETIME_SECONDS
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,6 +208,7 @@ class AgentSessionSequentialControl(Protocol):
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
     ) -> str | None: ...
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None: ...
@@ -304,9 +306,16 @@ class ProductionAgentSessionSequentialRunner:
                 state="unavailable",
                 reason_code="web_operation_presenter_unavailable",
             )
+        try:
+            run_limits = self._run_limits(claimed)
+        except Exception:
+            return AgentSessionSequentialRunResult(
+                state="unavailable", reason_code="sequential_run_preparation_unavailable"
+            )
         if (
             self._resolve_web_presenter_session(
                 web_presenter_session_id=web_presenter_session_id,
+                delegation_lifetime_seconds=run_limits.delegation_lifetime_seconds,
             )
             is None
         ):
@@ -358,8 +367,7 @@ class ProductionAgentSessionSequentialRunner:
                         "executable": "/usr/bin/env",
                     }
                 ],
-                "computer_allowance": _COMPUTER_ALLOWANCE,
-                "delegation_lifetime_seconds": _DELEGATION_LIFETIME_SECONDS,
+                **run_limits.payload(),
                 "request": request_payload,
             }
             if tools_profile:
@@ -521,11 +529,13 @@ class ProductionAgentSessionSequentialRunner:
         web_presenter_session_id: str,
         shell_origin: str,
         authority_scope: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
     ) -> str | None:
         if shell_origin != self._shell_origin or authority_scope != self._authority_scope:
             return None
         presenter = self._resolve_web_presenter_session(
             web_presenter_session_id=web_presenter_session_id,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
         )
         return None if presenter is None else presenter.presenter_session_id
 
@@ -533,15 +543,27 @@ class ProductionAgentSessionSequentialRunner:
         self,
         *,
         web_presenter_session_id: str,
+        delegation_lifetime_seconds: int = _DELEGATION_LIFETIME_SECONDS,
     ) -> WebShellPresenterSessionBinding | None:
+        limits = SequentialConversationRunLimits(
+            delegation_lifetime_seconds=delegation_lifetime_seconds
+        )
         return self._presenter_registry.resolve_active_successor(
             presenter_session_id=web_presenter_session_id,
             shell_origin=self._shell_origin,
             actor_id=SEQUENTIAL_RUN_ACTOR_ID,
             authority_scope=self._authority_scope,
             host_generation_id=self._host_generation_id,
-            minimum_remaining_seconds=_WEB_PRESENTER_MINIMUM_REMAINING_SECONDS,
+            minimum_remaining_seconds=(
+                SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS + limits.delegation_lifetime_seconds
+            ),
         )
+
+    def _run_limits(self, claimed, *, connection=None):
+        if connection is not None:
+            return read_sequential_conversation_run_limits(connection, claimed=claimed)
+        with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+            return read_sequential_conversation_run_limits(connection, claimed=claimed)
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None:
         with self._lock:
@@ -637,6 +659,11 @@ class ProductionAgentSessionSequentialRunner:
             or prepare_request.payload["agent_provider_id"] != claimed.selection.agent_provider_id
             or prepare_request.payload["model_provider_id"] != claimed.selection.model_provider_id
             or prepare_request.payload["model_id"] != claimed.selection.model_id
+            or {
+                name: prepare_request.payload[name]
+                for name in ("computer_allowance", "delegation_lifetime_seconds")
+            }
+            != self._run_limits(claimed, connection=connection).payload()
             or prepare_request.payload["resource_reference"]
             != self._resolve_computer_resource_reference(preset)
             or (

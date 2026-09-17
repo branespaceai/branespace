@@ -6,7 +6,6 @@ credential custody and response capture. This adapter grants or settles none.
 
 from __future__ import annotations
 
-import re
 import time
 from threading import current_thread
 
@@ -29,6 +28,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
     identity,
     value_digest,
 )
+from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 
 class OAuthResourceTransportUnavailable(RuntimeError):
@@ -178,11 +178,7 @@ class _ApprovedResourceAddress:
             connection = open_oauth_pinned_connection(self._pin, remaining=self._remaining)
             self._recheck_pin()
             bearer = self._read()
-            if (
-                type(bearer) is not str
-                or not 1 <= len(bearer) <= 8192
-                or re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", bearer) is None
-            ):
+            if not is_http_bearer_credential(bearer):
                 raise OAuthResourceTransportUnavailable
             parsed = require_protected_resource_target(target, endpoint=target.partition("?")[0])
             path = parsed.path + ("?" + parsed.query if parsed.query else "")

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )
@@ -44,6 +45,8 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+    MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    MODEL_INFER_STRUCTURED_CONTRACT_ID,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -53,6 +56,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
 __all__: tuple[str, ...] = ()
 
@@ -115,7 +119,8 @@ def _resolve_memory_retention_dependency_from_settings(
             runtime_snapshot,
             model_provider.provider_plugin_id,
         )
-        model_contract = _exact_sidecar(runtime_snapshot, model_provider.provider_id)
+        accepted = _accepted_retention_contracts(runtime_snapshot, memory_activation, source_roots)
+        model_contract = _exact_sidecar(runtime_snapshot, model_provider.provider_id, accepted)
         model_authority = _exact_model_authority(
             runtime_snapshot,
             model_provider.provider_id,
@@ -255,6 +260,7 @@ def _exact_activation(
 def _exact_sidecar(
     runtime: PluginRuntimeLoadingResult,
     provider_id: str,
+    accepted: frozenset[tuple[str, str, str]],
 ) -> ProviderContractSidecarResult:
     matches = tuple(
         sidecar
@@ -263,13 +269,52 @@ def _exact_sidecar(
             sidecar.provider_id == provider_id
             and sidecar.capability_name == MODEL_INFER_CAPABILITY_NAME
             and sidecar.steward_plugin_id == MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
-            and sidecar.contract_id == MODEL_INFER_CONTRACT_ID
-            and sidecar.contract_digest == MODEL_INFER_CONTRACT_DIGEST
+            and (sidecar.steward_plugin_id, sidecar.contract_id, sidecar.contract_digest)
+            in accepted
         )
     )
     if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:
         raise _unavailable()
     return matches[0]
+
+
+def _accepted_retention_contracts(
+    runtime: PluginRuntimeLoadingResult,
+    memory_activation: ActivatedPluginManifestDigest,
+    source_roots: tuple[Path, ...],
+) -> frozenset[tuple[str, str, str]]:
+    discovery = runtime._published_source_discovery
+    if discovery is None:
+        discovery = discover_source_plugins(source_roots)
+    records = tuple(
+        record for record in discovery.records if record.manifest.id == memory_activation.plugin_id
+    )
+    if (
+        len(records) != 1
+        or manifest_contract_digest(records[0].manifest) != memory_activation.manifest_digest
+    ):
+        raise _unavailable()
+    supported = {
+        (
+            MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+            MODEL_INFER_CONTRACT_ID,
+            MODEL_INFER_CONTRACT_DIGEST,
+        ),
+        (
+            MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+            MODEL_INFER_STRUCTURED_CONTRACT_ID,
+            MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+        ),
+    }
+    accepted = frozenset(
+        (reference.steward_plugin_id, reference.contract_id, reference.contract_digest)
+        for requirement in records[0].manifest.capabilities.contract_requirements
+        if requirement.name == MODEL_INFER_CAPABILITY_NAME
+        for reference in requirement.accepts
+    )
+    if not accepted.intersection(supported):
+        raise _unavailable()
+    return accepted.intersection(supported)
 
 
 def _exact_model_authority(

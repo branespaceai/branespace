@@ -19,6 +19,8 @@ export const SOURCE = UUID("8");
 export const TOOL_OPTIONS: readonly FunctionToolOption[] = [
   {
     bindingId: UUID("3"),
+    selectionKey: `sha256:${"3".repeat(64)}`,
+    reviewDigest: `sha256:${"5".repeat(64)}`,
     sourceClass: "typed_capability",
     sourceId: "fixture.notes.read",
     providerId: "fixture.notes.default",
@@ -34,6 +36,8 @@ export const TOOL_OPTIONS: readonly FunctionToolOption[] = [
   },
   {
     bindingId: UUID("4"),
+    selectionKey: `sha256:${"4".repeat(64)}`,
+    reviewDigest: `sha256:${"6".repeat(64)}`,
     sourceClass: "remote_mcp",
     sourceId: SOURCE,
     providerId: "fixture.mcp.default",

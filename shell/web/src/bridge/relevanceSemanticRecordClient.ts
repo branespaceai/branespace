@@ -260,6 +260,7 @@ function projection(options: {
     state: records.length === 0 ? "empty" : "ready",
     federationState: options.state,
     focusSessionId: options.focusSessionId,
+    focusVersionId: options.federation.focusVersionId,
     focusTurnId: options.focusTurnId,
     projectionIdentity: [
       options.federation.algorithmDigest,
@@ -436,6 +437,12 @@ function lineageAdmitsRecord(
 
 function classifyQueryFailure(error: unknown): SpatialRelevanceQueryError {
   if (error instanceof SpatialRelevanceQueryError) return error;
+  if (error instanceof ApiClientError && error.status === 423) {
+    return new SpatialRelevanceQueryError(
+      "indexing_needs_attention",
+      "Related-item indexing is paused after an unconfirmed request.",
+    );
+  }
   if (error instanceof ApiClientError && error.status === 403) {
     return new SpatialRelevanceQueryError(
       "permission_needed",

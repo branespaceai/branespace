@@ -52,7 +52,6 @@ class McpTransportTests(unittest.TestCase):
     def test_endpoint_and_all_dns_answers_fail_closed_before_dispatch(self):
         for endpoint in (
             "http://mcp.example/mcp",
-            "https://mcp.example",
             "https://mcp.example:0/mcp",
             "https://user@mcp.example/mcp",
             "https://mcp.example/mcp?",
@@ -130,6 +129,17 @@ class McpTransportTests(unittest.TestCase):
                 self.assertRaises(self.http.TransportRejected),
             ):
                 self.http.prepare_endpoint("https://mcp.example/mcp", self.http.Budget())
+
+    def test_root_resource_uses_slash_on_the_http_wire(self):
+        with fault_server(self.http, lambda body, _: reply(body, {"content": []})) as seen:
+            context = Context("none")
+            context.endpoint_projection = type(context.endpoint_projection)(
+                dict(context.endpoint_projection.payload) | {"endpoint": "https://mcp.example"}
+            )
+            self.handlers["mcp.tool.invoke"](request(), context)
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(seen[0][0], "/")
+            self.assertNotIn("Authorization", seen[0][1])
 
     def test_changed_dns_fails_before_marker_token_or_socket_and_never_falls_back(self):
         changed = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("8.8.4.4", 443))]

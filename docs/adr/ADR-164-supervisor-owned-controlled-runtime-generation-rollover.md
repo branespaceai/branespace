@@ -248,12 +248,12 @@ verification retry. It remains locked and requires a full Branespace process
 restart before protected work can continue; a page reload alone cannot discharge
 an unknown commit against the same mounted runtime.
 
-If authority renewal, replacement readiness, or exact runtime verification
-cannot complete, the Shell presents an actionable fail-closed state. It must
-not report the plugin, Profile, or provider as ready merely because durable
-lifecycle state changed or one response appeared successful. Direct
-development v1 authority has no managed generation witness: it executes the
-ordinary command and reports the explicit manual-development restart result.
+If authority renewal, replacement readiness, or exact runtime verification cannot complete, the Shell presents an actionable fail-closed state.
+It must not report the plugin, Profile, or provider as ready merely because durable lifecycle state changed or one response appeared successful.
+Clarified 2026-09-13: direct development retains manual runtime ownership even with ADR-162 v2 browser recovery.
+First-party Shell composition distinguishes development from installed runtime independently of credential version.
+Only development may release its exact hold for a definite manual-development result; this never claims runtime readiness.
+Ambiguous results or failed hold cleanup remain locked in both modes. Installed manual replies remain deployment mismatches.
 
 ### Boundary
 

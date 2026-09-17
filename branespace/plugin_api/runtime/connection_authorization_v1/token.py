@@ -12,11 +12,13 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthTokenRefreshRequest,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+    MAX_SCOPE_COUNT,
     bounded_value,
     parse_protocol_json,
     record,
     text,
 )
+from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 from ._private import _PrivateValue
 
@@ -41,7 +43,7 @@ def canonical_scopes(value):
         _invalid()
     fields = [] if value == "" else value.split(" ")
     if (
-        len(fields) > 64
+        len(fields) > MAX_SCOPE_COUNT
         or len(set(fields)) != len(fields)
         or any(_SCOPE.fullmatch(s) is None for s in fields)
     ):
@@ -176,11 +178,7 @@ def parse_token_response(*, status, body, requested_scopes):
         ):
             _invalid()
         access = v.get("access_token")
-        if (
-            type(access) is not str
-            or len(access) > 8192
-            or re.fullmatch(r"[A-Za-z0-9\-._~+/]+=*", access) is None
-        ):
+        if not is_http_bearer_credential(access):
             _invalid()
         refresh = v.get("refresh_token")
         if "refresh_token" in v:

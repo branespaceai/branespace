@@ -33,6 +33,8 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
+    MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
+    MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
     selected_model_id,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
@@ -44,6 +46,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
 )
@@ -61,6 +64,9 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_RESPONSE_CONTRACT_INVALID_REASON,
     MODEL_RESPONSE_ERROR_TYPE,
     MODEL_RESPONSE_VALID_REASON,
+    MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON,
+    MODEL_RESULT_PROVIDER_STOPPED_REASON,
+    MODEL_RESULT_REFUSED_REASON,
     model_invocation_started_payload,
     model_invocation_terminal_payload,
 )
@@ -77,6 +83,9 @@ _TERMINAL_REASONS = frozenset(
     {
         MODEL_INVOCATION_RECORD_FAILED_REASON,
         MODEL_RESPONSE_VALID_REASON,
+        MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON,
+        MODEL_RESULT_PROVIDER_STOPPED_REASON,
+        MODEL_RESULT_REFUSED_REASON,
         MODEL_PROVIDER_FAILED_REASON,
         MODEL_RESPONSE_CONTRACT_INVALID_REASON,
         MODEL_GENERIC_RESPONSE_INVALID_REASON,
@@ -326,9 +335,12 @@ def record_model_invocation_terminal_event_in_current_transaction(
 
 
 def _response_schema_id(request_schema_id: str) -> str:
+    if request_schema_id == MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID:
+        return MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID
     if request_schema_id in (
         MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
         MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
+        MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     ):
         return MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
     return MODEL_INFER_RESPONSE_SCHEMA_ID

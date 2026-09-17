@@ -18,6 +18,11 @@ Amends: ADR-013, ADR-156, ADR-158
 Builds on ADR-008, ADR-010, ADR-016, ADR-023, ADR-028, ADR-034, ADR-040, ADR-064,
 ADR-074, ADR-079, ADR-117, ADR-118, ADR-121, ADR-150, ADR-154, and ADR-157.
 
+In-place amended on 2026-09-10 to apply the existing host maintenance boundary
+to canonical immutable messages and their archive/restore/delete change feed.
+The source adapter owns canonical materialization; providers own vector storage
+and physical index maintenance, including bounded model-free compaction.
+
 ## Context
 
 ADR-156 requires durable, restart-safe projection work but leaves the phrase
@@ -37,6 +42,13 @@ writes, and deferral have materially different failure and authority semantics. 
 decision is independent of HNSW, pgvector, one model, one plugin, or one endpoint.
 
 ## Decision
+
+In-place amendment on 2026-09-10: Core-owned immutable message sources use the
+same host projection Jobs, generation custody, embedding authority, and worker
+contract as domain-record sources. Their rebuildable, contiguous mutation feed
+includes accepted input, published output, and archive/restore/deletion
+eligibility changes. A source adapter supplies canonical material and validates
+references; it does not select a scoring algorithm or own another vector index.
 
 Relevance projection maintenance follows the effective ADR-156 placement. It has exactly two ownership regimes:
 

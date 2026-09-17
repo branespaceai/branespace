@@ -16,6 +16,7 @@ from branespace.app.services.plugin_runtime.queries import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
 from branespace.data_layer.sqlite.authorizations.resource_use import require_recipient_current
+from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -256,6 +257,165 @@ def _resolve(
         raise ValueError("oauth_resource_authorization_unavailable")
     connection_id = (selection if typed_origin is None else typed_origin).connection_id
     snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+    return _resolve_snapshot(
+        database=database,
+        transactions=transactions,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+        selection=selection,
+        snapshot=snapshot,
+        admission=admission,
+        maintenance=maintenance,
+        typed_origin=typed_origin,
+    )
+
+
+def _resolve_catalog_dispatch_snapshot(
+    *, database, transactions, home, roots, mounted, selection, expected
+):
+    """Own dispatch and recipient validation in the caller's final SQLite read."""
+    _require_catalog_read(database, selection)
+    current, snapshot, metadata = SQLiteCatalogOperationStore(
+        database, transactions=transactions
+    ).require_oauth_dispatch_current(expected)
+    resource = _resolve_catalog_authorization(
+        database=database,
+        transactions=transactions,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+        selection=selection,
+        snapshot=snapshot,
+        metadata=metadata,
+        maintenance=False,
+    )
+    return current, resource
+
+
+def _resolve_saved_catalog_snapshot(
+    *,
+    database,
+    transactions,
+    home,
+    roots,
+    mounted,
+    selection,
+    revision,
+    readiness_revision=None,
+    maintenance=False,
+):
+    """Own saved lineage and recipient validation in one final SQLite read."""
+    _require_catalog_read(database, selection)
+    journal, current_revision, readiness, authorization = SQLiteCatalogOperationStore(
+        database, transactions=transactions
+    ).saved_observation_with_readiness_and_authorization(
+        revision, readiness_revision=readiness_revision
+    )
+    snapshot, metadata = authorization
+    resource = _resolve_catalog_authorization(
+        database=database,
+        transactions=transactions,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+        selection=selection,
+        snapshot=snapshot,
+        metadata=metadata,
+        maintenance=maintenance,
+    )
+    return journal, current_revision, readiness, resource
+
+
+def _require_catalog_read(database, selection):
+    if (
+        not database.in_transaction
+        or selection.endpoint_projection.payload["authentication_class"] != "oauth_bearer"
+    ):
+        raise ValueError("oauth_resource_authorization_unavailable")
+
+
+def _resolve_catalog_authorization(
+    *, database, transactions, home, roots, mounted, selection, snapshot, metadata, maintenance
+):
+    # Both private callers above first obtain this snapshot from the canonical
+    # catalog reader, which also checks every recipient resource lineage. No
+    # intervening transaction or provider callback can replace that read. Only
+    # the remaining application joins belong here; no authority is cached.
+    store = SQLiteAuthorizationCeremonyStore(
+        database,
+        transactions=transactions,
+        require_parents_current=_inspection_only,
+        require_presenter_decision=_inspection_only,
+        require_coordinator_start=_inspection_only,
+    )
+    if (
+        store.authorization_id_for_connection(
+            selection.connection_id, OAUTH_AUTHORIZATION_PROFILE_ID
+        )
+        != snapshot.authorization_id
+    ):
+        raise ValueError("oauth_resource_authorization_unavailable")
+    authorization = _resolve_resource_inputs(
+        database=database,
+        transactions=transactions,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+        selection=selection,
+        snapshot=snapshot,
+        admission=False,
+        maintenance=maintenance,
+    )
+    if authorization.metadata.payload != metadata:
+        raise ValueError("oauth_resource_authorization_stale")
+    return authorization
+
+
+def _resolve_snapshot(
+    *,
+    database,
+    transactions,
+    home,
+    roots,
+    mounted,
+    selection,
+    snapshot,
+    admission,
+    maintenance=False,
+    typed_origin=None,
+):
+    """Apply the complete resource joins to a canonical read owned by this call."""
+    resource = _resolve_resource_inputs(
+        database=database,
+        transactions=transactions,
+        home=home,
+        roots=roots,
+        mounted=mounted,
+        selection=selection,
+        snapshot=snapshot,
+        admission=admission,
+        maintenance=maintenance,
+        typed_origin=typed_origin,
+    )
+    require_recipient_current(database, transactions, snapshot.pointer["binding_digest"])
+    return resource
+
+
+def _resolve_resource_inputs(
+    *,
+    database,
+    transactions,
+    home,
+    roots,
+    mounted,
+    selection,
+    snapshot,
+    admission,
+    maintenance=False,
+    typed_origin=None,
+):
+    """Join source/runtime/credential inputs; the owning reader checks recipient history."""
     if (
         snapshot is None
         or snapshot.lifecycle.state not in (("ready", "refreshing") if maintenance else ("ready",))
@@ -335,6 +495,7 @@ def _resolve(
         home=home,
         plugin_source_roots=roots,
         runtime=runtime,
+        _mounted_runtime=mounted,
         source_id=source["source_id"],
         revision=source["source_revision"],
         consumer_class=source["consumer_class"],
@@ -360,7 +521,6 @@ def _resolve(
         metadata.payload["granted_scopes"]
     ):
         raise ValueError("oauth_resource_authorization_stale")
-    require_recipient_current(database, transactions, pointer["binding_digest"])
     recipient = recipient_acceptance(binding=binding, approval=approval, selection=inputs.selection)
     commitments = resource_commitments(
         binding=binding, approval=approval, selection=inputs.selection

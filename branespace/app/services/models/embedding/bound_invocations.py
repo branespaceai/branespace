@@ -22,10 +22,15 @@ from branespace.app.services.capabilities.invocations.queries import (
 from branespace.app.services.plugin_runtime import (
     ActiveProviderInspectionResult,
     PluginRuntimeLoadingResult,
+    PluginRuntimeLoadState,
     handler_ready_active_capabilities,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
+)
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -183,6 +188,8 @@ class _BoundModelEmbeddingInvocationResult:
 class _CurrentEmbeddingChild:
     state: _CurrentEmbeddingChildState
     runtime: PluginRuntimeLoadingResult | None = field(default=None, repr=False)
+    _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
+    _child: object | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -294,6 +301,7 @@ def _invoke_presealed_model_embedding(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         child=child,
+        _previous=current,
     )
     if current.state is not _CurrentEmbeddingChildState.READY:
         return _terminal_revalidation_failure(
@@ -316,16 +324,18 @@ def _invoke_presealed_model_embedding(
             authority_denied=authority_denied,
         )
 
-    final_grant_state = _exact_grant_state(
+    current = _inspect_current_embedding_child(
         app_home=resolved_home,
+        plugin_source_roots=source_roots,
         child=child,
+        _previous=current,
     )
-    if final_grant_state is not _CurrentEmbeddingChildState.READY:
+    if current.state is not _CurrentEmbeddingChildState.READY:
         return _terminal_revalidation_failure(
             app_home=resolved_home,
             prepared=prepared,
             event_context=event_context,
-            authority_denied=final_grant_state is _CurrentEmbeddingChildState.DENIED,
+            authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
         )
 
     try:
@@ -337,6 +347,7 @@ def _invoke_presealed_model_embedding(
                 plugin_source_roots=source_roots,
                 child=child,
                 outer_revalidation=pre_provider_revalidation,
+                _previous=current,
             ),
         )
     except Exception:
@@ -393,6 +404,7 @@ def _bound_operation_is_current(
     plugin_source_roots: tuple[Path, ...],
     child: _PresealedModelEmbeddingChild,
     outer_revalidation: Callable[[], str | None],
+    _previous: _CurrentEmbeddingChild | None = None,
 ) -> bool:
     if not _outer_operation_is_current(outer_revalidation):
         return False
@@ -400,6 +412,7 @@ def _bound_operation_is_current(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         child=child,
+        _previous=_previous,
     )
     return (
         current.state is _CurrentEmbeddingChildState.READY
@@ -420,13 +433,22 @@ def _inspect_current_embedding_child(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     child: _PresealedModelEmbeddingChild,
+    _previous: _CurrentEmbeddingChild | None = None,
 ) -> _CurrentEmbeddingChild:
     try:
         _validate_child(child)
-        runtime = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=plugin_source_roots,
-        )
+        if _previous is not None and _previous._child is not child:
+            raise ValueError
+        publication = None if _previous is None else _previous._publication
+        if publication is None:
+            runtime = load_plugin_runtime_providers(
+                home=app_home, plugin_source_roots=plugin_source_roots
+            )
+        else:
+            runtime = _previous.runtime
+            publication._require_current(
+                runtime_snapshot=runtime, home=app_home, plugin_source_roots=plugin_source_roots
+            )
         if (
             type(runtime) is not PluginRuntimeLoadingResult
             or runtime_admission_unavailable_reason(
@@ -500,9 +522,28 @@ def _inspect_current_embedding_child(
     )
     if grant_state is not _CurrentEmbeddingChildState.READY:
         return _CurrentEmbeddingChild(grant_state)
+    if publication is None:
+        selected = (child.binding.caller_plugin_id, child.binding.provider_plugin_id)
+        loaded = {
+            item.plugin_id
+            for item in runtime.plugin_results
+            if item.state is PluginRuntimeLoadState.LOADED
+        }
+        if set(selected).issubset(loaded):
+            try:
+                publication = _capture_published_runtime_participant(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    runtime_snapshot=runtime,
+                    selected_plugin_ids=selected,
+                )
+            except OSError, RuntimeError, TypeError, ValueError:
+                return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
     return _CurrentEmbeddingChild(
         _CurrentEmbeddingChildState.READY,
         runtime=runtime,
+        _publication=publication,
+        _child=child,
     )
 
 

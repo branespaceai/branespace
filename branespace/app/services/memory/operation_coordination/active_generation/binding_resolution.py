@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,
@@ -112,16 +113,20 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 
 def _current_memory_profile_runtime_evidence(
     fence: _MemoryProfileAdmissionFence,
     provider_currentness: _MemoryProviderRuntimeCurrentness,
+    *,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> _MemoryRuntimeEvidence:
     fence.revalidate()
     provider_evidence = _memory_provider_runtime_evidence_from_currentness(
         runtime_snapshot=fence.runtime,
         currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     fence.revalidate()
     return _compose_memory_runtime_evidence(
@@ -180,7 +185,11 @@ def _revalidate_memory_profile_callback_host(
 ) -> None:
     """Revalidate the complete callback-free host route at a plugin boundary."""
 
-    current = _current_memory_profile_runtime_evidence(fence, provider_currentness)
+    fence.revalidate()
+    discovery = discover_source_plugins(fence.plugin_source_roots)
+    current = _current_memory_profile_runtime_evidence(
+        fence, provider_currentness, _source_discovery=discovery
+    )
     if current != evidence:
         raise _pin_unavailable()
     _require_memory_profile_selected_resolver_current(
@@ -204,6 +213,7 @@ def _revalidate_memory_profile_callback_host(
                 owner_activation=current.provider_activation,
                 dependency=dependency,
                 currentness=retention_currentness,
+                _source_discovery=discovery,
             )
     else:
         raise _pin_unavailable()
@@ -603,6 +613,7 @@ def _resolve_active_embedding_binding_profile(
     evidence: _MemoryRuntimeEvidence,
     resolved: _ResolvedMemoryActiveGenerationPin,
     host_revalidate: Callable[[], None],
+    mounted_runtime=None,
 ) -> tuple[
     ModelEmbeddingOperationBindingContext,
     _ProfileScopedModelEmbeddingBindingCurrentness,
@@ -615,6 +626,7 @@ def _resolve_active_embedding_binding_profile(
     ):
         raise _pin_unavailable()
     binding, seal = _resolve_profile_scoped_model_embedding_operation_binding(
+        mounted_runtime=mounted_runtime,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
@@ -673,6 +685,7 @@ def _resolve_desired_embedding_binding_profile(
     runtime_snapshot: PluginRuntimeLoadingResult,
     evidence: _MemoryRuntimeEvidence,
     host_revalidate: Callable[[], None],
+    mounted_runtime=None,
 ) -> tuple[
     ModelEmbeddingOperationBindingContext,
     str,
@@ -684,6 +697,7 @@ def _resolve_desired_embedding_binding_profile(
         evidence=evidence,
     )
     binding, seal = _resolve_profile_scoped_model_embedding_operation_binding(
+        mounted_runtime=mounted_runtime,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,

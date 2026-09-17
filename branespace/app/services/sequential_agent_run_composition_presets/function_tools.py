@@ -50,6 +50,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
 from branespace.kernel.domain.agents.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -87,6 +88,7 @@ _DOCUMENT_FIELDS = (
 _MODEL_CONTRACTS = {
     FUNCTION_TOOLS_PROFILE: "model.infer.tools.v1",
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v1",
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v2",
 }
 
 
@@ -311,7 +313,7 @@ class FunctionToolPresetService:
                 raise ValueError
             _model_contract(document["execution_profile"])
             with self._mounted.open_operation_scope() as scope:
-                return scope._run_while_active(
+                result = scope._run_while_active(
                     lambda: self._save_current(
                         operation,
                         dict(document),
@@ -323,6 +325,24 @@ class FunctionToolPresetService:
                         actor_id,
                     )
                 )
+            # The canonical save is already committed. Warming is optional
+            # local preparation and must never turn that success into an
+            # ambiguous mutation response or acquire per-Run resources.
+            try:
+                from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+                    warm_function_tool_profile_configuration,
+                )
+
+                warm_function_tool_profile_configuration(
+                    home=self._home,
+                    plugin_source_roots=self._roots,
+                    mounted_runtime=self._mounted,
+                    preset_id=result.preset.preset_id,
+                    expected_revision=result.preset.revision,
+                )
+            except Exception:
+                pass
+            return result
 
     def _save_current(
         self,
@@ -337,8 +357,14 @@ class FunctionToolPresetService:
     ):
         with closing(connect_existing_database(database_path(self._home))) as connection:
             store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+            predecessor = None
             if operation == "replace":
-                _required(store, preset_id)
+                predecessor = store.get(preset_id)
+                if predecessor is None or type(predecessor.document) not in {
+                    SequentialAgentRunCompositionPresetDocumentV5,
+                    SequentialAgentRunFunctionToolPresetDocument,
+                }:
+                    raise FunctionToolPresetNotFound
 
             def materialize():
                 runtime = self._require_mounted()
@@ -398,9 +424,11 @@ class FunctionToolPresetService:
             result = (
                 service.create(preset_id=new_preset_id(), **arguments)
                 if operation == "create"
-                else service.replace(
-                    preset_id=preset_id, expected_revision=expected_revision, **arguments
-                )
+                else (
+                    service.replace_family
+                    if type(predecessor.document) is SequentialAgentRunCompositionPresetDocumentV5
+                    else service.replace
+                )(preset_id=preset_id, expected_revision=expected_revision, **arguments)
             )
             return SequentialAgentRunCompositionPresetMutationResult(
                 preset_result(result.record), result.changed

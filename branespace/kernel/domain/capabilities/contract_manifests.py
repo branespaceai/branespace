@@ -102,6 +102,15 @@ def capability_contract_digest(
     steward_plugin_id: str,
     package: CapabilityContractPackage,
 ) -> str:
+    return _capability_contract_digests(steward_plugin_id=steward_plugin_id, package=package)[3]
+
+
+def _capability_contract_digests(
+    *,
+    steward_plugin_id: str,
+    package: CapabilityContractPackage,
+) -> tuple[str, str, str, str]:
+    """Derive all component and aggregate digests in one validated calculation."""
     steward_plugin_id = _validate_identifier("steward_plugin_id", steward_plugin_id)
     if not isinstance(package, CapabilityContractPackage):
         raise CapabilityContractDeclarationValidationError(
@@ -124,7 +133,7 @@ def capability_contract_digest(
         schema_role=CapabilityContractSchemaRole.RESPONSE,
         schema=package.response_schema,
     )
-    return _sha256_digest(
+    contract_digest = _sha256_digest(
         {
             "canonical_json_protocol": CANONICAL_JSON_PROTOCOL,
             "digest_protocol": CAPABILITY_CONTRACT_DIGEST_PROTOCOL,
@@ -148,6 +157,7 @@ def capability_contract_digest(
             },
         }
     )
+    return semantic_digest, request_digest, response_digest, contract_digest
 
 
 def capability_contract_package_manifest_value(

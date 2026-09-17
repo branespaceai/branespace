@@ -2,8 +2,10 @@
 
 import json
 import shutil
+import time
 import unittest
 from contextlib import closing
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
@@ -203,10 +205,40 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertEqual(self.vault.values, {})
 
     def test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once(self):
-        from branespace.app.services.authorizations import refresh_attempt
+        from branespace.app.services.authorizations import refresh_attempt, resource_authorization
         from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
 
-        self.setup_catalog(expires_in=110, allow_refresh=True)
+        authority = self.setup_catalog(expires_in=110, allow_refresh=True)
+        original_refresh = refresh_attempt.refresh_oauth_authorization
+        refresh_completed = []
+
+        def timed_refresh(**values):
+            result = original_refresh(**values)
+            refresh_completed.append(time.time_ns() // 1_000_000)
+            return result
+
+        # Reopening settings after expiry must still reach the explicit discovery
+        # action. Reviewing and granting catalog access perform no refresh themselves.
+        with (
+            patch.object(
+                resource_authorization,
+                "time",
+                SimpleNamespace(time_ns=lambda: time.time_ns() + 111_000_000_000),
+            ),
+            patch("socket.getaddrinfo", side_effect=AssertionError("Catalog review used DNS")),
+            patch.object(
+                self.vault, "read_secret", side_effect=AssertionError("Catalog review read a token")
+            ),
+        ):
+            self.review = authority.inspect_saved(
+                source_id=self.exchange_source.source_brane_id,
+                connection_id=self.connection.connection_id,
+            )
+            catalog_grant_command(
+                authority,
+                action="authorize",
+                authority_requirement_id=self.review.authority_requirement_id,
+            )
 
         def behavior(body, headers):
             self.assertEqual(headers["Authorization"], "Bearer catalog.rotated.access.fixture")
@@ -230,6 +262,7 @@ class OAuthMcpCatalogTests(unittest.TestCase):
                 "OAuthCredentialVault",
                 side_effect=lambda: OAuthCredentialVault(self.vault),
             ),
+            patch.object(refresh_attempt, "refresh_oauth_authorization", side_effect=timed_refresh),
             fault_server(self.http, behavior) as requests,
         ):
             result = self.discover()
@@ -238,7 +271,123 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertEqual(len(self.sockets), 1)
         operation = self.catalog._read(result.operation_id)
         self.assertEqual(operation.record.payload["credential_fences"]["credential_revision"], 2)
+        self.assertEqual(len(refresh_completed), 1)
+        self.assertGreaterEqual(
+            operation.record.payload["issued_at_epoch_ms"], refresh_completed[0]
+        )
+        self.assertEqual(
+            operation.record.payload["deadline_epoch_ms"]
+            - operation.record.payload["issued_at_epoch_ms"],
+            60_000,
+        )
         self.assertEqual(self.inspect().binding, self.authorization.binding)
+
+    def test_rejected_catalog_allows_refresh_after_expiry_and_owner_restart(self):
+        from branespace.app.services.authorizations import refresh_attempt
+        from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+
+        authority = self.setup_catalog(expires_in=180, allow_refresh=True)
+
+        def malformed(body, headers):
+            with self.assertRaises(OAuthResourceUseUnavailable):
+                self.check_use()
+            return reply(body, {"tools": [tool() | {"inputSchema": {"type": "invalid"}}]})
+
+        original_write = self.catalog._write
+
+        def checked_write(method, **fields):
+            if method == "reject":
+                self.assertFalse(self.catalog._live._open)
+                # Closing memory alone is insufficient: publication of the
+                # terminal fact is the credential writer's release boundary.
+                with self.assertRaises(OAuthResourceUseUnavailable):
+                    self.check_use()
+            return original_write(method, **fields)
+
+        with (
+            patch.object(self.catalog, "_write", side_effect=checked_write),
+            fault_server(self.http, malformed) as requests,
+        ):
+            rejected = self.discover()
+        self.assertEqual(
+            (rejected.status, rejected.diagnostic_code), ("rejected", "catalog_invalid")
+        )
+        self.assertEqual(len(requests), 1)
+        self.check_use()
+        self.check_use(recipient=True)
+        self.catalog.close()
+        authority.close()
+
+        # Reopen owners and replay the saved rejection after the credential has
+        # expired. No in-memory "finished" set can make this pass.
+        authority = RemoteCatalogAuthority(
+            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.commands._mounted
+        )
+        self.addCleanup(authority.close)
+        self.catalog = RemoteCatalogDiscovery(authority=authority, vault=self.vault)
+        self.addCleanup(self.catalog.close)
+        future = time.time_ns() + 181_000_000_000
+
+        def refreshed(body, headers):
+            self.assertEqual(headers["Authorization"], "Bearer catalog.rotated.after.rejection")
+            return reply(body, {"tools": [tool()]})
+
+        with (
+            patch.object(time, "time_ns", return_value=future),
+            patch.object(time, "time", return_value=future / 1_000_000_000),
+            self.network(
+                (
+                    {
+                        "access_token": "catalog.rotated.after.rejection",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
+            patch.object(
+                refresh_attempt,
+                "OAuthCredentialVault",
+                side_effect=lambda: OAuthCredentialVault(self.vault),
+            ),
+            fault_server(self.http, refreshed) as requests,
+        ):
+            self.review = authority.inspect_saved(
+                source_id=self.exchange_source.source_brane_id,
+                connection_id=self.connection.connection_id,
+            )
+            observed = self.discover()
+            self.assertEqual(observed.status, "observed", observed)
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(len(self.sockets), 1)
+            current = self.inspect()
+            self.assertEqual(current.pointer["bundle_revision"], 2)
+            self.assertEqual(current.binding, self.authorization.binding)
+            self.assertEqual(self.catalog._read(rejected.operation_id).state, "rejected")
+            self.check_use()
+
+    def test_missing_catalog_rejection_retains_the_use_fence_after_expiry(self):
+        self.setup_catalog()
+        original_write = self.catalog._write
+
+        def fail_rejection(method, **fields):
+            if method == "reject":
+                raise OSError("fixture rejection write failed")
+            return original_write(method, **fields)
+
+        with (
+            patch.object(self.catalog, "_write", side_effect=fail_rejection),
+            fault_server(self.http, lambda body, _: reply(body, {"tools": False})) as requests,
+        ):
+            result = self.discover()
+        self.assertEqual((result.status, result.dispatch_status), ("unavailable", "unknown"))
+        self.assertEqual(self.catalog._read(result.operation_id).state, "dispatch_started")
+        self.assertEqual(len(requests), 1)
+        self.catalog.close()
+        with (
+            patch.object(time, "time_ns", return_value=time.time_ns() + 86_400_000_000_000),
+            self.assertRaises(OAuthResourceUseUnavailable),
+        ):
+            self.check_use()
 
     def test_credential_must_outlive_the_complete_resource_deadline_and_refresh_skew(self):
         self.setup_catalog(expires_in=110)

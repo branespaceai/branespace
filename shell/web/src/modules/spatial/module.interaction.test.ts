@@ -1647,9 +1647,8 @@ describe("Spatial semantic surface interaction", () => {
       "WebGL or WebGPU acceleration is unavailable",
     );
     expect(status?.dataset.rendererState).toBe("reader-only");
-    expect(status?.hidden).toBe(false);
-    expect(status?.textContent).toContain("accessible DOM fallback");
-    expect(status?.textContent).toContain("3D spatial mode unavailable");
+    expect(status?.hidden).toBe(true);
+    expect(status?.textContent).toBe("");
     expect(status?.textContent).not.toContain("Full spatial");
     mode?.click();
     expect(
@@ -1700,8 +1699,8 @@ describe("Spatial semantic surface interaction", () => {
     ]);
     const cardBounds = cards.map((card) => inlineCardRect(card, viewport));
     for (const [index, card] of cards.entries()) {
-      expect(card.tagName).toBe("BUTTON");
-      expect(card.tabIndex).toBe(0);
+      expect(card.tagName).toBe("ARTICLE");
+      expect(card.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")?.tabIndex).toBe(0);
       expect(card.getAttribute("aria-hidden")).toBeNull();
       expect(getComputedStyle(card).pointerEvents).toBe("auto");
       expect(cardBounds[index]?.width).toBeGreaterThanOrEqual(136);
@@ -2192,12 +2191,75 @@ describe("Spatial semantic surface interaction", () => {
     ).toBe(true);
     expect(
       container.querySelector<HTMLElement>(".spatial-status")?.textContent,
-    ).toContain("semantic neighborhood unavailable");
+    ).toBe("");
     expect(
       container.querySelectorAll(
         ".spatial-reader-semantic-card:not([hidden])",
       ),
     ).toHaveLength(0);
+  });
+
+  test("shows initial skeletons until an empty query settles, with no false warning", async () => {
+    const { container, setFreshness } = await mountNeighborhoodSurface(null);
+    const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
+    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    setFreshness("refreshing");
+    expect(loading.hidden).toBe(false);
+    expect(loading.closest("[hidden]")).toBeNull();
+    expect(loading.querySelectorAll('[aria-hidden="true"]')).toHaveLength(4);
+    expect(status.hidden).toBe(true);
+    setFreshness("unavailable");
+    expect(loading.hidden).toBe(true);
+    expect(status.hidden).toBe(true);
+  });
+
+  test("shows confirmed failures with the conversation notice and clears them during retry", async () => {
+    const { container, setProblem, setFreshness, refreshSemanticNeighborhood } =
+      await mountNeighborhoodSurface(null);
+    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    const loading = container.querySelector<HTMLElement>(".spatial-semantic-loading")!;
+    setProblem("unavailable");
+    expect(status.hidden).toBe(false);
+    expect(status.querySelector(".agentic-notice--error[role=alert]")?.textContent)
+      .toContain("Related conversations could not be checked.");
+    expect(loading.hidden).toBe(true);
+    const notice = status.firstElementChild;
+    setProblem("unavailable");
+    expect(status.firstElementChild).toBe(notice);
+    status.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();
+    expect(refreshSemanticNeighborhood).toHaveBeenCalledTimes(1);
+    setFreshness("refreshing");
+    expect(status.hidden).toBe(true);
+    expect(loading.hidden).toBe(false);
+    setProblem(undefined);
+    setFreshness("unavailable");
+    expect(status.hidden).toBe(true);
+    expect(loading.hidden).toBe(true);
+  });
+
+  test("explains a frozen index without offering an ineffective retry", async () => {
+    const { container, setProblem, refreshSemanticNeighborhood } =
+      await mountNeighborhoodSurface(null);
+    const status = container.querySelector<HTMLElement>(".spatial-status")!;
+    setProblem("indexing_needs_attention");
+    expect(status.hidden).toBe(false);
+    expect(status.textContent).toContain("Indexing needs recovery");
+    expect(status.textContent).toContain("you can continue chatting");
+    expect(status.querySelector(".spatial-retrieval-retry")).toBeNull();
+    expect(refreshSemanticNeighborhood).not.toHaveBeenCalled();
+    setProblem(undefined);
+    expect(status.hidden).toBe(true);
+  });
+
+  test("keeps an empty conversation quiet even when a previous read failed", async () => {
+    const { container, setProblem, setFreshness, surface } =
+      await mountNeighborhoodSurface(null);
+    surface.getSemanticFocus = () => undefined;
+    setProblem("unavailable");
+    expect(container.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
+    setFreshness("refreshing");
+    expect(container.querySelector<HTMLElement>(".spatial-semantic-loading")?.hidden).toBe(true);
+    expect(container.querySelector("[aria-busy=true]")).toBeNull();
   });
 
   test("keeps an empty neighborhood-projection failure visible", async () => {
@@ -2219,7 +2281,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.textContent).toContain(
-      "semantic neighborhood projection unavailable",
+      "The related-item view could not be displayed.",
     );
   });
 
@@ -2244,7 +2306,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(status?.hidden).toBe(false);
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");
-    expect(status?.textContent).toContain("semantic projection unavailable");
+    expect(status?.textContent).toContain("The related-item view could not be displayed.");
   });
 
   test("projects generic current and related conversation provenance", async () => {
@@ -2320,9 +2382,8 @@ describe("Spatial semantic surface interaction", () => {
           container.querySelector<HTMLElement>(".spatial-heading")?.textContent,
         ).toBe("Semantic 3D spatial perspective");
         expect(status?.dataset.rendererState).toBe("pending");
-        expect(status?.textContent).toContain(
-          "checking WebGL or WebGPU acceleration",
-        );
+        expect(status?.hidden).toBe(true);
+        expect(status?.textContent).toBe("");
         expect(toolbar?.getAttribute("aria-busy")).toBe("true");
         expect(loading?.hidden).toBe(false);
         expect(loading?.classList.contains("ui-loading-indicator--circular")).toBe(
@@ -2418,10 +2479,8 @@ describe("Spatial semantic surface interaction", () => {
       expect(container.querySelector(".spatial-three-canvas")).not.toBeNull();
       const status = container.querySelector<HTMLElement>(".spatial-status");
       expect(status?.dataset.rendererState).toBe("accelerated");
-      expect(status?.textContent).toContain("labeled semantic DOM fallback");
-      expect(status?.textContent).toContain(
-        "DOM reader · labeled semantic artifacts",
-      );
+      expect(status?.hidden).toBe(true);
+      expect(status?.textContent).toBe("");
       const mode = container.querySelector<HTMLButtonElement>(
         ".spatial-control--primary",
       );
@@ -2463,7 +2522,7 @@ describe("Spatial semantic surface interaction", () => {
       ).toBe("A prior conversation about John von Neumann.");
       const cardBounds = inlineCardRect(cards[0]!, viewport);
       expect(cards[0]?.getAttribute("aria-hidden")).toBeNull();
-      expect(cards[0]?.tabIndex).toBe(0);
+      expect(cards[0]?.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")?.tabIndex).toBe(0);
       expect(getComputedStyle(cards[0]!).pointerEvents).toBe("auto");
       expect(containsRect(viewport, cardBounds)).toBe(true);
       expect(intersectsRect(cardBounds, messageBounds)).toBe(false);
@@ -2479,7 +2538,7 @@ describe("Spatial semantic surface interaction", () => {
     },
   );
 
-  test("preserves Related focus ownership and announces freshness transitions", async () => {
+  test("preserves Related focus ownership while refreshing quietly with skeleton cards", async () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
     const { container, setFreshness } = await mountNeighborhoodSurface(
@@ -2519,15 +2578,13 @@ describe("Spatial semantic surface interaction", () => {
     expect(document.activeElement).toBe(summary);
     expect(related.disabled).toBe(true);
     expect(loading.hidden).toBe(false);
-    expect(loading.classList.contains("ui-loading-indicator--linear")).toBe(
-      true,
-    );
+    expect(loading.querySelectorAll(".spatial-particle-skeleton")).toHaveLength(4);
+    expect(loading.parentElement?.classList.contains("spatial-field")).toBe(true);
     expect(loading.getAttribute("role")).toBe("status");
-    expect(loading.textContent).toBe("Updating related objects…");
+    expect(loading.textContent).toBe("Loading related items…");
     expect(root.getAttribute("aria-busy")).toBe("true");
     expect(status.hidden).toBe(true);
-    expect(live.textContent).toContain("Related semantic conversations updating");
-    expect(live.textContent).toContain("navigation paused");
+    expect(live.textContent).toBe("");
 
     setFreshness("degraded");
     await flushMicrotasks();
@@ -2535,13 +2592,10 @@ describe("Spatial semantic surface interaction", () => {
     expect(document.activeElement).toBe(summary);
     expect(loading.hidden).toBe(true);
     expect(root.hasAttribute("aria-busy")).toBe(false);
-    expect(status.hidden).toBe(false);
+    expect(status.hidden).toBe(true);
     expect(status.dataset.semanticState).toBe("degraded");
-    expect(status.getAttribute("data-ui-tooltip")).toContain(
-      "Settings → Health checks",
-    );
-    expect(live.textContent).toContain("Related semantic conversations stale");
-    expect(live.textContent).toContain("navigation paused");
+    expect(status.textContent).toBe("");
+    expect(live.textContent).toBe("");
   });
 
   test("keeps a valid target navigable when its exact lineage is outside the reader primary window", async () => {
@@ -2843,7 +2897,7 @@ describe("Spatial semantic surface interaction", () => {
       0,
     );
     expect(container.querySelector(".spatial-status")?.textContent).toContain(
-      "semantic neighborhood projection unavailable",
+      "The related-item view could not be displayed.",
     );
     expect(navigateToTarget).not.toHaveBeenCalled();
   });
@@ -3285,7 +3339,7 @@ function pagedNeighborhoodWithRelatedTargets(
     conversationWatermark: legacy.sourceWatermark,
     providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
     providerPluginId: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    providerCapabilityName: SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
+    providerCapabilityName: "relevance.query",
     candidateSnapshotTruncated: false,
     nextCursor,
     nodes: legacy.nodes,
@@ -3303,7 +3357,7 @@ function wholeConversationNeighborhoodWithOldSource(): SpatialSemanticNeighborho
     conversationWatermark: 84,
     providerId: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
     providerPluginId: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    providerCapabilityName: SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY,
+    providerCapabilityName: "relevance.query",
     candidateSnapshotTruncated: false,
     nextCursor: null,
     nodes: [
@@ -3371,14 +3425,18 @@ async function mountNeighborhoodSurface(
 ): Promise<{
   container: HTMLDivElement;
   navigateToTarget: ReturnType<typeof vi.fn>;
+  refreshSemanticNeighborhood: ReturnType<typeof vi.fn>;
+  surface: AgenticSpatialSurfaceV3;
   readerRoot: HTMLElement;
   composerRoot: HTMLFormElement;
   message: HTMLElement;
   setFreshness(value: SpatialSemanticNeighborhoodFreshness): void;
   setNeighborhood(value: SpatialSemanticNeighborhood): void;
+  setProblem(value: "unavailable" | "permission_needed" | "indexing_needs_attention" | undefined): void;
   disposeSpatial(): Promise<void>;
 }> {
   let contribution: ExtensionContribution<AgenticSpatialSurfaceV3> | undefined;
+  let problem: "unavailable" | "permission_needed" | "indexing_needs_attention" | undefined;
   const module = createSpatialModule();
   const runtime = await module.activate({
     moduleId: "ai.branespace.shell.spatial",
@@ -3400,6 +3458,7 @@ async function mountNeighborhoodSurface(
   readerRoot.append(message);
   document.body.append(readerRoot, composerRoot);
   const navigateToTarget = vi.fn(async () => true);
+  const refreshSemanticNeighborhood = vi.fn();
   let currentNeighborhood = neighborhood;
   let freshness: SpatialSemanticNeighborhoodFreshness =
     neighborhood === null ? "unavailable" : "current";
@@ -3449,6 +3508,8 @@ async function mountNeighborhoodSurface(
     },
     getSemanticNeighborhoodFreshness: () =>
       failNeighborhoodProjection ? "unavailable" : freshness,
+    getSemanticNeighborhoodProblem: () => problem,
+    refreshSemanticNeighborhood,
     ...(loadMoreSemanticNeighborhood === undefined
       ? {}
       : { loadMoreSemanticNeighborhood }),
@@ -3477,6 +3538,8 @@ async function mountNeighborhoodSurface(
   return {
     container,
     navigateToTarget,
+    refreshSemanticNeighborhood,
+    surface,
     readerRoot,
     composerRoot,
     message,
@@ -3486,6 +3549,10 @@ async function mountNeighborhoodSurface(
     },
     setNeighborhood(value) {
       currentNeighborhood = value;
+      notifyChange?.();
+    },
+    setProblem(value) {
+      problem = value;
       notifyChange?.();
     },
     async disposeSpatial() {

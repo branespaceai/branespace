@@ -38,11 +38,19 @@ from branespace.kernel.domain.substrate.secrets import (
     validate_no_raw_secret_values,
 )
 from branespace.kernel.services.plugins.activated_contracts import (
+    ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
 from branespace.kernel.services.plugins.activation import activation_statuses_from_events
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
 from branespace.kernel.services.plugins.connection_type_catalog import (
     DeclaredPluginConnectionTypeCatalog,
+)
+from branespace.kernel.services.plugins.source_catalog import (
+    SourceManifestConflict,
+    SourceManifestError,
+    SourcePluginDiscovery,
+    SourcePluginRecord,
 )
 
 
@@ -75,7 +83,18 @@ def resolve_activated_connection_type(
     app_home: Path | None,
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
+    *,
+    database=None,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> ResolvedConnectionType:
+    """Resolve contracts from current activation and the caller's source observation.
+
+    Published Profile compilation supplies both detached source and activation
+    candidates from its loaded release. Other callers inspect activation
+    candidates freshly. Neither input carries activation authority; canonical
+    eligibility is still read here.
+    """
     try:
         normalized_connection_type_id = validate_connection_type_id(connection_type_id)
     except ConnectionValidationError as exc:
@@ -87,13 +106,44 @@ def resolve_activated_connection_type(
             "Branespace home is not initialized; run `branespace init` first."
         )
 
-    discovery = discover_source_plugins(plugin_source_roots)
-    activation_candidates = discover_activation_manifest_candidates(discovery)
+    if _source_discovery is None:
+        if _activation_candidates is not None:
+            raise ConnectionContractResolutionUnavailable(
+                "activated connection type contracts are unavailable."
+            )
+        discovery = discover_source_plugins(plugin_source_roots)
+    else:
+        if type(_source_discovery) is not SourcePluginDiscovery or any(
+            type(values) is not tuple or any(type(value) is not expected for value in values)
+            for values, expected in (
+                (_source_discovery.records, SourcePluginRecord),
+                (_source_discovery.errors, SourceManifestError),
+                (_source_discovery.conflicts, SourceManifestConflict),
+            )
+        ):
+            raise ConnectionContractResolutionUnavailable(
+                "activated connection type contracts are unavailable."
+            )
+        discovery = _source_discovery
+    if _activation_candidates is None:
+        activation_candidates = discover_activation_manifest_candidates(discovery)
+    else:
+        if (
+            type(_activation_candidates) is not tuple
+            or any(type(item) is not ActivationManifestCandidate for item in _activation_candidates)
+            or tuple((item.plugin_id, item.manifest_path) for item in _activation_candidates)
+            != tuple((item.manifest.id, item.manifest_path) for item in discovery.records)
+        ):
+            raise ConnectionContractResolutionUnavailable(
+                "activated connection type contracts are unavailable."
+            )
+        activation_candidates = _activation_candidates
     try:
-        lifecycle_records = read_plugin_lifecycle_records(db_path)
+        lifecycle_records = read_plugin_lifecycle_records(db_path, connection=database)
         activation_statuses = activation_statuses_from_events(
             read_events_by_type(
                 db_path,
+                connection=database,
                 event_types=(
                     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
@@ -117,6 +167,22 @@ def resolve_activated_connection_type(
         activation_candidates=activation_candidates,
         activation_statuses=activation_statuses,
     )
+    return _resolve_connection_type_from_activated(activated, normalized_connection_type_id)
+
+
+def _resolve_connection_type_from_activated(
+    activated: Iterable[ActivatedPluginManifest],
+    connection_type_id: str,
+) -> ResolvedConnectionType:
+    """Project one exact type from a caller's current activated observation.
+
+    This helper performs no discovery and retains nothing. The app caller owns
+    fresh source/lifecycle evidence for its single callback-free input join.
+    """
+    try:
+        normalized_connection_type_id = validate_connection_type_id(connection_type_id)
+    except ConnectionValidationError as exc:
+        raise ConnectionContractResolutionError(str(exc)) from exc
     catalog = DeclaredPluginConnectionTypeCatalog.from_manifests(
         record.manifest for record in activated
     )

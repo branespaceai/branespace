@@ -6,6 +6,16 @@ Date: 2026-07-11
 
 Accepted
 
+Amended by ADR-159 on 2026-09-15: the already validated mounted release supplies
+immutable artifact and contract identity for prepared Profiles. Source edits
+outside the lifecycle do not invalidate loaded code. Explicit lifecycle changes
+remain authoritative, and new loading or worker launch still verifies pinned
+bytes; this is no claim of containment against trusted in-process code.
+
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Accepted on 2026-07-11.
 
 Normative companion: docs/adr/companions/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md
@@ -31,6 +41,11 @@ of that digest and exact legacy-vector compatibility; neither amendment treats
 the declaration as semantic, transitive-dependency, or remote-service proof.
 
 Amended by ADR-159 on 2026-09-06: tool projections, policy sidecars and per-model tools compatibility stage atomically with their exact provider/package/runtime generation; these facets cannot replace existing source compatibility or provider-contract evidence.
+
+Amended by ADR-121 on 2026-09-11 for semantic compatibility across these
+artifact identities: byte changes alone do not imply a changed embedding space.
+This ADR continues to require verified current executable provenance and exact
+provider/capability declarations; compatibility grants no runtime authority.
 
 ## Context
 

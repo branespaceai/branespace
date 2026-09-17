@@ -7,31 +7,108 @@ together; a separately installed release needs its own update.
 
 ## Set up a tool Profile
 
-1. Open **System → Settings → Connections**. **Add MCP server** creates an
-   anonymous or Bearer-token source. For OAuth, choose **MCP with OAuth** in
-   **Plugin connections**, then **Add connection**. Give it a name and endpoint
-   settings such as `{"endpoint":"https://your-service.example/mcp"}`.
-   Choose the source's compatible MCP client explicitly and review catalog
-   access before refreshing it.
-2. For an OAuth connection, use its authorization controls to review the
-   metadata request and then the exact
+1. Open **System → Settings → Connections → Add connection**. The single grid
+   contains saved accounts, providers and MCP servers. Follow **Service →
+   Connection details → Review → Finish**. Choose the MCP connection type,
+   enter its name and Server URL, and supply its authentication choice or token.
+   Advanced plugin settings remain available as JSON, but ordinary endpoint
+   entry uses a field. Finish saves the connection and MCP source together in
+   the guided flow, then opens **Sign-in and tools**. These are two durable
+   commands: a failed source save keeps the proven connection and offers an
+   explicit retry without creating another connection.
+2. **Sign-in and tools** has three steps for OAuth: **Sign in → Connection
+   method → Tools**, with **Next**, **Previous**, and **Finish**. Non-OAuth
+   connections begin at Connection method. Review the metadata request and the exact
    service, client, permissions, and optional refresh access before signing in.
    Static bearer connections use a saved secret reference and a separate
    recipient review. Credentials are never Profile settings or prompt text.
-3. In **Profiles → Create profile → Agent with tools**, choose the input support
-   and load compatible model and tool options. Choose the exact
-   typed tools and MCP tools for the Profile and save it. Refresh an expired
-   catalog and explicitly review any changed selection before saving again.
+   Returning from the provider refreshes local sign-in status automatically.
+   Successful sign-in advances to Connection method. A sole compatible gateway
+   is preselected, but **Next** explicitly saves the choice. The Tools step
+   reads the current catalog-access review; allowing access and discovering
+   tools remain explicit actions. Reopen this flow with the row's **Setup**
+   action. **Details**, **Edit**, and confirmed **Delete** manage that same row.
+3. Create or edit an **Agent** in **Profiles**. Choose the input support and
+   compatible model, then select typed tools and MCP tools in **Tools &
+   connections** and save the Profile. Review changed tool definitions before
+   saving a new selection.
 4. Review the Profile's required permissions. Select that Profile in a
    conversation, set its Run limits, and submit your request.
 
 Installation, sign-in, and catalog discovery do not automatically select tools
 or authorize a Run. A running Run keeps its original finite tool selection.
+When you send a message or choose **Review current permissions**, the Shell
+refreshes selected MCP catalogs whose evidence has expired or is close to expiry,
+using only catalog access already granted. An unchanged catalog preserves the
+saved Profile, tool selections and permissions; no re-save is needed. Changed
+definitions, missing access or an uncertain refresh stop that attempt with
+recovery guidance. Opening a page or an automatic permission-status check does
+not discover tools, and a refresh never extends an already prepared Run.
 Compatible Profiles can also use Memory, computer actions, native image
 generation and Web search. Contextual Profiles retain explicit artifact inputs
 and generated-artifact publication.
 
+### OAuth client setup
+
+For a new custom MCP URL, choose **OAuth → Connect → Read sign-in settings**.
+If the service advertises compatible public-client registration, the next
+review shows its exact registration endpoint, issuer, resource, callback and
+requested scopes. Choose **Register OAuth client**, then **Continue to sign-in**.
+Select the saved client, review the metadata lookup and browser ceremony, and
+finish account consent at the provider. A compatible existing registration
+skips client creation. Client registration alone does not sign in your account.
+
+Providers such as Cloudflare can omit named scope lists; Branespace represents
+that as an empty requested set: choose permissions in the provider's consent
+flow, and Branespace records the exact returned set for the new sign-in. Named
+requests still reject unrequested scopes, and refresh must preserve the saved
+set exactly. Scope lists support up to 512 tokens within the existing message
+size limits. Branespace never invents scope strings. Tokens remain in the
+secret vault; a registration response cannot silently change the callback or
+request a confidential client secret.
+
+The initial URL flow supports public HTTPS metadata, one advertised issuer,
+RFC 7591 public registration, PKCE S256 and issuer-bound callbacks. It does not
+claim compatibility with every OAuth service. Pre-registered plugin and local
+operator clients remain supported. A registration whose response was lost is
+shown as uncertain and is never automatically repeated, including after restart.
+See [OAuth URL onboarding](oauth-url-onboarding-proposal.md) for implementation
+and verification notes under the accepted ADR-160 amendment.
+
+### Sign-in recovery and development updates
+
+**Sign-in needs attention** means provider consent did not result in a confirmed
+local credential. Choose **Check sign-in result** to reconcile the saved attempt.
+This never resends an authorization code or token request. If no usable result
+can be recovered, the wizard offers **Sign in again** for a new reviewed attempt.
+**Sign-in options** holds manual status refresh, client configuration, and
+disconnect; these maintenance actions are not all shown during normal setup.
+
+OAuth credentials are opaque: Core and MCP Gateway accept bounded, visible ASCII
+tokens, including colon-separated tokens, without decoding or changing them.
+Whitespace, control characters, non-ASCII characters, and oversized credentials
+remain rejected. This validation applies at token receipt, credential release,
+and HTTP dispatch; it does not grant access or weaken exact recipient checks.
+
+The catalog interoperability fix requires current Core source and **MCP Gateway 0.1.3**.
+It accepts standard descriptive schema metadata, closes tool arguments to declared
+properties, and bounds long tool descriptions. Advertised output schemas remain
+inert metadata; unsupported input validation rules still reject discovery.
+An already activated gateway uses a saved runtime artifact. Replace and activate
+the plugin through its normal lifecycle, then restart a source-development Core
+with the same home and catalog roots. Restarting alone does not update that
+saved plugin copy. A previous uncertain sign-in is preserved and needs a new
+sign-in after recovery has been checked. No conversation deletion is needed.
+After updating the gateway, use **Connection method → Connection options →
+Confirm gateway choice**, then review catalog access again. This updates the
+gateway selection without clearing the connection or repeating a ready sign-in.
+
 ## Remember an MCP approval
+
+For ordinary messages, select the Profile and press **Send**. Branespace uses
+its saved permissions without a separate **Allow this Run?** dialog. Each tool
+still needs its own action approval or a matching remembered choice. Finite
+typed-read allowances and response filters retain their initial review.
 
 The first tool-operation review offers:
 
@@ -44,15 +121,20 @@ The first tool-operation review offers:
 
 The two remembered choices cover future arguments to that tool. For example,
 five updates through the same selected MCP tool can run after one remembered
-approval. A different tool or connection needs its own approval. The initial
-Run review, required grants, argument validation, Run limits, OAuth readiness,
-and current provider checks still apply. A changed tool definition, authority,
+approval. A different tool or connection needs its own approval. Required
+grants, argument validation, Run limits, OAuth readiness, and current provider
+checks still apply. A changed tool definition, authority,
 connection, model, or provider identity requires fresh consent.
 
-Remembered choices are durable local records. Open **Profile permissions →
-Remembered MCP approvals** to inspect or revoke them, including approvals for
-bindings that are no longer available. Revocation prevents new admission; it
-does not undo a call already admitted or rewrite past Run evidence.
+Remembered choices are durable local records. Open the Profile's **Details** in
+**Settings → Profiles**, then **Remembered MCP approvals**, to inspect or revoke
+them, including approvals for bindings that are no longer available. Revocation
+prevents new admission; it does not undo a call already admitted or rewrite
+past Run evidence.
+
+If a required initial review expires before you approve it, the conversation
+explains that the Run did not start. Send a new message when you are ready;
+Branespace does not resubmit an expired or uncertain request automatically.
 
 ## Approve a finite set of typed reads
 

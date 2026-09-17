@@ -9,13 +9,17 @@ from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     FunctionToolContextEgressAuthorityScope,
     McpAuthorityScope,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
+    function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
 from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.initial_consent import function_tool_request_schema_id
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from branespace.kernel.domain.agent_tools.policy import (
     AgentToolProviderPolicy,
@@ -23,16 +27,26 @@ from branespace.kernel.domain.agent_tools.policy import (
     remote_tool_policy_floor,
 )
 from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
+)
+from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+    SequentialRunChallengeValidationError,
+)
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
 from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.contract.agents.runs.test_sequential_agent_capability_contract_package import (
+    _independent_digest_vector,
+)
 from tests.contract.tools.test_policy_and_projections import (
     contract_policy,
     projections,
     provider_policy,
 )
+from tools.repository_paths import REPOSITORY_ROOT
 
 DIGEST = "sha256:" + "1" * 64
 OTHER_DIGEST = "sha256:" + "2" * 64
@@ -405,6 +419,80 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
                     payload
                     | {"effective_policy": dict(payload["effective_policy"]) | {field: lowered}}
                 )
+
+    def test_optional_artifact_profile_has_fixed_mode_and_request_contract(self):
+        for profile, allowed, request in (
+            (FUNCTION_TOOLS_PROFILE, (True, False), "agent.run.request.sequential_conversation.v2"),
+            (
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                (False, True),
+                "agent.run.request.sequential_conversation_contextual.v3",
+            ),
+            (
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                (True, True),
+                "agent.run.request.sequential_conversation_contextual.v4",
+            ),
+        ):
+            with self.subTest(profile=profile):
+                self.assertEqual(function_tool_request_schema_id(profile), request)
+                for artifacts in (False, True):
+                    self.assertEqual(
+                        function_tool_profile_accepts_artifacts(profile, artifacts),
+                        allowed[int(artifacts)],
+                    )
+                with self.assertRaises(AgentToolContractValidationError):
+                    function_tool_profile_accepts_artifacts(profile, 1)
+        with self.assertRaises(AgentToolContractValidationError):
+            function_tool_profile_accepts_artifacts("agent.run.unknown.v1", False)
+        with self.assertRaises(SequentialRunChallengeValidationError):
+            function_tool_request_schema_id("agent.run.unknown.v1")
+
+    def test_optional_artifact_model_scope_cannot_borrow_legacy_grants(self):
+        bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
+        optional = model_scope(bindings, OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
+        self.assertEqual(optional.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
+        self.assertEqual(
+            optional.payload["tool_context"]["model_contract_id"], "model.infer.contextual_tools.v2"
+        )
+        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
+            legacy = model_scope(bindings, profile)
+            with self.subTest(profile=profile):
+                self.assertNotEqual(optional.digest, legacy.digest)
+                with self.assertRaises(AgentToolContractValidationError):
+                    ModelToolsAuthorityScope(legacy.schema_id, optional.payload)
+                with self.assertRaises(AgentToolContractValidationError):
+                    ModelToolsAuthorityScope(optional.schema_id, legacy.payload)
+
+    def test_optional_agent_package_keeps_artifacts_host_private_and_legacy_shape(self):
+        manifest = json.loads(
+            (REPOSITORY_ROOT / "plugins/core.agent_runtime/plugin.json").read_text()
+        )
+        packages = {item["contract_id"]: item for item in manifest["capabilities"]["contracts"]}
+        legacy, optional = (
+            packages[profile]
+            for profile in (
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            )
+        )
+        self.assertEqual(optional["request_schema"]["schema"], legacy["request_schema"]["schema"])
+        self.assertEqual(optional["response_schema"], legacy["response_schema"])
+        self.assertNotIn("attachments", optional["request_schema"]["schema"]["properties"])
+        self.assertEqual(
+            optional["request_schema"]["schema"]["properties"]["schema_version"],
+            {"type": "integer", "const": 1},
+        )
+        self.assertEqual(
+            _independent_digest_vector(steward_plugin_id=manifest["id"], package=optional)[
+                "package"
+            ],
+            AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
+        )
+        self.assertEqual(
+            _independent_digest_vector(steward_plugin_id=manifest["id"], package=legacy)["package"],
+            "sha256:3aa34dc6ed515e7870efe775f7a64569aa8e96199725a40b498c86f964a090b6",
+        )
 
     def test_model_scopes_preserve_existing_grant_hash_encoding_and_do_not_substitute(self):
         bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))

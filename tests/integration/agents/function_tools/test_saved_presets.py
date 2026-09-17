@@ -283,12 +283,12 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         self.assertEqual(self.store.get(PRESET), created)
         self.assertEqual(len(self.events.list_events()), 1)
 
-    def test_function_family_cannot_become_legacy_default_or_replace_a_legacy_family(self):
+    def test_agent_default_supports_tools_but_family_upgrade_must_be_explicit(self):
         created = self.create()
-        with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-            self.service.set_default(
-                preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
-            )
+        self.service.set_default(
+            preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
+        )
+        self.assertEqual(self.store.get_default().preset_id, PRESET)
         legacy = self.service.create(
             preset_id=LEGACY,
             document=_document_v5(display_name="Old", selection_digit="b"),
@@ -303,7 +303,73 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
                 timestamp=LATER,
                 **ORIGIN,
             )
+        self.assertEqual(self.store.get_default().preset_id, PRESET)
+
+    def test_add_tools_keeps_identity_and_default_across_edit_reopen_and_replay(self):
+        created = self.create(_document_v5(display_name="Existing agent", selection_digit="a"))
+        self.service.set_default(
+            preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
+        )
+        upgraded = self.service.replace_family(
+            preset_id=PRESET,
+            expected_revision=created.revision,
+            document=document(),
+            timestamp=LATER,
+            **ORIGIN,
+        ).record
+        self.assertEqual(upgraded.created_at, created.created_at)
+        self.assertEqual(upgraded.preset_id, created.preset_id)
+        self.assertEqual(self.store.get_default().preset_revision, upgraded.revision)
+        self.assertEqual(self.rebuild(), upgraded)
+        changed = self.service.replace(
+            preset_id=PRESET,
+            expected_revision=upgraded.revision,
+            document=document(empty=True),
+            timestamp=LATER,
+            **ORIGIN,
+        ).record
+        self.assertEqual(self.store.get_default().preset_revision, changed.revision)
+        default = self.store.get_default()
+        events = self.events.list_events()
+        self.assertEqual(self.rebuild(), changed)
+        self.assertEqual(self.store.get_default(), default)
+        self.assertEqual(self.events.list_events(), events)
+        with closing(connect_database(self.path)) as reopened:
+            store = SQLiteSequentialAgentRunCompositionPresetStore(reopened, legacy_only=True)
+            self.assertEqual(store.get_default(), default)
+        self.service.delete(
+            preset_id=PRESET, expected_revision=changed.revision, timestamp=LATER, **ORIGIN
+        )
         self.assertIsNone(self.store.get_default())
+        self.assertEqual(self.rebuild().status.value, "deleted")
+
+    def test_tool_upgrade_rejects_active_runs_stale_revisions_and_rolls_back_failed_event(self):
+        created = self.create(_document_v5(display_name="Existing agent", selection_digit="a"))
+        self.service.set_default(
+            preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
+        )
+        before_default, before_events = self.store.get_default(), self.events.list_events()
+        arguments = dict(
+            preset_id=PRESET,
+            expected_revision=created.revision,
+            document=document(),
+            timestamp=LATER,
+            **ORIGIN,
+        )
+        self.in_use = True
+        with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
+            self.service.replace_family(**arguments)
+        self.in_use = False
+        with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
+            self.service.replace_family(**(arguments | {"expected_revision": "rev_" + "f" * 32}))
+        with (
+            patch.object(self.events, "append", side_effect=RuntimeError("event failed")),
+            self.assertRaises(RuntimeError),
+        ):
+            self.service.replace_family(**arguments)
+        self.assertEqual(self.store.get(PRESET), created)
+        self.assertEqual(self.store.get_default(), before_default)
+        self.assertEqual(self.events.list_events(), before_events)
 
     def test_tombstone_retains_exact_tool_intent_and_cannot_be_recreated(self):
         created = self.create()
@@ -511,12 +577,11 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         )
         with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
             old_store.mark_deleted(preset_id=PRESET, revision="rev_" + "c" * 32, timestamp=LATER)
-        with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
-            self.store.set_default(
-                preset_id=PRESET, preset_revision=created.revision, timestamp=TIME
-            )
+        default = self.store.set_default(
+            preset_id=PRESET, preset_revision=created.revision, timestamp=TIME
+        )
         self.assertEqual(self.store.get(PRESET), created)
-        self.assertIsNone(self.store.get_default())
+        self.assertEqual(old_store.get_default(), default)
 
     def test_legacy_application_queries_and_delete_keep_new_family_private(self):
         created = self.create()

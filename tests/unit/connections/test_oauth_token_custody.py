@@ -55,6 +55,35 @@ def token_body(**overrides):
 
 
 class OAuthTokenCustodyTests(unittest.TestCase):
+    def test_large_scope_grants_are_preserved_with_a_bounded_count(self):
+        scopes = [f"resource{i:03}:read" for i in range(512)]
+        observed = parse_token_response(
+            status=200, body=token_body(scope=" ".join(scopes)), requested_scopes=[]
+        )
+        self.assertEqual(list(observed["scopes"]), scopes)
+        with self.assertRaises(ValueError):
+            parse_token_response(
+                status=200,
+                body=token_body(scope=" ".join(scopes + ["one.too.many"])),
+                requested_scopes=[],
+            )
+
+    def test_opaque_access_tokens_preserve_punctuation_and_reject_header_injection(self):
+        for value in ("fixture-user:fixture-grant:fixture-secret", "opaque!#$%&'*+,;=@[]{}"):
+            with self.subTest(value=value):
+                observed = parse_token_response(
+                    status=200, body=token_body(access_token=value), requested_scopes=[]
+                )
+                self.assertEqual(observed["access_token"], value)
+        for value in (
+            "", "has space", "\ttoken", "token\r\nX-Injected: yes", "token\x00", "token\x7f", "tökén", "x" * 8193,
+        ):
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "^oauth_private_token_response_invalid$"),
+            ):
+                parse_token_response(status=200, body=token_body(access_token=value), requested_scopes=[])
+
     def setUp(self):
         self.sent = OAuthCodeExchangeRequest(
             request("code_exchange") | {"deadline_epoch_ms": time.time_ns() // 1_000_000 + 30000}

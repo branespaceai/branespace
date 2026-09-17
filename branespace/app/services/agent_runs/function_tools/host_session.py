@@ -9,6 +9,7 @@ existing effect, custody and durable receipt implementations.
 from __future__ import annotations
 
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from threading import RLock, get_ident
 
 from branespace.app.runtime.agent_run_worker import (
@@ -48,8 +49,11 @@ _OPERATIONS = frozenset(
     {
         "seal_base",
         "seal_transient",
+        "skill_catalog",
+        "skill_read",
         "emit_activity",
         "tool_model_inference",
+        "tool_model_composed_inference",
         "tool_use",
         "image_generation",
         "web_search",
@@ -63,13 +67,13 @@ _UNAVAILABLE = "function_tool_host_session_unavailable"
 class _DeferredFunctionToolModelFrame:
     """Identity-only access to one settled response under its host's window."""
 
-    __slots__ = ("_host", "_ordinal")
+    __slots__ = ("_host", "_ordinal", "_operation")
 
-    def __init__(self, host, ordinal):
-        self._host, self._ordinal = host, ordinal
+    def __init__(self, host, ordinal, operation):
+        self._host, self._ordinal, self._operation = host, ordinal, operation
 
     def materialize_for_callback_delivery(self):
-        return self._host._materialize_model_frame(self, self._ordinal)
+        return self._host._materialize_model_frame(self, self._ordinal, self._operation)
 
     def __repr__(self):
         return "<private undelivered function-tool model frame>"
@@ -92,7 +96,14 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     _cancellation_handoff_max_seconds = 60.0
 
     def __init__(
-        self, *, currentness, callbacks, original_input, activity_sink=None, native_roles=None
+        self,
+        *,
+        currentness,
+        callbacks,
+        original_input,
+        activity_sink=None,
+        native_roles=None,
+        skill_resources=None,
     ):
         if (
             type(currentness) is not FunctionToolRunCurrentness
@@ -121,6 +132,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._activity_sink = _require_sequential_agent_activity_sink(activity_sink)
         self._currentness, self._callbacks = currentness, callbacks
         self._native = native_roles
+        self._skill_resources = skill_resources
         self._run = currentness._run
         self._session_id = currentness._session_id
         self._worker_generation_id = currentness._worker_generation
@@ -192,6 +204,25 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
 
         return self._invoke("seal_transient", operation_ordinal, payload, seal)
 
+    def skill_catalog(self, *, operation_ordinal, payload):
+        return self._read_skill("skill_catalog", operation_ordinal, payload)
+
+    def read_skill_resource(self, *, operation_ordinal, payload):
+        return self._read_skill("skill_read", operation_ordinal, payload)
+
+    def _read_skill(self, operation, ordinal, payload):
+        def read(value):
+            if self._skill_resources is None:
+                raise ValueError("Skill resources are unavailable.")
+            callback = (
+                self._skill_resources.catalog
+                if operation == "skill_catalog"
+                else self._skill_resources.read
+            )
+            return callback(value)
+
+        return self._invoke(operation, ordinal, payload, read)
+
     def recall_bound_memory(self, *, operation_ordinal, payload):
         def recall(value):
             if self._native is None or self._memory_recalled:
@@ -227,6 +258,12 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         return self._invoke("memory_recall", operation_ordinal, payload, recall)
 
     def invoke_bound_tool_model_inference(self, *, operation_ordinal, payload):
+        return self._invoke_model("tool_model_inference", operation_ordinal, payload)
+
+    def invoke_bound_composed_tool_model_inference(self, *, operation_ordinal, payload):
+        return self._invoke_model("tool_model_composed_inference", operation_ordinal, payload)
+
+    def _invoke_model(self, operation, operation_ordinal, payload):
         def invoke(value):
             with self._lock:
                 layout = _resolved_model_layout(
@@ -236,22 +273,29 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     memory_text=self._memory_text,
                     memory_move=self._memory_move,
                 )
+                if operation == "tool_model_composed_inference":
+                    layout = replace(layout, text_composition="ordered_text.v1")
             self._callbacks._prepare_model(
-                operation_ordinal=operation_ordinal, payload=value, resolved_layout=layout
+                operation_ordinal=operation_ordinal,
+                payload=value,
+                resolved_layout=layout,
+                operation=operation,
             )
             with self._lock:
-                self._deferred_model = _DeferredFunctionToolModelFrame(self, operation_ordinal)
+                self._deferred_model = _DeferredFunctionToolModelFrame(
+                    self, operation_ordinal, operation
+                )
                 return self._deferred_model
 
-        return self._invoke("tool_model_inference", operation_ordinal, payload, invoke)
+        return self._invoke(operation, operation_ordinal, payload, invoke)
 
-    def _materialize_model_frame(self, custody, ordinal):
+    def _materialize_model_frame(self, custody, ordinal, operation):
         with self._lock:
             if (
                 get_ident() != self._owner_thread_id
                 or self._frozen
                 or self._deferred_model is not custody
-                or self._delivery_active != ("tool_model_inference", ordinal)
+                or self._delivery_active != (operation, ordinal)
                 or self._pending_frame is None
                 or self._pending_frame[:2] != self._delivery_active
             ):
@@ -529,6 +573,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._memory_text, self._memory_move = (), None
         self._base_text = self._original_input = None
         self._transient_text.clear()
+        self._skill_resources = None
         self._deferred_model = None
 
     def __repr__(self):

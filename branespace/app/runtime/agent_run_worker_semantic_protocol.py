@@ -172,7 +172,10 @@ _OPERATIONS = frozenset(
         "seal_transient",
         "web_search",
         "tool_model_inference",
+        "tool_model_composed_inference",
         "tool_use",
+        "skill_catalog",
+        "skill_read",
     )
 )
 _CALLBACK_ERROR_REASONS = frozenset(
@@ -373,7 +376,10 @@ class _AgentRunSequentialWorkerOperationResult:
                 "seal_transient": _MAX_MODEL_RESULT_CANONICAL_BYTES,
                 "web_search": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
                 "tool_model_inference": 524_288,
+                "tool_model_composed_inference": 524_288,
                 "tool_use": 8192,
+                "skill_catalog": 524288,
+                "skill_read": 524288,
             }[self.operation]
             _require_canonical_size(result, maximum=maximum, label="operation result")
         object.__setattr__(self, "result", result)
@@ -800,6 +806,7 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
         raise ValueError("sequential agent worker callback error is invalid.")
     expected_role = {
         "tool_model_inference": "tool_model_inference",
+        "tool_model_composed_inference": "tool_model_composed_inference",
         "tool_use": "tool_use",
         "computer_execution": "computer_execution",
         "image_generation": "image_generation",
@@ -807,18 +814,24 @@ def _validate_callback_error(value: Mapping[str, Any], *, operation: str) -> Non
         "model_inference": "model_inference",
         "seal_base": "model_inference",
         "seal_transient": "model_inference",
+        "skill_catalog": "model_inference",
+        "skill_read": "model_inference",
         "web_search": "web_search",
     }[operation]
     if (
         value["schema_id"]
         != (
             "agent.run.sequential.callback_error.v2"
-            if operation in ("tool_use", "tool_model_inference")
+            if operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
             else "agent.run.sequential.callback_error.v1"
         )
         or type(value["schema_version"]) is not int
         or value["schema_version"]
-        != (2 if operation in ("tool_use", "tool_model_inference") else 1)
+        != (
+            2
+            if operation in ("tool_use", "tool_model_inference", "tool_model_composed_inference")
+            else 1
+        )
         or value["role"] != expected_role
         or value["reason"] not in _CALLBACK_ERROR_REASONS
     ):

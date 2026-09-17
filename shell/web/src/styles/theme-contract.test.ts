@@ -224,7 +224,7 @@ describe("Shell semantic theme contract", () => {
     );
     const productDisabled = ruleBody(
       PRODUCT_SURFACE,
-      ".product-shell :is(.shell-button, .system-action):disabled",
+      '.product-shell :is(.shell-button, .system-action):disabled:not([aria-busy="true"])',
     );
     const lightPrimary = ruleBody(
       THEMES,

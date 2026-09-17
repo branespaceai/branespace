@@ -6,7 +6,7 @@ import base64
 import hmac
 import shutil
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -21,6 +21,7 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_persistence
     read_durable_sequential_run_challenge,
 )
 from branespace.app.services.agent_sessions import submission
+from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionConflict,
     AgentSessionError,
@@ -90,10 +91,10 @@ from tools.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolHostedWebTurnTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, with_memory=False, tool_names=("first", "second"), explicit_initial=True):
         self.f = FunctionToolSubmissionTests()
         self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f.setUp(with_memory=with_memory, tool_names=tool_names)
         # The hosted service uses the same supplied source catalog for both
         # Agent roles and canonical conversation contracts.
         for plugin in ("core.conversations", "core.artifacts"):
@@ -104,9 +105,10 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
         self.h, self.session = self.f.f.harness, self.f.web_session
         self.before_jobs = self.h.store.list_jobs()
         grants = FunctionToolProfileAuthority(
-            profile=self.roles.profile, computer=self.roles.computer
+            profile=self.roles.profile, computer=self.roles.computer, memory=self.roles.memory
         )
         self.addCleanup(grants.close)
+        self.review_grants = grants
         review = grants.inspect()
         grants.authorize_all(
             grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
@@ -132,6 +134,15 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
             session_id=self.f.session_id,
             text_blocks=("Hosted submission",),
             idempotency_key=self.f.key,
+            response_construction=(
+                {
+                    "schema_id": "agent.run.sequential.response_construction_selection.v1",
+                    "schema_version": 1,
+                    "operator_provider_ids": [],
+                }
+                if explicit_initial
+                else None
+            ),
         )
         self.addCleanup(self.hosted.close)
 
@@ -306,14 +317,37 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
 
 
 class FunctionToolHostedWebEndpointTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         self.f = FunctionToolHostedWebTurnTests()
         self.addCleanup(self.f.doCleanups)
+        worker_source = run_fixture.worker_fixture.WORKER_SOURCE
+        if with_memory:
+            worker_source = worker_source.replace(
+                "    transcript = None",
+                "    memory = context.recall_bound_memory()\n"
+                "    base = tuple(item['handle'] for item in memory['items']) + base\n"
+                "    transcript = None",
+            )
         with patch.object(
-            run_fixture.model_fixture, "WORKER_SOURCE", run_fixture.worker_fixture.WORKER_SOURCE
+            run_fixture.model_fixture,
+            "WORKER_SOURCE",
+            worker_source.replace(
+                "    transcript = None",
+                "    context.emit_activity('status', {'message': 'Inspecting the selected tool.'})\n"
+                "    context.emit_activity('reasoning_summary', {'summary': 'Checking the result.'})\n"
+                "    transcript = None",
+            ),
         ):
-            self.f.setUp()
+            self.f.setUp(with_memory=with_memory, tool_names=tool_names, explicit_initial=False)
+        if with_memory:
+            # These owners reviewed saved grants; the HTTP endpoint prepares
+            # its own execution roles. Do not retain their Memory read fences.
+            self.f.review_grants.close()
+            self.f.f.web_roles_lifetime.close()
+            self.f.f.f.grants.close()
+            self.f.f.f.grant_roles_lifetime.close()
         self.h, self.surface = self.f.h, self.f.surface
+        self.activity_hub = AgentSessionActivityHub()
         self.endpoint = AppFunctionToolWebEndpoint(
             app_home=self.h.home,
             plugin_source_roots=self.f.roles.profile.source_roots,
@@ -322,6 +356,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             presenter_registry=self.f.registry,
             shell_origin=self.surface["shell_origin"],
             computer_process_gates=self.f.computer_gates,
+            activity_hub=self.activity_hub,
         )
         self.addCleanup(self.endpoint.close)
 
@@ -395,37 +430,30 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             self.assertEqual(
                 turn.execution_profile, self.f.roles.profile.record.document.execution_profile
             )
-            before = self.h.events.list_events()
             self.assertEqual(self.submit(), submitted)
             with self.assertRaises(FunctionToolWebEndpointConflict):
                 self.submit(text_blocks=("A different request",))
-            self.assertEqual(self.h.events.list_events(), before)
             initial = self.initial(turn)
             while initial["state"] == "preparing":
                 updated = self.initial(turn, initial["revision"])
                 self.assertGreater(updated["revision"], initial["revision"])
                 initial = updated
-            self.assertEqual(initial["state"], "prepared")
-            packet = initial["prepare_result"]["challenge_packet"]
+            self.assertEqual(initial["state"], "running")
+            self.assertIsNone(initial["prepare_result"])
+            bound_events = [
+                event
+                for event in self.h.events.list_events()
+                if event.event_type == "kernel.conversation.turn.agent_run_bound"
+                and event.payload["turn_id"] == turn.turn_id
+            ]
+            self.assertEqual(len(bound_events), 1)
+            challenge_id = bound_events[0].payload["initial_challenge_id"]
             challenge = read_durable_sequential_run_challenge(
-                app_home=self.h.home, challenge_id=packet["challenge_id"]
+                app_home=self.h.home, challenge_id=challenge_id
             )
-            decision = SequentialRunApprovalDecisionValue.APPROVE
-            receipt = self.endpoint.decide_initial(
-                **self.surface,
-                session_id=turn.session_id,
-                turn_id=turn.turn_id,
-                challenge_id=packet["challenge_id"],
-                challenge_packet=packet,
-                decision=decision.value,
-                presenter_proof=web_fixture._proof(
-                    challenge=challenge, session=self.f.session, decision=decision
-                ).to_payload(),
-                idempotency_key=str(uuid4()),
-                wait_ms=30_000,
-            )
-            self.assertEqual(receipt["state"], "initialized")
-            current = self.initial(turn, initial["revision"])
+            self.assertEqual(challenge.state.value, "consumed")
+            self.assertEqual(challenge.payload["run_id"], initial["run_id"])
+            current = initial
             while current["state"] == "running" and not current["tool_presenter_ready"]:
                 updated = self.initial(turn, current["revision"])
                 self.assertGreater(updated["revision"], current["revision"])
@@ -476,6 +504,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             )
             pending = self.endpoint.tool_approval(**tool_surface, after_revision=0, wait_ms=30_000)
             self.assertEqual(pending["state"], "pending")
+            self.assertEqual(len(seen), 0)
             review = FunctionToolOperationReview(
                 ToolOperationApproval(pending["approval"]), pending["rendering"]
             )
@@ -513,7 +542,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 approved = self.endpoint.decide_tool(**decision)
                 self.assertEqual(approved["state"], "approved")
                 if after_tool is not None:
-                    after_tool(turn, packet["challenge_id"])
+                    after_tool(turn, challenge_id)
             while current["state"] == "running":
                 updated = self.initial(turn, current["revision"])
                 self.assertGreater(updated["revision"], current["revision"])
@@ -540,10 +569,10 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
 
 
 class FunctionToolSubmissionTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, with_memory=False, tool_names=("first", "second")):
         self.f = fixture.RemoteFunctionToolAuthorityTests()
         self.addCleanup(self.f.doCleanups)
-        self.f.setUp()
+        self.f.setUp(with_memory=with_memory, tool_names=tool_names)
         self.sessions = AgentSessionService(
             app_home=self.f.profile.home,
             plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
@@ -589,7 +618,8 @@ class FunctionToolSubmissionTests(unittest.TestCase):
             host_generation_id=generation,
         )
         self.web_session = session
-        roles = self.enterContext(
+        self.web_roles_lifetime = self.enterContext(ExitStack())
+        roles = self.web_roles_lifetime.enter_context(
             prepare_function_tool_web_roles(
                 **self.f.role_selectors(),
                 verified_authority_scope=scope,

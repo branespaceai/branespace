@@ -18,6 +18,7 @@ import type {
   OnboardingSnapshot,
 } from "../contracts/onboarding";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
   OnboardingWizardView,
   isSelectableModel,
@@ -55,7 +56,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [busy, setBusy] = createSignal(false);
   const [registryReady, setRegistryReady] = createSignal(false);
   const [localSourcesOnly, setLocalSourcesOnly] = createSignal(false);
-  const [expanded, setExpanded] = createSignal(props.operations !== undefined);
+  const [expanded, setExpanded] = createSignal(false);
   const [activeStep, setActiveStep] = createSignal<OnboardingStepIndex>(0);
   const [furthestStep, setFurthestStep] = createSignal<OnboardingStepIndex>(0);
   const [error, setError] = createSignal<string>();
@@ -197,11 +198,15 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       const next = await operations.inspectOnboarding({ signal: controller.signal });
       if (
         !options.preserveExpanded &&
-        next.state === "configured" &&
-        next.readinessState === "ready" &&
-        !next.restartRequired
+        !(snapshot() === undefined && props.openRequest !== undefined)
       ) {
-        setExpanded(false);
+        // Command authority is not evidence that setup is missing. Only the
+        // inspected state may open setup automatically; explicit opens stay open.
+        setExpanded(
+          next.state !== "configured" ||
+          next.readinessState !== "ready" ||
+          next.restartRequired,
+        );
       }
       if (!options.preserveSelections) hydrateSelections(next);
       setSnapshot(next);
@@ -889,12 +894,19 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   } satisfies OnboardingWizardViewModel;
 
   return (
-    <OnboardingWizardView
-      model={viewModel}
-      dialogRef={(element) => {
-        dialog = element;
-      }}
-    />
+    <>
+      <OnboardingStatusNotice
+        visible={!expanded() && snapshot() === undefined && error() !== undefined}
+        retryAvailable={props.operations !== undefined}
+        retry={() => void refresh()}
+      />
+      <OnboardingWizardView
+        model={viewModel}
+        dialogRef={(element) => {
+          dialog = element;
+        }}
+      />
+    </>
   );
 }
 

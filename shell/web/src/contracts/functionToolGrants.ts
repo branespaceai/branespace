@@ -75,12 +75,37 @@ export class FunctionToolGrantMutationError extends Error {
   }
 }
 
+/** Core proved the saved tools changed before accepting a Run or granting access. */
+export class FunctionToolProfileToolsChangedError extends Error {
+  constructor() {
+    super("Tools changed. Review this profile’s tools before sending.");
+    this.name = "FunctionToolProfileToolsChangedError";
+  }
+}
+
 type Request = { readonly signal?: AbortSignal; readonly presetId: string };
+export class FunctionToolCatalogReadinessError extends Error {
+  constructor(
+    readonly state: "unavailable" | "authorization_required" | "conflict" | "outcome_unknown",
+    readonly idempotencyKey?: string,
+  ) {
+    super({
+      unavailable: "Tool options could not be refreshed. Check the connection's Tools setup before continuing.",
+      authorization_required: "Catalog access is required. Review access in the connection's Tools setup before continuing.",
+      conflict: "The profile or connection changed. Review the current selection before continuing.",
+      outcome_unknown: "The tool refresh result is unknown. Inspect the connection's Tools setup before continuing.",
+    }[state]);
+    this.name = "FunctionToolCatalogReadinessError";
+  }
+}
 type Command = Request & {
   readonly expectedPresetRevision: string;
   readonly idempotencyKey: string;
 };
 export interface FunctionToolGrantOperations extends RememberedToolConsentOperations {
+  refreshFunctionToolCatalogs(
+    options: Request & { readonly expectedRevision: string },
+  ): Promise<void>;
   inspectFunctionToolGrants(
     options: Request & {
       readonly expectedRevision: string;

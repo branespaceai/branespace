@@ -42,8 +42,8 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
-    DATA_EGRESS_CLASS_LOCAL_PROCESS,
-    PROVIDER_CLASS_LOCAL_RUNTIME,
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+    MODEL_INFER_PROVIDER_CLASSES,
 )
 from branespace.kernel.ports.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
@@ -242,7 +242,7 @@ def _inspect_memory_revectorization_target_eligibility(
     provider_id: str,
     model_id: str,
 ) -> _EligibleMemoryRevectorizationEmbeddingTarget:
-    """Admit only one exact activated local, process-local, secretless target.
+    """Inspect one exact activated embedding target without resolving credentials.
 
     This gate intentionally stops before ``model.provider_options.v1``. Its
     callable-free result supplies the selector and authority identity to the
@@ -259,7 +259,7 @@ def _inspect_memory_revectorization_target_eligibility(
             runtime_snapshot,
             provider_id=normalized_provider_id,
         )
-        authority = _exact_local_embedding_authority(
+        authority = _exact_embedding_authority(
             runtime_snapshot,
             provider=provider,
         )
@@ -271,7 +271,7 @@ def _inspect_memory_revectorization_target_eligibility(
             source_roots,
             connection_type_id,
         )
-        connection_type_digest = _require_secretless_provider_connection(
+        connection_type_digest = _require_provider_connection(
             resolved_connection_type,
             provider=provider,
             connection_type_id=connection_type_id,
@@ -340,7 +340,7 @@ def _exact_embedding_provider(
     return exact
 
 
-def _exact_local_embedding_authority(
+def _exact_embedding_authority(
     runtime_snapshot: PluginRuntimeLoadingResult,
     *,
     provider: ActiveCapabilityProviderDescriptor,
@@ -369,15 +369,15 @@ def _exact_local_embedding_authority(
     )
     if (
         authority != exact
-        or authority.provider_class != PROVIDER_CLASS_LOCAL_RUNTIME
-        or authority.data_egress_class != DATA_EGRESS_CLASS_LOCAL_PROCESS
+        or authority.provider_class not in MODEL_INFER_PROVIDER_CLASSES
+        or authority.data_egress_class not in MODEL_INFER_DATA_EGRESS_CLASSES
         or authority.connection_type_id is None
     ):
         raise ValueError
     return exact
 
 
-def _require_secretless_provider_connection(
+def _require_provider_connection(
     resolved: ResolvedConnectionType,
     *,
     provider: ActiveCapabilityProviderDescriptor,
@@ -392,8 +392,7 @@ def _require_secretless_provider_connection(
         or not isinstance(resolved.settings_schema, Mapping)
         or type(resolved.required_secret_names) is not frozenset
         or type(resolved.allowed_secret_names) is not frozenset
-        or resolved.required_secret_names
-        or resolved.allowed_secret_names
+        or not resolved.required_secret_names.issubset(resolved.allowed_secret_names)
     ):
         raise ValueError
     return _require_sha256_digest(resolved.digest)

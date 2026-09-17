@@ -13,8 +13,8 @@ from branespace.app.runtime.plugin_sources import (
     discover_source_plugins,
 )
 from branespace.app.services.memory.operation_coordination.plans.currentness import (
+    _inspect_memory_provider_runtime_currentness_for_host,
     _MemoryProviderRuntimeCurrentness,
-    _revalidate_memory_provider_runtime_currentness_for_host,
 )
 from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
@@ -52,9 +52,12 @@ from branespace.kernel.services.plugins.activated_contracts import (
 )
 
 from .binding_evidence import (
+    _current_memory_profile_database_release_evidence,
     _current_source_contract_steward_manifest,
     _CurrentMemoryProviderDatabaseEvidence,
+    _MemoryProfileDatabaseRelease,
     _require_current_memory_contract_package_and_reference,
+    _retain_memory_profile_database_release,
     _seal_memory_active_generation_pin_database_binding_from_current_evidence,
     _seal_memory_revectorization_active_generation_pin_database_binding_from_current_evidence,
 )
@@ -94,6 +97,7 @@ class _PreparedMemoryProfileProviderDatabase:
     _mounted_runtime: Any = field(repr=False)
     _provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
     _operation_binding_digest: str = field(repr=False)
+    _release_evidence: _MemoryProfileDatabaseRelease | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return "<prepared Memory profile provider database>"
@@ -119,6 +123,7 @@ class _PreparedMemoryProfileActiveGenerationPinDatabase:
     _plugin_source_roots: tuple[Path, ...] = field(repr=False)
     _mounted_runtime: Any = field(repr=False)
     _provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
+    _release_evidence: _MemoryProfileDatabaseRelease | None = field(default=None, repr=False)
 
 
 def _prepare_memory_provider_database(
@@ -237,6 +242,9 @@ def _prepare_memory_profile_provider_database(
             _mounted_runtime=mounted_runtime,
             _provider_currentness=provider_currentness,
             _operation_binding_digest=binding.operation_binding_digest,
+            _release_evidence=_retain_memory_profile_database_release(
+                currentness=provider_currentness, evidence=evidence
+            ),
         )
     except Exception:
         raise _facet_unavailable() from None
@@ -259,6 +267,7 @@ def _revalidate_prepared_memory_profile_provider_database(
             plugin_source_roots=prepared._plugin_source_roots,
             mounted_runtime=prepared._mounted_runtime,
             provider_currentness=prepared._provider_currentness,
+            _release_evidence=prepared._release_evidence,
         )
         current = seal_memory_provider_database_binding(
             provider_id=evidence.provider_id,
@@ -389,6 +398,9 @@ def _prepare_memory_profile_active_generation_pin_database(
             _plugin_source_roots=source_roots,
             _mounted_runtime=mounted_runtime,
             _provider_currentness=provider_currentness,
+            _release_evidence=_retain_memory_profile_database_release(
+                currentness=provider_currentness, evidence=evidence
+            ),
         )
     except Exception:
         raise _facet_unavailable() from None
@@ -408,6 +420,7 @@ def _revalidate_prepared_memory_profile_active_generation_pin_database(
             plugin_source_roots=prepared._plugin_source_roots,
             mounted_runtime=prepared._mounted_runtime,
             provider_currentness=prepared._provider_currentness,
+            _release_evidence=prepared._release_evidence,
         )
         current = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
             evidence=evidence,
@@ -821,6 +834,7 @@ def _resolve_current_memory_profile_provider_database_evidence(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     provider_currentness: _MemoryProviderRuntimeCurrentness,
+    _release_evidence: _MemoryProfileDatabaseRelease | None = None,
 ) -> _CurrentMemoryProviderDatabaseEvidence:
     if type(mounted_runtime) is not MountedPluginRuntime or not (
         mounted_runtime._matches_host_identity(
@@ -829,7 +843,7 @@ def _resolve_current_memory_profile_provider_database_evidence(
         )
     ):
         raise ValueError
-    identity = _revalidate_memory_provider_runtime_currentness_for_host(
+    identity, _, discovery = _inspect_memory_provider_runtime_currentness_for_host(
         home=app_home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=mounted_runtime.loading_result,
@@ -841,6 +855,10 @@ def _resolve_current_memory_profile_provider_database_evidence(
         contract_id=identity.contract_id,
         contract_digest=identity.contract_digest,
     )
+    if _release_evidence is not None:
+        return _current_memory_profile_database_release_evidence(
+            release=_release_evidence, currentness=provider_currentness, identity=identity
+        )
 
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
     activation_statuses, activation_error = activation_statuses_for_home(app_home)
@@ -852,7 +870,6 @@ def _resolve_current_memory_profile_provider_database_evidence(
     ):
         raise ValueError
 
-    discovery = discover_source_plugins(plugin_source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
     current_activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,

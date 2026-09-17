@@ -173,6 +173,7 @@ export function ProfileDialog(props: {
   readonly alertMessage?: string;
   readonly closeLabel: string;
   readonly danger?: boolean;
+  readonly wizard?: boolean;
   readonly locked?: boolean;
   readonly onClose: () => void;
   readonly children: JSX.Element;
@@ -181,21 +182,46 @@ export function ProfileDialog(props: {
     <div
       class="profile-subdialog-layer"
       onMouseDown={(event) => {
-        if (!props.locked && event.target === event.currentTarget)
+        if (
+          !props.locked &&
+          !props.wizard &&
+          event.target === event.currentTarget
+        )
           props.onClose();
       }}
     >
       <section
         class="profile-subdialog"
-        classList={{ "profile-subdialog--danger": props.danger === true }}
+        classList={{
+          "profile-subdialog--danger": props.danger === true,
+          "profile-subdialog--wizard": props.wizard === true,
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="run-profile-dialog-title"
         aria-describedby="run-profile-dialog-description"
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || props.locked) return;
+          if (event.key === "Tab") {
+            const items = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]',
+              ),
+            ].filter((item) => !item.closest("[hidden]"));
+            const next = event.shiftKey ? items.at(-1) : items[0];
+            const edge = event.shiftKey ? items[0] : items.at(-1);
+            if (
+              next &&
+              (document.activeElement === edge ||
+                !items.includes(document.activeElement as HTMLElement))
+            ) {
+              event.preventDefault();
+              next.focus();
+            }
+          }
+          if (event.key !== "Escape") return;
           event.preventDefault();
-          props.onClose();
+          event.stopPropagation();
+          if (!props.locked) props.onClose();
         }}
       >
         <header class="profile-subdialog__header">

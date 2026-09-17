@@ -128,6 +128,7 @@ export class ManagedRuntimeCoordinationRequiredError extends Error {
 export function createStableShellAuthorityController(
   initialSession: TrustedShellSession,
   recovery?: ShellAuthorityRecovery,
+  options: { readonly runtimeKind?: "installed" | "development" } = {},
 ): StableShellAuthorityController {
   if (!initialSession.isActive()) {
     throw new ShellAuthorityUnavailableError("reconnecting");
@@ -469,6 +470,12 @@ export function createStableShellAuthorityController(
       }
 
       if (result.runtimeReconciliation === "manual_development_restart") {
+        if (options.runtimeKind === "development") {
+          // Durable browser recovery does not imply a runtime supervisor.
+          // Keep the proven manual result; an uncertain response never reaches here.
+          await releaseManagedRuntimeHold();
+          return { result, responseLost: false, resolution: "verified" };
+        }
         heldMutationResult = undefined;
         heldMutationResponseLost = true;
         retireActiveForManagedRecovery();

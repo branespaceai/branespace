@@ -16,7 +16,10 @@ from branespace.app.services.authorizations.discovery_attempt import (
     OAuthDiscoveryDeclined,
     OAuthDiscoveryOutcomeUnknown,
 )
-from branespace.app.services.authorizations.reconciliation import reconcile_oauth_operation
+from branespace.app.services.authorizations.reconciliation import (
+    reconcile_oauth_operation,
+    reconcile_stopped_tool_credential_use,
+)
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
 
@@ -60,6 +63,22 @@ def register_oauth_authorization_parsers(
         help="Finish an interrupted, already validated local publication; never resend a token request.",
     )
     reconcile.add_argument("operation_id")
+    recover_tool = actions.add_parser(
+        "recover-tool-use",
+        help="Witness Core stopping, then close one uncertain tool's local credential use only.",
+    )
+    recover_tool.add_argument("invocation_id")
+    recover_tool.add_argument("--owner-pid", type=int, required=True)
+    recover_tool.add_argument("--core-port", type=int, default=DEFAULT_SERVER_PORT)
+    recover_tool.add_argument("--wait-seconds", type=int, default=180)
+    recover_tool.add_argument(
+        "--stopped-node-maintenance",
+        action="store_true",
+        required=True,
+        help="Confirm all processes for this home will be stopped and stay stopped until this command finishes.",
+    )
+    add_home_argument(recover_tool)
+    recover_tool.set_defaults(func=run_recover_tool_use)
     disconnect = actions.add_parser(
         "disconnect", help="Stop new OAuth use and remove all local credential bundles."
     )
@@ -168,3 +187,33 @@ def run_with_runtime(args):
                 print("OAuth runtime shutdown failed.", file=sys.stderr)
                 exit_code = 1
     return exit_code
+
+
+def run_recover_tool_use(args):
+    try:
+
+        def captured():
+            print(
+                f"Owner PID {args.owner_pid} verified. Stop every Core process for this home now; "
+                "keep the home stopped until this command finishes. The uncertain call will not be replayed.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+        result = reconcile_stopped_tool_credential_use(
+            home=args.home,
+            invocation_id=args.invocation_id,
+            owner_pid=args.owner_pid,
+            core_port=args.core_port,
+            wait_seconds=args.wait_seconds,
+            node_will_remain_stopped=args.stopped_node_maintenance,
+            owner_captured=captured,
+        )
+        _render(result)
+        return 0
+    except Exception, KeyboardInterrupt:
+        print(
+            "Tool credential-use recovery was not confirmed. Inspect saved state before continuing.",
+            file=sys.stderr,
+        )
+        return 1

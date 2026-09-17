@@ -9,6 +9,7 @@ interface SystemAgendaDialogProps {
   readonly closeDisabled?: boolean;
   readonly onClose: () => void;
   readonly children: JSX.Element;
+  readonly wizard?: boolean;
 }
 
 export function SystemAgendaDialog(props: SystemAgendaDialogProps) {
@@ -73,7 +74,7 @@ export function SystemAgendaDialog(props: SystemAgendaDialogProps) {
       }}
       onClose={finishClose}
       onClick={(event) => {
-        if (event.target === event.currentTarget) requestClose();
+        if (!props.wizard && event.target === event.currentTarget) requestClose();
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -86,7 +87,7 @@ export function SystemAgendaDialog(props: SystemAgendaDialogProps) {
       }}
     >
       <section
-        class="system-agenda-dialog"
+        class={`system-agenda-dialog${props.wizard ? " system-agenda-dialog--wizard" : ""}`}
         tabIndex={-1}
       >
         <header class="system-agenda-dialog__header">
@@ -127,7 +128,7 @@ function trapDialogFocus(event: KeyboardEvent, dialog: HTMLElement): void {
     ),
   ).filter(
     (element) =>
-      !element.hidden && element.getAttribute("aria-hidden") !== "true",
+      element.closest("[hidden]") === null && element.getAttribute("aria-hidden") !== "true",
   );
   const first = focusable[0];
   const last = focusable.at(-1);

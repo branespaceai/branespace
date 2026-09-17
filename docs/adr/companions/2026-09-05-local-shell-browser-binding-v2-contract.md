@@ -756,6 +756,19 @@ invalid identities, non-loopback host, and malformed bytes fail closed. The file
 contains no binding, key, handoff, bearer, presenter, signature, scope, socket
 path from an untrusted source, or Core target.
 
+Under ADR-162's 2026-09-13 development amendment, explicit `serve --shell-url`
+uses this same metadata schema and custody at the exact selected fixed
+`127.0.0.1` port. It accepts only that same origin on later starts. Its v2
+`supervisor_lifetime_id` is a fresh UUID4 per complete `serve` invocation;
+development provides no supervisor or retained-listener guarantee. The Vite
+proxy must enforce section 4 before forwarding. No v1 record or onboarding
+state substitutes for initial v2 dual proof.
+
+Vite composition remains explicitly development even with v2 recovery; an
+installed Shell remains installed. Under ADR-164, only a definite development
+manual-restart result may release its exact hold without claiming runtime
+readiness. Ambiguous results and failed hold cleanup remain locked in both modes.
+
 The per-home control endpoint is derived by trusted host code, permissioned for
 the current OS user, and never taken from bootstrap input. Its framed protocol
 has only `open`, `pair`, `origin_rebind`, `status`, and `shutdown` operations.

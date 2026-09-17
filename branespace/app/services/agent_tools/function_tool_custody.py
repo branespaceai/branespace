@@ -12,7 +12,10 @@ from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSch
 from branespace.kernel.domain.agent_tools.authority import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    FUNCTION_TOOLS_PROFILE,
     MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
@@ -168,11 +171,11 @@ class RunToolCustody:
                 bindings=bindings,
                 binding_id=matches[0].payload["binding_id"],
             )
-            expected_model_scope = (
-                CONTEXTUAL_MODEL_TOOLS_SCOPE_ID
-                if scope.payload["execution_profile"] == CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-                else MODEL_TOOLS_SCOPE_ID
-            )
+            expected_model_scope = {
+                FUNCTION_TOOLS_PROFILE: MODEL_TOOLS_SCOPE_ID,
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+            }[scope.payload["execution_profile"]]
             if (
                 scope.payload != expected.payload
                 or model_scope.schema_id != expected_model_scope

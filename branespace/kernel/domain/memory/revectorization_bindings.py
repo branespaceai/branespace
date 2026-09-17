@@ -63,8 +63,8 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityValidationError,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
-    DATA_EGRESS_CLASS_LOCAL_PROCESS,
-    PROVIDER_CLASS_LOCAL_RUNTIME,
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+    MODEL_INFER_PROVIDER_CLASSES,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
@@ -510,14 +510,16 @@ def _validate_model_embedding_binding(value: Any) -> Mapping[str, Any]:
     _require_digest(
         "target provider runtime_artifact_revision", provider["runtime_artifact_revision"]
     )
-    _require_fixed_text(
-        "target provider_class", provider["provider_class"], PROVIDER_CLASS_LOCAL_RUNTIME
-    )
-    _require_fixed_text(
-        "target data_egress_class",
-        provider["data_egress_class"],
-        DATA_EGRESS_CLASS_LOCAL_PROCESS,
-    )
+    if (
+        type(provider["provider_class"]) is not str
+        or provider["provider_class"] not in MODEL_INFER_PROVIDER_CLASSES
+    ):
+        raise MemoryRevectorizationValidationError("target provider class is invalid.")
+    if (
+        type(provider["data_egress_class"]) is not str
+        or provider["data_egress_class"] not in MODEL_INFER_DATA_EGRESS_CLASSES
+    ):
+        raise MemoryRevectorizationValidationError("target data egress is invalid.")
     _require_identifier("target connection_type_id", provider["connection_type_id"])
 
     contract = _json_object(binding["contract"], "target model embedding contract")
@@ -556,14 +558,6 @@ def _validate_model_embedding_scope(value: Any) -> Mapping[str, Any]:
         raise MemoryRevectorizationValidationError(
             "target model embedding authority scope is invalid."
         ) from exc
-    if scope.payload["provider"]["provider_class"] != PROVIDER_CLASS_LOCAL_RUNTIME:
-        raise MemoryRevectorizationValidationError(
-            "target model embedding authority requires local_runtime."
-        )
-    if scope.payload["data_egress"]["class"] != DATA_EGRESS_CLASS_LOCAL_PROCESS:
-        raise MemoryRevectorizationValidationError(
-            "target model embedding authority requires local_process."
-        )
     _require_identifier(
         "target authority connection_type_id",
         scope.payload["connection"]["connection_type_id"],
@@ -585,9 +579,11 @@ def _validate_target_summary(value: Any) -> None:
     _require_digest(
         "target provider runtime_artifact_revision", provider["runtime_artifact_revision"]
     )
-    _require_fixed_text(
-        "target provider_class", provider["provider_class"], PROVIDER_CLASS_LOCAL_RUNTIME
-    )
+    if (
+        type(provider["provider_class"]) is not str
+        or provider["provider_class"] not in MODEL_INFER_PROVIDER_CLASSES
+    ):
+        raise MemoryRevectorizationValidationError("target provider class is invalid.")
     model = _json_object(target["model"], "Memory revectorization target model")
     _require_exact_fields(model, _MODEL_FIELDS, "Memory revectorization target model")
     _require_bounded_text(
@@ -607,7 +603,11 @@ def _validate_target_summary(value: Any) -> None:
     _require_digest("target vector-space digest", vector_space["digest"])
     data_egress = _json_object(target["data_egress"], "Memory revectorization target egress")
     _require_exact_fields(data_egress, _DATA_EGRESS_FIELDS, "Memory revectorization target egress")
-    _require_fixed_text("target data egress", data_egress["class"], DATA_EGRESS_CLASS_LOCAL_PROCESS)
+    if (
+        type(data_egress["class"]) is not str
+        or data_egress["class"] not in MODEL_INFER_DATA_EGRESS_CLASSES
+    ):
+        raise MemoryRevectorizationValidationError("target data egress is invalid.")
     connection = _json_object(target["connection"], "Memory revectorization target connection")
     _require_exact_fields(
         connection, _CONNECTION_FIELDS, "Memory revectorization target connection"

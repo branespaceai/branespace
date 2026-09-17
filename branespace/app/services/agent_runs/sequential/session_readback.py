@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agent_tools.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
@@ -50,14 +51,19 @@ def _strict_session_initialization_readback(
     authority_scope: SequentialAgentRunAuthorityScope,
     require_turn_binding: bool = False,
 ) -> tuple[Job, Run, SequentialRunDelegation]:
-    with closing(connect_readonly_database(database_path(app_home))) as connection:
+    with (
+        closing(connect_readonly_database(database_path(app_home))) as connection,
+        sqlite_read_snapshot(connection),
+    ):
         runtime = SQLiteRuntimeStore(connection)
         delegation_store = SQLiteSequentialRunDelegationStore(connection)
         job = runtime.get_job(expected_job.id)
         run = runtime.get_run(expected_run.id)
         delegation = delegation_store.get(expected_delegation.delegation_id)
         move_prefix = delegation_store.get_move_prefix(expected_run.id)
-        events = SQLiteEventStore(connection).list_events()
+        matching_events = SQLiteEventStore(connection).list_events_for_job_or_run(
+            job_id=expected_job.id, run_id=expected_run.id
+        )
     if (
         job != expected_job
         or run != expected_run
@@ -86,11 +92,6 @@ def _strict_session_initialization_readback(
         or authority_scope.payload["plan_commitment"] != delegation.scope.payload["plan_commitment"]
     ):
         raise RuntimeError("sequential session initialization readback is incoherent.")
-    matching_events = tuple(
-        event
-        for event in events
-        if event.payload.get("job_id") == job.id or event.payload.get("run_id") == run.id
-    )
     if require_turn_binding:
         if (
             not matching_events

@@ -1,0 +1,256 @@
+"""Message presentation over the shared provider-neutral relevance pipeline."""
+
+from pathlib import Path
+
+from branespace.app.services.agent_sessions.corpus_revision import (
+    read_agent_session_corpus_revision,
+)
+from branespace.app.services.relevance.coordinator import RelevanceCoordinationLaneState
+from branespace.app.services.relevance.focus_preparation import (
+    RelevanceCompletedFocusUnavailable,
+    read_completed_relevance_focus,
+)
+from branespace.app.services.relevance.preparation import (
+    RelevanceIndexingNeedsAttention,
+    RelevanceIndexingPending,
+    RelevancePreparationUnavailable,
+)
+from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
+    SpatialSemanticPageCursorError,
+    SpatialSemanticPageCursorExpired,
+    SpatialSemanticPageCursorStale,
+    SpatialSemanticPageCursorStore,
+    SpatialSemanticPageSnapshot,
+    SpatialSemanticProviderCoordinate,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relevance_projections.message_source import (
+    MESSAGE_SOURCE_PLUGIN_ID,
+    SQLiteMessageRelevanceSource,
+)
+from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
+    SpatialSemanticNeighborhoodEdgeProjection,
+    SpatialSemanticNeighborhoodEndpointConflict,
+    SpatialSemanticNeighborhoodEndpointCursorExpired,
+    SpatialSemanticNeighborhoodEndpointCursorStale,
+    SpatialSemanticNeighborhoodEndpointDenied,
+    SpatialSemanticNeighborhoodEndpointNeedsAttention,
+    SpatialSemanticNeighborhoodEndpointPending,
+    SpatialSemanticNeighborhoodEndpointUnavailable,
+    SpatialSemanticNeighborhoodNodeProjection,
+    SpatialSemanticNeighborhoodPageProjection,
+)
+
+
+class AppRelevanceMessageNeighborhoodEndpoint:
+    def __init__(self, *, app_home: Path, query_service) -> None:
+        self._home = app_home.resolve()
+        self._query = query_service
+        self._sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
+        self._cursors = SpatialSemanticPageCursorStore()
+
+    def query(self, **_kwargs):
+        raise SpatialSemanticNeighborhoodEndpointUnavailable("use the paged relevance projection")
+
+    def _coordinates(self, focus_session_id, focus_turn_id):
+        if self._query is None:
+            raise SpatialSemanticNeighborhoodEndpointUnavailable
+        focus = read_completed_relevance_focus(
+            app_home=self._home, focus_session_id=focus_session_id, focus_turn_id=focus_turn_id
+        )
+        discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
+        if (
+            discovered is None
+            or discovered.resolution is None
+            or discovered.resolution.sealed_route is None
+        ):
+            raise SpatialSemanticNeighborhoodEndpointUnavailable
+        if discovered.active_grant is None:
+            raise SpatialSemanticNeighborhoodEndpointDenied
+        sealed = discovered.resolution.sealed_route
+        route = sealed.provider
+        with self._sessions.readonly() as connection:
+            revision, _ = SQLiteMessageRelevanceSource(connection).current_revision()
+        watermark = read_agent_session_corpus_revision(app_home=self._home)
+        presentation = self._query.presentation_coordinate(MESSAGE_SOURCE_PLUGIN_ID)
+        coordinate = SpatialSemanticProviderCoordinate(
+            provider_id=route.provider_id,
+            provider_plugin_id=route.provider_plugin_id,
+            plugin_manifest_digest=route.provider_manifest_digest,
+            runtime_artifact_revision=route.provider_runtime_artifact_revision,
+            contract_id=sealed.contract_id,
+            contract_digest=sealed.contract_digest,
+        )
+        return focus, coordinate, revision, watermark, presentation
+
+    def paged_query(
+        self,
+        *,
+        focus_session_id,
+        focus_turn_id,
+        page_size,
+        cursor,
+        caller_coordinate,
+    ) -> SpatialSemanticNeighborhoodPageProjection:
+        try:
+            focus, provider, revision, watermark, presentation = self._coordinates(
+                focus_session_id, focus_turn_id
+            )
+            candidate_watermark = f"{revision}:{focus.focus_digest}:{presentation}"
+            if cursor is not None:
+                resolved = self._cursors.resolve(
+                    cursor,
+                    caller_coordinate=caller_coordinate,
+                    lane="relevance_message",
+                    app_home=self._home,
+                    focus_session_id=focus_session_id,
+                    focus_turn_id=focus_turn_id,
+                    conversation_watermark=watermark,
+                    candidate_watermark=candidate_watermark,
+                    provider_coordinate=provider,
+                )
+                claims = resolved.page
+                next_cursor = self._cursors.next_cursor(resolved)
+                truncated = resolved.snapshot.candidate_snapshot_truncated
+            else:
+                if type(page_size) is not int or not 1 <= page_size <= 24:
+                    raise SpatialSemanticNeighborhoodEndpointConflict
+                result = self._query.query(
+                    focus_session_id=focus_session_id,
+                    focus_turn_id=focus_turn_id,
+                    max_results=256,
+                    caller_coordinate=caller_coordinate,
+                    source_plugin_ids=(MESSAGE_SOURCE_PLUGIN_ID,),
+                )
+                lane = next(
+                    (
+                        lane
+                        for lane in result.lanes
+                        if lane.source_plugin_id == MESSAGE_SOURCE_PLUGIN_ID
+                    ),
+                    None,
+                )
+                if (
+                    lane is None
+                    or lane.state is not RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
+                ):
+                    if lane is not None and lane.reason_code == "relevance.indexing_pending":
+                        raise SpatialSemanticNeighborhoodEndpointPending
+                    if (
+                        lane is not None
+                        and lane.reason_code == "relevance.indexing_needs_attention"
+                    ):
+                        raise SpatialSemanticNeighborhoodEndpointNeedsAttention
+                    raise SpatialSemanticNeighborhoodEndpointUnavailable
+                if lane.response is None:
+                    raise SpatialSemanticNeighborhoodEndpointUnavailable
+                all_claims = tuple(dict(claim) for claim in lane.response.claims)
+                truncated = len(all_claims) == 256
+                claims = all_claims[:page_size]
+                next_cursor = None
+                if all_claims:
+                    next_cursor = self._cursors.retain(
+                        SpatialSemanticPageSnapshot(
+                            lane="relevance_message",
+                            app_home=self._home,
+                            focus_session_id=focus_session_id,
+                            focus_turn_id=focus_turn_id,
+                            conversation_watermark=watermark,
+                            candidate_watermark=candidate_watermark,
+                            provider_coordinate=provider,
+                            page_size=page_size,
+                            candidate_snapshot_truncated=truncated,
+                            results=all_claims,
+                        ),
+                        caller_coordinate=caller_coordinate,
+                    )
+            nodes = {}
+            edges = []
+            with self._sessions.readonly() as connection:
+                source = SQLiteMessageRelevanceSource(connection)
+                events = SQLiteEventStore(connection)
+                for claim in claims:
+                    target_id = claim["target"]["brane_id"]
+                    anchor_id = claim["context_match"]["brane_id"]
+                    for message_id, is_focus in ((anchor_id, True), (target_id, False)):
+                        message = source.get(message_id)
+                        if (
+                            message is None
+                            or not message.eligible
+                            or ((message.conversation_id == focus_session_id) != is_focus)
+                        ):
+                            raise SpatialSemanticNeighborhoodEndpointCursorStale
+                        if message_id in nodes:
+                            continue
+                        event = events.get_event_at_sequence(message.source_event_sequence)
+                        raw = LocalObjectStore(root=self._home / "objects").get_bounded(
+                            ObjectId(message.content_object_id), max_bytes=1_048_576
+                        )
+                        if raw is None or event is None:
+                            raise SpatialSemanticNeighborhoodEndpointUnavailable
+                        content = message_content_payload_from_bytes(raw)
+                        text = "\n\n".join(block["text"] for block in content["blocks"])
+                        nodes[message_id] = SpatialSemanticNeighborhoodNodeProjection(
+                            brane_id=message_id,
+                            session_id=message.conversation_id,
+                            turn_id=message.turn_id,
+                            role=message.role,
+                            title=text.splitlines()[0][:120] if text else "Message",
+                            summary=text[:280],
+                            created_at=event.created_at,
+                            source_event_sequence=message.source_event_sequence,
+                            is_focus=is_focus,
+                        )
+                    edges.append(
+                        SpatialSemanticNeighborhoodEdgeProjection(
+                            source_brane_id=anchor_id,
+                            target_brane_id=target_id,
+                            kind="semantic_similarity",
+                            score=float(claim["score"]["value"]),
+                            rank=claim["rank"],
+                        )
+                    )
+            if (focus, provider, revision, watermark, presentation) != self._coordinates(
+                focus_session_id, focus_turn_id
+            ):
+                raise SpatialSemanticNeighborhoodEndpointCursorStale
+            return SpatialSemanticNeighborhoodPageProjection(
+                schema_id="spatial.semantic_neighborhood.v2",
+                state="ready" if edges else "empty",
+                focus_session_id=focus_session_id,
+                focus_turn_id=focus_turn_id,
+                conversation_watermark=watermark,
+                provider_id=provider.provider_id,
+                provider_plugin_id=provider.provider_plugin_id,
+                provider_capability_name="relevance.query",
+                candidate_snapshot_truncated=truncated,
+                next_cursor=next_cursor,
+                nodes=tuple(nodes.values()),
+                edges=tuple(edges),
+                focus_version_id=focus.context_focus["conversation_version_brane_id"],
+            )
+        except RelevanceIndexingPending:
+            raise SpatialSemanticNeighborhoodEndpointPending from None
+        except RelevanceIndexingNeedsAttention:
+            raise SpatialSemanticNeighborhoodEndpointNeedsAttention from None
+        except RelevanceCompletedFocusUnavailable:
+            if cursor is not None:
+                raise SpatialSemanticNeighborhoodEndpointCursorStale from None
+            raise SpatialSemanticNeighborhoodEndpointUnavailable from None
+        except RelevancePreparationUnavailable:
+            raise SpatialSemanticNeighborhoodEndpointUnavailable from None
+        except SpatialSemanticPageCursorExpired:
+            raise SpatialSemanticNeighborhoodEndpointCursorExpired from None
+        except SpatialSemanticPageCursorStale:
+            raise SpatialSemanticNeighborhoodEndpointCursorStale from None
+        except SpatialSemanticPageCursorError:
+            raise SpatialSemanticNeighborhoodEndpointConflict from None
+        except ValueError, KeyError, OSError:
+            raise SpatialSemanticNeighborhoodEndpointUnavailable from None

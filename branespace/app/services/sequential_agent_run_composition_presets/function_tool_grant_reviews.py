@@ -1,8 +1,8 @@
-"""Bounded Web grant reviews keep exact role custody on one owning thread.
+"""Bounded Web grant reviews retain data, not idle Run preparation custody.
 
 The surface supplies authenticated home/Origin and host presenter selectors.
 Clients select a saved revision and explicit computer limits, never grant keys.
-Idle expiry and shutdown revoke preparation; neither path creates a Run.
+Preparation is scoped to inspection or authorization; neither creates a Run.
 """
 
 from __future__ import annotations
@@ -10,22 +10,25 @@ from __future__ import annotations
 import math
 import time
 from concurrent.futures import Future
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from queue import Empty, Queue
 from threading import Event, Lock, Thread, current_thread
 
 from branespace.app.services.agent_sessions.function_tool_preparation import (
-    PreparedFunctionToolRunRoles,
+    FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolAuthorityOutcomeUnknown,
+    FunctionToolAuthorityToolsChanged,
     FunctionToolAuthorityUnavailable,
     FunctionToolGrantInspection,
     FunctionToolProfileAuthority,
+    _DetachedFunctionToolGrantReview,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
@@ -46,11 +49,9 @@ class FunctionToolGrantReview:
     computer_approval_class: str = "per_operation"
 
 
-@dataclass(slots=True, repr=False)
+@dataclass(frozen=True, slots=True, repr=False)
 class _Review:
-    resources: ExitStack
-    roles: PreparedFunctionToolRunRoles
-    authority: FunctionToolProfileAuthority
+    metadata: _DetachedFunctionToolGrantReview
     result: FunctionToolGrantReview
     presenter_session_id: str
     deadline: float
@@ -64,7 +65,7 @@ class _Call:
 
 
 class FunctionToolGrantReviews:
-    """At most one active request and sixteen 60-second live review snapshots."""
+    """At most one active request and sixteen bounded detached review snapshots."""
 
     def __init__(
         self,
@@ -144,7 +145,9 @@ class FunctionToolGrantReviews:
                     result = self._dispatch(call.action, call.values)
                 except BaseException as error:
                     call.reply.set_exception(
-                        error
+                        FunctionToolAuthorityToolsChanged("profile_tools_changed")
+                        if isinstance(error, FunctionToolRunRolesToolsChanged)
+                        else error
                         if isinstance(error, FunctionToolAuthorityUnavailable)
                         else FunctionToolAuthorityUnavailable(_UNAVAILABLE)
                     )
@@ -156,11 +159,6 @@ class FunctionToolGrantReviews:
             self._cleanup_failed = True
         finally:
             self._stopping.set()
-            for review in self._reviews.values():
-                try:
-                    review.resources.close()
-                except Exception:
-                    self._cleanup_failed = True
             self._reviews.clear()
             try:
                 call = self._queue.get_nowait()
@@ -204,12 +202,28 @@ class FunctionToolGrantReviews:
             or review.result.inspection.preset_id != preset_id
         ):
             raise FunctionToolAuthorityUnavailable(_UNAVAILABLE)
-        if action == "authorize_all":
-            review.roles.require_current()
-            return review.authority.authorize_all(command_origin="local.http", **values)
-        # Revocation deliberately permits stale Profile/provider preparation;
-        # it can only withdraw the captured exact key, never derive a new one.
-        return review.authority.revoke(command_origin="local.http", **values)
+        with closing(
+            FunctionToolProfileAuthority._from_detached_review(
+                review.metadata, monotonic=self._clock
+            )
+        ) as captured:
+            if action == "revoke":
+                # Stale Profile/provider state cannot prevent old-key revocation.
+                return captured.revoke(command_origin="local.http", **values)
+            duplicate = captured._completed_authorize_all(command_origin="local.http", **values)
+            if duplicate is not None:
+                return duplicate
+        result = review.result
+        with self._prepared_authority(
+            presenter=presenter,
+            preset_id=preset_id,
+            expected_revision=result.inspection.preset_revision,
+            computer_allowance=result.computer_allowance,
+            delegation_lifetime_seconds=result.delegation_lifetime_seconds,
+            mutation=True,
+        ) as (_, authority):
+            authority._adopt_review(review.metadata)
+            return authority.authorize_all(command_origin="local.http", **values)
 
     def _inspect(
         self,
@@ -222,7 +236,44 @@ class FunctionToolGrantReviews:
     ):
         if len(self._reviews) >= _MAX_REVIEWS:
             raise FunctionToolAuthorityUnavailable("function_tool_grant_review_capacity")
-        with ExitStack() as resources:
+        with self._prepared_authority(
+            presenter=presenter,
+            preset_id=preset_id,
+            expected_revision=expected_revision,
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+        ) as (roles, authority):
+            inspection = authority.inspect()
+            result = FunctionToolGrantReview(
+                inspection,
+                roles.profile.record.document.computer_selection_id.value,
+                roles.profile.computer_resource_reference,
+                roles.computer.safe_resource_descriptor["display_label"],
+                computer_allowance,
+                delegation_lifetime_seconds,
+            )
+            metadata = authority._detach_review(inspection.grant_requirements_snapshot_id)
+        # Publish only after all operation-local preparation has been released.
+        self._reviews[inspection.grant_requirements_snapshot_id] = _Review(
+            metadata, result, presenter, metadata.snapshot.deadline
+        )
+        return result
+
+    @contextmanager
+    def _prepared_authority(
+        self,
+        *,
+        presenter,
+        preset_id,
+        expected_revision,
+        computer_allowance,
+        delegation_lifetime_seconds,
+        mutation=False,
+    ):
+        if self._cleanup_failed:
+            raise FunctionToolAuthorityUnavailable("function_tool_grant_review_cleanup_unavailable")
+        resources = ExitStack()
+        try:
             roles = resources.enter_context(
                 prepare_function_tool_web_roles(
                     home=self._home,
@@ -240,31 +291,32 @@ class FunctionToolGrantReviews:
                     presenter_session_id=presenter,
                 )
             )
-            authority = FunctionToolProfileAuthority(
-                profile=roles.profile,
-                computer=roles.computer,
-                memory=roles.memory,
-                monotonic=self._clock,
+            authority = FunctionToolProfileAuthority.from_prepared_roles(
+                roles, monotonic=self._clock
             )
             resources.callback(authority.close)
-            inspection = authority.inspect()
-            result = FunctionToolGrantReview(
-                inspection,
-                roles.profile.record.document.computer_selection_id.value,
-                roles.profile.computer_resource_reference,
-                roles.computer.safe_resource_descriptor["display_label"],
-                computer_allowance,
-                delegation_lifetime_seconds,
-            )
-            self._reviews[inspection.grant_requirements_snapshot_id] = _Review(
-                resources.pop_all(),
-                roles,
-                authority,
-                result,
-                presenter,
-                self._now() + inspection.expires_in_seconds,
-            )
-            return result
+            yield roles, authority
+        except BaseException:
+            try:
+                resources.close()
+            except BaseException:
+                self._cleanup_failed = True
+            # In particular, never overwrite an uncertain grant-write outcome.
+            raise
+        else:
+            try:
+                resources.close()
+            except BaseException as error:
+                self._cleanup_failed = True
+                if not isinstance(error, Exception):
+                    raise
+                if mutation:
+                    raise FunctionToolAuthorityOutcomeUnknown(
+                        "function_tool_grant_review_cleanup_unavailable"
+                    ) from None
+                raise FunctionToolAuthorityUnavailable(
+                    "function_tool_grant_review_cleanup_unavailable"
+                ) from None
 
     def _require_presenter(self, authority_scope, origin, presenter, *, mutation):
         if authority_scope != f"app_home:{self._home}" or (
@@ -293,7 +345,6 @@ class FunctionToolGrantReviews:
     def _expire(self):
         for identity, review in tuple(self._reviews.items()):
             if self._now() >= review.deadline:
-                review.resources.close()
                 del self._reviews[identity]
 
     def close(self):

@@ -6,6 +6,7 @@ import type {
   OnboardingSnapshot,
 } from "../contracts/onboarding";
 import type { PluginRegistryOperations } from "../contracts/pluginRegistry";
+import { SetupStatus } from "./OnboardingStatus";
 import { RegistryManager } from "./RegistryManager";
 import { UiLoadingIndicator, UiTooltip } from "./UiPrimitives";
 
@@ -130,6 +131,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
         if (event.target === event.currentTarget) model.close();
       }}
     >
+      <Show when={model.expanded()}>
       <div class="onboarding__shell">
         <header class="onboarding__header">
           <div>
@@ -213,6 +215,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
         </div>
         <WizardFooter model={model} />
       </div>
+      </Show>
     </dialog>
   );
 }
@@ -930,33 +933,6 @@ function ReviewCard(props: {
             : "Cloud egress"}
       </span>
     </article>
-  );
-}
-
-function SetupStatus(props: {
-  label: string;
-  readinessRequirement: "source" | "runtime";
-  activated: boolean;
-  runtimeLoaded: boolean;
-  discovered: boolean;
-}) {
-  const state = (): "missing" | "planned" | "ready" => {
-    if (!props.discovered) return "missing";
-    if (props.readinessRequirement === "source" || props.runtimeLoaded) {
-      return "ready";
-    }
-    return "planned";
-  };
-  const detail = () => {
-    if (!props.discovered) return "source missing";
-    if (props.readinessRequirement === "source") return "source ready";
-    if (props.runtimeLoaded) return "runtime ready";
-    return props.activated ? "will load when you finish" : "included in setup";
-  };
-  return (
-    <span class={`onboarding__status is-${state()}`}>
-      {props.label}: {detail()}
-    </span>
   );
 }
 

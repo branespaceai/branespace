@@ -7,8 +7,10 @@ not retry, expose a vault, launch a worker, or close an uncertain Run.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from threading import Event, current_thread
 from typing import Any
 
@@ -85,6 +87,10 @@ class _InvokeContext:
         "_provider_open",
         "_bearer",
         "_raw_admission",
+        "_invocation_id",
+        "_provider_finished",
+        "_cleanup_finished",
+        "_settled",
     )
 
     def __init__(self, owner, prepared, scope, seal, pin, cutoff, commitment):
@@ -97,6 +103,8 @@ class _InvokeContext:
         self._open, self._attempted, self._acknowledged, self._poisoned = True, False, False, False
         self._admission_failed = False
         self._provider_open, self._bearer, self._raw_admission = True, None, None
+        self._invocation_id = None
+        self._provider_finished = self._cleanup_finished = self._settled = False
 
     def _require_live(self, *, provider=False):
         # Affinity precedes locks. No joined callback thread can borrow this call.
@@ -205,6 +213,7 @@ class _InvokeContext:
         if self._bearer is not None:
             self._bearer.close()
         self._raw_admission = None
+        self._cleanup_finished = True
 
     def __repr__(self):
         return "<private remote tool operation context>"
@@ -347,7 +356,12 @@ class RemoteFunctionToolExecutor:
                         context._require_live()
                         prepared._require_route_current()
                         entered = True
-                        return prepared._route._handler_callable(envelope, context)
+                        try:
+                            return prepared._route._handler_callable(envelope, context)
+                        finally:
+                            # Revocation alone cannot prove that a running call ended.
+                            context._provider_finished = True
+                            context._provider_open = False
 
                     raw = scope._run_while_active(dispatch)
                     # Context access ends with the selected handler's synchronous call.
@@ -388,7 +402,7 @@ class RemoteFunctionToolExecutor:
                     if size > result_limit_bytes:
                         raise ValueError
                     observation = self._observation(model_call, binding, succeeded=True)
-                    return self._settle(
+                    settled = self._settle(
                         seal,
                         proposal,
                         observation,
@@ -396,6 +410,8 @@ class RemoteFunctionToolExecutor:
                         size,
                         response_admission_digest=admission,
                     )
+                    context._settled = True
+                    return settled
             except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
                 raise
             except BaseException:
@@ -415,10 +431,68 @@ class RemoteFunctionToolExecutor:
                 return self._no_effect(seal, proposal, model_call, binding)
             finally:
                 if context is not None:
-                    context._close()
+                    self._finish_credential_custody(context)
                 self._live = None
         finally:
             self._busy = False
+
+    def _finish_credential_custody(self, context):
+        # Cleanup cannot settle a remote effect or replace the original outcome.
+        # A failed local write keeps the existing use fence for explicit recovery.
+        try:
+            context._close()
+            if (
+                context._settled
+                or context._reflection_blocked
+                or not context._provider_finished
+                or not context._attempted
+                or context._prepared.binding.payload["authentication_class"] != "oauth_bearer"
+            ):
+                return
+            from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+                SQLiteToolInvocationStore,
+            )
+            from branespace.data_layer.sqlite.authorizations.resource_use import (
+                close_tool_credential_custody,
+            )
+
+            database, transactions = self._admission._connection, self._admission._transactions
+            with transactions.transaction() as scope:
+                record = SQLiteToolInvocationStore(database, transactions=transactions).get(
+                    context._invocation_id
+                )
+                if record is None:
+                    raise ValueError
+                if record.dispatch is None or record.settlement is not None:
+                    return
+
+                def require_closed(current):
+                    if (
+                        current != record
+                        or current.reservation.payload["invocation_id"] != context._invocation_id
+                        or current_thread() is not self._thread
+                        or context._thread is not self._thread
+                        or self._live is not context
+                        or not self._busy
+                        or not context._provider_finished
+                        or not context._cleanup_finished
+                        or context._open
+                        or context._provider_open
+                    ):
+                        raise RemoteToolExecutionUnavailable("remote_tool_custody_not_closed")
+
+                close_tool_credential_custody(
+                    database,
+                    transactions,
+                    scope=scope,
+                    expected=record,
+                    closure_method="provider_call_ended",
+                    require_evidence=require_closed,
+                )
+        except BaseException:
+            # Never include credentials, provider exception prose or result content.
+            with suppress(Exception):
+                logging.getLogger(__name__).warning("remote_tool_custody_closure_unconfirmed")
 
     def _refresh_before_reservation(self, prepared, deadline):
         from branespace.app.services.authorizations.refresh_attempt import (
@@ -503,6 +577,7 @@ class RemoteFunctionToolExecutor:
     def _envelope(self, context, request, approval):
         provider = context._prepared._route._provider
         record = self._journal.inspect(context._seal)
+        context._invocation_id = record.reservation.payload["invocation_id"]
         return CapabilityInvocationRequestEnvelope(
             invocation_id=record.reservation.payload["invocation_id"],
             command_name="agent.run.tool_use",

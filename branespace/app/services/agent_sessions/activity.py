@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from threading import RLock
+from threading import RLock, get_ident
 from typing import Any
 
 from branespace.kernel.domain.substrate.json_values import (
@@ -18,6 +18,7 @@ AGENT_ACTIVITY_KINDS = frozenset(
     {
         "status",
         "output_text_delta",
+        "output_text_snapshot",
         "reasoning_summary",
         "tool_started",
         "tool_progress",
@@ -150,6 +151,8 @@ class AgentSessionActivityHub:
             raise AgentSessionActivityError("activity source class is unsupported.")
 
         def emit(kind: str, payload: Mapping[str, Any]) -> None:
+            if kind == "output_text_snapshot":
+                raise AgentSessionActivityError("answer snapshots are Core-owned.")
             self.publish(
                 session_id=session_id,
                 turn_id=turn_id,
@@ -163,10 +166,50 @@ class AgentSessionActivityHub:
 
         return emit
 
+    def answer_snapshot_publisher_for(self, *, session_id: str, turn_id: str):
+        """Mint a private one-use publisher, never exposed to provider contexts."""
+        return _AgentSessionAnswerSnapshotPublisher(self, session_id, turn_id)
+
     def _evict_old_turns_if_needed(self) -> None:
         while len(self._turns) >= MAX_AGENT_ACTIVITY_TRACKED_TURNS:
             oldest = self._turn_order.popleft()
             self._turns.pop(oldest, None)
+
+
+class _AgentSessionAnswerSnapshotPublisher:
+    __slots__ = ("_hub", "_session_id", "_turn_id", "_thread_id", "_active")
+
+    def __init__(self, hub, session_id, turn_id):
+        self._hub, self._session_id, self._turn_id = hub, session_id, turn_id
+        self._thread_id, self._active = get_ident(), True
+
+    def require_turn(self, *, session_id, turn_id):
+        if (
+            not self._active
+            or get_ident() != self._thread_id
+            or session_id != self._session_id
+            or turn_id != self._turn_id
+        ):
+            raise AgentSessionActivityError("answer snapshot publisher is unavailable.")
+
+    def publish(self, text_blocks):
+        self.require_turn(session_id=self._session_id, turn_id=self._turn_id)
+        self._active = False
+        if type(text_blocks) not in (list, tuple):
+            raise AgentSessionActivityError("answer snapshot payload is invalid.")
+        self._hub.publish(
+            session_id=self._session_id,
+            turn_id=self._turn_id,
+            kind="output_text_snapshot",
+            source_class="core",
+            payload={"text_blocks": list(text_blocks)},
+        )
+
+    def close(self):
+        self._active = False
+
+    def __reduce_ex__(self, _protocol):
+        raise TypeError("answer snapshot publishers are process-local.")
 
 
 def _validated_activity(
@@ -207,6 +250,17 @@ def _validated_activity(
 
 
 def _validate_kind_payload(*, kind: str, payload: dict[str, Any]) -> None:
+    if kind == "output_text_snapshot":
+        blocks = payload.get("text_blocks")
+        if (
+            set(payload) != {"text_blocks"}
+            or type(blocks) is not list
+            or not blocks
+            or any(type(block) is not str for block in blocks)
+            or not any(blocks)
+        ):
+            raise AgentSessionActivityError("answer snapshot payload is invalid.")
+        return
     if kind == "status":
         _require_exact_activity_strings(payload, ("message",))
         return
@@ -238,6 +292,8 @@ def _require_exact_activity_strings(
 
 
 def _fixed_source_class_for_kind(kind: str) -> str | None:
+    if kind == "output_text_snapshot":
+        return "core"
     if kind == "output_text_delta":
         return "model"
     if kind == "reasoning_summary":

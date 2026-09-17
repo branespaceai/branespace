@@ -243,6 +243,7 @@ describe("Agentic Core HTTP adapter", () => {
       ),
       "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
     });
+    expect(turnRequest?.body).not.toHaveProperty("run_defaults");
     expect(turnRequest?.body).toEqual({
       preset_id: PRESET_ID,
       preset_revision: PRESET_REVISION,
@@ -333,6 +334,57 @@ describe("Agentic Core HTTP adapter", () => {
     });
     expect(post).not.toHaveBeenCalled();
     host.clear();
+  });
+
+  test("captures ordinary Agent limits once without looking up mutable saved defaults", async () => {
+    let finish!: (value: unknown) => void;
+    const post = vi.fn<TrustedRouteClient["post"]>(() => new Promise((resolve) => { finish = resolve; }));
+    const get = vi.fn<TrustedRouteClient["get"]>();
+    const host = createAgenticHostOperations(routeClient(get, post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "captured-limits" });
+    const runDefaults = { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null };
+    const submitted = operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Use captured limits."], runDefaults });
+    runDefaults.computerAllowance = 16; runDefaults.delegationLifetimeSeconds = 1800;
+    expect(post).toHaveBeenCalledTimes(1); expect(get).not.toHaveBeenCalled();
+    expect(post.mock.calls[0]![1].body).toMatchObject({ run_defaults: {
+      computer_allowance: 4, delegation_lifetime_seconds: 600, response_operators: null,
+    } });
+    finish({ turn: sessionTurnResponse(), duplicate: false });
+    await expect(submitted).resolves.toMatchObject({ duplicate: false }); host.clear();
+  });
+
+  test.each([
+    null,
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: [] },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] },
+    { computerAllowance: true, delegationLifetimeSeconds: 600, responseOperators: null },
+    { computerAllowance: 17, delegationLifetimeSeconds: 600, responseOperators: null },
+    { computerAllowance: 4, delegationLifetimeSeconds: 3601, responseOperators: null },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600 },
+    { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null, extra: true },
+  ])("rejects unsupported or malformed ordinary run defaults before dispatch", async (runDefaults) => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "invalid-limits" });
+    await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
+      sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
+      runDefaults: runDefaults as unknown as import("../contracts/agenticRunDefaults").AgenticRunDefaults,
+    })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(post).not.toHaveBeenCalled(); host.clear();
+  });
+
+  test("Basic Inference cannot receive unused Agent run limits", async () => {
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post), currentPresenterAuthority());
+    const operations = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "wrong-profile-limits" });
+    await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
+      presetRevision: PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
+      runDefaults: { computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null },
+    })).rejects.toMatchObject({ kind: "invalid_request" });
+    expect(post).not.toHaveBeenCalled(); host.clear();
   });
 
   test("rejects turn submission without presenter authority before dispatch", () => {
@@ -789,6 +841,7 @@ describe("Agentic Core HTTP adapter", () => {
     expect(stream.mock.calls[0]?.[0]).toBe(
       `/api/v1/agent-sessions/${SESSION_ID}/stream?limit=100&activity_after=${encodeURIComponent(`${TURN_ID}:4`)}`,
     );
+    expect(stream.mock.calls[0]?.[1].headers).toEqual({ "X-Branespace-Activity-Features": "output_text_snapshot" });
     expect(onSnapshot).not.toHaveBeenCalled();
     expect(onActivity).toHaveBeenCalledWith({
       sessionId: SESSION_ID,
@@ -804,6 +857,11 @@ describe("Agentic Core HTTP adapter", () => {
 
   test("preserves whitespace-bearing free-form activity from the Core stream", async () => {
     const activity = [
+      {
+        kind: "output_text_snapshot",
+        sourceClass: "core",
+        payload: { text_blocks: ["", " Complete answer. \n", "Second block."] },
+      },
       {
         kind: "output_text_delta",
         sourceClass: "model",
@@ -865,6 +923,49 @@ describe("Agentic Core HTTP adapter", () => {
     expect(onActivity.mock.calls.map(([item]) => item.payload)).toEqual(
       activity.map((item) => item.payload),
     );
+    host.clear();
+  });
+
+  test.each([
+    ...["model", "agent", "tool"].map((source_class) =>
+      ({ source_class, payload: { text_blocks: ["Answer"] } })),
+    { source_class: "core", payload: { text_blocks: ["Answer"], secret: "excluded" } },
+    { source_class: "core", payload: { text: "Answer" } },
+    { source_class: "core", payload: { text_blocks: "Answer" } },
+    { source_class: "core", payload: { text_blocks: [17] } },
+    { source_class: "core", payload: { text_blocks: [] } },
+    { source_class: "core", payload: { text_blocks: [""] } },
+    { source_class: "core", payload: { text_blocks: ["é".repeat(8_200)] } },
+    { source_class: "core", payload: { text_blocks: ["a".repeat(16_370)] } },
+  ])("rejects malformed or oversized Core output snapshots: %j", async (item) => {
+    const stream = vi.fn<NonNullable<TrustedRouteClient["stream"]>>(
+      async (_path, options) => options.onEvent({
+        event: "activity",
+        id: `activity.${TURN_ID}.1`,
+        data: JSON.stringify({
+          session_id: SESSION_ID,
+          turn_id: TURN_ID,
+          sequence: 1,
+          timestamp: "2026-08-23T10:00:00.000Z",
+          kind: "output_text_snapshot",
+          ...item,
+        }),
+      }),
+    );
+    const host = createAgenticHostOperations(
+      routeClient(vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn(), stream),
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-invalid-snapshot",
+    });
+    const onActivity = vi.fn();
+    await expect(operations.streamAgentSession?.({
+      sessionId: SESSION_ID,
+      onSnapshot: vi.fn(),
+      onActivity,
+    })).rejects.toThrow();
+    expect(onActivity).not.toHaveBeenCalled();
     host.clear();
   });
 

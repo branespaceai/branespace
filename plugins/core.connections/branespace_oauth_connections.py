@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_BROWSER_LAUNCH,
+    OAUTH_CLIENT_SETUP,
     OAUTH_CODE_EXCHANGE,
     OAUTH_METADATA_READ,
     OAUTH_STEWARD_PLUGIN_ID,
@@ -11,6 +12,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthBrowserLaunchRequest,
     OAuthBrowserLaunchResponse,
+    OAuthClientSetupRequest,
+    OAuthClientSetupResponse,
     OAuthCodeExchangeRequest,
     OAuthCodeExchangeResponse,
     OAuthMetadataReadRequest,
@@ -22,6 +25,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthTokenRefreshResponse,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
+    OAuthClientSetupContext,
+    OAuthClientSetupHttpResponse,
     OAuthEffectContext,
     OAuthMetadataHttpResponse,
     OAuthPrivateBrowserParameters,
@@ -30,7 +35,9 @@ from branespace.plugin_api.runtime.connection_authorization_v1 import (
     OAuthPrivateTokenParameters,
     OAuthPrivateTokenResult,
     OAuthTokenHttpResponse,
+    encode_client_registration,
     encode_token_form,
+    parse_client_setup_result,
     parse_token_response,
 )
 
@@ -50,9 +57,12 @@ def read_metadata(request, context: OAuthEffectContext):
         response = context.transport.read_public_metadata(request_commitment_digest=sent.digest)
         if type(response) is not OAuthMetadataHttpResponse:
             raise OAuthMetadataUnavailable
+        discovery = response.discovery
         status, body = response.consume_for(sent)
         document = (
-            OAuthPublicMetadataDocument.from_bytes(body, metadata_role=role, source_uri=source_uri)
+            OAuthPublicMetadataDocument.from_bytes(
+                body, metadata_role=role, source_uri=source_uri, discovery=discovery
+            )
             if status == 200
             else None
         )
@@ -184,6 +194,47 @@ def _exchange_token(request, context, request_type, response_type):
                 capsule.close()
 
 
+def setup_client(request, context: OAuthClientSetupContext):
+    response = None
+    try:
+        sent = OAuthClientSetupRequest(getattr(request, "payload", request))
+        context.require_operation(sent)
+        parameters = context.parameters
+        body = (
+            encode_client_registration(
+                parameters["callback_uri"],
+                parameters["metadata"]["scopes"],
+                parameters["metadata"].get("supports_refresh", True),
+            )
+            if parameters["role"] == "registration"
+            else None
+        )
+        response = context.exchange(sent, body)
+        if type(response) is not OAuthClientSetupHttpResponse:
+            raise OAuthMetadataUnavailable
+        discovery = response.discovery
+        status, received = response.consume_for(sent)
+        result = parse_client_setup_result(
+            **parameters, status=status, body=received, discovery=discovery
+        )
+        received = None
+        commitment = context.accept(sent, result)
+        return OAuthClientSetupResponse(
+            {
+                "schema_version": 1,
+                "operation_id": sent.payload["operation_id"],
+                "outcome": "succeeded",
+                "private_result_commitment_digest": commitment,
+                "private_payload_serialized": False,
+            }
+        ).payload
+    except Exception:
+        raise OAuthMetadataUnavailable from None
+    finally:
+        if response is not None:
+            response.close()
+
+
 def register(context):
     context.declare_connection_authorization_profile(profile=STANDARD_OAUTH_AUTHORIZATION_PROFILE)
     for package, handler in (
@@ -191,6 +242,7 @@ def register(context):
         (OAUTH_BROWSER_LAUNCH, launch_browser),
         (OAUTH_CODE_EXCHANGE, exchange_code),
         (OAUTH_TOKEN_REFRESH, refresh_token),
+        (OAUTH_CLIENT_SETUP, setup_client),
     ):
         context.provide_capability(
             provider_id=package.provider_id,

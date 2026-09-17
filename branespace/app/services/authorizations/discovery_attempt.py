@@ -12,10 +12,8 @@ import webbrowser
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.oauth_metadata_http import (
-    OAuthMetadataHttpTransport,
-    OAuthPublicDnsResolver,
-)
+from branespace.app.runtime.oauth_discovery_http import OAuthMetadataDiscoveryTransport
+from branespace.app.runtime.oauth_metadata_http import OAuthPublicDnsResolver
 from branespace.app.runtime.oauth_registration_terminal import (
     review_oauth_ceremony,
     review_oauth_metadata_discovery,
@@ -532,13 +530,18 @@ class _DiscoveryAttempt:
             )
 
         def dispatched(proposed, uri):
-            if proposed != request or uri != source_uri:
+            if proposed != request:
                 raise OAuthDiscoveryUnavailable
             self._check_current(dispatched=True)
 
-        transport = OAuthMetadataHttpTransport(
+        registration = self._review.options.inputs.registration.payload
+        transport = OAuthMetadataDiscoveryTransport(
             request=request,
-            source_uri=source_uri,
+            metadata_role=metadata_role,
+            identifier=registration[
+                "protected_resource" if metadata_role == "protected_resource" else "issuer"
+            ],
+            endpoint=self._review.options.inputs.origin.endpoint,
             resolver=OAuthPublicDnsResolver(),
             require_authorized_dispatch=dispatched,
         )
@@ -627,6 +630,19 @@ class _DiscoveryAttempt:
 
         def prepare(store, effects, admission, scope, resolve):
             current, operation, first = self._current(store)
+            previous_scopes = ()
+            if current.pointer is not None and current.binding is not None:
+                validation = next(
+                    v
+                    for v in current.validations
+                    if v.digest == current.pointer["validation_fact_digest"]
+                )
+                metadata = validation.payload["candidate_metadata"]
+                if all(
+                    current.binding[key] == proof.payload[key]
+                    for key in ("issuer", "protected_resource")
+                ):
+                    previous_scopes = metadata["granted_scopes"]
             self._ceremony_review = OAuthCeremonyReview.prepare(
                 discovery=self._review,
                 first_approval=first,
@@ -634,6 +650,7 @@ class _DiscoveryAttempt:
                 candidates=self._candidates,
                 allow_refresh=allow_refresh,
                 monotonic_end=self._issuer_proof_monotonic_end,
+                previous_scopes=previous_scopes,
             )
             return store.prepare_ceremony(
                 scope=scope,

@@ -13,6 +13,7 @@ import time
 from concurrent.futures import Future, TimeoutError
 from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from threading import Condition, Event, Thread, current_thread
 from uuid import uuid4
 
@@ -24,11 +25,16 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _SequentialAgentRunLiveCancellationControl,
 )
+from branespace.app.services.agent_runs.sequential.transient_activity import (
+    _bind_sequential_agent_activity_sink,
+)
 from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
     build_sequential_web_computer_operation_approval_presenter,
 )
 from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
 from branespace.app.services.agent_sessions.commands import (
+    AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+    AGENT_SESSION_TURN_SUBMIT_COMMAND,
     AgentSessionOutcomeUnknown,
     AgentSessionService,
 )
@@ -41,10 +47,14 @@ from branespace.app.services.agent_sessions.function_tool_execution import (
     fail_unpublished_function_tool_turn,
 )
 from branespace.app.services.agent_sessions.function_tool_preparation import (
+    FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.agent_sessions.submission import submit_function_tool_web_turn
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.connections.remote_catalog_bindings import (
+    RemoteFunctionToolPreparationExpired,
+)
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterProof,
@@ -54,7 +64,12 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
+from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import (
@@ -74,7 +89,11 @@ from branespace.kernel.domain.agents.session_turns import (
     validate_agent_session_turn_attachments,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyScope,
+    validate_idempotency_key,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 
 _UNAVAILABLE = "function_tool_web_turn_unavailable"
 _MAX_WAIT_MS = 30_000
@@ -95,6 +114,14 @@ _PREDICATES = (
 class FunctionToolWebTurnUnavailable(RuntimeError):
     def __init__(self):
         super().__init__(_UNAVAILABLE)
+
+
+class FunctionToolWebTurnToolsChanged(FunctionToolWebTurnUnavailable):
+    """Definite refusal during role preparation, before turn submission begins."""
+
+
+class _FunctionToolInitialApprovalExpired(FunctionToolWebTurnUnavailable):
+    """A fixed preparation deadline elapsed while waiting without a decision."""
 
 
 class FunctionToolWebTurnOutcomeUnknown(RuntimeError):
@@ -279,6 +306,20 @@ class FunctionToolWebTurn:
             with self._condition:
                 self._waiters -= 1
 
+    def read_submission(self, *, session_id, **surface):
+        """Read this live owner's receipt without starting or repeating submission."""
+        self._require_surface(**surface)
+        if require_correlation_id(session_id) != self._session_id:
+            raise FunctionToolWebTurnUnavailable()
+        with self._condition:
+            if self._stop.is_set() or self._thread is None:
+                raise FunctionToolWebTurnUnavailable()
+            if not self._submitted.done():
+                return None
+        result = self._submitted.result(timeout=0)
+        self._require_surface(**surface)
+        return result
+
     def wait_for_initial(self, *, after_revision=0, wait_ms=0, **surface):
         self._require_surface(**surface)
         cutoff = self._wait_deadline(wait_ms)
@@ -393,6 +434,7 @@ class FunctionToolWebTurn:
     def _serve(self):
         service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
         generation = str(uuid4())
+        acceptance_started = False
         started_execution = False
         try:
             with prepare_function_tool_web_roles(
@@ -408,6 +450,7 @@ class FunctionToolWebTurn:
             ) as roles:
                 if self._stop.is_set():
                     raise FunctionToolWebTurnUnavailable()
+                acceptance_started = True
                 submitted, claimed = submit_function_tool_web_turn(
                     service=service,
                     roles=roles,
@@ -437,8 +480,20 @@ class FunctionToolWebTurn:
                 with self._condition:
                     self._initial_owner = owner
                 try:
-                    self._publish("prepared", prepare_result=owner.prepare_result)
-                    initialized = self._await_initial(owner, service, claimed)
+                    if owner.can_consume_web_without_effect_delegation():
+                        self._require_surface(**self._surface)
+                        settled = service.settle_requested_cancellation(
+                            claimed=claimed, generation_id=claimed.claimed_generation_id
+                        )
+                        if settled is not None:
+                            self._publish("finished")
+                            return
+                        if self._stop.is_set():
+                            raise FunctionToolWebTurnUnavailable()
+                        initialized = owner.consume_web_without_effect_delegation()
+                    else:
+                        self._publish("prepared", prepare_result=owner.prepare_result)
+                        initialized = self._await_initial(owner, service, claimed)
                     if initialized is None:
                         return
                     if initialized.state.value != "initialized":
@@ -461,7 +516,7 @@ class FunctionToolWebTurn:
                         return
                     self._publish("running")
                     started_execution = True
-                    activity = (
+                    activity = _bind_sequential_agent_activity_sink(
                         None
                         if self._activity is None
                         else self._activity.sink_for(
@@ -474,6 +529,13 @@ class FunctionToolWebTurn:
                         custody,
                         presenter_ready=self._presenter_ready,
                         activity_sink=activity,
+                        answer_snapshot_publisher=(
+                            None
+                            if self._activity is None
+                            else self._activity.answer_snapshot_publisher_for(
+                                session_id=self._session_id, turn_id=claimed.turn_id
+                            )
+                        ),
                         computer_process_gates=self._computer_gates,
                         computer_presenter_factory=self._computer_presenter_factory,
                         live_control_ready=self._live_control_ready,
@@ -500,14 +562,34 @@ class FunctionToolWebTurn:
                 )
             )
             if not self._submitted.done():
+                # Role preparation precedes this owner's submission, but an
+                # earlier owner may already have accepted the same logical key.
+                # Only a proven absence permits an actionable refusal.
+                tools_changed = (
+                    not acceptance_started
+                    and not unknown
+                    and isinstance(error, FunctionToolRunRolesToolsChanged)
+                )
+                if tools_changed and not self._submission_key_is_unreserved():
+                    tools_changed = False
+                    unknown = True
                 self._submitted.set_exception(
                     FunctionToolWebTurnOutcomeUnknown()
                     if unknown
+                    else FunctionToolWebTurnToolsChanged()
+                    if tools_changed
                     else FunctionToolWebTurnUnavailable()
                 )
             if self._turn is not None:
                 try:
-                    self._fail_unpublished_turn(service, self._turn, unknown=unknown)
+                    self._fail_unpublished_turn(
+                        service,
+                        self._turn,
+                        unknown=unknown,
+                        initial_approval_expired=isinstance(
+                            error, _FunctionToolInitialApprovalExpired
+                        ),
+                    )
                 except Exception:
                     unknown = True
             self._publish("outcome_unknown" if unknown else "unavailable")
@@ -533,6 +615,34 @@ class FunctionToolWebTurn:
                 self._finished.set()
                 self._condition.notify_all()
 
+    def _submission_key_is_unreserved(self):
+        """Inspect the existing submission scope only on a known preparation failure."""
+        try:
+            with (
+                closing(connect_readonly_database(database_path(self._home))) as connection,
+                sqlite_read_snapshot(connection),
+            ):
+                record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+                    self._selectors["preset_id"]
+                )
+                if record is None or record.revision != self._selectors["expected_revision"]:
+                    return False
+                scope = CommandIdempotencyScope(
+                    command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=f"app_home:{self._home}",
+                    profile_namespace=AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+                    requested_provider_id=record.document.agent_provider_id,
+                )
+                return (
+                    SQLiteCommandIdempotencyRegistry(connection).get(
+                        scope=scope, idempotency_key=self._idempotency_key
+                    )
+                    is None
+                )
+        except Exception:
+            return False
+
     def _await_initial(self, owner, service, claimed):
         while not self._stop.is_set():
             settled = service.settle_requested_cancellation(
@@ -545,7 +655,7 @@ class FunctionToolWebTurn:
                 command, self._pending = self._pending, None
                 self._deciding = command is not None
             if command is None:
-                owner._prepared.require_current()
+                self._require_initial_wait_current(owner)
                 with self._condition:
                     if self._pending is None and not self._stop.is_set():
                         self._condition.wait(timeout=1.0)
@@ -574,6 +684,25 @@ class FunctionToolWebTurn:
             )
             return result
         raise FunctionToolWebTurnUnavailable()
+
+    def _require_initial_wait_current(self, owner):
+        # Waiting admits no action. The decision and consumption paths retain
+        # their full Profile/authority joins; idle wakeups check only liveness
+        # and the preparation's fixed deadlines, without renewing either clock.
+        owner._require_ready()
+        self._require_surface(**self._surface)
+        prepared = owner._prepared
+        plan = prepared.prepare_result.plan.payload
+        now = datetime.now(UTC)
+        if now < datetime.fromisoformat(plan["issued_at"]):
+            raise FunctionToolWebTurnUnavailable()
+        if now >= datetime.fromisoformat(plan["challenge_expires_at"]):
+            raise _FunctionToolInitialApprovalExpired()
+        for tool in prepared.profile.remote_tools:
+            try:
+                tool._require_lifetime_current()
+            except RemoteFunctionToolPreparationExpired:
+                raise _FunctionToolInitialApprovalExpired() from None
 
     def _live_control_ready(self, control):
         with self._condition:
@@ -639,8 +768,25 @@ class FunctionToolWebTurn:
             self._presenter, self._tool_session = presenter, session
         self._publish("running")
 
-    def _fail_unpublished_turn(self, service, claimed, *, unknown):
-        return fail_unpublished_function_tool_turn(service, claimed, unknown=unknown)
+    def _fail_unpublished_turn(self, service, claimed, *, unknown, initial_approval_expired=False):
+        with self._condition:
+            unapproved_expiry = (
+                initial_approval_expired
+                and not unknown
+                and not self._decisions
+                and not self._deciding
+                and self._custody is None
+            )
+            if unapproved_expiry:
+                # This owner alone can consume the initial decision. Close
+                # admission before releasing the lock for the durable failure.
+                self._publish("unavailable")
+        return fail_unpublished_function_tool_turn(
+            service,
+            claimed,
+            unknown=unknown,
+            initial_approval_expired=unapproved_expiry,
+        )
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):
         with self._condition:

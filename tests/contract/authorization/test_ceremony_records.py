@@ -113,7 +113,7 @@ def approval_payload():
             "discovery_rules_id": "connection.authorization.oauth.standard_discovery.v1",
             "network_policy_id": "oauth_public_strict.v1",
             "network_policy_digest": DIGEST,
-            "maximum_reads": 2,
+            "maximum_reads": 6,
             "adapter_choice": choice,
             "adapter_selection_digest": value_digest(
                 "connection.authorization.oauth.adapter_selection.v1", choice

@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type ViteDevServer } from "vite";
 import solid from "vite-plugin-solid";
+import { validateDevelopmentShellProxy } from "./devShellProxy";
 
 const PLUGIN_VIEW_HOST_PATH = "/plugin-view-host.html";
 const PLUGIN_VIEW_HOST_BYTES = readFileSync(
@@ -53,7 +54,16 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.BRANESPACE_API_TARGET || "http://127.0.0.1:8774";
 
   return {
-    plugins: [fixedPluginViewHost(), solid()],
+    plugins: [
+      {
+        name: "branespace-trusted-development-proxy",
+        configureServer(server: ViteDevServer) {
+          server.middlewares.use(validateDevelopmentShellProxy);
+        },
+      },
+      fixedPluginViewHost(),
+      solid(),
+    ],
     build: {
       // Production CSP admits local font files, not data-URL font payloads.
       assetsInlineLimit: 0,

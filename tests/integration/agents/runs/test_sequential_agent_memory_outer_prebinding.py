@@ -192,6 +192,73 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         asyncio.run(cls.mounted.stop())
         cls._temporary.cleanup()
 
+    def test_outer_sources_share_mount_reader_with_independent_fresh_checks(self) -> None:
+        from branespace.data_layer.sqlite import profile_preparation_changes as changes
+        from tests.support.memory.operation_plans import _total_calls
+
+        mounted = self._mount(self.fixture.runtime)
+        outers = []
+        try:
+            prepared = []
+            original = outer_module._prepared_outer_source
+
+            def capture(**kwargs):
+                value = original(**kwargs)
+                prepared.append(value[1])
+                return value
+
+            with patch.object(outer_module, "_prepared_outer_source", new=capture):
+                outers.extend(self._outer(mounted_runtime=mounted) for _ in range(2))
+            self.assertEqual(len(prepared), 2)
+            proofs = tuple(value.publication for value in prepared)
+            self.assertIsNot(proofs[0]._state, proofs[1]._state)
+            self.assertIsNot(proofs[0]._state.invalidated, proofs[1]._state.invalidated)
+            cursors = tuple(proof._state.cursor for proof in proofs)
+            outers[0]._revalidate_currentness()
+            self.assertIsNot(proofs[0]._state.cursor, cursors[0])
+            self.assertIs(proofs[1]._state.cursor, cursors[1])
+            with (
+                patch.object(
+                    changes, "connect_readonly_database", wraps=changes.connect_readonly_database
+                ) as opened,
+                patch.object(changes, "_snapshot", wraps=changes._snapshot) as snapshots,
+            ):
+                for outer in outers:
+                    outer._revalidate_currentness()
+            self.assertEqual(opened.call_count, 0)
+            self.assertEqual(snapshots.call_count, 2)
+            reader = mounted._published_currentness.reader
+            for proof in proofs:
+                self.assertIs(proof._mounted, mounted)
+                self.assertIs(proof._state.reader, reader)
+                self.assertFalse(proof._state.owns_reader)
+
+            with (
+                patch.object(changes, "_snapshot", side_effect=RuntimeError("fixture read fault")),
+                self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
+            ):
+                outers[0]._revalidate_currentness()
+            self.assertIsNone(reader._connection)
+            self.assertFalse(reader._closed)
+            outers[0]._revalidate_currentness()
+            self.assertIsNotNone(reader._connection)
+
+            proofs[0]._state.close()
+            self.assertFalse(reader._closed)
+            with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                outers[0]._revalidate_currentness()
+            outers[1]._revalidate_currentness()
+            asyncio.run(mounted.stop())
+            self.assertTrue(reader._closed)
+            self.assertIsNone(reader._connection)
+            with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                outers[1]._revalidate_currentness()
+            self.assertEqual(_total_calls(self.fixture), 0)
+        finally:
+            for outer in outers:
+                outer._revoke()
+            asyncio.run(mounted.stop())
+
     def test_exact_pair_constructs_once_and_requires_the_same_memory_activation(self) -> None:
         outer = self._outer()
         recall, observe = self._selections()

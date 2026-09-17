@@ -9,6 +9,11 @@ import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();
 const recoverGate = vi.fn<TrustedCommandOperations["recoverPermissionGate"]>();
 const commands: TrustedCommandOperations = {
+  inspectAgenticRunDefaults: vi.fn(),
+  replaceAgenticRunDefaults: vi.fn(),
+  inspectFeedback: vi.fn(),
+  setFeedback: vi.fn(),
+  refreshFunctionToolCatalogs: vi.fn().mockResolvedValue(undefined),
   listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
   revokeRememberedToolConsent: vi.fn(),
   inspectPluginInventory: vi.fn(),
@@ -37,6 +42,10 @@ const commands: TrustedCommandOperations = {
   invokeSystemProviderProbe: vi.fn(),
   fetchPermissionPromptability: fetchPromptability,
   recoverPermissionGate: recoverGate,
+  previewMemoryRebuild: vi.fn(),
+  startMemoryRebuild: vi.fn(),
+  memoryRebuildStatus: vi.fn(),
+  cancelMemoryRebuild: vi.fn(),
   queryMemoryItems: vi.fn(),
   forgetMemoryItem: vi.fn(),
   listDomainRecordTypes: vi.fn(),

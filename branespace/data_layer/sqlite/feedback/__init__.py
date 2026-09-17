@@ -1,0 +1,1 @@
+"""Rebuildable contextual-assessment projection."""

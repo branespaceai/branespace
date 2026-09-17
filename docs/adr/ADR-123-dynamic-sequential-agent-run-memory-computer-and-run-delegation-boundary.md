@@ -6,6 +6,25 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-159's 2026-09-16 ordered-text composition amendment only for its
+two function-tool profiles: a plugin may select an optional composed model
+callback with original handle order and Recall provenance recorded in selection
+v2. Existing flat callbacks, selection v1 and published packages stay exact.
+
+Amended by ADR-159's 2026-09-16 optional-attachment amendment for its additive
+contextual-tools v2 profile only. Its Agent request v4 retains Core-private
+artifact custody but admits zero to eight selected artifacts; old contextual
+packages, callbacks and exact grant identities are unchanged.
+
+ADR-147's 2026-09-13 amendment seals explicitly captured ordinary-conversation
+computer limits before acceptance and uses them for presenter runway and this
+unchanged preparation envelope. Legacy shapes and limits remain exact; no
+execution package, approval rule or response-construction sink is widened.
+
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Amended by ADR-163 on 2026-09-05. Current composition-options v2 adds an opaque
 restart-stable computer selection id beside each live resource reference; v1 is
 an exact historical identity outside current registration. A v5 durable profile
@@ -186,6 +205,7 @@ single named companion.
 
 Amended by ADR-159 on 2026-09-06: only the additive function-tool profiles use binding/context/worker v2, finite callbacks and approval-before-Move consumption; known tool failure completes a Move with separate settlement, while uncertain effects leave the running lifecycle unclosed.
 Its 2026-09-08 presenter-key clarification binds each tool-only child key to the existing private parent and exact public Job-session metadata, retaining parent expiry, retirement, and one-use proof semantics.
+Its 2026-09-14 no-additional-effect initiation amendment applies ADR-147's existing rule only to original undelegated, unconstructed already accepted Shell turns with per-operation computer/tool approval; direct initial endpoints, one-use custody and independent effect authority remain unchanged.
 
 ## Context
 

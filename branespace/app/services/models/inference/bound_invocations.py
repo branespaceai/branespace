@@ -36,6 +36,10 @@ from branespace.app.services.plugin_runtime import (
     runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
 )
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (
@@ -65,15 +69,11 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
-    MODEL_INFER_CONTRACT_DIGEST,
-    MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
-    MODEL_INFER_REQUEST_SCHEMA_ID,
-    MODEL_INFER_REQUEST_SCHEMA_VERSION,
-    MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceRequest,
     ModelInferenceResponse,
-    selected_model_id,
+    ModelInferenceStructuredRequest,
+    ModelInferenceStructuredResponse,
 )
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -82,18 +82,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityValidationError,
 )
 from branespace.kernel.domain.models.model_inference_contextual import (
-    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
-    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
-    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_VERSION,
     ContextualModelInferenceRequest,
-)
-from branespace.kernel.domain.models.model_invocations import (
-    MODEL_PROVIDER_ERROR_TYPE,
-    MODEL_PROVIDER_FAILED_REASON,
-    MODEL_RESPONSE_CONTRACT_INVALID_REASON,
-    MODEL_RESPONSE_ERROR_TYPE,
-    MODEL_RESPONSE_VALID_REASON,
 )
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
@@ -102,6 +91,13 @@ from branespace.kernel.services.capabilities.registry import (
 )
 
 from . import invocation_events as model_invocation_events
+from ._bound_contracts import (
+    _BOUND_CONTRACTS,
+    _host_authored_request,
+    _request_schema_id,
+    _terminal_metadata,
+    _validated_provider_response,
+)
 from .bindings import (
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
     ModelInferenceProviderBindingContext,
@@ -123,6 +119,9 @@ _BOUND_INFERENCE_RESPONSE_INVALID_REASON = "Bound model inference response inval
 _BOUND_INFERENCE_OUTCOME_UNKNOWN_REASON = "Bound model inference outcome is unknown."
 
 _BOUND_RESULT_REASONS = {
+    "max_output_tokens": "Bound model inference reached its output limit.",
+    "provider_stopped": "Bound model inference stopped before completion.",
+    "refused": "Bound model inference was refused.",
     "succeeded": _BOUND_INFERENCE_SUCCEEDED_REASON,
     "authority_denied": _BOUND_INFERENCE_AUTHORITY_DENIED_REASON,
     "unavailable": _BOUND_INFERENCE_UNAVAILABLE_REASON,
@@ -195,7 +194,7 @@ def _preseal_model_inference_child(
 class _BoundModelInferenceInvocationResult:
     invocation_state: str
     invocation_reason: str
-    response: ModelInferenceResponse | None = field(repr=False)
+    response: ModelInferenceResponse | ModelInferenceStructuredResponse | None = field(repr=False)
 
     def __post_init__(self) -> None:
         expected_reason = (
@@ -209,7 +208,14 @@ class _BoundModelInferenceInvocationResult:
             or self.invocation_reason != expected_reason
             or (
                 self.invocation_state == "succeeded"
-                and type(self.response) is not ModelInferenceResponse
+                and (
+                    type(self.response)
+                    not in (ModelInferenceResponse, ModelInferenceStructuredResponse)
+                    or (
+                        type(self.response) is ModelInferenceStructuredResponse
+                        and self.response.outcome != "complete"
+                    )
+                )
             )
             or (self.invocation_state != "succeeded" and self.response is not None)
         ):
@@ -220,6 +226,8 @@ class _BoundModelInferenceInvocationResult:
 class _CurrentInferenceChild:
     state: _CurrentInferenceChildState
     runtime: PluginRuntimeLoadingResult | None = field(default=None, repr=False)
+    _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
+    _child: object | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (
@@ -240,6 +248,64 @@ def _invoke_presealed_model_inference(
     child: _PresealedModelInferenceChild,
     text_inputs: tuple[str, ...],
     artifact_inputs: tuple[object, ...] = (),
+    max_output_tokens: int | None,
+    command_origin: str,
+    vault: SecretVault | None,
+    pre_provider_revalidation: Callable[[], str | None],
+) -> _BoundModelInferenceInvocationResult:
+    """Invoke an unchanged ordinary or contextual child model contract."""
+
+    return _invoke_presealed_child(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        child=child,
+        text_inputs=text_inputs,
+        artifact_inputs=artifact_inputs,
+        max_output_tokens=max_output_tokens,
+        command_origin=command_origin,
+        vault=vault,
+        pre_provider_revalidation=pre_provider_revalidation,
+        structured_result=None,
+    )
+
+
+def _invoke_presealed_structured_model_inference(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelInferenceChild,
+    text_inputs: tuple[str, ...],
+    result_schema_canonical_json: str,
+    max_result_bytes: int,
+    max_output_tokens: int | None,
+    command_origin: str,
+    vault: SecretVault | None,
+    pre_provider_revalidation: Callable[[], str | None],
+) -> _BoundModelInferenceInvocationResult:
+    """Invoke an exact structured child and release only a complete validated result."""
+
+    return _invoke_presealed_child(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        child=child,
+        text_inputs=text_inputs,
+        artifact_inputs=(),
+        max_output_tokens=max_output_tokens,
+        command_origin=command_origin,
+        vault=vault,
+        pre_provider_revalidation=pre_provider_revalidation,
+        structured_result=(result_schema_canonical_json, max_result_bytes),
+    )
+
+
+def _invoke_presealed_child(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelInferenceChild,
+    text_inputs: tuple[str, ...],
+    artifact_inputs: tuple[object, ...],
+    structured_result: tuple[str, int] | None,
     max_output_tokens: int | None,
     command_origin: str,
     vault: SecretVault | None,
@@ -281,6 +347,7 @@ def _invoke_presealed_model_inference(
             text_inputs=text_inputs,
             artifact_inputs=artifact_inputs,
             max_output_tokens=max_output_tokens,
+            structured_result=structured_result,
         )
     except Exception:
         return _bound_result("request_invalid")
@@ -316,6 +383,7 @@ def _invoke_presealed_model_inference(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         child=child,
+        _previous=current,
     )
     if current.state is not _CurrentInferenceChildState.READY:
         return _bound_result(
@@ -336,6 +404,7 @@ def _invoke_presealed_model_inference(
         app_home=resolved_home,
         plugin_source_roots=source_roots,
         child=child,
+        _previous=current,
     )
     if current.state is not _CurrentInferenceChildState.READY:
         return _bound_result(
@@ -367,6 +436,7 @@ def _invoke_presealed_model_inference(
         result_state, response, generic_trace_state = _validated_provider_response(
             result=provider_result,
             request_schema_id=_request_schema_id(child),
+            request=request,
         )
         provider_failure_code = (
             provider_failure_code_or_default(provider_result.provider_error_reason)
@@ -412,13 +482,22 @@ def _inspect_current_inference_child(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     child: _PresealedModelInferenceChild,
+    _previous: _CurrentInferenceChild | None = None,
 ) -> _CurrentInferenceChild:
     try:
         _validate_child(child)
-        runtime = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=plugin_source_roots,
-        )
+        if _previous is not None and _previous._child is not child:
+            raise ValueError
+        publication = None if _previous is None else _previous._publication
+        if publication is None:
+            runtime = load_plugin_runtime_providers(
+                home=app_home, plugin_source_roots=plugin_source_roots
+            )
+        else:
+            runtime = _previous.runtime
+            publication._require_current(
+                runtime_snapshot=runtime, home=app_home, plugin_source_roots=plugin_source_roots
+            )
         if (
             type(runtime) is not PluginRuntimeLoadingResult
             or runtime_admission_unavailable_reason(
@@ -569,9 +648,28 @@ def _inspect_current_inference_child(
     grant_state = _exact_grant_state(app_home=app_home, child=child)
     if grant_state is not _CurrentInferenceChildState.READY:
         return _CurrentInferenceChild(grant_state)
+    if publication is None:
+        selected = (child.caller_activation.plugin_id, child.provider.provider_plugin_id)
+        loaded = {
+            item.plugin_id
+            for item in runtime.plugin_results
+            if item.state is PluginRuntimeLoadState.LOADED
+        }
+        if set(selected).issubset(loaded):
+            try:
+                publication = _capture_published_runtime_participant(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    runtime_snapshot=runtime,
+                    selected_plugin_ids=selected,
+                )
+            except OSError, RuntimeError, TypeError, ValueError:
+                return _CurrentInferenceChild(_CurrentInferenceChildState.UNAVAILABLE)
     return _CurrentInferenceChild(
         _CurrentInferenceChildState.READY,
         runtime=runtime,
+        _publication=publication,
+        _child=child,
     )
 
 
@@ -616,57 +714,15 @@ def _exact_grant_state(
     return _CurrentInferenceChildState.READY
 
 
-def _host_authored_request(
-    *,
-    child: _PresealedModelInferenceChild,
-    text_inputs: tuple[str, ...],
-    artifact_inputs: tuple[object, ...] = (),
-    max_output_tokens: int | None,
-) -> ModelInferenceRequest | ContextualModelInferenceRequest:
-    if type(text_inputs) is not tuple or any(type(text) is not str for text in text_inputs):
-        raise ValueError
-    if max_output_tokens is not None and (
-        type(max_output_tokens) is not int or max_output_tokens <= 0
-    ):
-        raise ValueError
-    generation = {} if max_output_tokens is None else {"max_output_tokens": max_output_tokens}
-    model_id = child.authority_scope.payload["model"]["model_id"]
-    if type(artifact_inputs) is not tuple:
-        raise ValueError
-    contextual = _is_contextual_child(child)
-    if contextual != bool(artifact_inputs):
-        raise ValueError
-    payload = {
-        "schema_version": (
-            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_VERSION
-            if contextual
-            else MODEL_INFER_REQUEST_SCHEMA_VERSION
-        ),
-        "input": [
-            *({"type": "text", "text": text} for text in text_inputs),
-            *artifact_inputs,
-        ],
-        "generation": generation,
-        "model": {"requested_model_id": model_id},
-        "metadata": {},
-    }
-    request = (
-        ContextualModelInferenceRequest.from_payload(payload)
-        if contextual
-        else ModelInferenceRequest.from_payload(payload)
-    )
-    if selected_model_id(request.payload) != model_id:
-        raise ValueError
-    return request
-
-
 def _prepared_child_invocation(
     *,
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     runtime: PluginRuntimeLoadingResult | None,
     child: _PresealedModelInferenceChild,
-    request: ModelInferenceRequest | ContextualModelInferenceRequest,
+    request: ModelInferenceRequest
+    | ContextualModelInferenceRequest
+    | ModelInferenceStructuredRequest,
     command_origin: str,
     vault: SecretVault | None,
 ) -> PreparedCapabilityProviderInvocation:
@@ -751,79 +807,6 @@ def _event_context(
     )
 
 
-def _validated_provider_response(
-    *,
-    result: CapabilityProviderInvocationResult,
-    request_schema_id: str,
-) -> tuple[str, ModelInferenceResponse | None, str]:
-    if type(result) is not CapabilityProviderInvocationResult:
-        return "unavailable", None, "unavailable"
-    if result.invocation_state in {
-        "admission_denied",
-        "command_denied",
-        "handler_missing",
-        "not_routed",
-        "payload_invalid",
-        "unavailable",
-    }:
-        return "unavailable", None, "unavailable"
-    if result.invocation_state == "outcome_unknown":
-        return "outcome_unknown", None, "provider_failed"
-    if result.invocation_state == "response_invalid":
-        return "response_invalid", None, "response_invalid"
-    if result.invocation_state == "provider_failed":
-        return "provider_failed", None, "provider_failed"
-    if result.invocation_state != "succeeded" or result.response_envelope is None:
-        return "unavailable", None, "unavailable"
-    try:
-        response = ModelInferenceResponse.from_payload(result.response_envelope.data)
-        provider_trace = response.payload.get("provider_trace")
-        request_envelope = result.request_envelope
-        if provider_trace is not None and (
-            type(request_envelope) is not CapabilityInvocationRequestEnvelope
-            or provider_trace["provider_id"] != request_envelope.selected_provider_id
-            or provider_trace["provider_plugin_id"] != request_envelope.selected_provider_plugin_id
-            or provider_trace["request_schema"] != request_schema_id
-            or provider_trace["response_schema"] != MODEL_INFER_RESPONSE_SCHEMA_ID
-        ):
-            raise ValueError
-    except Exception:
-        return "response_invalid", None, "response_invalid"
-    return "succeeded", response, "succeeded"
-
-
-def _terminal_metadata(
-    result_state: str,
-    *,
-    provider_failure_code: str | None,
-) -> dict[str, str | None]:
-    if result_state == "succeeded":
-        return {
-            "terminal_state": "completed",
-            "terminal_reason": MODEL_RESPONSE_VALID_REASON,
-            "provider_error_type": None,
-            "provider_error_reason": None,
-            "response_error": None,
-        }
-    if result_state in {"provider_failed", "outcome_unknown"}:
-        return {
-            "terminal_state": "failed",
-            "terminal_reason": MODEL_PROVIDER_FAILED_REASON,
-            "provider_error_type": MODEL_PROVIDER_ERROR_TYPE,
-            "provider_error_reason": provider_failure_code_or_default(provider_failure_code),
-            "response_error": None,
-        }
-    if result_state == "response_invalid":
-        return {
-            "terminal_state": "response_invalid",
-            "terminal_reason": MODEL_RESPONSE_CONTRACT_INVALID_REASON,
-            "provider_error_type": None,
-            "provider_error_reason": None,
-            "response_error": MODEL_RESPONSE_ERROR_TYPE,
-        }
-    raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON)
-
-
 def _inspect_outer_revalidation(
     callback: Callable[[], str | None],
 ) -> _CurrentInferenceChildState:
@@ -896,10 +879,7 @@ def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
             child.provider_contract.contract_id,
             child.provider_contract.contract_digest,
         )
-        not in {
-            (MODEL_INFER_CONTRACT_ID, MODEL_INFER_CONTRACT_DIGEST),
-            (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST),
-        }
+        not in _BOUND_CONTRACTS
         or type(primary) is not ModelInferenceProviderBindingContextBinding
         or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
         or primary.provider_id != child.provider.provider_id
@@ -920,21 +900,6 @@ def _validate_child_evidence(child: _PresealedModelInferenceChild) -> None:
         raise ValueError
 
 
-def _is_contextual_child(child: _PresealedModelInferenceChild) -> bool:
-    return (
-        child.provider_contract.contract_id,
-        child.provider_contract.contract_digest,
-    ) == (MODEL_INFER_CONTEXTUAL_CONTRACT_ID, MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST)
-
-
-def _request_schema_id(child: _PresealedModelInferenceChild) -> str:
-    return (
-        MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID
-        if _is_contextual_child(child)
-        else MODEL_INFER_REQUEST_SCHEMA_ID
-    )
-
-
 def _validate_child(child: _PresealedModelInferenceChild) -> None:
     if type(child) is not _PresealedModelInferenceChild:
         raise ValueError
@@ -953,7 +918,7 @@ def _bound_result_with_trace(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     state: str,
-    response: ModelInferenceResponse | None = None,
+    response: ModelInferenceResponse | ModelInferenceStructuredResponse | None = None,
     trace_state: str | None = None,
     provider_failure_code: str | None = None,
 ) -> _BoundModelInferenceInvocationResult:
@@ -1031,7 +996,7 @@ def _generic_trace_metadata(
 def _bound_result(
     state: str,
     *,
-    response: ModelInferenceResponse | None = None,
+    response: ModelInferenceResponse | ModelInferenceStructuredResponse | None = None,
 ) -> _BoundModelInferenceInvocationResult:
     return _BoundModelInferenceInvocationResult(
         invocation_state=state,

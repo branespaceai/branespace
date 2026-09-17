@@ -23,7 +23,9 @@ from .contracts import (
     SpatialSemanticNeighborhoodEndpointCursorExpired,
     SpatialSemanticNeighborhoodEndpointCursorStale,
     SpatialSemanticNeighborhoodEndpointDenied,
+    SpatialSemanticNeighborhoodEndpointNeedsAttention,
     SpatialSemanticNeighborhoodEndpointNotFound,
+    SpatialSemanticNeighborhoodEndpointPending,
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
 from .schemas import (
@@ -63,6 +65,11 @@ async def post_spatial_semantic_neighborhood_query(
         raise_http_error(422, "Spatial semantic-neighborhood query was rejected.")
     except SpatialSemanticNeighborhoodEndpointDenied:
         raise_http_error(403, "Spatial semantic-neighborhood authority was denied.")
+    except SpatialSemanticNeighborhoodEndpointNeedsAttention:
+        raise_http_error(
+            423,
+            "Related-item indexing needs attention. A previous indexing request has an unconfirmed outcome.",
+        )
     except SpatialSemanticNeighborhoodEndpointUnavailable:
         raise_http_error(503, "Spatial semantic-neighborhood provider is unavailable.")
     return JSONResponse(
@@ -94,6 +101,17 @@ async def post_spatial_semantic_neighborhood_page_query(
         raise_http_error(404, "Spatial focus session or completed turn was not found.")
     except SpatialSemanticNeighborhoodEndpointCursorExpired:
         raise_http_error(409, "Spatial semantic-neighborhood cursor has expired.")
+    except SpatialSemanticNeighborhoodEndpointPending:
+        raise HTTPException(
+            425,
+            "Related context is being indexed.",
+            headers={**NO_STORE_HEADERS, "Retry-After": "2"},
+        ) from None
+    except SpatialSemanticNeighborhoodEndpointNeedsAttention:
+        raise_http_error(
+            423,
+            "Related-item indexing needs attention. A previous indexing request has an unconfirmed outcome.",
+        )
     except SpatialSemanticNeighborhoodEndpointCursorStale:
         raise_http_error(409, "Spatial semantic-neighborhood cursor is stale.")
     except SpatialSemanticNeighborhoodEndpointConflict:

@@ -42,6 +42,15 @@ describe("OAuth connection status bridge", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
+  test("parses missing registration as a diagnostic without a request or effect", () => {
+    const raw = {
+      schema_version: 1, connection_id: CONNECTION, request_id: null,
+      step: "registration_required", options: null, review: null, registrations: null,
+    };
+    expect(parseOAuthSetup(raw, CONNECTION).step).toBe("registration_required");
+    expect(() => parseOAuthSetup({ ...raw, request_id: "11111111-1111-4111-8111-111111111111" }, CONNECTION)).toThrow();
+  });
+
   test("parses bounded client options and rejects cross-phase or unexpected registration data", () => {
     const id = "11111111-1111-4111-8111-111111111111";
     const raw = {

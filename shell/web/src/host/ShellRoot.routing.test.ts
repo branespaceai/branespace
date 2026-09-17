@@ -4,6 +4,12 @@ import {
   ShellAuthorityRecoveryError,
   type ShellAuthorityRecovery,
 } from "../bridge/browserBindingRecovery";
+import type {
+  ManagedRuntimeMutationOutcome,
+  ManagedRuntimeReconciler,
+  PluginLifecycleMutationOptions,
+  PluginLifecycleMutationResult,
+} from "../contracts/pluginLifecycle";
 
 vi.mock("../bridge/statusClient", () => ({
   fetchKernelStatus: vi.fn(async () => ({ healthy: true, checks: [] })),
@@ -17,6 +23,7 @@ vi.mock("./SurfaceHost", async () => {
       recoveryRegion?: unknown;
       workspaceCommands?: unknown;
       workspaceAuthorityState?: string;
+      reconcileManagedRuntime?: ManagedRuntimeReconciler;
     }) => {
     const marker = document.createElement("div");
     marker.className = "product-shell";
@@ -39,6 +46,8 @@ vi.mock("./SurfaceHost", async () => {
         props.workspaceAuthorityState ?? "suspended";
       (marker as HTMLElement & { workspaceCommands?: unknown }).workspaceCommands =
         props.workspaceCommands;
+      (marker as HTMLElement & { reconcileManagedRuntime?: ManagedRuntimeReconciler }).reconcileManagedRuntime =
+        props.reconcileManagedRuntime;
     });
     return marker;
     },
@@ -72,6 +81,7 @@ describe("ShellRoot application routing", () => {
     }
     window.history.replaceState({}, "", "/");
     document.body.replaceChildren();
+    vi.unstubAllEnvs();
   });
 
   it.each(["/", "/workspaces", "/anything-else"])(
@@ -116,6 +126,15 @@ describe("ShellRoot application routing", () => {
     expect(panel?.textContent).not.toContain("Core");
     expect(host.querySelector("[data-shell-surface-host]")).toBeNull();
     expect(host.querySelector("button")).toBeNull();
+  });
+
+  it.each(["absent", "failed"] as const)("offers reconnection for %s authority without repeating setup", (state) => {
+    const host = renderShell("/?session=fixture-session", { state });
+    const recovery = host.querySelector("[data-shell-connect-browser]");
+    expect(recovery?.textContent).toContain("saved work and setup");
+    expect(recovery?.textContent).not.toContain("Restart");
+    expect(recovery?.querySelector<HTMLAnchorElement>("a")?.href).toBe(window.location.href);
+    expect(host.querySelector<HTMLElement>("[data-shell-surface-host]")?.dataset.activeAuthority).toBe("unavailable");
   });
 
   it("locks active operations without replacing workspace operation identity", () => {
@@ -215,6 +234,93 @@ describe("ShellRoot application routing", () => {
     await vi.waitFor(() =>
       expect(host.querySelector("[data-full-restart-recovery-notice]")).toBeNull(),
     );
+  });
+
+  it.each([true, false])("composes durable v2 lifecycle recovery with development=%s", async (development) => {
+    vi.stubEnv("DEV", development);
+    vi.useFakeTimers();
+    try {
+      const options: PluginLifecycleMutationOptions = {
+        plugin: {
+          pluginId: "ai.branespace.example", name: "Example", version: "1.0.0",
+          sourceDiscovered: true, sourceVersion: "1.0.0",
+          sourceManifestDigest: `sha256:${"a".repeat(64)}`,
+          installed: true, lifecycleVersion: "1.0.0", lifecycleState: "enabled",
+          enabled: true, activated: false, runtimeLoaded: false,
+          preflightState: "eligible", preflightBlockers: [],
+          runtimeState: "skipped_not_activated", runtimeDetail: null,
+        },
+      };
+      const result: PluginLifecycleMutationResult = {
+        operation: "activate", pluginId: options.plugin.pluginId, version: "1.0.0",
+        state: null, activated: true, alreadyApplied: false,
+        manifestDigest: options.plugin.sourceManifestDigest!,
+        runtimeArtifactRevision: `sha256:${"b".repeat(64)}`,
+        runtimeReconciliation: "manual_development_restart",
+        failureCode: null, failureDetail: null,
+      };
+      const activatePlugin = vi.fn(async () => result);
+      const v2Session = () => ({
+        ...fakeTrustedSession(),
+        commands: { activatePlugin } as never,
+        runtimeGenerationId: "development-core-generation",
+        supervisorLifetimeId: "development-serve-invocation",
+      });
+      const recovery = {
+        renew: vi.fn(async () => ({ session: v2Session() })),
+        armManagedRuntimeHold: vi.fn(async () => "development-hold"),
+        clearManagedRuntimeHold: vi.fn(async () => {}),
+        retireManagedRuntimeHoldAfterSupervisorRestart: vi.fn(),
+        dispose: vi.fn(),
+      } satisfies ShellAuthorityRecovery;
+      const host = renderShell("/", { state: "redeemed", session: v2Session(), recovery });
+      const surface = host.querySelector<HTMLElement & { reconcileManagedRuntime?: ManagedRuntimeReconciler }>("[data-shell-surface-host]")!;
+      let outcome: ManagedRuntimeMutationOutcome | undefined;
+      let failure: unknown;
+      const settled = surface.reconcileManagedRuntime!({
+        kind: "mutation", operation: "activate", options, verify: async () => false,
+      }).then((value) => { outcome = value; }, (error) => { failure = error; });
+      await vi.advanceTimersByTimeAsync(15_000);
+      await settled;
+
+      expect(activatePlugin).toHaveBeenCalledOnce();
+      if (development) {
+        expect(failure).toBeUndefined();
+        expect(outcome).toEqual({ result, responseLost: false, resolution: "verified" });
+        expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledExactlyOnceWith(
+          "development-hold", "development-serve-invocation", "development-core-generation",
+        );
+        expect(recovery.renew).not.toHaveBeenCalled();
+        expect(surface.dataset.workspaceAuthorityState).toBe("active");
+      } else {
+        expect(failure).toBeInstanceOf(Error);
+        expect(outcome).toBeUndefined();
+        expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
+        expect(surface.dataset.workspaceAuthorityState).toBe("locked");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("provides a reload action when development authority cannot renew automatically", async () => {
+    const session = fakeTrustedSession();
+    const host = renderShell("/?session=fixture-session", { state: "redeemed", session });
+    expect(host.querySelector("[data-shell-manual-reconnect]")).toBeNull();
+
+    session.invalidate();
+
+    await vi.waitFor(() => {
+      const guidance = host.querySelector("[data-shell-manual-reconnect]");
+      expect(guidance?.getAttribute("role")).toBe("alert");
+      expect(guidance?.textContent).toContain("Reload this page to reconnect");
+      expect(guidance?.textContent).not.toContain("restart");
+      const reload = guidance?.querySelector<HTMLAnchorElement>("a");
+      expect(reload?.textContent).toBe("Reload page");
+      expect(reload?.href).toBe(window.location.href);
+      expect(host.querySelector<HTMLElement>("[data-shell-surface-host]")?.dataset
+        .workspaceAuthorityState).toBe("locked");
+    });
   });
 
   it("renders persistent reload guidance after bounded sibling-hold polling", async () => {

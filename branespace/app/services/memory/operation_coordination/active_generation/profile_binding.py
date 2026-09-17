@@ -14,6 +14,7 @@ from branespace.app.services.memory.operation_authority.caller_owners import (
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
     _pin_unavailable,
+    _validate_operation_nonce,
 )
 from branespace.app.services.memory.operation_contracts.execution_profiles import (
     _resolve_memory_observe_execution_profile,
@@ -480,6 +481,117 @@ class _MemoryProfileBindingMixin:
             self._revoke_no_raise()
             raise
 
+    def _profile_fanout_inputs_structure(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> tuple[
+        tuple[object, ...],
+        tuple[tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str], ...],
+    ]:
+        """Collect one exact ready-lane vector without refreshing sibling runtimes."""
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            if (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                is not prepared_owner
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
+                is not caller_seal
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
+                is not participant_seals
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
+            ):
+                raise _pin_unavailable()
+            lane_custodies = (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
+            )
+            admissions = self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+        self._validate_finalized_profile_caller(
+            final_plan=final_plan,
+            execution_identity=execution_identity,
+            caller_seal=caller_seal,
+            participant_seals=participant_seals,
+        )
+        if type(final_plan) is PreparedMemoryRecallPlan:
+            lane_type = self._memory_recall_profile_lane_execution_custody_type()
+        elif type(final_plan) is PreparedMemoryObservePlan:
+            lane_type = self._memory_observe_profile_lane_execution_custody_type()
+        else:
+            raise _pin_unavailable()
+        if (
+            type(lane_custodies) is not tuple
+            or type(admissions) is not tuple
+            or len(lane_custodies) != len(final_plan.participants)
+            or len(admissions) != len(lane_custodies)
+            or any(type(lane) is not lane_type for lane in lane_custodies)
+        ):
+            raise _pin_unavailable()
+        identities = []
+        for ordinal, (lane, custody, participant, seal) in enumerate(
+            zip(lane_custodies, admissions, final_plan.participants, participant_seals, strict=True)
+        ):
+            lane._require_ready_fanout_link(
+                _guard=_guard,
+                capsule=self,
+                prepared_owner=prepared_owner,
+                participant_seal=seal,
+                ordinal=ordinal,
+            )
+            if (
+                _require_memory_profile_lane_admission_custody_current(
+                    admission=custody.admission,
+                    custody=custody,
+                    plan_snapshot=self._profile_plan_metadata_snapshot(),
+                )
+                is not participant
+            ):
+                raise _pin_unavailable()
+            _validate_operation_nonce(custody.operation_nonce)
+            identities.append((participant, custody.operation_nonce))
+        self._validate_finalized_profile_caller(
+            final_plan=final_plan,
+            execution_identity=execution_identity,
+            caller_seal=caller_seal,
+            participant_seals=participant_seals,
+        )
+        for ordinal, (lane, seal) in enumerate(zip(lane_custodies, participant_seals, strict=True)):
+            lane._require_ready_fanout_link(
+                _guard=_guard,
+                capsule=self,
+                prepared_owner=prepared_owner,
+                participant_seal=seal,
+                ordinal=ordinal,
+            )
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            if (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "prepared"
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                is not prepared_owner
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
+                is not caller_seal
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
+                is not participant_seals
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
+                is not lane_custodies
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody
+                is not admissions
+            ):
+                raise _pin_unavailable()
+        return lane_custodies, tuple(identities)
+
     def _ordered_profile_lane_execution_custodies(
         self,
         *,
@@ -657,6 +769,7 @@ class _MemoryProfileBindingMixin:
         _require_memory_profile_lane_admission_custody_current(
             admission=custody.admission,
             custody=custody,
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         try:
             resolved_home = resolve_home(app_home)
@@ -743,6 +856,7 @@ class _MemoryProfileBindingMixin:
         participant = _require_memory_profile_lane_admission_custody_current(
             admission=custody.admission,
             custody=custody,
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         return participant, custody.operation_nonce
 
@@ -767,6 +881,7 @@ class _MemoryProfileBindingMixin:
         participant = _require_memory_profile_lane_admission_custody_current(
             admission=custody.admission,
             custody=custody,
+            plan_snapshot=self._profile_plan_metadata_snapshot(),
         )
         if self._is_exact_memory_recall_profile_lane_execution_custody(lane_custody):
             if claim_mode != "recall" or type(participant) is not PreparedMemoryRecallParticipant:
@@ -775,7 +890,7 @@ class _MemoryProfileBindingMixin:
             if type(participant) is not PreparedMemoryObserveParticipant:
                 raise _pin_unavailable()
             persistence_admitted = _resolve_memory_observe_execution_profile(
-                participant=participant
+                participant=self._profile_participant_metadata(participant)
             ).persistence_admitted
             if (claim_mode == "observe") is not persistence_admitted or claim_mode not in (
                 "observe",
@@ -810,7 +925,7 @@ class _MemoryProfileBindingMixin:
             if (
                 type(participant) is not PreparedMemoryObserveParticipant
                 or not _resolve_memory_observe_execution_profile(
-                    participant=participant
+                    participant=self._profile_participant_metadata(participant)
                 ).persistence_admitted
             ):
                 raise _pin_unavailable()
@@ -846,36 +961,7 @@ class _MemoryProfileBindingMixin:
                 execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
-            )
-        except _MemoryActiveGenerationPinUnavailable:
-            self._revoke_no_raise()
-            raise
-        except Exception:
-            self._revoke_no_raise()
-            raise _pin_unavailable() from None
-        except BaseException:
-            self._revoke_no_raise()
-            raise
-
-    def _revalidate_prepared_profile_coordination_execution_identity(
-        self,
-        *,
-        _guard: object,
-        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
-        execution_identity: _MemoryProfileCallerExecutionIdentity,
-        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
-        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
-        | tuple[_MemoryObserveParticipantCallerSeal, ...],
-    ) -> None:
-        try:
-            if _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD:
-                raise _pin_unavailable()
-            self._revalidate_profile_coordination_snapshot(
-                expected_state="prepared",
-                prepared_owner=prepared_owner,
-                execution_identity=execution_identity,
-                caller_seal=caller_seal,
-                participant_seals=participant_seals,
+                final_plan=final_plan,
             )
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke_no_raise()

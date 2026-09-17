@@ -31,6 +31,10 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _MountedRuntimeNamespaceChanged,
+    _require_mounted_runtime_current,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
     SQLiteSequentialRunComputerExecutionStore,
@@ -343,10 +347,21 @@ class SequentialFixtureComputerCurrentnessProof:
                     or self._catalog.host_generation_id != self._identity.host_generation_id
                 ):
                     return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-                fresh_runtime = load_plugin_runtime_providers(
-                    home=self._app_home,
-                    plugin_source_roots=self._source_roots,
-                )
+                try:
+                    fresh_runtime = _require_mounted_runtime_current(
+                        home=self._app_home,
+                        plugin_source_roots=self._source_roots,
+                        mounted_runtime=self._mounted_runtime,
+                        selected_plugin_ids=(self._direct_binding.provider_plugin_id,),
+                        require_unchanged_activation_namespace=True,
+                    )
+                except _MountedRuntimeNamespaceChanged:
+                    # A changed namespace can introduce provider collisions;
+                    # retain the original complete observation and diagnostics.
+                    fresh_runtime = load_plugin_runtime_providers(
+                        home=self._app_home,
+                        plugin_source_roots=self._source_roots,
+                    )
                 if (
                     type(fresh_runtime) is not PluginRuntimeLoadingResult
                     or runtime_admission_unavailable_reason(

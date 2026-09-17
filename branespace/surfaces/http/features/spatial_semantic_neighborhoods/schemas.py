@@ -123,7 +123,7 @@ class SpatialSemanticNeighborhoodPageEdgeResponse(BaseModel):
     source_brane_id: str
     target_brane_id: str
     kind: Literal["semantic_similarity"]
-    score: float = Field(ge=0.0, le=1.0)
+    score: float = Field(ge=-1.0, le=1.0)
     rank: int = Field(ge=1, le=256)
 
 
@@ -135,7 +135,8 @@ class SpatialSemanticNeighborhoodPageResponse(BaseModel):
     conversation_watermark: int = Field(ge=0)
     provider_id: str
     provider_plugin_id: str
-    provider_capability_name: Literal["spatial.semantic_neighborhood.rank"]
+    provider_capability_name: Literal["relevance.query", "spatial.semantic_neighborhood.rank"]
+    focus_version_id: str | None = None
     candidate_snapshot_truncated: bool
     next_cursor: str | None = Field(default=None, min_length=1, max_length=160)
     nodes: list[SpatialSemanticNeighborhoodNodeResponse] = Field(max_length=48)
@@ -147,6 +148,7 @@ class SpatialSemanticNeighborhoodPageResponse(BaseModel):
         projection: SpatialSemanticNeighborhoodPageProjection,
     ) -> SpatialSemanticNeighborhoodPageResponse:
         return cls(
+            focus_version_id=projection.focus_version_id,
             schema_id=projection.schema_id,
             state=projection.state,
             focus_session_id=projection.focus_session_id,

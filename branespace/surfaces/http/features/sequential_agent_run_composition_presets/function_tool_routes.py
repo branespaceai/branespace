@@ -29,6 +29,7 @@ from .contracts import (
     SequentialAgentRunCompositionPresetEndpointNotFound,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointRejected,
+    SequentialAgentRunCompositionPresetEndpointToolsChanged,
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
 from .function_tool_schemas import (
@@ -227,6 +228,8 @@ def _endpoint(services):
 async def _call(operation, **values):
     try:
         return await run_in_threadpool(operation, **values)
+    except SequentialAgentRunCompositionPresetEndpointToolsChanged:
+        raise_http_error(409, "profile_tools_changed")
     except SequentialAgentRunCompositionPresetEndpointConflict:
         raise_http_error(409, "Function tool selection or profile revision changed; refresh first.")
     except SequentialAgentRunCompositionPresetEndpointNotFound:

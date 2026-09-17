@@ -10,9 +10,10 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 from urllib.parse import urlsplit
-from uuid import RFC_4122, UUID
+from uuid import RFC_4122, UUID, uuid4
 
 import branespace.app.services.agent_sessions as agent_sessions
+from branespace.app.runtime.development_shell_binding import prepare_development_shell_binding
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.features.agent_runs.composition import (
@@ -20,6 +21,7 @@ from branespace.app.server.features.agent_runs.composition import (
     AppMemoryAwareAgentRunCommand,
     compose_agent_run_metadata_endpoints,
 )
+from branespace.app.server.features.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from branespace.app.server.features.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
@@ -87,6 +89,7 @@ from branespace.app.server.features.plugin_management.composition import (
 from branespace.app.server.features.plugin_management.settings_schemas import (
     AppPluginSettingsSchemaCatalogReader,
 )
+from branespace.app.server.features.plugin_management.skills import AppSkillManagementEndpoint
 from branespace.app.server.features.plugin_registry_sources.composition import (
     AppPluginRegistrySourceEndpoint,
 )
@@ -103,11 +106,8 @@ from branespace.app.server.features.relevance_federation import (
     RelevanceFederationQueryService,
 )
 from branespace.app.server.features.secrets.composition import AppSecretCommand
-from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
-    AppSpatialSemanticNeighborhoodEndpoint,
-)
-from branespace.app.server.features.spatial_semantic_record_neighborhoods.composition import (
-    AppSpatialSemanticRecordNeighborhoodEndpoint,
+from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
+    AppRelevanceMessageNeighborhoodEndpoint,
 )
 from branespace.app.server.features.substrate_inspection.composition import (
     AppBraneRegistryReader,
@@ -151,6 +151,7 @@ from branespace.app.services.agent_sessions.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.feedback import LocalFeedbackCommands
 from branespace.app.services.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
     BrowserBindingAuthorityGate,
@@ -186,6 +187,7 @@ from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_sequential_preset_computer_selections,
     reconcile_standard_sequential_preset_resource,
 )
+from branespace.app.services.plugin_management.skills.catalog import skill_source_roots
 from branespace.app.services.plugin_registry_sources import (
     plugin_registry_source_recommendation_from_environment,
 )
@@ -264,7 +266,7 @@ def create_server_app(
             or parsed_supervisor_lifetime_id.version != 4
         ):
             raise ValueError("installed runtime supervisor identity is invalid.")
-    source_roots = tuple(plugin_source_roots)
+    source_roots = skill_source_roots(app_home, plugin_source_roots)
     registry_recommendation = plugin_registry_source_recommendation_from_environment(os.environ)
     if local_shell_authority_handoff_shell_url is not None:
         _require_valid_shell_authority_handoff_shell_url(local_shell_authority_handoff_shell_url)
@@ -603,6 +605,9 @@ def create_server_app(
         oauth_setup_close=oauth_endpoint.close,
     )
     services = HttpServices(
+        agent_run_defaults_endpoint=AppAgentRunDefaultsEndpoint(app_home=app_home),
+        feedback_endpoint=LocalFeedbackCommands(app_home),
+        skill_management_endpoint=AppSkillManagementEndpoint(home=app_home, roots=source_roots),
         oauth_callback_endpoint=oauth_endpoint,
         status_service=local_status_service(
             app_home,
@@ -796,18 +801,13 @@ def create_server_app(
         ),
         sequential_agent_runs_http_endpoint=sequential_http_endpoint,
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
-        spatial_semantic_neighborhood_endpoint=AppSpatialSemanticNeighborhoodEndpoint(
+        spatial_semantic_neighborhood_endpoint=AppRelevanceMessageNeighborhoodEndpoint(
             app_home=app_home,
-            plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime,
+            query_service=(
+                None if production_relevance is None else production_relevance.query_service
+            ),
         ),
-        spatial_semantic_record_neighborhood_endpoint=(
-            AppSpatialSemanticRecordNeighborhoodEndpoint(
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                runtime_loading_result=mounted_runtime,
-            )
-        ),
+        spatial_semantic_record_neighborhood_endpoint=None,
     )
     app = create_asgi_app(services=services)
     app.state.plugin_runtime = mounted_runtime
@@ -835,11 +835,22 @@ def run_server(
     import uvicorn
 
     request_drain_signal = asyncio.Event()
+    development_binding = (
+        None
+        if shell_launch_url is None
+        else prepare_development_shell_binding(
+            app_home=app_home, shell_url=shell_origin_from_launch_url(shell_launch_url)
+        )
+    )
     app = create_server_app(
         app_home=app_home,
         core_port=port,
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_shell_url=shell_launch_url,
+        installed_runtime_installation_id=(
+            None if development_binding is None else development_binding.installation_id
+        ),
+        supervisor_lifetime_id=None if development_binding is None else str(uuid4()),
         request_drain_signal=request_drain_signal,
         reconcile_standard_agentic_foundation_on_start=True,
     )

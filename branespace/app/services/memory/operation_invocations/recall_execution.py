@@ -9,6 +9,9 @@ from branespace.app.services.memory.operation_authority.invocation_events import
     _record_memory_operation_intent,
     _require_caller_owned_memory_operation_intent,
 )
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryParticipantSnapshot,
+)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryRecallParticipant,
     _MaterializedMemoryRecallParticipant,
@@ -184,11 +187,15 @@ def _invoke_memory_recall_profile_participant(
             or type(participant) is not PreparedMemoryRecallParticipant
         ):
             raise ValueError
+        participant_snapshot = prepared_owner._participant_snapshot(participant)
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
+        )
         _validate_structural_inputs(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             text_inputs=text_inputs,
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
@@ -286,11 +293,17 @@ def _run_memory_recall_profile_participant(
     """Run one already-claimed profile Recall effect without generic rederivation."""
 
     try:
+        if type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination:
+            raise ValueError
+        participant_snapshot = prepared_owner._participant_snapshot(participant)
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
+        )
         resolved_home, source_roots = _validate_structural_inputs(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             text_inputs=text_inputs,
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
@@ -310,7 +323,7 @@ def _run_memory_recall_profile_participant(
             or not callable(profile_revalidation)
         ):
             raise ValueError
-        _resolve_memory_recall_execution_profile(participant=participant)
+        _resolve_memory_recall_execution_profile(participant=metadata)
         if proven_intent is not None:
             _require_caller_owned_memory_operation_intent(
                 intent=proven_intent,
@@ -318,6 +331,7 @@ def _run_memory_recall_profile_participant(
                 operation_id=operation_id,
                 parent_operation_id=parent_operation_id,
                 participant=participant,
+                participant_snapshot=participant_snapshot,
             )
     except Exception:
         return _result("unavailable")
@@ -352,7 +366,7 @@ def _run_memory_recall_profile_participant(
     if empty_materialized:
         if (
             active_generation_pin is not None
-            or participant.selection.dependency.query_embedding is not None
+            or metadata.selection.dependency.query_embedding is not None
         ):
             return _result("unavailable")
         try:
@@ -368,6 +382,7 @@ def _run_memory_recall_profile_participant(
                 operation_id=operation_id,
                 parent_operation_id=parent_operation_id,
                 participant=participant,
+                participant_snapshot=participant_snapshot,
             )
         except TransactionOutcomeUnknownError:
             return _result("outcome_unknown")
@@ -388,7 +403,7 @@ def _run_memory_recall_profile_participant(
             lane_custody=lane_custody,
             admitted_lane=admitted_lane,
         )
-        child = _query_embedding_child(participant)
+        child = _query_embedding_child(metadata)
     except Exception:
         return _result("unavailable")
     if active_generation_pin is not None and type(child) is not _PresealedModelEmbeddingChild:
@@ -401,6 +416,7 @@ def _run_memory_recall_profile_participant(
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
             participant=participant,
+            participant_snapshot=participant_snapshot,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")
@@ -429,7 +445,7 @@ def _run_memory_recall_profile_participant(
             app_home=resolved_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
-            participant=participant,
+            participant=metadata,
             provider_database=operation.provider_context,
             child=child,
             active_generation_pin=active_generation_pin,
@@ -441,12 +457,12 @@ def _run_memory_recall_profile_participant(
         )
         provider_context = _MemoryRecallProviderContext(
             controller=controller,
-            memory_scope_id=participant.selection.memory_scope.memory_scope_id,
+            memory_scope_id=metadata.selection.memory_scope.memory_scope_id,
             causal_exclusion_id=parent_operation_id,
         )
         handler_failed = False
         try:
-            raw_response = participant.handler.handler(request, provider_context)
+            raw_response = metadata.handler.handler(request, provider_context)
         except Exception:
             handler_failed = True
             raw_response = None
@@ -505,6 +521,7 @@ def _profile_effect_intent(
     operation_id: str,
     parent_operation_id: str,
     participant: PreparedMemoryRecallParticipant,
+    participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
 ) -> _ProvenMemoryOperationIntent:
     if proven_intent is not None:
         return _require_caller_owned_memory_operation_intent(
@@ -513,12 +530,14 @@ def _profile_effect_intent(
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
             participant=participant,
+            participant_snapshot=participant_snapshot,
         )
     return _record_memory_operation_intent(
         app_home=app_home,
         operation_id=operation_id,
         parent_operation_id=parent_operation_id,
         participant=participant,
+        participant_snapshot=participant_snapshot,
     )
 
 

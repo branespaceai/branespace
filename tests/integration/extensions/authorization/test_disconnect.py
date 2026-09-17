@@ -275,3 +275,273 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(restored.binding["generation"], replaced.binding["generation"] + 1)
         self.assertGreater(restored.pointer_revision, disconnected.pointer_revision)
         self.assertEqual(len(vault.values), 1)
+
+
+class LegacyToolCustodyRecoveryTests(unittest.TestCase):
+    def test_cli_witnesses_actual_owner_exit_and_closes_only_local_use(self):
+        import importlib
+        import json
+        import selectors
+        import subprocess
+        import sys
+        from contextlib import closing
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+
+        from branespace.app.runtime import oauth_writer_owner
+        from branespace.app.services.agent_tools.function_tool_local_execution import (
+            ToolInvocationOutcomeUnknown,
+        )
+        from branespace.app.services.authorizations import reconciliation
+        from branespace.data_layer.sqlite.agent_run_delegations import function_tool_turns
+        from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+            SQLiteToolInvocationStore,
+        )
+        from branespace.data_layer.sqlite.authorizations.resource_use import (
+            TOOL_CUSTODY_CLOSED_EVENT,
+            inspect_tool_custody_closure,
+        )
+        from branespace.data_layer.sqlite.database.manager import (
+            connect_existing_database,
+            database_path,
+        )
+        from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+        from tests.integration.agents.function_tools.test_oauth_remote_execution import (
+            OAuthRemoteToolExecutionTests,
+        )
+        from tests.integration.agents.function_tools.test_remote_execution import (
+            RemoteFunctionToolExecutionTests,
+        )
+        from tests.integration.agents.function_tools.test_session_authority import (
+            initialize_session,
+        )
+        from tests.support.extensions.mcp_gateway import fault_server
+
+        if sys.platform != "darwin":
+            self.skipTest("legacy process witness is explicitly macOS-only")
+        OAuthRemoteToolExecutionTests.prepare(self, prepare_execution=False)
+        self.f = RemoteFunctionToolExecutionTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp(
+            base=self.base,
+            remote_only=True,
+            session_initializer=lambda **values: initialize_session(
+                **values, now=datetime.now(UTC)
+            ),
+        )
+        generation = self.h.binding.payload["host_generation_id"]
+        code = """
+import http.server,json,sqlite3,sys,threading
+connection=sqlite3.connect(sys.argv[1])
+class Handler(http.server.BaseHTTPRequestHandler):
+ def do_GET(self):
+  body=json.dumps({'runtime_generation_id':sys.argv[2]}).encode()
+  self.send_response(200);self.end_headers();self.wfile.write(body)
+ def log_message(self,*args):pass
+server=http.server.HTTPServer(('127.0.0.1',0),Handler)
+threading.Thread(target=server.serve_forever,daemon=True).start()
+print(server.server_port,flush=True)
+sys.stdin.readline()
+server.shutdown();server.server_close();connection.close()
+"""
+        process = subprocess.Popen(
+            [sys.executable, "-B", "-c", code, str(database_path(self.h.home)), generation],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(
+            lambda: process.communicate("stop\n", timeout=5) if process.poll() is None else None
+        )
+        port_line = process.stdout.readline()
+        self.assertTrue(port_line, "temporary owner did not start")
+        port = int(port_line)
+        # The canonical dispatch contract has whole-second precision. Ensure
+        # this synthetic owner predates even the start of that recorded second.
+        from time import sleep
+
+        owner_birth = oauth_writer_owner._macos_process_birth(process.pid)
+        while datetime.now(UTC).timestamp() < owner_birth[2] + 1:
+            sleep(0.02)
+        self.h.now = datetime.now(UTC).replace(microsecond=0)
+        command = self.f.proposal(index=0)
+        with (
+            fault_server(
+                self.base.http, lambda body, _: (200, "application/json", b'{"jsonrpc":', [])
+            ) as seen,
+            patch.object(
+                self.f.executor,
+                "_finish_credential_custody",
+                side_effect=lambda context: context._close(),
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(len(seen), 1)
+        original = self.f.invocation()
+        invocation_id = original.reservation.payload["invocation_id"]
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+
+        runtime = SQLiteRuntimeStore(self.h.connection)
+        job = runtime.get_job(self.h.job.id)
+        changed_job = replace(job, payload={**job.payload, "binding_digest": "sha256:" + "0" * 64})
+        with (
+            patch.object(SQLiteRuntimeStore, "get_job", return_value=changed_job),
+            self.assertRaises(ValueError),
+        ):
+            reconciliation._legacy_tool_recovery_inputs(
+                self.h.connection, self.h.transactions, invocation_id
+            )
+        run = runtime.get_run(self.h.run.id)
+        from uuid import uuid4
+
+        from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE
+
+        with (
+            patch.object(
+                SQLiteRuntimeStore, "get_run", return_value=replace(run, job_id=str(uuid4()))
+            ),
+            self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
+        ):
+            reconciliation._legacy_tool_recovery_inputs(
+                self.h.connection, self.h.transactions, invocation_id
+            )
+        original_history = self.h.events.list_events_for_job_or_run(job_id=job.id, run_id=run.id)
+        changed_history = tuple(
+            replace(event, actor_id="foreign.actor")
+            if event.event_type == JOB_CREATED_EVENT_TYPE
+            else event
+            for event in original_history
+        )
+        with (
+            patch.object(
+                SQLiteEventStore, "list_events_for_job_or_run", return_value=changed_history
+            ),
+            self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
+        ):
+            reconciliation._legacy_tool_recovery_inputs(
+                self.h.connection, self.h.transactions, invocation_id
+            )
+        arguments = dict(
+            home=self.h.home,
+            invocation_id=invocation_id,
+            owner_pid=process.pid,
+            core_port=port,
+            node_will_remain_stopped=True,
+            wait_seconds=1,
+        )
+        with (
+            patch.object(
+                oauth_writer_owner,
+                "_StoppedToolOwnerWitness",
+                return_value=SimpleNamespace(birth=(1, 1, 9_999_999_999, 0)),
+            ),
+            self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
+        ):
+            reconciliation.reconcile_stopped_tool_credential_use(**arguments)
+        # Durable reflection evidence must not be discarded even if its original
+        # recipient-invalidation write failed. The canonical join is the seam.
+        reflected = SimpleNamespace(
+            turn=SimpleNamespace(reason_code="credential_reflection_blocked"), lifecycle=()
+        )
+        with (
+            patch.object(function_tool_turns, "function_tool_turn_for_run", return_value=reflected),
+            self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
+        ):
+            reconciliation.reconcile_stopped_tool_credential_use(**arguments)
+        with self.assertRaises(oauth_writer_owner.StoppedToolOwnerUnavailable):
+            reconciliation.reconcile_stopped_tool_credential_use(**arguments)
+        self.assertIsNone(
+            inspect_tool_custody_closure(
+                self.h.connection, self.h.transactions, invocation_id, required=False
+            )
+        )
+        self.assertEqual(self.f.invocation(), original)
+        before_events = self.h.events.list_events()
+        # Release this fixture's SQLite handles: recovery must reject any other
+        # process still holding the same home, including this test process.
+        import asyncio
+
+        self.f.doCleanups()
+        self.base.doCleanups()
+        asyncio.run(self.h.mounted.stop())
+        self.h.connection.close()
+        module_names = (
+            "branespace.app.runtime.oauth_writer_owner",
+            "branespace.app.services.authorizations.reconciliation",
+            "branespace.app.cli.commands.oauth_authorizations",
+        )
+        paths = {name: importlib.import_module(name).__file__ for name in module_names}
+        launch = """
+import importlib.abc,importlib.util,json,sys
+paths=json.loads(sys.argv[1])
+class Overlay(importlib.abc.MetaPathFinder):
+ def find_spec(self,fullname,path,target=None):
+  if fullname in paths:return importlib.util.spec_from_file_location(fullname,paths[fullname])
+sys.meta_path.insert(0,Overlay())
+from branespace.app.cli.main import main
+raise SystemExit(main(sys.argv[2:]))
+"""
+        cli = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                launch,
+                json.dumps(paths),
+                "connections",
+                "oauth",
+                "recover-tool-use",
+                invocation_id,
+                "--home",
+                str(self.h.home),
+                "--owner-pid",
+                str(process.pid),
+                "--core-port",
+                str(port),
+                "--wait-seconds",
+                "15",
+                "--stopped-node-maintenance",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(lambda: cli.kill() if cli.poll() is None else None)
+        with selectors.DefaultSelector() as selector:
+            selector.register(cli.stderr, selectors.EVENT_READ)
+            self.assertTrue(selector.select(10), "recovery did not capture its owner")
+        prompt = cli.stderr.readline()
+        self.assertIn("verified. Stop every Core process", prompt)
+        process.communicate("stop\n", timeout=5)
+        output, error = cli.communicate(timeout=20)
+        self.assertEqual(cli.returncode, 0, error)
+        self.assertEqual(
+            json.loads(output),
+            {
+                "invocation_id": invocation_id,
+                "credential_use_closed": True,
+                "already_closed": False,
+                "remote_outcome": "outcome_unknown",
+            },
+        )
+        with closing(connect_existing_database(database_path(self.h.home))) as db:
+            transactions = SQLiteUnitOfWork(db)
+            current = SQLiteToolInvocationStore(db, transactions=transactions).get(invocation_id)
+            receipt = inspect_tool_custody_closure(db, transactions, invocation_id)
+            self.assertEqual(current, original)
+            self.assertIsNone(current.settlement)
+            self.assertEqual(receipt["receipt_record"]["closure_method"], "owner_reconciled")
+            after = SQLiteEventStore(db).list_events()
+            self.assertEqual(len(after), len(before_events) + 1)
+            self.assertEqual(after[-1].event_type, TOOL_CUSTODY_CLOSED_EVENT)
+            self.assertEqual(after[:-1], before_events)
+        # A read-only repeated inspection neither needs a new live owner nor
+        # manufactures another closure, settlement, refresh or provider attempt.
+        result = reconciliation.reconcile_stopped_tool_credential_use(**arguments)
+        self.assertTrue(result["already_closed"])
+        self.assertEqual(len(seen), 1)

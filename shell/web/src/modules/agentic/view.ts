@@ -12,7 +12,6 @@ export interface WorkspaceElements {
   readonly profileMessage: HTMLElement;
   readonly profile: HTMLSelectElement;
   readonly modelMessage: HTMLElement;
-  readonly model: HTMLSelectElement;
   readonly profileName: HTMLElement;
   readonly modelSummary: HTMLElement;
   readonly egress: HTMLElement;
@@ -288,17 +287,10 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   const modelMessage = element(
     "p",
     "agentic-model-message",
-    "Choose a run profile to load its model choices.",
+    "",
   );
   modelMessage.setAttribute("role", "status");
   modelMessage.hidden = true;
-  const model = document.createElement("select");
-  const modelField = labeledControl(
-    `run-model-${suffix}`,
-    "Model",
-    model,
-    "agentic-field--model",
-  );
   form.append(profileLoading, profileMessage, modelMessage);
 
   const profileSummary = element(
@@ -674,7 +666,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   const attachmentStatus = element(
     "p",
     "agentic-attachment-status",
-    "Files stay on this device. This profile does not support attachments yet.",
+    "Attach files or images when you need them.",
   );
   attachmentStatus.setAttribute("role", "status");
   attachmentStatus.dataset.visible = "false";
@@ -706,7 +698,7 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
   );
   profileControlGroup.append(profileField, manageAuthority);
   composerStart.append(attachmentField);
-  composerEnd.append(profileControlGroup, modelField, run);
+  composerEnd.append(profileControlGroup, run);
   composerFooter.append(composerStart, composerEnd);
   form.append(
     attachmentLoading,
@@ -739,7 +731,6 @@ export function buildWorkspace(viewId: string): WorkspaceElements {
     profileMessage,
     profile,
     modelMessage,
-    model,
     profileName,
     modelSummary,
     egress,

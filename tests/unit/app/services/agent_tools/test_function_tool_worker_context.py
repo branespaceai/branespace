@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -10,9 +11,12 @@ from branespace.app.runtime.agent_run_worker_context import (
 from branespace.app.runtime.agent_run_worker_host_protocol import (
     _admit_operation_request,
     _AgentRunSequentialWorkerOperationState,
+    _dispatch_host_operation,
+    _send_callback_result_in_delivery_window,
 )
 from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerOperationRequest,
+    _AgentRunSequentialWorkerOperationResult,
 )
 from branespace.app.services.agent_tools.function_tool_protocol import FunctionToolProtocolState
 from branespace.app.services.agent_tools.function_tool_worker_context import (
@@ -102,6 +106,242 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
         return context.invoke_bound_tool_model_inference(
             layout=layout, generation={}, transcript=transcript
         )
+
+    def test_composed_callback_retains_typed_handles_and_shares_proposal_custody(self):
+        context, exchange, base, _ = worker_fixture()
+        memory = context.recall_bound_memory()["items"][0]["handle"]
+        transient = context.seal_transient_blocks(({"type": "text", "text": "guidance"},))
+        layout = (*transient, memory, *base)
+        exchange.responses["tool_model_composed_inference"] = exchange.responses[
+            "tool_model_inference"
+        ]
+        first = context.invoke_bound_composed_tool_model_inference(layout=layout, generation={})
+        self.assertIs(type(first.result), ValidatedToolProposal)
+        operation, payload = exchange.calls[-1]
+        self.assertEqual(operation, "tool_model_composed_inference")
+        self.assertEqual(set(payload), {"layout", "generation", "transcript_ordinal"})
+        self.assertEqual(
+            [(item["kind"], item["handle_ordinal"]) for item in payload["layout"]],
+            [("transient", 0), ("memory", 0), ("base", 0)],
+        )
+        settled = context.invoke_bound_tool(
+            proposal=first.result.handle,
+            tool=first.result.tool,
+            arguments=first.result.arguments,
+        )
+        exchange.responses["tool_model_inference"] = model_response(
+            response_kind="assistant", assistant_text="Finished.", stop_reason="complete"
+        )
+        final = self.model(context, layout, settled.transcript)
+        self.assertIs(final.transcript, first.transcript)
+        self.assertIs(type(final.result), ModelAssistantOutput)
+        self.assertEqual(context._model_call_count, 2)
+
+    def test_flat_and_composed_callbacks_share_child_and_parent_round_budget(self):
+        context, exchange, layout, _ = worker_fixture()
+        assistant = model_response(
+            response_kind="assistant", assistant_text="Continue.", stop_reason="complete"
+        )
+        names = ("tool_model_inference", "tool_model_composed_inference")
+        exchange.responses.update({name: assistant for name in names})
+        state = FunctionToolProtocolState(
+            [item.definition.payload for item in context.tool_definitions]
+        )
+        transcript = None
+        for index in range(33):
+            operation = names[index % 2]
+            callback = (
+                context.invoke_bound_tool_model_inference
+                if index % 2 == 0
+                else context.invoke_bound_composed_tool_model_inference
+            )
+            response = callback(layout=layout, generation={}, transcript=transcript)
+            state.admit(operation, exchange.calls[-1][1])
+            state.observe(operation, assistant)
+            transcript = response.transcript
+        self.assertEqual((context._model_call_count, state.model_calls), (33, 33))
+        before = len(exchange.calls)
+        with self.assertRaises(RuntimeError):
+            context.invoke_bound_composed_tool_model_inference(
+                layout=layout, generation={}, transcript=transcript
+            )
+        self.assertEqual(len(exchange.calls), before)
+        for operation in names:
+            with self.assertRaisesRegex(ValueError, "model ordering"):
+                state.admit(operation, exchange.calls[-1][1])
+
+    def test_composed_callback_rejects_foreign_duplicate_and_invented_handles(self):
+        for mode in ("foreign", "duplicate", "invented", "foreign_transcript", "pending"):
+            with self.subTest(mode=mode):
+                context, exchange, layout, _ = worker_fixture()
+                transcript = None
+                if mode == "foreign":
+                    _, _, layout, _ = worker_fixture()
+                elif mode == "duplicate":
+                    layout = layout + layout
+                elif mode == "invented":
+                    layout = (object(),)
+                elif mode == "foreign_transcript":
+                    transcript = ToolTranscriptHandle()
+                else:
+                    self.model(context, layout)
+                before = len(exchange.calls)
+                with self.assertRaises(RuntimeError):
+                    context.invoke_bound_composed_tool_model_inference(
+                        layout=layout, generation={}, transcript=transcript
+                    )
+                self.assertEqual(len(exchange.calls), before)
+                self.assertTrue(context._snapshot().revoked)
+
+    def test_parent_composed_admission_requires_exact_profile_fields_and_handles(self):
+        context, _, _, _ = worker_fixture()
+        semantic = SimpleNamespace(
+            provider_context={
+                "execution_profile": FUNCTION_TOOLS_PROFILE,
+                "tool_definitions": [item.definition.payload for item in context.tool_definitions],
+            }
+        )
+        valid = {
+            "layout": [{"kind": "base", "handle_ordinal": 0}],
+            "generation": {},
+            "transcript_ordinal": None,
+        }
+        for mode in ("valid", "unknown_handle", "duplicate", "extra", "wrong_profile"):
+            with self.subTest(mode=mode):
+                state = _AgentRunSequentialWorkerOperationState()
+                state.base_count = 1
+                payload = dict(valid)
+                current = semantic
+                if mode == "unknown_handle":
+                    payload["layout"] = [{"kind": "memory", "handle_ordinal": 0}]
+                elif mode == "duplicate":
+                    payload["layout"] = valid["layout"] * 2
+                elif mode == "extra":
+                    payload["packing"] = "arbitrary"
+                elif mode == "wrong_profile":
+                    current = SimpleNamespace(
+                        provider_context={
+                            "execution_profile": "agent.run.sequential.trusted_host.v1"
+                        }
+                    )
+                request = _AgentRunSequentialWorkerOperationRequest(
+                    "tool_model_composed_inference", 2, payload
+                )
+                if mode == "valid":
+                    _admit_operation_request(request, semantic_input=current, state=state)
+                    self.assertEqual(state.function_tools.model_calls, 0)
+                else:
+                    with self.assertRaises(ValueError):
+                        _admit_operation_request(request, semantic_input=current, state=state)
+
+    def test_composed_dispatch_materializes_only_inside_delivery_and_records_round(self):
+        context, _, _, _ = worker_fixture()
+        state = _AgentRunSequentialWorkerOperationState()
+        state.base_count = 1
+        semantic = SimpleNamespace(
+            provider_context={
+                "execution_profile": FUNCTION_TOOLS_PROFILE,
+                "tool_definitions": [item.definition.payload for item in context.tool_definitions],
+            }
+        )
+        request = _AgentRunSequentialWorkerOperationRequest(
+            "tool_model_composed_inference",
+            2,
+            {
+                "layout": [{"kind": "base", "handle_ordinal": 0}],
+                "generation": {},
+                "transcript_ordinal": None,
+            },
+        )
+        _admit_operation_request(request, semantic_input=semantic, state=state)
+        order = []
+
+        def materialize():
+            self.assertEqual(order[-1], "enter")
+            order.append("materialize")
+            return model_response(
+                response_kind="assistant", assistant_text="Done.", stop_reason="complete"
+            )
+
+        custody = SimpleNamespace(materialize_for_callback_delivery=materialize)
+
+        def invoke(**values):
+            self.assertEqual(values["operation_ordinal"], 2)
+            order.append("invoke")
+            return custody
+
+        @contextmanager
+        def window(**values):
+            self.assertEqual(values["operation"], "tool_model_composed_inference")
+            order.append("enter")
+            yield True
+            order.append("exit")
+
+        host = SimpleNamespace(
+            invoke_bound_composed_tool_model_inference=invoke,
+            callback_delivery_window=window,
+        )
+        deferred = _dispatch_host_operation(host, request)
+        self.assertIs(deferred, custody)
+        self.assertEqual(order, ["invoke"])
+        sent = []
+
+        def send(control, identity, affinity, result, **kwargs):
+            self.assertEqual(order[-1], "materialize")
+            order.append("send")
+            sent.append(result)
+
+        result = _send_callback_result_in_delivery_window(
+            control=None,
+            identity=None,
+            affinity=None,
+            host_callbacks=host,
+            request=request,
+            dispatched=deferred,
+            semantic_input=semantic,
+            state=state,
+            send_operation_result=send,
+        )
+        self.assertEqual(order, ["invoke", "enter", "materialize", "send", "exit"])
+        self.assertEqual(state.function_tools.model_calls, 1)
+        self.assertEqual((result.operation, result.state), (request.operation, "succeeded"))
+        self.assertEqual(sent, [result])
+
+    def test_composed_error_frames_keep_exact_v2_operation_role(self):
+        request = _AgentRunSequentialWorkerOperationRequest(
+            "tool_model_composed_inference",
+            2,
+            {
+                "layout": [{"kind": "base", "handle_ordinal": 0}],
+                "generation": {},
+                "transcript_ordinal": None,
+            },
+        )
+        failure = _dispatch_host_operation(SimpleNamespace(), request)
+        self.assertEqual(failure.state, "failed")
+        expected = {
+            "schema_id": "agent.run.sequential.callback_error.v2",
+            "schema_version": 2,
+            "role": "tool_model_composed_inference",
+            "reason": "unavailable",
+        }
+        self.assertEqual(dict(failure.result), expected)
+        for mutation in (
+            {"role": "tool_model_inference"},
+            {"schema_version": 1},
+            {"schema_version": True},
+            {"schema_id": "agent.run.sequential.callback_error.v1"},
+            {"reason": "private arbitrary error"},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                _AgentRunSequentialWorkerOperationResult(
+                    request.operation, 2, "failed", expected | mutation
+                )
+        context, exchange, layout, _ = worker_fixture()
+        exchange.responses[request.operation] = expected
+        with self.assertRaises(RuntimeError):
+            context.invoke_bound_composed_tool_model_inference(layout=layout, generation={})
+        self.assertTrue(context._snapshot().revoked)
 
     def test_known_failure_is_successful_callback_and_next_model_can_finish(self):
         context, exchange, layout, _ = worker_fixture()

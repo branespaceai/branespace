@@ -10,19 +10,12 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from branespace.app.services.domain_records.catalog import (
-    list_activated_domain_record_types,
-)
 from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
     DatabaseSessionFactory,
     database_path,
-)
-from branespace.data_layer.sqlite.domain_records.store import (
-    DomainRecordLifecycleState,
-    SQLiteDomainRecordProjectionStore,
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     read_scoped_permission_grants,
@@ -73,11 +66,13 @@ from .authorization_ceremony import (
     RelevanceAuthorizationRouteInspection,
     RelevanceAuthorizationRouteState,
 )
+from .canonical_sources import canonical_claims_are_current, is_message_source
 from .catalog import (
     RelevancePreparationUnavailable,
     _authorization_projection,
     _DiscoveredRoute,
     _ProductionRelevanceRouteDiscoveryMixin,
+    list_activated_relevance_sources,
 )
 from .coordinator import (
     PreparedRelevanceLaneFacts,
@@ -99,6 +94,7 @@ from .focus_preparation import (
     RelevanceCompletedFocus,
     RelevanceCompletedFocusUnavailable,
     read_completed_relevance_focus,
+    validate_relevance_focus_inputs,
 )
 from .host_local_execution import (
     RelevanceHostLocalExecutionBindingResolver,
@@ -116,8 +112,6 @@ from .routes import (
 RELEVANCE_QUERY_ROUTE_KEY_DIGEST_PROTOCOL = "branespace.relevance_query.route_key_digest.v1"
 DEFAULT_RELEVANCE_QUERY_DEADLINE_SECONDS = 15
 DEFAULT_RELEVANCE_READINESS_DEADLINE_SECONDS = 5
-
-_MAX_CALLER_COORDINATE_CHARACTERS = 512
 
 
 class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
@@ -175,7 +169,7 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
     ) -> RelevanceAuthorizationInspection:
         """Read stable scopes and exact active grant tuples without writing state."""
 
-        _focus_inputs(
+        validate_relevance_focus_inputs(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             caller_coordinate=caller_coordinate,
@@ -187,6 +181,55 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             )
         )
 
+    def inspect_source(self, source_plugin_id: str):
+        return next(
+            (
+                route
+                for route in self._discover_routes(resolve_grants=True)
+                if route.source.source_plugin_id == source_plugin_id
+            ),
+            None,
+        )
+
+    def presentation_coordinate(self, source_plugin_id: str) -> str:
+        """Revalidate cached presentation against the live index and permissions."""
+        discovered = self.inspect_source(source_plugin_id)
+        if (
+            discovered is None
+            or discovered.active_grant is None
+            or discovered.resolution is None
+            or discovered.resolution.sealed_route is None
+        ):
+            raise RelevancePreparationUnavailable("relevance presentation is unavailable")
+        try:
+            projection = self._resolve_host_local_projection(
+                discovered,
+                sealed_route=discovered.resolution.sealed_route,
+            )
+            projection.local_execution_binding._require_current()
+        except _LaneUnavailable as exc:
+            if exc.state is RelevanceLanePreparationState.INDEXING_PENDING:
+                raise RelevanceIndexingPending from None
+            if exc.state is RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION:
+                raise RelevanceIndexingNeedsAttention from None
+            raise RelevancePreparationUnavailable("relevance presentation is unavailable") from None
+        except Exception:
+            raise RelevancePreparationUnavailable("relevance presentation is unavailable") from None
+        return (
+            "sha256:"
+            + hashlib.sha256(
+                canonical_json_bytes(
+                    {
+                        "generation": projection.generation_digest,
+                        "ranking": projection.ranking,
+                        "route": projection.maintenance_route_digest,
+                        "query_scope": discovered.authority_scope.digest,
+                        "maintenance_scope": projection.source_coordinate.maintenance_authority_scope_digest,
+                    }
+                )
+            ).hexdigest()
+        )
+
     def query(
         self,
         *,
@@ -194,10 +237,11 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         focus_turn_id: str | None,
         max_results: int,
         caller_coordinate: str,
+        source_plugin_ids: tuple[str, ...] | None = None,
     ) -> RelevanceCoordinationResult:
         """Prepare, invoke, and federate exact current relevance routes."""
 
-        _focus_inputs(
+        validate_relevance_focus_inputs(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
             caller_coordinate=caller_coordinate,
@@ -210,6 +254,10 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             focus_turn_id=focus_turn_id,
         )
         discovered = self._discover_routes(resolve_grants=True)
+        if source_plugin_ids is not None:
+            discovered = tuple(
+                route for route in discovered if route.source.source_plugin_id in source_plugin_ids
+            )
         inputs: list[RelevanceCoordinationRouteInput] = []
         discovery_lanes: list[RelevanceCoordinatedLane] = []
         discovery_failures: list[RelevanceFederationDiscoveryFailure] = []
@@ -510,11 +558,31 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
         maintenance_route = coordinate.maintenance_route_digest(sealed_route)
         with self._database_sessions.readonly() as connection:
-            promoted = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection
-            ).get_promoted_for_route(maintenance_route)
-        if promoted is None:
-            raise _LaneUnavailable(RelevanceLanePreparationState.RANKING_UNAVAILABLE)
+            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+            if (
+                store.get_outcome_unknown_for_source(
+                    source_authority_id=coordinate.source_authority_id,
+                    source_corpus_id=coordinate.source_corpus_id,
+                    source_plugin_id=sealed_route.dataset.source_plugin_id,
+                )
+                is not None
+            ):
+                raise _LaneUnavailable(RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION)
+            promoted = store.get_promoted_for_route(maintenance_route)
+            building = store.get_build_for_route(maintenance_route)
+        if (
+            promoted is None
+            or promoted.checkpoint.indexed_through_revision < coordinate.corpus_revision
+        ):
+            pending = building is not None and building.lifecycle_state.value in (
+                "active",
+                "promotion_reserved",
+            )
+            raise _LaneUnavailable(
+                RelevanceLanePreparationState.INDEXING_PENDING
+                if pending
+                else RelevanceLanePreparationState.RANKING_UNAVAILABLE
+            )
         try:
             coordinate = coordinate.with_maintenance_authority_scope_digest(
                 promoted.authorization.payload["maintenance_authority_scope_digest"]
@@ -730,6 +798,23 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         *,
         route: SealedRelevanceRoute,
     ) -> bool:
+        if is_message_source(discovered.source):
+            try:
+                sources = list_activated_relevance_sources(
+                    app_home=self._app_home, plugin_source_roots=self._plugin_source_roots
+                )
+                if discovered.source not in sources:
+                    return False
+                current = self._discover_source_route(
+                    discovered.source, records=(), resolve_grants=False
+                )
+                return (
+                    current.resolution is not None
+                    and current.resolution.sealed_route == route
+                    and current.scope_facts == discovered.scope_facts
+                )
+            except Exception:
+                return False
         activated = discovered.activated_record
         selected = discovered.selected_authority
         if (
@@ -854,43 +939,14 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
         request: RelevanceQueryRequest,
         response: RelevanceQueryResponse,
     ) -> bool:
-        del request
-        try:
-            records = {
-                item.declaration.stable_brane_type: item
-                for item in list_activated_domain_record_types(
-                    app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                )
-                if item.declaring_plugin_id == discovered.source.source_plugin_id
-            }
-            with self._database_sessions.readonly() as connection:
-                store = SQLiteDomainRecordProjectionStore(connection)
-                for claim in response.claims:
-                    references = (
-                        claim["target"],
-                        claim["presentable_parent"],
-                        *(item["source"] for item in claim["source_lineage"]),
-                    )
-                    for reference in references:
-                        activated = records.get(reference["brane_type_id"])
-                        if activated is None:
-                            return False
-                        current = store.get(
-                            declaring_plugin_id=discovered.source.source_plugin_id,
-                            record_type_id=activated.declaration.record_type_id,
-                            record_id=reference["brane_id"],
-                        )
-                        if current is None or (
-                            current.lifecycle_state is not DomainRecordLifecycleState.ACTIVE
-                            or current.current_version_brane_id != reference["version_brane_id"]
-                            or current.stable_brane_type != reference["brane_type_id"]
-                            or current.version_brane_type != reference["version_brane_type_id"]
-                        ):
-                            return False
-            return True
-        except Exception:
-            return False
+        return canonical_claims_are_current(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            database_sessions=self._database_sessions,
+            source=discovered.source,
+            request=request,
+            response=response,
+        )
 
     def _readiness_invocation_lane(
         self,
@@ -924,28 +980,18 @@ class ProductionRelevanceQueryService(_ProductionRelevanceRouteDiscoveryMixin):
             )
 
 
+class RelevanceIndexingPending(RelevancePreparationUnavailable):
+    """A current source projection has an active maintenance job."""
+
+
+class RelevanceIndexingNeedsAttention(RelevancePreparationUnavailable):
+    """An unconfirmed indexing operation fences the current source projection."""
+
+
 class _LaneUnavailable(RuntimeError):
     def __init__(self, state: RelevanceLanePreparationState) -> None:
         self.state = state
         super().__init__(state.value)
-
-
-def _focus_inputs(
-    *,
-    focus_session_id: str,
-    focus_turn_id: str | None,
-    caller_coordinate: str,
-) -> None:
-    _uuid("focus_session_id", focus_session_id)
-    if focus_turn_id is not None:
-        _uuid("focus_turn_id", focus_turn_id)
-    if (
-        type(caller_coordinate) is not str
-        or not caller_coordinate
-        or caller_coordinate != caller_coordinate.strip()
-        or len(caller_coordinate) > _MAX_CALLER_COORDINATE_CHARACTERS
-    ):
-        raise ValueError("caller_coordinate is invalid")
 
 
 def _canonical_digest(payload: Mapping[str, Any]) -> str:
@@ -994,5 +1040,6 @@ __all__ = (
     "RelevanceCompletedFocus",
     "RelevanceHostLocalExecutionBindingResolver",
     "RelevanceHostLocalQueryProjection",
+    "RelevanceIndexingNeedsAttention",
     "RelevancePreparationUnavailable",
 )

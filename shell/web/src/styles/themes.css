@@ -263,7 +263,7 @@
   background: rgba(255, 255, 255, 0.75);
 }
 
-.product-shell[data-theme="light"] :is(.system-action, .shell-button):disabled {
+.product-shell[data-theme="light"] :is(.system-action, .shell-button):disabled:not([aria-busy="true"]) {
   color: var(--shell-disabled-text);
   border-color: var(--shell-disabled-border);
   background: var(--shell-disabled-bg);
@@ -421,7 +421,7 @@
   box-shadow: none;
 }
 
-.product-shell[data-theme="windows98"] :is(.system-action, .shell-button):disabled {
+.product-shell[data-theme="windows98"] :is(.system-action, .shell-button):disabled:not([aria-busy="true"]) {
   color: var(--shell-disabled-text);
   border-style: inset;
   background: var(--shell-disabled-bg);

@@ -7,8 +7,11 @@ seams. Resource HTTP, canonical authorization, grants and journals are real.
 import asyncio
 import json
 import shutil
+import time
 import unittest
 from contextlib import nullcontext
+from dataclasses import replace
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -25,10 +28,20 @@ from branespace.app.services.plugin_runtime import (
     mount_plugin_runtime,
 )
 from branespace.data_layer.sqlite.authorizations.resource_use import (
+    TOOL_CUSTODY_CLOSED_EVENT,
+    TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
     OAuthResourceUseUnavailable,
+    _tool_custody_closure_receipt,
+    close_tool_credential_custody,
+    inspect_tool_custody_closure,
     inspect_tool_recipient_rejection,
+    require_no_active_resource_uses,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.ports.transactions import TransactionError, TransactionScopeError
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as profiles
 from tests.integration.agents.function_tools import test_remote_execution as execution
 from tests.integration.agents.function_tools.test_tool_options import QUERY
@@ -93,8 +106,12 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         base.setup_catalog(
             expires_in=110 if refresh_on_tool else 3600, allow_refresh=refresh_on_tool
         )
+        base.review = base.catalog._authority.inspect_saved(
+            source_id=base.exchange_source.source_brane_id,
+            connection_id=base.connection.connection_id,
+        )
         token_wire = (
-            base.network(({"access_token": TOKEN, "token_type": "Bearer", "expires_in": 120},))
+            base.network(({"access_token": TOKEN, "token_type": "Bearer", "expires_in": 180},))
             if refresh_on_tool
             else nullcontext()
         )
@@ -170,8 +187,89 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             worker.h.requests()[-1]["tool_exchange"][-1]["text_content"], "OAuth worker result"
         )
 
+    def test_nested_decimal_result_reaches_worker_model_once_and_releases_oauth_use(self):
+        from tests.integration.agents.function_tool_approval import (
+            test_remote_worker as worker_fixture,
+        )
+        from tests.integration.agents.function_tools import test_model_moves as model_fixture
+
+        with patch.object(model_fixture, "WORKER_SOURCE", worker_fixture.WORKER_SOURCE):
+            self.prepare(prepare_execution=False)
+        worker = worker_fixture.RemoteFunctionToolWorkerTests()
+        self.addCleanup(worker.doCleanups)
+        worker.setUp(resource_base=self.base)
+        structured = (
+            '{"results":[{"title":"Decimal fixture","similarity":0.875,'
+            '"metrics":{"precise":1.234567890123456789,"scaled":1.2500,'
+            '"zero":-0.0,"small":1e-7,"count":2,"enabled":true}}]}'
+        )
+        expected_text = "Decimal fixture evidence\n\nMCP structured content (JSON):\n" + structured
+        self.base.check_use()
+
+        def behavior(body, headers):
+            self.assertEqual(headers["Authorization"], "Bearer " + TOKEN)
+            self.assertEqual(body["method"], "tools/call")
+            self.assertEqual(body["params"]["name"], "echo")
+            with self.assertRaises(OAuthResourceUseUnavailable):
+                self.base.check_use()
+            # Exact JSON bytes preserve decimal lexemes that a float round-trip loses.
+            wire = (
+                '{"jsonrpc":"2.0","id":'
+                + json.dumps(body["id"])
+                + ',"result":{"content":[{"type":"text","text":"Decimal fixture evidence"}],'
+                '"structuredContent":' + structured + "}}"
+            ).encode("utf-8")
+            return 200, "application/json", wire, []
+
+        result, receipt, seen = worker.execute(behavior=behavior)
+        self.assertEqual(result.text_outputs, (worker_fixture.FINAL["assistant_text"],))
+        self.assertEqual(receipt.state, "approved")
+        self.assertEqual(len(seen), 1, "a settled tool result must not dispatch again")
+        requests = worker.h.requests()
+        self.assertEqual(len(requests), 2)
+        output = requests[-1]["tool_exchange"][-1]
+        self.assertEqual(output["kind"], "success")
+        self.assertEqual(output["settlement"], "succeeded")
+        self.assertEqual(output["content_class"], "text")
+        self.assertEqual(output["text_content"], expected_text)
+        self.assertNotIn("canonical_json_content", output)
+        moves = worker.h.store.list_moves_for_run(worker.h.run.id)
+        self.assertEqual(len(moves), 3)
+        self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
+        invocations = worker.journal._store.list_for_run(worker.h.run.id)
+        self.assertEqual(len(invocations), 1)
+        invocation = invocations[0]
+        self.assertIsNotNone(invocation.dispatch)
+        self.assertIsNotNone(invocation.settlement)
+        self.assertEqual(invocation.settlement["settlement"], "succeeded")
+        self.assertIsNotNone(invocation.settlement["response_admission_digest"])
+        self.base.check_use()
+        self.base.check_use(recipient=True)
+        self.assertNotIn(TOKEN, repr(requests))
+        self.assertNotIn("Decimal fixture evidence", repr(worker.envelope.frames))
+        self.assertNotIn("1.234567890123456789", repr(worker.envelope.frames))
+        durable = repr(worker.h.events.list_events())
+        self.assertNotIn(TOKEN, durable)
+        self.assertNotIn("Decimal fixture evidence", durable)
+        self.assertNotIn(structured, durable)
+        worker.worker.close()
+        self.assertIsNotNone(worker.worker.clean_termination_evidence)
+
     def test_oauth_tool_releases_exact_access_token_and_only_admitted_result_reaches_model(self):
         self.prepare()
+        observed = self.base.catalog._observations[self.base.observation.operation_id]
+        saved_snapshot = observed.requirement.saved_selection.payload[
+            "remote_client_options_snapshot_id"
+        ]
+        self.assertNotEqual(
+            observed.requirement.selection.remote_client_options_snapshot_id, saved_snapshot
+        )
+        self.assertTrue(
+            all(
+                binding.payload["remote_client_options_snapshot_id"] == saved_snapshot
+                for binding in self.h.preset.document.function_tool_bindings.bindings
+            )
+        )
         command = self.f.proposal(index=0)
         read = self.base.vault.read_secret
         releases = []
@@ -247,15 +345,40 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
     def test_approved_tool_refreshes_before_its_dispatch_and_preserves_saved_profile_authority(
         self,
     ):
-        self.prepare(refresh_on_tool=True)
-        command = self.f.proposal(index=0)
+        self.prepare(refresh_on_tool=True, prepare_execution=False)
         previous = self.base.inspect()
+        metadata = next(
+            value.payload["candidate_metadata"]
+            for value in previous.validations
+            if value.digest == previous.pointer["validation_fact_digest"]
+        )
+        real_time_ns = time.time_ns
+        offset_ns = metadata["expires_at_epoch_ms"] * 1_000_000 - 90_000_000_000 - real_time_ns()
+        self.assertGreater(offset_ns, 0, "fixture setup exhausted its clock-advance window")
+
+        def now_ns():
+            return real_time_ns() + offset_ns
+
+        def now_utc(_timezone=UTC):
+            return datetime.fromtimestamp(now_ns() / 1_000_000_000, _timezone)
+
+        journal_type = execution.FunctionToolInvocationJournal
+
+        def journal(**fields):
+            return journal_type(**(fields | {"utc_now": lambda: now_utc().replace(microsecond=0)}))
 
         def behavior(body, headers):
             self.assertEqual(headers["Authorization"], "Bearer tool.rotated.access.fixture")
             return reply(body, {"content": [{"type": "text", "text": "refreshed tool result"}]})
 
         with (
+            # Start the Run and its approval with 90 seconds of token life left.
+            # Both wall-clock APIs and the journal agree; real monotonic time
+            # still bounds network work. No setup latency must trigger refresh.
+            patch.object(time, "time_ns", side_effect=now_ns),
+            patch.object(time, "time", side_effect=lambda: now_ns() / 1_000_000_000),
+            patch.object(execution, "datetime", wraps=datetime) as execution_datetime,
+            patch.object(execution, "FunctionToolInvocationJournal", side_effect=journal),
             self.base.network(
                 (
                     {
@@ -272,6 +395,11 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             ),
             fault_server(self.base.http, behavior) as requests,
         ):
+            execution_datetime.now.side_effect = now_utc
+            self.f = execution.RemoteFunctionToolExecutionTests()
+            self.addCleanup(self.f.doCleanups)
+            self.f.setUp(base=self.base, remote_only=True)
+            command = self.f.proposal(index=0)
             result = self.f.executor.invoke(**command)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         invocation = self.f.invocation()
@@ -286,3 +414,210 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         )
         self.assertEqual(current.lifecycle.state, "ready")
         self.assertNotIn(TOKEN, repr(self.h.events.list_events()))
+
+    def test_tool_custody_closure_requires_exact_proof_and_unique_canonical_lineage(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        active = True
+        proofs = []
+
+        def require_ended(current):
+            if active:
+                raise OAuthResourceUseUnavailable
+            self.assertEqual(current, self.f.invocation())
+            proofs.append(current.dispatch_event_id)
+
+        def close(scope, current, **overrides):
+            return close_tool_credential_custody(
+                self.h.connection,
+                self.h.transactions,
+                **(
+                    {
+                        "scope": scope,
+                        "expected": current,
+                        "closure_method": "provider_call_ended",
+                        "require_evidence": require_ended,
+                    }
+                    | overrides
+                ),
+            )
+
+        active_reads = []
+        read_response = self.base.gateway["wire"].read_response
+
+        def read_while_active(*args):
+            active_reads.append(True)
+            current = self.f.invocation()
+            with (
+                self.assertRaises(OAuthResourceUseUnavailable),
+                self.h.transactions.transaction() as scope,
+            ):
+                close(scope, current)
+            return read_response(*args)
+
+        with (
+            fault_server(
+                self.base.http, lambda body, _: (200, "application/json", b'{"jsonrpc":', [])
+            ),
+            patch.object(self.base.gateway["wire"], "read_response", side_effect=read_while_active),
+            # Exercise the manual writer with real cleanup, before automatic recording.
+            patch.object(
+                self.f.executor,
+                "_finish_credential_custody",
+                side_effect=lambda context: context._close(),
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        self.assertEqual(active_reads, [True])
+        active = False
+        current = self.f.invocation()
+        invocation_id = current.reservation.payload["invocation_id"]
+        with self.assertRaises(OAuthResourceUseUnavailable):
+            self.base.check_use()
+        with self.assertRaises(TransactionScopeError):
+            close(None, current)
+        for evidence in (False, lambda _: True):
+            with (
+                self.assertRaises(OAuthResourceUseUnavailable),
+                self.h.transactions.transaction() as scope,
+            ):
+                close(scope, current, require_evidence=evidence)
+        with self.assertRaises(TransactionError), self.h.transactions.transaction() as scope:
+            close(scope, current, require_evidence=lambda _: self.h.connection.rollback())
+        self.assertEqual(
+            self.h.events.list_events_by_type(event_types=(TOOL_CUSTODY_CLOSED_EVENT,)), ()
+        )
+        with (
+            self.assertRaises(OAuthResourceUseUnavailable),
+            self.h.transactions.transaction() as scope,
+        ):
+            close(scope, replace(current, dispatch=None))
+        for changed in (replace(current, dispatch=None), replace(current, settlement={})):
+            with self.assertRaisesRegex(ValueError, "oauth_tool_custody_closure_invalid"):
+                _tool_custody_closure_receipt(changed, closure_method="provider_call_ended")
+
+        payload = _tool_custody_closure_receipt(current, closure_method="provider_call_ended")
+        wrong_digest = "sha256:" + "a" * 64
+        variants = [
+            (payload, "foreign.source", "local.node.operator"),
+            (payload, "kernel.agent_tools", "foreign.actor"),
+        ]
+        for value in (True, 1.0):
+            variants.append(
+                (
+                    dict(payload) | {"schema_version": value},
+                    "kernel.agent_tools",
+                    "local.node.operator",
+                )
+            )
+            for field in ("schema_version", "credential_revision"):
+                forged = dict(payload) | {
+                    "receipt_record": dict(payload["receipt_record"]) | {field: value}
+                }
+                variants.append((forged, "kernel.agent_tools", "local.node.operator"))
+        for field, value in (
+            ("authorization_binding_digest", wrong_digest),
+            ("credential_revision", 999),
+            ("credential_use_fence_digest", wrong_digest),
+            ("dispatch_fence_digest", wrong_digest),
+            ("invocation_id", str(uuid4())),
+            ("closure_method", "elapsed_timeout"),
+        ):
+            record = dict(payload["receipt_record"]) | {field: value}
+            forged = dict(payload) | {
+                "receipt_record": record,
+                "receipt_digest": value_digest(TOOL_CUSTODY_CLOSURE_SCHEMA_ID, record),
+            }
+            variants.append((forged, "kernel.agent_tools", "local.node.operator"))
+        for forged, source, actor in variants:
+            with (
+                self.subTest(source=source, actor=actor, receipt=forged["receipt_digest"]),
+                self.assertRaisesRegex(RuntimeError, "rollback fixture"),
+                self.h.transactions.transaction(),
+            ):
+                SQLiteEventStore(self.h.connection).append(
+                    event_type=TOOL_CUSTODY_CLOSED_EVENT,
+                    source=source,
+                    actor_id=actor,
+                    payload=forged,
+                )
+                with self.assertRaises(OAuthResourceUseUnavailable):
+                    inspect_tool_custody_closure(
+                        self.h.connection, self.h.transactions, invocation_id
+                    )
+                with self.assertRaises(OAuthResourceUseUnavailable):
+                    require_no_active_resource_uses(
+                        self.h.connection,
+                        self.h.transactions,
+                        self.base.authorization.pointer["binding_digest"],
+                    )
+                raise RuntimeError("rollback fixture")
+
+        with self.h.transactions.transaction() as scope:
+            self.assertEqual(close(scope, current), payload)
+        with self.h.transactions.transaction() as scope:
+            self.assertEqual(close(scope, current), payload)
+        self.assertEqual(proofs, [current.dispatch_event_id] * 2)
+        self.assertEqual(
+            len(self.h.events.list_events_by_type(event_types=(TOOL_CUSTODY_CLOSED_EVENT,))), 1
+        )
+        self.base.check_use()
+        self.base.check_use(recipient=True)
+        self.f.assert_unknown_prefix(command)
+        self.assertEqual(self.f.invocation(), current)
+        with (
+            self.assertRaisesRegex(RuntimeError, "rollback fixture"),
+            self.h.transactions.transaction(),
+        ):
+            SQLiteEventStore(self.h.connection).append(
+                event_type=TOOL_CUSTODY_CLOSED_EVENT,
+                source="kernel.agent_tools",
+                actor_id="local.node.operator",
+                payload=payload,
+            )
+            with self.assertRaises(OAuthResourceUseUnavailable):
+                require_no_active_resource_uses(
+                    self.h.connection,
+                    self.h.transactions,
+                    self.base.authorization.pointer["binding_digest"],
+                )
+            raise RuntimeError("rollback fixture")
+        self.base.check_use()
+
+    def test_tool_custody_closure_does_not_release_a_reflected_recipient(self):
+        self.prepare()
+        command = self.f.proposal(index=0)
+        with (
+            fault_server(
+                self.base.http,
+                lambda body, _: reply(body, {"content": [{"type": "text", "text": TOKEN}]}),
+            ),
+            self.assertRaises(ToolInvocationOutcomeUnknown),
+        ):
+            self.f.executor.invoke(**command)
+        current = self.f.invocation()
+
+        def reconciled(actual):
+            self.assertEqual(actual, current)
+
+        with self.h.transactions.transaction() as scope:
+            close_tool_credential_custody(
+                self.h.connection,
+                self.h.transactions,
+                scope=scope,
+                expected=current,
+                closure_method="owner_reconciled",
+                require_evidence=reconciled,
+            )
+        for recipient in (False, True):
+            with self.assertRaises(OAuthResourceUseUnavailable):
+                self.base.check_use(recipient=recipient)
+        require_no_active_resource_uses(
+            self.h.connection,
+            self.h.transactions,
+            self.base.authorization.pointer["binding_digest"],
+            replacement=True,
+        )
+        self.f.assert_unknown_prefix(command)
+        self.assertEqual(self.f.invocation(), current)

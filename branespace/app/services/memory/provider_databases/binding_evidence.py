@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.sqlite.plugins.migrations import load_plugin_migrations
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,
     CapabilityContractReference,
@@ -51,6 +53,142 @@ class _CurrentMemoryProviderDatabaseEvidence:
 
     def __repr__(self) -> str:
         return "<current memory provider database evidence>"
+
+
+_PROFILE_DATABASE_RELEASE_GUARD = object()
+
+
+class _MemoryProfileDatabaseRelease:
+    """Preparation-private release facts; never a database or authority verdict."""
+
+    __slots__ = (
+        "currentness",
+        "publication",
+        "_identity_values",
+        "migration_root",
+        "migration_paths",
+    )
+
+    def __init__(
+        self, currentness, publication, evidence, migration_root, migration_paths, *, _guard
+    ):
+        if _guard is not _PROFILE_DATABASE_RELEASE_GUARD:
+            raise TypeError("Memory database release is host-issued.")
+        object.__setattr__(self, "currentness", currentness)
+        object.__setattr__(self, "publication", publication)
+        object.__setattr__(
+            self,
+            "_identity_values",
+            (
+                evidence.provider_id,
+                evidence.provider_plugin_id,
+                evidence.capability_name,
+                evidence.contract_steward_plugin_id,
+                evidence.contract_id,
+                evidence.contract_digest,
+                evidence.plugin_version,
+                evidence.activated_manifest_digest,
+                evidence.runtime_artifact_revision,
+                evidence.activation_event_id,
+            ),
+        )
+        object.__setattr__(self, "migration_root", migration_root)
+        object.__setattr__(self, "migration_paths", migration_paths)
+
+    @property
+    def evidence(self):
+        return _CurrentMemoryProviderDatabaseEvidence(*self._identity_values, migrations=())
+
+    def __setattr__(self, _name, _value):
+        raise TypeError("Memory database release is immutable.")
+
+    def __copy__(self):
+        raise TypeError("Memory database release cannot be copied.")
+
+    def __deepcopy__(self, _memo):
+        raise TypeError("Memory database release cannot be copied.")
+
+    def __reduce_ex__(self, _protocol):
+        raise TypeError("Memory database release cannot be serialized.")
+
+    def __repr__(self):
+        return "<prepared Memory database release>"
+
+
+def _retain_memory_profile_database_release(
+    *, currentness: Any, evidence: _CurrentMemoryProviderDatabaseEvidence
+) -> _MemoryProfileDatabaseRelease | None:
+    # The caller has just validated this exact route and its full DB evidence.
+    # Legacy preparations never acquire reuse eligibility later.
+    if currentness._published is None:
+        return None
+    if type(evidence) is not _CurrentMemoryProviderDatabaseEvidence:
+        raise ValueError
+    records = tuple(
+        record
+        for record in currentness._published[1].records
+        if record.manifest.id == evidence.provider_plugin_id
+    )
+    if len(records) != 1 or type(records[0]) is not SourcePluginRecord:
+        raise ValueError
+    record = records[0]
+    paths = tuple(item.migration_path for item in evidence.migrations)
+    if type(record.manifest) is not PluginManifest or record.manifest.migrations != paths:
+        raise ValueError
+    return _MemoryProfileDatabaseRelease(
+        currentness,
+        currentness._published,
+        evidence,
+        Path(record.manifest_path).parent,
+        paths,
+        _guard=_PROFILE_DATABASE_RELEASE_GUARD,
+    )
+
+
+def _current_memory_profile_database_release_evidence(
+    *, release: _MemoryProfileDatabaseRelease, currentness: Any, identity: Any
+) -> _CurrentMemoryProviderDatabaseEvidence:
+    # Exact host/route/handler and sticky publication checks must precede this
+    # call at every boundary. No mutable source DTO is retained or returned.
+    if (
+        type(release) is not _MemoryProfileDatabaseRelease
+        or release.currentness is not currentness
+        or release.publication is not currentness._published
+    ):
+        raise ValueError
+    evidence = release.evidence
+    if (
+        evidence.provider_id,
+        evidence.provider_plugin_id,
+        evidence.capability_name,
+        evidence.contract_steward_plugin_id,
+        evidence.contract_id,
+        evidence.contract_digest,
+        evidence.activated_manifest_digest,
+        evidence.runtime_artifact_revision,
+    ) != (
+        identity.provider_id,
+        identity.provider_owner_plugin_id,
+        identity.capability_name,
+        identity.contract_steward_plugin_id,
+        identity.contract_id,
+        identity.contract_digest,
+        identity.activated_manifest_digest,
+        identity.runtime_artifact_revision,
+    ):
+        raise ValueError
+    # Migration SQL is not part of runtime publication. Keep its existing fresh
+    # checksum observation; SQLite separately verifies the live ordered ledger.
+    migrations = load_plugin_migrations(
+        plugin_root=release.migration_root, migration_paths=release.migration_paths
+    )
+    return replace(
+        evidence,
+        migrations=tuple(
+            MemoryProviderDatabaseMigration(item.migration_path, item.checksum)
+            for item in migrations
+        ),
+    )
 
 
 def _seal_memory_active_generation_pin_database_binding_from_current_evidence(

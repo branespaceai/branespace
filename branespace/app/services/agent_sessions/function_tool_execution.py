@@ -17,10 +17,12 @@ from branespace.app.services.agent_runs.function_tools.initial_launch_custody im
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.agent_sessions.activity import _AgentSessionAnswerSnapshotPublisher
 from branespace.app.services.agent_sessions.commands import (
     AgentSessionError,
     AgentSessionOutcomeUnknown,
     AgentSessionService,
+    _require_current_claim,
 )
 from branespace.app.services.agent_sessions.operation_workspace import (
     AgentSessionOperationWorkspaceError,
@@ -29,12 +31,19 @@ from branespace.app.services.agent_sessions.operation_workspace import (
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
 
 
-def fail_unpublished_function_tool_turn(service, claimed, *, unknown):
+def fail_unpublished_function_tool_turn(
+    service, claimed, *, unknown, initial_approval_expired=False
+):
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
     with (
@@ -58,10 +67,14 @@ def fail_unpublished_function_tool_turn(service, claimed, *, unknown):
         outcome_unknown=unknown or current.run_id is not None,
         reason_code="function_tool_turn_outcome_unknown"
         if unknown or current.run_id
+        else "function_tool_initial_approval_expired"
+        if initial_approval_expired
         else "function_tool_initial_unavailable",
         reason=(
             "The Run outcome could not be proven. Inspect the turn before submitting another request."
             if unknown or current.run_id is not None
+            else "The approval expired before the Run started. Send your message again when you’re ready to approve."
+            if initial_approval_expired
             else "The function-tool Run could not start. Review its Profile and permissions."
         ),
         agent_run_invocation_id=current.agent_run_invocation_id,
@@ -71,8 +84,37 @@ def fail_unpublished_function_tool_turn(service, claimed, *, unknown):
     )
 
 
+def _publish_answer_snapshot(publisher, *, home, claimed, response):
+    """One current Turn read excludes cancellation while Core publishes locally."""
+    try:
+        # The same BEGIN IMMEDIATE fence used by cancel_turn. No database writes
+        # or arbitrary observer callbacks occur inside this boundary.
+        with (
+            closing(connect_existing_database(database_path(home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+            current = None if rows is None else require_function_tool_turn(rows)
+            _require_current_claim(
+                current, claimed=claimed, generation_id=claimed.claimed_generation_id
+            )
+            if response["job_id"] != claimed.job_id or response["run_id"] != claimed.run_id:
+                return
+            publisher.publish(tuple(block["text"] for block in response["output"]))
+    except BaseException:
+        # Oversize/lost presentation and read uncertainty never change Run truth.
+        pass
+    finally:
+        publisher.close()
+
+
 def execute_function_tool_cli_turn(
-    custody, *, activity_sink=None, computer_process_gates=None, live_control_ready=None
+    custody,
+    *,
+    activity_sink=None,
+    computer_process_gates=None,
+    live_control_ready=None,
+    answer_snapshot_publisher=None,
 ):
     """Return a freshly proven terminal turn, never a transient provider answer.
 
@@ -85,7 +127,11 @@ def execute_function_tool_cli_turn(
     if live_control_ready is not None:
         options["live_control_ready"] = live_control_ready
     return _execute_turn(
-        custody, execute_function_tool_cli_launch, activity_sink=activity_sink, **options
+        custody,
+        execute_function_tool_cli_launch,
+        activity_sink=activity_sink,
+        answer_snapshot_publisher=answer_snapshot_publisher,
+        **options,
     )
 
 
@@ -97,6 +143,7 @@ def execute_function_tool_web_turn(
     computer_process_gates=None,
     computer_presenter_factory=None,
     live_control_ready=None,
+    answer_snapshot_publisher=None,
 ):
     """Use the Web presenter while preserving the same canonical output boundary."""
     options = (
@@ -114,11 +161,12 @@ def execute_function_tool_web_turn(
         execute_function_tool_web_launch,
         presenter_ready=presenter_ready,
         activity_sink=activity_sink,
+        answer_snapshot_publisher=answer_snapshot_publisher,
         **options,
     )
 
 
-def _execute_turn(custody, launch, **launch_options):
+def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_options):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
@@ -135,7 +183,22 @@ def _execute_turn(custody, launch, **launch_options):
         if custody._prepared.construction is not None
         else None
     )
-    result = launch(custody, **launch_options)
+    publisher = answer_snapshot_publisher
+    if publisher is not None:
+        if type(publisher) is not _AgentSessionAnswerSnapshotPublisher:
+            raise TypeError("answer snapshot publisher is invalid.")
+        publisher.require_turn(session_id=claimed.conversation_id, turn_id=claimed.turn_id)
+        if construction is None:
+            launch_options["provisional_response_ready"] = lambda response: (
+                _publish_answer_snapshot(
+                    publisher, home=profile.home, claimed=claimed, response=response
+                )
+            )
+    try:
+        result = launch(custody, **launch_options)
+    finally:
+        if publisher is not None:
+            publisher.close()
     publication_unknown = False
     if result.state == "succeeded" and result.response is not None:
         try:

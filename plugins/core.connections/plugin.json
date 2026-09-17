@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.connections",
   "name": "Core Connection Authorization",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "type": "feature",
   "entrypoints": {
     "python": "branespace_oauth_connections:register"
@@ -12,46 +12,53 @@
   "capabilities": {
     "contracts": [
       {
-        "capability_name": "connection.authorization.oauth.metadata.read",
         "contract_id": "connection.authorization.oauth.metadata.read.v1",
+        "capability_name": "connection.authorization.oauth.metadata.read",
+        "semantic_profile": {
+          "profile_id": "connection.authorization.oauth.metadata.read.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# connection.authorization.oauth.metadata.read.semantics.v1\n\n- Effect: exactly one sealed metadata effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        },
         "request_schema": {
+          "schema_id": "connection.authorization.oauth.metadata.read.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
-              "authority_scope_digest": {
-                "maxLength": 71,
-                "minLength": 71,
-                "type": "string"
+              "schema_version": {
+                "type": "integer",
+                "const": 1
               },
-              "deadline_epoch_ms": {
-                "maximum": 9223372036854775807,
-                "minimum": 1,
-                "type": "integer"
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36
               },
               "effect_kind": {
+                "type": "string",
                 "enum": [
                   "metadata"
-                ],
-                "type": "string"
+                ]
               },
-              "nonce": {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
-              },
-              "operation_id": {
-                "maxLength": 36,
-                "minLength": 36,
-                "type": "string"
+              "authority_scope_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
               },
               "operation_seal_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "deadline_epoch_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
               }
             },
             "required": [
@@ -63,41 +70,41 @@
               "deadline_epoch_ms",
               "nonce"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.metadata.read.request.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
+            "additionalProperties": false
+          }
         },
         "response_schema": {
+          "schema_id": "connection.authorization.oauth.metadata.read.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
               "operation_id": {
-                "maxLength": 36,
+                "type": "string",
                 "minLength": 36,
-                "type": "string"
+                "maxLength": 36
               },
               "outcome": {
+                "type": "string",
                 "enum": [
                   "succeeded",
                   "failed_no_effect",
                   "action_required",
                   "outcome_unknown"
-                ],
-                "type": "string"
-              },
-              "private_payload_serialized": {
-                "const": false,
-                "type": "boolean"
+                ]
               },
               "private_result_commitment_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "private_payload_serialized": {
+                "type": "boolean",
+                "const": false
               }
             },
             "required": [
@@ -107,58 +114,58 @@
               "private_result_commitment_digest",
               "private_payload_serialized"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.metadata.read.response.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
-        },
-        "semantic_profile": {
-          "document": "# connection.authorization.oauth.metadata.read.semantics.v1\n\n- Effect: exactly one sealed metadata effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry.",
-          "media_type": "text/markdown;charset=utf-8",
-          "profile_id": "connection.authorization.oauth.metadata.read.semantics.v1"
+            "additionalProperties": false
+          }
         }
       },
       {
-        "capability_name": "connection.authorization.oauth.browser.launch",
         "contract_id": "connection.authorization.oauth.browser.launch.v1",
+        "capability_name": "connection.authorization.oauth.browser.launch",
+        "semantic_profile": {
+          "profile_id": "connection.authorization.oauth.browser.launch.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# connection.authorization.oauth.browser.launch.semantics.v1\n\n- Effect: exactly one sealed browser_launch effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        },
         "request_schema": {
+          "schema_id": "connection.authorization.oauth.browser.launch.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
-              "authority_scope_digest": {
-                "maxLength": 71,
-                "minLength": 71,
-                "type": "string"
+              "schema_version": {
+                "type": "integer",
+                "const": 1
               },
-              "deadline_epoch_ms": {
-                "maximum": 9223372036854775807,
-                "minimum": 1,
-                "type": "integer"
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36
               },
               "effect_kind": {
+                "type": "string",
                 "enum": [
                   "browser_launch"
-                ],
-                "type": "string"
+                ]
               },
-              "nonce": {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
-              },
-              "operation_id": {
-                "maxLength": 36,
-                "minLength": 36,
-                "type": "string"
+              "authority_scope_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
               },
               "operation_seal_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "deadline_epoch_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
               }
             },
             "required": [
@@ -170,41 +177,41 @@
               "deadline_epoch_ms",
               "nonce"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.browser.launch.request.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
+            "additionalProperties": false
+          }
         },
         "response_schema": {
+          "schema_id": "connection.authorization.oauth.browser.launch.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
               "operation_id": {
-                "maxLength": 36,
+                "type": "string",
                 "minLength": 36,
-                "type": "string"
+                "maxLength": 36
               },
               "outcome": {
+                "type": "string",
                 "enum": [
                   "succeeded",
                   "failed_no_effect",
                   "action_required",
                   "outcome_unknown"
-                ],
-                "type": "string"
-              },
-              "private_payload_serialized": {
-                "const": false,
-                "type": "boolean"
+                ]
               },
               "private_result_commitment_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "private_payload_serialized": {
+                "type": "boolean",
+                "const": false
               }
             },
             "required": [
@@ -214,58 +221,58 @@
               "private_result_commitment_digest",
               "private_payload_serialized"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.browser.launch.response.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
-        },
-        "semantic_profile": {
-          "document": "# connection.authorization.oauth.browser.launch.semantics.v1\n\n- Effect: exactly one sealed browser_launch effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry.",
-          "media_type": "text/markdown;charset=utf-8",
-          "profile_id": "connection.authorization.oauth.browser.launch.semantics.v1"
+            "additionalProperties": false
+          }
         }
       },
       {
-        "capability_name": "connection.authorization.oauth.code.exchange",
         "contract_id": "connection.authorization.oauth.code.exchange.v1",
+        "capability_name": "connection.authorization.oauth.code.exchange",
+        "semantic_profile": {
+          "profile_id": "connection.authorization.oauth.code.exchange.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# connection.authorization.oauth.code.exchange.semantics.v1\n\n- Effect: exactly one sealed code_exchange effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        },
         "request_schema": {
+          "schema_id": "connection.authorization.oauth.code.exchange.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
-              "authority_scope_digest": {
-                "maxLength": 71,
-                "minLength": 71,
-                "type": "string"
+              "schema_version": {
+                "type": "integer",
+                "const": 1
               },
-              "deadline_epoch_ms": {
-                "maximum": 9223372036854775807,
-                "minimum": 1,
-                "type": "integer"
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36
               },
               "effect_kind": {
+                "type": "string",
                 "enum": [
                   "code_exchange"
-                ],
-                "type": "string"
+                ]
               },
-              "nonce": {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
-              },
-              "operation_id": {
-                "maxLength": 36,
-                "minLength": 36,
-                "type": "string"
+              "authority_scope_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
               },
               "operation_seal_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "deadline_epoch_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
               }
             },
             "required": [
@@ -277,41 +284,41 @@
               "deadline_epoch_ms",
               "nonce"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.code.exchange.request.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
+            "additionalProperties": false
+          }
         },
         "response_schema": {
+          "schema_id": "connection.authorization.oauth.code.exchange.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
               "operation_id": {
-                "maxLength": 36,
+                "type": "string",
                 "minLength": 36,
-                "type": "string"
+                "maxLength": 36
               },
               "outcome": {
+                "type": "string",
                 "enum": [
                   "succeeded",
                   "failed_no_effect",
                   "action_required",
                   "outcome_unknown"
-                ],
-                "type": "string"
-              },
-              "private_payload_serialized": {
-                "const": false,
-                "type": "boolean"
+                ]
               },
               "private_result_commitment_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "private_payload_serialized": {
+                "type": "boolean",
+                "const": false
               }
             },
             "required": [
@@ -321,58 +328,58 @@
               "private_result_commitment_digest",
               "private_payload_serialized"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.code.exchange.response.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
-        },
-        "semantic_profile": {
-          "document": "# connection.authorization.oauth.code.exchange.semantics.v1\n\n- Effect: exactly one sealed code_exchange effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: dedicated one-shot local-operator initiator under the exact phase-specific consumed approval. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry.",
-          "media_type": "text/markdown;charset=utf-8",
-          "profile_id": "connection.authorization.oauth.code.exchange.semantics.v1"
+            "additionalProperties": false
+          }
         }
       },
       {
-        "capability_name": "connection.authorization.oauth.token.refresh",
         "contract_id": "connection.authorization.oauth.token.refresh.v1",
+        "capability_name": "connection.authorization.oauth.token.refresh",
+        "semantic_profile": {
+          "profile_id": "connection.authorization.oauth.token.refresh.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# connection.authorization.oauth.token.refresh.semantics.v1\n\n- Effect: exactly one sealed refresh effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: sole manifest-declared ai.branespace.core.connections caller and exact five-field refresh-maintenance grant. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, RFC 9207 response validation according to authenticated server metadata, and distinct strict public network policies. Metadata discovery uses the bounded MCP challenge and RFC 8414/OIDC sequence. Client identity setup has its own reviewed capability. No redirects or automatic replay of an external effect; expanded permissions require fresh consent.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry."
+        },
         "request_schema": {
+          "schema_id": "connection.authorization.oauth.token.refresh.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
-              "authority_scope_digest": {
-                "maxLength": 71,
-                "minLength": 71,
-                "type": "string"
-              },
-              "deadline_epoch_ms": {
-                "maximum": 9223372036854775807,
-                "minimum": 1,
-                "type": "integer"
-              },
-              "effect_kind": {
-                "enum": [
-                  "refresh"
-                ],
-                "type": "string"
-              },
-              "nonce": {
-                "maxLength": 64,
-                "minLength": 64,
-                "type": "string"
+              "schema_version": {
+                "type": "integer",
+                "const": 1
               },
               "operation_id": {
-                "maxLength": 36,
+                "type": "string",
                 "minLength": 36,
-                "type": "string"
+                "maxLength": 36
+              },
+              "effect_kind": {
+                "type": "string",
+                "enum": [
+                  "refresh"
+                ]
+              },
+              "authority_scope_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
               },
               "operation_seal_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "deadline_epoch_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
               }
             },
             "required": [
@@ -384,41 +391,41 @@
               "deadline_epoch_ms",
               "nonce"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.token.refresh.request.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
+            "additionalProperties": false
+          }
         },
         "response_schema": {
+          "schema_id": "connection.authorization.oauth.token.refresh.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
           "schema": {
-            "additionalProperties": false,
+            "type": "object",
             "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
               "operation_id": {
-                "maxLength": 36,
+                "type": "string",
                 "minLength": 36,
-                "type": "string"
+                "maxLength": 36
               },
               "outcome": {
+                "type": "string",
                 "enum": [
                   "succeeded",
                   "failed_no_effect",
                   "action_required",
                   "outcome_unknown"
-                ],
-                "type": "string"
-              },
-              "private_payload_serialized": {
-                "const": false,
-                "type": "boolean"
+                ]
               },
               "private_result_commitment_digest": {
-                "maxLength": 71,
+                "type": "string",
                 "minLength": 71,
-                "type": "string"
+                "maxLength": 71
               },
-              "schema_version": {
-                "const": 1,
-                "type": "integer"
+              "private_payload_serialized": {
+                "type": "boolean",
+                "const": false
               }
             },
             "required": [
@@ -428,15 +435,115 @@
               "private_result_commitment_digest",
               "private_payload_serialized"
             ],
-            "type": "object"
-          },
-          "schema_id": "connection.authorization.oauth.token.refresh.response.v1",
-          "schema_language": "branespace.closed_json_schema.v1"
-        },
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "connection.authorization.oauth.client.setup.v1",
+        "capability_name": "connection.authorization.oauth.client.setup",
         "semantic_profile": {
-          "document": "# connection.authorization.oauth.token.refresh.semantics.v1\n\n- Effect: exactly one sealed refresh effect, provided only by the fixed activated ai.branespace.core.connections provider under ADR-160.\n- Authority: sole manifest-declared ai.branespace.core.connections caller and exact five-field refresh-maintenance grant. Generic invocation and generic payload tracing reject this capability.\n- Custody: request and response contain only operation metadata and commitments. Bounded protocol material crosses nonserializable effect context, sealed transport, and one-use result sink only. No token, state, code, verifier, endpoint body, vault reference, client authentication, or private wrapper is serializable.\n- Protocol: exact prevalidated client registration and pure adapter, Authorization Code plus PKCE S256, one RFC 8707 resource, required RFC 9207 issuer response, and distinct strict public network policies. No redirects, reactive replay, dynamic registration, or scope step-up.\n- Settlement: the sink privately validates one operation-affine result; its exact commitment must match the public response. Provider success cannot publish credentials. The host independently validates custody, eligible candidate fact, lease and pointer CAS; possible unresolved credential mutation remains outcome_unknown without retry.",
+          "profile_id": "connection.authorization.oauth.client.setup.semantics.v1",
           "media_type": "text/markdown;charset=utf-8",
-          "profile_id": "connection.authorization.oauth.token.refresh.semantics.v1"
+          "document": "# OAuth public-client setup\n\nOne fixed first-party provider performs bounded MCP challenge and RFC 8414/OIDC discovery, a public Client ID Metadata Document GET or an RFC 7591 native-client POST for one event-backed setup operation. Two signed operator reviews separately authorize discovery and exact client identity metadata; manual public IDs use no POST. Multiple issuers require an explicit choice and never share client registrations. The one-shot policy, live source/runtime and durable dispatch precede I/O. No generic invocation, credentials, redirects, reactive replay, or private endpoints. Only bounded independently validated public fields leave private response custody. An unresolved registration remains uncertain without automatic retry."
+        },
+        "request_schema": {
+          "schema_id": "connection.authorization.oauth.client.setup.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36
+              },
+              "effect_kind": {
+                "type": "string",
+                "enum": [
+                  "client_setup"
+                ]
+              },
+              "authority_scope_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "operation_seal_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "deadline_epoch_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "nonce": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "operation_id",
+              "effect_kind",
+              "authority_scope_digest",
+              "operation_seal_digest",
+              "deadline_epoch_ms",
+              "nonce"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "connection.authorization.oauth.client.setup.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "operation_id": {
+                "type": "string",
+                "minLength": 36,
+                "maxLength": 36
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "succeeded",
+                  "failed_no_effect",
+                  "action_required",
+                  "outcome_unknown"
+                ]
+              },
+              "private_result_commitment_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "private_payload_serialized": {
+                "type": "boolean",
+                "const": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "operation_id",
+              "outcome",
+              "private_result_commitment_digest",
+              "private_payload_serialized"
+            ],
+            "additionalProperties": false
+          }
         }
       }
     ],
@@ -448,7 +555,7 @@
           {
             "steward_plugin_id": "ai.branespace.core.connections",
             "contract_id": "connection.authorization.oauth.metadata.read.v1",
-            "contract_digest": "sha256:2fe7a48b49bb38d78f3b5628c749a00bed958f0cbde44a99760771d43f615fb5"
+            "contract_digest": "sha256:53b9770a699c276036c2f15ea451ec0f10b753dc35452ea6cda48435e2c5719b"
           }
         ]
       },
@@ -459,7 +566,7 @@
           {
             "steward_plugin_id": "ai.branespace.core.connections",
             "contract_id": "connection.authorization.oauth.browser.launch.v1",
-            "contract_digest": "sha256:743069bcdced2f28e1062f0a0b220191ce35bb11224c9bc783ac3cd7346236f8"
+            "contract_digest": "sha256:cb765e31c9480b4741a79bd5f6c0df869cba47ed604f5758ca2497b39d39a709"
           }
         ]
       },
@@ -470,7 +577,7 @@
           {
             "steward_plugin_id": "ai.branespace.core.connections",
             "contract_id": "connection.authorization.oauth.code.exchange.v1",
-            "contract_digest": "sha256:851bbe70948e128fa54824aa17408c6ede1cfee01e309d3b09f677ff9ba93452"
+            "contract_digest": "sha256:094078a26ccbfb578334716c74f080d08b8a1c05bcdf47c0511756ceb0ebe6ee"
           }
         ]
       },
@@ -481,7 +588,18 @@
           {
             "steward_plugin_id": "ai.branespace.core.connections",
             "contract_id": "connection.authorization.oauth.token.refresh.v1",
-            "contract_digest": "sha256:1ca3194716cf173a57e1d5e049b708091c019c821740f8f26b2c0ac56d2c8a93"
+            "contract_digest": "sha256:63e2da8156ffa4a2528e44228a6214687076df46d1b8e798ea2cb063b2a08726"
+          }
+        ]
+      },
+      {
+        "name": "connection.authorization.oauth.client.setup",
+        "risk_class": "critical",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.connections",
+            "contract_id": "connection.authorization.oauth.client.setup.v1",
+            "contract_digest": "sha256:c35a9a9b97aab8005f40b2eb53cf0b1b4a9f838b8ac021821fd402d51f48ac23"
           }
         ]
       }
@@ -498,14 +616,16 @@
     "connection.authorization.oauth.metadata_discovery_approval.v1",
     "connection.authorization.oauth.effect_invocation.v1",
     "connection.authorization.oauth.ceremony_approval.v1",
-    "connection.authorization.oauth.custody.v1"
+    "connection.authorization.oauth.custody.v1",
+    "connection.authorization.oauth.client_setup.v1"
   ],
   "relation_types": [
     "connection.authorization.oauth.client_registration.source.v1",
     "connection.authorization.oauth.client_registration_selection.registration.v1",
     "connection.authorization.oauth.connection.v1",
     "connection.authorization.oauth.operation.authorization.v1",
-    "connection.authorization.oauth.effect.operation.v1"
+    "connection.authorization.oauth.effect.operation.v1",
+    "connection.authorization.oauth.client_setup.v1.source_id"
   ],
   "event_types": [
     "kernel.connection_authorization.oauth.client_registration.published",
@@ -525,7 +645,8 @@
     "kernel.connection_authorization.oauth.credential_candidate.validated",
     "kernel.connection_authorization.oauth.binding.published",
     "kernel.connection_authorization.oauth.credential_pointer.published",
-    "kernel.connection_authorization.oauth.quarantine.recorded"
+    "kernel.connection_authorization.oauth.quarantine.recorded",
+    "connection.authorization.oauth.client_setup.revised"
   ],
   "projections": [],
   "streams": [],

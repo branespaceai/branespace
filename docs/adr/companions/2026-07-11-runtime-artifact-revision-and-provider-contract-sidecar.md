@@ -430,40 +430,31 @@ admission keeps aggregate failures as diagnostics, fails closed for a failed
 caller's own contribution, and preserves valid selected routes from unrelated
 runtime failures.
 
-ADR-121 may admit an exact historical
-`model.embed.vector_space.v1.provider_artifact_digest` naming a prior whole
-runtime revision only after selected-plugin activation-success history proves
-whole-runtime fallback. The historical manifest digest must differ from the
-current scoped activation. An exact empty `provider_runtime_artifacts` list
-proves fallback. Field absence proves the legacy shape only when the event
-sequence is strictly earlier than the selected plugin's first activation-success
-event whose top-level payload contains that key, regardless of the marker value.
-Field absence at or after that marker makes the proof unavailable. A non-empty
-list is scoped evidence and is ineligible as fallback.
+Under ADR-121's 2026-09-11 amendment, the host may preserve an exact
+historical `model.embed.vector_space.v1` descriptor when every provider-declared
+semantic field equals the current target and activation-success provenance
+reconstructs only its historical artifact leaf. This covers scoped artifacts
+as well as whole-runtime fallback. Runtime integrity and all effect authority
+continue to bind the current activated runtime separately.
 
-Any selected-plugin activation-success row containing duplicate top-level keys
-makes the proof unavailable; a row is attributable to the selected plugin when
-any top-level text `plugin_id` occurrence names it, so duplicate-key ordering
-cannot evade denial. A malformed non-null `runtime_artifact_revision`, or a
-canonical-revision row with malformed or contradictory manifest/marker
-provenance, likewise denies rather than being skipped. Missing or null revisions
-are otherwise non-candidates. Lookup is bounded by distinct canonical fallback
-revisions, so repeated valid success rows cannot permanently crowd out a
-retained candidate.
+An exact empty `provider_runtime_artifacts` array proves whole-runtime fallback.
+Field absence is valid legacy evidence only strictly before the selected plugin's
+first activation-success event containing that top-level key. A non-empty array
+must contain one unambiguous exact provider/capability declaration; its artifact
+paths select verified historical files for the scoped digest. Historical stages
+are never imported or executed. Both historical and current stages are verified.
 
-The host then verifies both the historical and current content-addressed stages
-and derives an equal scoped digest from the current declaration's paths in both
-snapshots. The reconstructed historical vector must exactly match its stored
-vector-space digest with every other leaf equal to the current resolved target.
-The current handler, resolver, contract, authority, manifest, and whole runtime
-are still revalidated normally.
+Duplicate top-level keys, malformed non-null revisions, contradictory provenance,
+invalid declarations, or unavailable required stages make compatibility unavailable.
+Missing/null revisions are not candidates. The query is bounded to 4096 distinct
+revision/declaration candidates; repeated valid activations do not exhaust it.
 
-The host executes the current whole runtime while preserving the exact
-historical vector payload and digest. It never rewrites or relabels the stored
-generation. A missing historical stage, undeclared path, non-historical
-revision, differing scoped digest, other-leaf mismatch, or ambiguous match
-fails closed before semantic content or embedding disclosure. A genuine scoped
-change requires ADR-121 shadow-generation revectorization.
+The reconstructed descriptor must match the stored digest with provider/plugin,
+model and revision, dimensions, both preprocessing identities, encoding,
+normalization and distance metric unchanged. Changes in executable bytes alone
+do not require revectorization. A semantic change requires a shadow generation;
+providers must revise their declared semantics when embedding behavior changes.
+No existing vector or descriptor is rewritten or relabeled.
 
 ## 10. Required Tests
 
@@ -496,6 +487,6 @@ At minimum:
     denial, duplicate `provider_runtime_artifacts` and either-order duplicate
     `plugin_id` denial, malformed non-null revision with fallback/scoped evidence
     denial, distinct-revision rather than row-count bounding, missing/drifted
-    historical stage, nonmatching subset, other-vector-leaf mismatch, and
+    historical stage, unchanged semantics across shared-file edits, other-vector-leaf mismatch, and
     no-rewrite proofs, plus exact OpenAI scoped-manifest conformance; and
 14. complete suite, lint, format, architecture, and independent reproduction.

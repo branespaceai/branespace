@@ -10,6 +10,12 @@ Accepted on 2026-08-23 after the owner required real model token streaming and
 Codex-style Agentic progress that survives ordinary Shell refresh without
 making the browser execution owner.
 
+Amended 2026-09-15 on the owner's instruction: an unconstructed function-tool
+conversation may show one complete, Core-owned answer snapshot after confirmed
+successful Agent terminalization, before mandatory Memory follow-up and final
+conversation publication. This is a provisional snapshot, never token replay.
+ADR-159 retains the exact response-construction disclosure boundary.
+
 Amends: ADR-116, ADR-123, ADR-134
 
 Builds on ADR-040, ADR-042, ADR-105, ADR-125, ADR-126, and ADR-136.
@@ -46,11 +52,12 @@ starts, completes, retries, cancels, or transfers a turn.
 
 The closed activity schema is `agent.activity.v1`. Every item has a turn-local
 monotonically increasing sequence, timestamp, kind, source class, and a
-kind-specific bounded payload. The first accepted kinds are:
+kind-specific bounded payload. The accepted kinds are:
 
 ```text
 status
 output_text_delta
+output_text_snapshot
 reasoning_summary
 tool_started
 tool_progress
@@ -61,6 +68,31 @@ tool_failed
 `output_text_delta` is admitted only when it is an actual incremental fragment
 received from the selected provider during the current attempt. A host must not
 split or replay an already completed response and label it live.
+
+`output_text_snapshot` is one complete provisional response, reserved for the
+Core conversation owner. Its source class is `core` and its exact payload is
+`{"text_blocks": [...]}`: a nonempty array of strings with at least one nonempty
+string, preserving the final response's complete text blocks. It is admitted only
+after confirmed successful Agent terminalization and uses that validated response,
+never an inner model result, action envelope, draft, tool payload or reasoning.
+An operation-scoped, thread-affine one-use publisher binds the exact session and
+turn; ordinary provider and worker activity sinks cannot emit this kind.
+
+For ADR-159 function-tool conversations, no snapshot is admitted whenever response
+construction is selected, including an empty operator stack. Otherwise the host
+may publish before the mandatory Memory observation attempt; observation, artifact
+collection, canonical publication and command-result ordering remain unchanged.
+This adds no effect authority, retry, completion proof or stronger confidentiality
+guarantee than the existing validated final response.
+
+Immediately before local publication, the conversation owner proves the current
+claimed Turn and generation under the same transaction exclusion used by Turn
+cancellation. Cancellation that wins first suppresses the snapshot. Cancellation
+after delivery cannot retract text already seen; the Shell clears provisional
+content on cancellation requested and on terminal failure or uncertainty. A
+publisher failure, oversized snapshot or lost transient buffer cannot affect Run
+truth or skip mandatory follow-up. A snapshot exceeding the existing 16 KiB item
+bound is omitted whole, never truncated or split into artificial deltas.
 
 `reasoning_summary` is a concise engine-authored progress summary suitable for
 the user. It is not raw chain-of-thought, hidden model state, scratchpad text,
@@ -109,6 +141,15 @@ The Shell renders a provisional assistant response from deltas and replaces or
 reconciles it with the durable completed message. A refresh never posts another
 turn. Multiple projections may observe the same stream without gaining command
 authority.
+
+An answer snapshot atomically replaces provisional text blocks, without a typing
+animation. The Shell may show a small finishing state until canonical publication;
+it does not give the preview durable message identity or use it as model context.
+The same activity cursor deduplicates reconnect replay. Durable output always wins;
+late snapshots cannot revive cancelled or terminal turns. The HTTP activity stream
+sends this additional closed kind only to clients that explicitly opt in, so an
+older closed activity decoder retains its existing stream. Process loss does not
+recover or replay transient answer custody; ordinary durable readback still governs.
 
 ### Final Truth, Failure, And Cancellation
 

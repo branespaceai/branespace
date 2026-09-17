@@ -20,6 +20,7 @@ from branespace.app.services.authorizations.plugin_registrations import (
     publish_activated_registrations,
     validate_plugin_registration_declarations,
 )
+from branespace.app.services.plugin_management.skills.packages import validate_skill_artifacts
 from branespace.app.services.plugin_views.assets import (
     PluginViewAssetValidationError,
     validate_plugin_view_artifact_snapshot,
@@ -497,6 +498,17 @@ def activation_runtime_artifact_phase_result(
                     app_home=app_home,
                     plugin_id=manifest.id,
                     runtime_artifact_revision=staged.runtime_artifact_revision,
+                ),
+            )
+        if manifest.skills:
+            validate_skill_artifacts(
+                manifest,
+                dict(
+                    snapshot_plugin_runtime_artifact_stage(
+                        app_home=app_home,
+                        plugin_id=manifest.id,
+                        runtime_artifact_revision=staged.runtime_artifact_revision,
+                    ).contents
                 ),
             )
     except (PluginRuntimeArtifactError, PluginViewAssetValidationError, ValueError) as exc:

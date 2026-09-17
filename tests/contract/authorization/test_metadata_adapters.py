@@ -59,6 +59,17 @@ def normalizer(request):
 
 
 class MetadataAdapterContractTests(unittest.TestCase):
+    def test_recorded_schema_pair_is_readable_but_cannot_become_a_current_runtime_facet(self):
+        old = adapter(
+            request_schema_digest="sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
+            result_schema_digest="sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+        )
+        self.assertEqual(api.OAuthPublicMetadataAdapter(old.payload), old)
+        context = RuntimeRegistrationContext(plugin_id=PLUGIN)
+        context.declare_oauth_public_metadata_adapter(descriptor=old, normalizer=normalizer)
+        with self.assertRaises(ValueError):
+            self.materialize(context)
+
     def test_schema_membrane_and_descriptor_commitments_match_the_frozen_companion(self):
         expected = frozen("Frozen public metadata adapter descriptors")
         for role, schema in (

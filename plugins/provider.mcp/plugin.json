@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.provider.mcp",
   "name": "MCP Gateway",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "type": "provider",
   "entrypoints": {"python": "branespace_mcp_gateway:register"},
   "runtime_artifacts": [

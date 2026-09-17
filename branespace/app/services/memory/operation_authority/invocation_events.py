@@ -6,6 +6,9 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
+    _PreparedMemoryParticipantSnapshot,
+)
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
@@ -70,6 +73,7 @@ class _ProvenMemoryOperationIntent:
         "_outcome_taken",
         "_parent_operation_id",
         "_participant",
+        "_participant_snapshot",
         "_caller_owned_outcome",
         "_seal",
     )
@@ -84,6 +88,7 @@ class _ProvenMemoryOperationIntent:
         participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
         intent_event: Event,
         caller_owned_outcome: bool = False,
+        participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
     ) -> None:
         if _guard is not _PROVEN_INTENT_TOKEN_SENTINEL:
             raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
@@ -92,6 +97,7 @@ class _ProvenMemoryOperationIntent:
         self._operation_id = operation_id
         self._parent_operation_id = parent_operation_id
         self._participant = participant
+        self._participant_snapshot = participant_snapshot
         self._intent_event = intent_event
         self._caller_owned_outcome = caller_owned_outcome
         self._outcome_payload: Mapping[str, Any] | None = None
@@ -138,6 +144,7 @@ class _PreparedMemoryOperationIntentDraft:
         "_operation_id",
         "_parent_operation_id",
         "_participant",
+        "_participant_snapshot",
         "_payload",
         "_seal",
     )
@@ -151,6 +158,7 @@ class _PreparedMemoryOperationIntentDraft:
         parent_operation_id: str,
         participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
         intent_payload: _MemoryOperationIntentPayload,
+        participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
     ) -> None:
         if (
             _guard is not _PREPARED_INTENT_DRAFT_SENTINEL
@@ -162,6 +170,7 @@ class _PreparedMemoryOperationIntentDraft:
         self._operation_id = operation_id
         self._parent_operation_id = parent_operation_id
         self._participant = participant
+        self._participant_snapshot = participant_snapshot
         self._payload = intent_payload._snapshot()
         self._lock = Lock()
         self._claimed = False
@@ -186,12 +195,13 @@ def _prepare_memory_operation_intent_draft(
     operation_id: str,
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
 ) -> _PreparedMemoryOperationIntentDraft:
     """Build exact content-free intent metadata without opening a transaction."""
 
     try:
         resolved_app_home = resolve_home(app_home)
-        exact_participant = _require_exact_participant(participant)
+        exact_participant = _participant_metadata(participant, participant_snapshot)
         intent_payload = _MemoryOperationIntentPayload(
             _guard=_INTENT_PAYLOAD_SENTINEL,
             _payload=memory_operation_intent_payload(
@@ -210,7 +220,8 @@ def _prepare_memory_operation_intent_draft(
         app_home=resolved_app_home,
         operation_id=operation_id,
         parent_operation_id=parent_operation_id,
-        participant=exact_participant,
+        participant=participant,
+        participant_snapshot=participant_snapshot,
         intent_payload=intent_payload,
     )
 
@@ -219,7 +230,8 @@ def _memory_operation_intent_draft_values(
     draft: object,
 ) -> tuple[str, Mapping[str, Any]]:
     inspected = _inspect_intent_draft(draft)
-    return inspected._participant.binding.caller_plugin_id, inspected._payload
+    participant = _participant_metadata(inspected._participant, inspected._participant_snapshot)
+    return participant.binding.caller_plugin_id, inspected._payload
 
 
 def _prove_memory_operation_intent_draft(
@@ -230,7 +242,7 @@ def _prove_memory_operation_intent_draft(
     """Bind one caller-written, strictly read event to its exact ADR-121 custody."""
 
     inspected = _claim_intent_draft(draft)
-    participant = inspected._participant
+    participant = _participant_metadata(inspected._participant, inspected._participant_snapshot)
     try:
         _require_exact_event(
             intent_event,
@@ -246,7 +258,8 @@ def _prove_memory_operation_intent_draft(
         app_home=inspected._app_home,
         operation_id=inspected._operation_id,
         parent_operation_id=inspected._parent_operation_id,
-        participant=participant,
+        participant=inspected._participant,
+        participant_snapshot=inspected._participant_snapshot,
         intent_event=intent_event,
         caller_owned_outcome=True,
     )
@@ -286,18 +299,20 @@ def _require_caller_owned_memory_operation_intent(
     operation_id: str,
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
 ) -> _ProvenMemoryOperationIntent:
     """Revalidate one externally factored intent before its semantic effect."""
 
     inspected = _inspect_intent(intent)
     try:
-        exact_participant = _require_exact_participant(participant)
+        _participant_metadata(participant, participant_snapshot)
         if (
             inspected._caller_owned_outcome is not True
             or inspected._app_home != resolve_home(app_home)
             or inspected._operation_id != operation_id
             or inspected._parent_operation_id != parent_operation_id
-            or inspected._participant is not exact_participant
+            or inspected._participant is not participant
+            or inspected._participant_snapshot is not participant_snapshot
         ):
             raise _MemoryOperationFactInvariantError
         return inspected
@@ -311,12 +326,14 @@ def _record_memory_operation_intent(
     operation_id: str,
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
 ) -> _ProvenMemoryOperationIntent:
     draft = _prepare_memory_operation_intent_draft(
         app_home=app_home,
         operation_id=operation_id,
         parent_operation_id=parent_operation_id,
         participant=participant,
+        participant_snapshot=participant_snapshot,
     )
     actor_id, payload = _memory_operation_intent_draft_values(draft)
 
@@ -345,7 +362,7 @@ def _record_memory_operation_outcome(
     observe_disposition: str | None,
 ) -> Event | None:
     inspected = _inspect_intent(intent)
-    participant = inspected._participant
+    participant = _participant_metadata(inspected._participant, inspected._participant_snapshot)
     try:
         _require_exact_participant(participant)
         if outcome_state == "omitted" or outcome_reason == MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON:
@@ -414,10 +431,13 @@ def _record_memory_observe_persistence_denied_outcome(
     operation_id: str,
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant,
+    participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
 ) -> Event:
     try:
         resolved_app_home = resolve_home(app_home)
-        exact_participant = _require_exact_observe_participant(participant)
+        exact_participant = _require_exact_observe_participant(
+            _participant_metadata(participant, participant_snapshot)
+        )
         payload = memory_operation_outcome_payload(
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
@@ -527,7 +547,7 @@ def _inspect_intent(intent: object) -> _ProvenMemoryOperationIntent:
                 or resolve_home(intent._app_home) != intent._app_home
             ):
                 raise _MemoryOperationFactInvariantError
-            participant = _require_exact_participant(intent._participant)
+            participant = _participant_metadata(intent._participant, intent._participant_snapshot)
             payload = memory_operation_intent_payload(
                 operation_id=intent._operation_id,
                 parent_operation_id=intent._parent_operation_id,
@@ -546,6 +566,21 @@ def _inspect_intent(intent: object) -> _ProvenMemoryOperationIntent:
         return intent
     except Exception:
         raise _unavailable() from None
+
+
+def _participant_metadata(
+    participant: object,
+    snapshot: _PreparedMemoryParticipantSnapshot | None,
+) -> PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant:
+    """Keep original custody separate from the immutable facts used by events."""
+    if snapshot is None:
+        return _require_exact_participant(participant)
+    if (
+        type(snapshot) is not _PreparedMemoryParticipantSnapshot
+        or snapshot.participant_token is not participant
+    ):
+        raise _MemoryOperationFactInvariantError
+    return snapshot._materialize()
 
 
 def _require_exact_participant(
@@ -576,6 +611,7 @@ def _intent_token_seal(intent: _ProvenMemoryOperationIntent) -> tuple[Any, ...]:
         intent._operation_id,
         intent._parent_operation_id,
         id(intent._participant),
+        id(intent._participant_snapshot),
         intent._intent_event,
         intent._caller_owned_outcome,
     )
@@ -588,6 +624,7 @@ def _intent_draft_seal(draft: _PreparedMemoryOperationIntentDraft) -> tuple[Any,
         draft._operation_id,
         draft._parent_operation_id,
         id(draft._participant),
+        id(draft._participant_snapshot),
         draft._payload,
     )
 
@@ -604,7 +641,7 @@ def _inspect_intent_draft(draft: object) -> _PreparedMemoryOperationIntentDraft:
                 or resolve_home(draft._app_home) != draft._app_home
             ):
                 raise _MemoryOperationFactInvariantError
-            participant = _require_exact_participant(draft._participant)
+            participant = _participant_metadata(draft._participant, draft._participant_snapshot)
             expected = memory_operation_intent_payload(
                 operation_id=draft._operation_id,
                 parent_operation_id=draft._parent_operation_id,

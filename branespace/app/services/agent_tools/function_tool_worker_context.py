@@ -161,6 +161,19 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         return super()._exchange_once(operation, body)
 
     def invoke_bound_tool_model_inference(self, *, layout, generation, transcript=None):
+        return self._invoke_tool_model(
+            "tool_model_inference", layout=layout, generation=generation, transcript=transcript
+        )
+
+    def invoke_bound_composed_tool_model_inference(self, *, layout, generation, transcript=None):
+        return self._invoke_tool_model(
+            "tool_model_composed_inference",
+            layout=layout,
+            generation=generation,
+            transcript=transcript,
+        )
+
+    def _invoke_tool_model(self, operation_name, *, layout, generation, transcript):
         def operation():
             if self._pending_tool is not None or self._model_call_count >= 33:
                 raise _ContextProtocolViolation("function tool model ordering is invalid.")
@@ -170,14 +183,14 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
                 raise _ContextProtocolViolation("function tool transcript is invalid.")
             selected = self._validate_layout(layout)
             result = self._exchange_once(
-                "tool_model_inference",
+                operation_name,
                 {
                     "layout": selected,
                     "generation": _freeze_generation(generation),
                     "transcript_ordinal": None if transcript is None else 1,
                 },
             )
-            self._raise_for_function_callback_error(result, "tool_model_inference")
+            self._raise_for_function_callback_error(result, operation_name)
             decoded = self._model_result(result)
             object.__setattr__(self, "_model_call_count", self._model_call_count + 1)
             return decoded

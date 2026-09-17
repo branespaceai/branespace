@@ -34,7 +34,7 @@ OLLAMA_INFERENCE_PROVIDER_ID = "ai.branespace.provider.ollama.local"
 OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_INFERENCE_PROVIDER_ID = "ai.branespace.provider.openai.default"
-LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
+LOCAL_RELEVANCE_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 LOCAL_MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
 LOCAL_COMPUTER_PLUGIN_ID = "ai.branespace.provider.computer.local_macos"
 TOOLS_STEWARD_PLUGIN_ID = "ai.branespace.core.tools"
@@ -524,7 +524,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     applied.json()["completed_steps"],
                 )
                 self.assertIn(
-                    f"runtime:{LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID}:loaded",
+                    f"runtime:{LOCAL_RELEVANCE_PLUGIN_ID}:loaded",
                     applied.json()["completed_steps"],
                 )
                 self.assertIn(
@@ -556,7 +556,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     {
                         OLLAMA_PLUGIN_ID,
                         "ai.branespace.core.agentic_engine",
-                        LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID,
+                        LOCAL_RELEVANCE_PLUGIN_ID,
                         LOCAL_MEMORY_PLUGIN_ID,
                         LOCAL_COMPUTER_PLUGIN_ID,
                     },
@@ -577,7 +577,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 spatial = next(
                     entry
                     for entry in catalog.json()["entries"]
-                    if entry["plugin_id"] == LOCAL_SPATIAL_SEMANTICS_PLUGIN_ID
+                    if entry["plugin_id"] == LOCAL_RELEVANCE_PLUGIN_ID
                 )
                 self.assertTrue(spatial["installed"])
                 self.assertTrue(spatial["enabled"])
@@ -587,7 +587,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     Path(spatial["manifest_path"]).resolve(),
                     (
                         bundle_root
-                        / "catalogs/spatial_local_lexical/spatial.local_lexical/plugin.json"
+                        / "catalogs/relevance_local_vector/relevance.local_vector/plugin.json"
                     ).resolve(),
                 )
 
@@ -667,6 +667,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     catalogs = bundle_root / "catalogs"
     core = catalogs / "core"
     for directory in (
+        "core.conversations",
         "core.domain_records",
         "core.models",
         "core.agent_runtime",
@@ -687,8 +688,8 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
             catalogs / "agentic_engine/agentic_engine",
         ),
         (
-            EXTERNAL_PLUGIN_SOURCE_ROOT / "spatial.local_lexical",
-            catalogs / "spatial_local_lexical/spatial.local_lexical",
+            EXTERNAL_PLUGIN_SOURCE_ROOT / "relevance.local_vector",
+            catalogs / "relevance_local_vector/relevance.local_vector",
         ),
         (
             EXTERNAL_PLUGIN_SOURCE_ROOT / "memory",
@@ -706,7 +707,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         core,
         catalogs / "ollama_provider",
         catalogs / "agentic_engine",
-        catalogs / "spatial_local_lexical",
+        catalogs / "relevance_local_vector",
         catalogs / "memory",
         catalogs / "computer",
     )

@@ -46,6 +46,8 @@ SECRET_KEY_SUFFIXES = SECRET_KEYS | frozenset(
     }
 )
 SECRET_KEY_COMPACT_SUFFIXES = frozenset(suffix.replace("_", "") for suffix in SECRET_KEY_SUFFIXES)
+_SECRET_KEY_TRAILING_SUFFIXES = tuple(f"_{suffix}" for suffix in SECRET_KEY_SUFFIXES)
+_SECRET_KEY_COMPACT_TRAILING_SUFFIXES = tuple(SECRET_KEY_COMPACT_SUFFIXES)
 SECRET_REFERENCE_KEYS = frozenset({"secret_ref", "secret_refs"})
 SECRET_REFERENCE_COMPACT_KEYS = frozenset(key.replace("_", "") for key in SECRET_REFERENCE_KEYS)
 CAMEL_CASE_BOUNDARY_PATTERN = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
@@ -312,14 +314,12 @@ def is_secret_key(key: str) -> bool:
     compact_key = normalized_key.replace("_", "")
     if normalized_key in SECRET_REFERENCE_KEYS or compact_key in SECRET_REFERENCE_COMPACT_KEYS:
         return key not in SECRET_REFERENCE_KEYS
-    if any(
-        normalized_key == suffix or normalized_key.endswith(f"_{suffix}")
-        for suffix in SECRET_KEY_SUFFIXES
+    if normalized_key in SECRET_KEY_SUFFIXES or normalized_key.endswith(
+        _SECRET_KEY_TRAILING_SUFFIXES
     ):
         return True
-    return any(
-        compact_key == suffix or compact_key.endswith(suffix)
-        for suffix in SECRET_KEY_COMPACT_SUFFIXES
+    return compact_key in SECRET_KEY_COMPACT_SUFFIXES or compact_key.endswith(
+        _SECRET_KEY_COMPACT_TRAILING_SUFFIXES
     )
 
 

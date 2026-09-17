@@ -11,6 +11,30 @@ from tests.support.architecture.adr_corpus import (
 
 
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
+    def test_captured_limits_preserve_legacy_acceptance_and_execution_boundaries(self):
+        adr = (
+            ADR_DIRECTORY / "ADR-147-durable-conversation-agentic-tool-loop-boundary.md"
+        ).read_text()
+        companion = (
+            ADR_DIRECTORY
+            / "companions/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md"
+        ).read_text()
+        normalized = " ".join(companion.split())
+        self.assertEqual(adr_status(adr), "Accepted")
+        for rule in (
+            "schema_version=2",
+            "run_limits",
+            "run_defaults",
+            "Legacy submissions and their accepted-event version 1 remain byte-shape compatible",
+            "legacy omission never inserts default-valued keys into the existing digest",
+            "before input-content storage, idempotency reservation or acceptance",
+            "No projection migration or historical backfill is required",
+            "Changing defaults never changes queued intent, prepared deadlines or an active Run",
+        ):
+            self.assertIn(rule, normalized)
+        self.assertIn("16-operation/1800-second behavior", adr)
+        self.assertIn("captured-limit amendment", (ADR_DIRECTORY / "README.md").read_text())
+
     def test_archived_sessions_have_bounded_restore_delete_actions_and_no_context(self) -> None:
         path = ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md"
         adr = path.read_text(encoding="utf-8")

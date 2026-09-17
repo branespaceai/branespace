@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,24 @@ class SQLiteEventStore:
 
     def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
         return _events_by_type_from_connection(self._connection, event_types=event_types)
+
+    def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
+        """Read complete correlated history in sequence order in the caller's snapshot."""
+        job_id = require_non_empty("job_id", job_id)
+        run_id = require_non_empty("run_id", run_id)
+        rows = self._connection.execute(
+            """
+            SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+            FROM events
+            WHERE (json_extract(payload_json, '$.job_id') = ?
+                   AND json_type(payload_json, '$.job_id') = 'text')
+               OR (json_extract(payload_json, '$.run_id') = ?
+                   AND json_type(payload_json, '$.run_id') = 'text')
+            ORDER BY sequence
+            """,
+            (job_id, run_id),
+        ).fetchall()
+        return tuple(event_from_row(row) for row in rows)
 
     def get_event(self, event_id: str) -> Event | None:
         normalized_event_id = require_non_empty("event_id", event_id)
@@ -188,6 +207,26 @@ def read_latest_plugin_event_sequence_by_types(
                   AND json_extract(payload_json, '$.plugin_id') = ?
                 """,
                 (*normalized_event_types, normalized_plugin_id),
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+    return int(row["latest_sequence"])
+
+
+def read_latest_job_event_sequence_by_type(path: Path, *, job_type: str) -> int:
+    """Metadata-only invalidation for a concrete job family."""
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            row = connection.execute(
+                """SELECT COALESCE(MAX(e.sequence), 0) AS latest_sequence
+                   FROM events e JOIN jobs j ON j.id = json_extract(e.payload_json, '$.job_id')
+                   WHERE e.source = 'kernel.runtime'
+                     AND e.event_type IN ('kernel.job.created', 'kernel.job.state_changed')
+                     AND j.job_type = ?""",
+                (job_type,),
             ).fetchone()
         finally:
             connection.close()
@@ -366,16 +405,19 @@ def read_events_by_type(
     path: Path,
     *,
     event_types: tuple[str, ...],
+    connection: sqlite3.Connection | None = None,
 ) -> tuple[Event, ...]:
+    """Join a caller's snapshot when supplied; never close its connection."""
     if not event_types:
         return ()
 
     try:
-        connection = connect_readonly_database(path)
-        try:
-            events = _events_by_type_from_connection(connection, event_types=event_types)
-        finally:
-            connection.close()
+        with (
+            closing(connect_readonly_database(path))
+            if connection is None
+            else nullcontext(connection)
+        ) as current:
+            events = _events_by_type_from_connection(current, event_types=event_types)
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return events
@@ -389,6 +431,8 @@ def read_distinct_plugin_runtime_fallback_events(
     plugin_id: str,
     current_manifest_digest: str,
     limit: int,
+    include_scoped: bool = False,
+    connection: sqlite3.Connection | None = None,
 ) -> tuple[Event, ...]:
     """Read bounded distinct fallback candidates and reject malformed history."""
 
@@ -403,13 +447,16 @@ def read_distinct_plugin_runtime_fallback_events(
         "current_manifest_digest",
         current_manifest_digest,
     )
-    if type(limit) is not int or limit <= 0:
+    if type(limit) is not int or limit <= 0 or type(include_scoped) is not bool:
         raise ValueError("limit must be a positive integer.")
     placeholders = ", ".join("?" for _ in normalized_event_types)
     try:
-        connection = connect_readonly_database(path)
-        try:
-            rows = connection.execute(
+        with (
+            closing(connect_readonly_database(path))
+            if connection is None
+            else nullcontext(connection)
+        ) as current:
+            rows = current.execute(
                 f"""
                 WITH source_events AS (
                     SELECT
@@ -491,11 +538,14 @@ def read_distinct_plugin_runtime_fallback_events(
                       AND length(manifest_digest) = 71
                       AND substr(manifest_digest, 1, 7) = 'sha256:'
                       AND substr(manifest_digest, 8) NOT GLOB '*[^0-9a-f]*'
-                      AND manifest_digest <> ?
+                      AND (manifest_digest <> ? OR (
+                          ? = 1 AND provider_runtime_artifacts_type = 'array'
+                          AND provider_runtime_artifacts_count > 0
+                      ))
                       AND (
                           (
                               provider_runtime_artifacts_type = 'array'
-                              AND provider_runtime_artifacts_count = 0
+                              AND (provider_runtime_artifacts_count = 0 OR ? = 1)
                           )
                           OR (
                               provider_runtime_artifacts_type IS NULL
@@ -509,7 +559,10 @@ def read_distinct_plugin_runtime_fallback_events(
                     SELECT
                         *,
                         ROW_NUMBER() OVER (
-                            PARTITION BY runtime_artifact_revision
+                            PARTITION BY runtime_artifact_revision,
+                                CASE WHEN ? = 1 THEN json_extract(
+                                    payload_json, '$.provider_runtime_artifacts'
+                                ) ELSE '' END
                             ORDER BY evidence_priority, sequence
                         ) AS candidate_rank
                     FROM canonical_fallback_candidates
@@ -613,12 +666,13 @@ def read_distinct_plugin_runtime_fallback_events(
                     normalized_event_source,
                     normalized_plugin_id,
                     normalized_current_manifest_digest,
+                    int(include_scoped),
+                    int(include_scoped),
+                    int(include_scoped),
                     normalized_current_manifest_digest,
                     limit,
                 ),
             ).fetchall()
-        finally:
-            connection.close()
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     if any(row["is_malformed_witness"] != 0 for row in rows):

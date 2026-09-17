@@ -11,7 +11,9 @@ from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import get_ident
+from typing import NamedTuple
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,
@@ -34,24 +36,41 @@ from branespace.app.services.agent_tools.function_tool_agent_preparation import 
     PreparedFunctionToolAgent,
     prepare_function_tool_agent,
 )
+from branespace.app.services.agent_tools.function_tool_execution_facts import (
+    function_tool_profile_binding_payload,
+)
 from branespace.app.services.agent_tools.function_tool_model_preparation import (
+    PreparedFunctionToolModel,
     prepare_function_tool_model,
 )
 from branespace.app.services.agent_tools.function_tool_preparation import (
     ResolvedTypedToolProjection,
+    _current_contributions,
     resolve_typed_tool_projection,
+)
+from branespace.app.services.agent_tools.function_tool_profile_snapshot import (
+    _ProfileMetadataCacheIneligible,
+    _ProfileMetadataSnapshot,
+    capture_profile_metadata,
+)
+from branespace.app.services.agent_tools.profile_preparation_index import (
+    ProfilePreparationLease,
+    ProfilePreparationStale,
 )
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.connections.remote_catalog_bindings import (
     PreparedRemoteFunctionTool,
+    RemoteFunctionToolCatalogChanged,
     prepare_remote_function_tools,
 )
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
-    load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -73,12 +92,13 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
-    SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
 __all__: tuple[str, ...] = ()
@@ -86,6 +106,55 @@ __all__: tuple[str, ...] = ()
 
 class FunctionToolProfileUnavailable(RuntimeError):
     """Fixed, content-free pre-effect failure; never an effect settlement."""
+
+
+class FunctionToolProfileConfigurationChanged(FunctionToolProfileUnavailable):
+    """A captured configuration was invalidated or its detached values changed."""
+
+
+class FunctionToolProfileToolsChanged(FunctionToolProfileUnavailable):
+    """Saved tool definitions must be reviewed before preparing this Profile."""
+
+
+class _PreparedFunctionToolConfiguration(NamedTuple):
+    """Immutable configured values; no Run, permission verdict or readiness lease."""
+
+    metadata: object
+    dependency_keys: frozenset[tuple[str, str]]
+    lease: ProfilePreparationLease
+
+    def __repr__(self):
+        return "<prepared Profile configuration>"
+
+    @property
+    def cacheable(self) -> bool:
+        return type(self.metadata) is _ProfileMetadataSnapshot
+
+    def require_integrity(self) -> None:
+        if type(self.metadata) not in (_ProfileMetadataSnapshot, _UncachedProfileMetadata):
+            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
+        self.metadata.require_integrity()
+
+    def require_profile(self, profile) -> None:
+        self.lease.require_configuration(self)
+        if type(self.metadata) not in (_ProfileMetadataSnapshot, _UncachedProfileMetadata):
+            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
+        try:
+            self.metadata.require_matches(
+                profile.record,
+                profile.agent,
+                profile.worker_settings,
+                profile.computer_resource_reference,
+                profile.image_generation,
+                profile.web_search,
+                profile.projections,
+                profile._manifests,
+            )
+        except Exception:
+            # Consumer DTOs are detached; a forged consumer cannot poison the
+            # immutable configuration or another Run's copies.
+            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale") from None
+        self.lease.require_configuration(self)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -102,46 +171,39 @@ class PreparedFunctionToolProfile:
     mounted_runtime: MountedPluginRuntime = field(compare=False)
     owner_thread: int = field(compare=False)
     remote_tools: tuple[PreparedRemoteFunctionTool, ...] = ()
+    _configuration: _PreparedFunctionToolConfiguration | None = field(
+        default=None, repr=False, compare=False
+    )
+    _manifests: tuple[ActivatedPluginManifest, ...] = field(default=(), repr=False)
 
-    def require_current(self) -> None:
-        """Re-read the exact revision and every prepared role on its owning host."""
-        if self.owner_thread != get_ident():
-            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
-        try:
-            for tool in self.remote_tools:
-                tool._require_route_current()
-        except Exception:
-            raise FunctionToolProfileUnavailable("function_tool_profile_stale") from None
-        current = prepare_function_tool_profile(
-            home=self.home,
-            plugin_source_roots=self.source_roots,
-            mounted_runtime=self.mounted_runtime,
-            preset_id=self.record.preset_id,
-            expected_revision=self.record.revision,
-            remote_catalog=self.remote_tools[0]._catalog if self.remote_tools else None,
-        )
+    def _require_configuration_current(self) -> None:
         if (
-            current != self
-            or current.agent.generation is not self.agent.generation
-            or current.agent.worker_recipe is not self.agent.worker_recipe
-            or current.agent.model.handler is not self.agent.model.handler
-            or any(
-                fresh.handler is not old.handler
-                for fresh, old in zip(current.projections, self.projections, strict=True)
+            self.owner_thread != get_ident()
+            or type(self._configuration) is not _PreparedFunctionToolConfiguration
+            or self.mounted_runtime is not self.agent.mounted_runtime
+            or self.mounted_runtime.loading_result_for_host(
+                app_home=self.home, source_roots=self.source_roots
             )
-            or any(
-                fresh.handler is not old.handler
-                for fresh, old in zip(current.remote_tools, self.remote_tools, strict=True)
-            )
-            or any(
-                fresh is not None and fresh.resolved.handler is not old.resolved.handler
-                for fresh, old in (
-                    (current.image_generation, self.image_generation),
-                    (current.web_search, self.web_search),
-                )
-            )
+            is not self.agent.generation
         ):
             raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        try:
+            self._configuration.require_profile(self)
+        except ProfilePreparationStale as error:
+            if str(error) == "profile_preparation_stale":
+                raise FunctionToolProfileConfigurationChanged(
+                    "function_tool_profile_stale"
+                ) from None
+            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
+
+    def require_current(self) -> None:
+        """Check immutable configuration and retained remote readiness, never recompile."""
+        self._require_configuration_current()
+        _require_typed_authorizations(self)
+        observations = {}
+        for tool in self.remote_tools:
+            tool._require_current_with_observations(observations)
+        self._require_configuration_current()
 
     def bind_memory_disabled(
         self, *, computer: SequentialRunComputerResourcePreparation
@@ -157,12 +219,21 @@ class PreparedFunctionToolProfile:
         try:
             with self.mounted_runtime.open_operation_scope() as operation:
                 return operation._run_while_active(lambda: self._binding(computer, memory))
+        except FunctionToolProfileToolsChanged:
+            raise
         except Exception:
             raise FunctionToolProfileUnavailable(
                 "function_tool_profile_binding_unavailable"
             ) from None
 
-    def _binding(self, computer, memory):
+    def require_binding_current(self, binding, *, computer, memory=None):
+        """Recheck live inputs against existing facts without reconstructing the binding."""
+        if type(binding) is not SequentialAgentRunBinding:
+            raise FunctionToolProfileUnavailable("function_tool_profile_binding_unavailable")
+        with self.mounted_runtime.open_operation_scope() as operation:
+            operation._run_while_active(lambda: self._binding(computer, memory, expected=binding))
+
+    def _binding(self, computer, memory, *, expected=None):
         from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
             _SequentialBoundMemoryPreparation,
         )
@@ -197,59 +268,14 @@ class PreparedFunctionToolProfile:
         ):
             raise ValueError
         _require_computer_source(self, computer)
-        agent, model = self.agent.role, self.agent.model
-        sidecar = agent.contract_sidecar_snapshot
-        model_sidecar = model.provider_contract
-        document = self.record.document
-        return SequentialAgentRunBinding(
-            {
-                "schema_id": "agent.run.sequential.binding.v2",
-                "schema_version": 2,
-                "execution_profile": document.execution_profile,
-                "capability_name": "agent.run",
-                "host_generation_id": computer.binding["host_generation_id"],
-                "agent_provider_id": document.agent_provider_id,
-                "agent_provider_plugin_id": document.agent_provider_plugin_id,
-                "agent_manifest_digest": agent.activation_snapshot.manifest_digest,
-                "agent_runtime_artifact_revision": agent.activation_snapshot.runtime_artifact_revision,
-                "agent_contract_steward_plugin_id": sidecar.steward_plugin_id,
-                "agent_contract_id": sidecar.contract_id,
-                "agent_contract_digest": sidecar.contract_digest,
-                "agent_runtime_sidecar_steward_plugin_id": sidecar.steward_plugin_id,
-                "agent_runtime_sidecar_contract_id": sidecar.contract_id,
-                "agent_runtime_sidecar_contract_digest": sidecar.contract_digest,
-                "agent_worker_handler_facet_id": self.agent.worker_recipe.facet_id,
-                "agent_settings_revision": self.worker_settings.payload["revision"],
-                "model_provider_id": document.model_provider_id,
-                "model_provider_plugin_id": document.model_provider_plugin_id,
-                "model_id": document.model_id,
-                "model_manifest_digest": model.provider_activation.manifest_digest,
-                "model_runtime_artifact_revision": model.provider_activation.runtime_artifact_revision,
-                "model_contract_steward_plugin_id": model_sidecar.steward_plugin_id,
-                "model_contract_id": model_sidecar.contract_id,
-                "model_contract_digest": model_sidecar.contract_digest,
-                "model_runtime_sidecar_steward_plugin_id": model_sidecar.steward_plugin_id,
-                "model_runtime_sidecar_contract_id": model_sidecar.contract_id,
-                "model_runtime_sidecar_contract_digest": model_sidecar.contract_digest,
-                "model_authority_scope_schema_id": model.authority_scope.schema_id,
-                "model_authority_scope_digest": model.authority_scope.digest,
-                "model_tools_authority_scope": model.authority_scope.payload,
-                "function_tool_binding_set_digest": document.function_tool_bindings.digest,
-                "function_tool_bindings": [
-                    item.payload for item in document.function_tool_bindings.bindings
-                ],
-                "runtime_requirement_digest": agent.runtime_requirement_snapshot.digest,
-                "computer_binding": computer.binding,
-                "computer_output_flow_id": SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-                "image_generation_binding": (
-                    None if self.image_generation is None else self.image_generation.binding.payload
-                ),
-                "web_search_binding": None
-                if self.web_search is None
-                else self.web_search.binding.payload,
-                **memory_fields,
-            }
-        )
+        payload = function_tool_profile_binding_payload(self, computer, memory_fields)
+        if expected is None:
+            return SequentialAgentRunBinding(payload)
+        if type(expected) is not SequentialAgentRunBinding or canonical_json_bytes(
+            expected.payload
+        ) != canonical_json_bytes(payload):
+            raise ValueError
+        return expected
 
 
 def prepare_function_tool_profile(
@@ -260,6 +286,8 @@ def prepare_function_tool_profile(
     preset_id: str,
     expected_revision: str,
     remote_catalog: RemoteCatalogDiscovery | None = None,
+    _retained_remote_tools: tuple[PreparedRemoteFunctionTool, ...] | None = None,
+    _retained_model: PreparedFunctionToolModel | None = None,
 ) -> PreparedFunctionToolProfile:
     try:
         validate_preset_id(preset_id)
@@ -270,6 +298,8 @@ def prepare_function_tool_profile(
             or not plugin_source_roots
             or any(not isinstance(root, Path) for root in plugin_source_roots)
             or type(mounted_runtime) is not MountedPluginRuntime
+            or _retained_model is not None
+            and type(_retained_model) is not PreparedFunctionToolModel
         ):
             raise ValueError
         home = resolve_home(home)
@@ -277,9 +307,18 @@ def prepare_function_tool_profile(
         with mounted_runtime.open_operation_scope() as scope:
             return scope._run_while_active(
                 lambda: _prepare(
-                    home, roots, mounted_runtime, preset_id, expected_revision, remote_catalog
+                    home,
+                    roots,
+                    mounted_runtime,
+                    preset_id,
+                    expected_revision,
+                    remote_catalog,
+                    _retained_remote_tools,
+                    _retained_model,
                 )
             )
+    except RemoteFunctionToolCatalogChanged:
+        raise FunctionToolProfileToolsChanged("profile_tools_changed") from None
     except Exception:
         raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
 
@@ -297,44 +336,65 @@ def _record(home, preset_id, revision):
     return record
 
 
-def _prepare(home, roots, mounted, preset_id, revision, remote_catalog):
-    record = _record(home, preset_id, revision)
-    document = record.document
-    model = prepare_function_tool_model(
-        home=home, plugin_source_roots=roots, mounted_runtime=mounted, document=document
-    )
-    agent = prepare_function_tool_agent(
+def warm_function_tool_profile_configuration(
+    *, home, plugin_source_roots, mounted_runtime, preset_id, expected_revision
+):
+    """Compile local configuration after Save/startup without preparing a Run."""
+    home = resolve_home(home)
+    roots = tuple(Path(root).resolve() for root in plugin_source_roots)
+    validate_preset_id(preset_id)
+    validate_preset_revision(expected_revision)
+    if type(mounted_runtime) is not MountedPluginRuntime:
+        raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
+    with mounted_runtime.open_operation_scope() as scope:
+        return scope._run_while_active(
+            lambda: mounted_runtime.profile_preparations.get_or_prepare(
+                preset_id,
+                expected_revision,
+                lambda lease: _compile_configuration(
+                    home, roots, mounted_runtime, preset_id, expected_revision, lease
+                ),
+            )
+        )
+
+
+def _prepare(
+    home,
+    roots,
+    mounted,
+    preset_id,
+    revision,
+    remote_catalog,
+    retained_remote_tools,
+    retained_model=None,
+):
+    configuration = warm_function_tool_profile_configuration(
         home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted,
-        document=document,
-        model=model,
+        preset_id=preset_id,
+        expected_revision=revision,
     )
-    settings = _settings(home, agent)
-    computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
-        selection_id=document.computer_selection_id,
+    record, agent, settings, computer, image, web, projections, manifests = (
+        configuration.metadata.materialize()
+    )
+    current_computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
+        selection_id=record.document.computer_selection_id,
         durable_quarantined_physical_resource_lock_ids=(
             durable_quarantined_computer_resource_lock_ids(home=home)
         ),
     )
-    image = _native(home, roots, mounted, document, "image_generation", "image.generate")
-    web = _native(home, roots, mounted, document, "web_search", "web.search")
-    projections = _projections(home, roots, agent, document, mounted=mounted)
+    if current_computer != computer:
+        raise FunctionToolProfileUnavailable("function_tool_profile_computer_changed")
     remote_tools = prepare_remote_function_tools(
         catalog=remote_catalog,
-        bindings=document.function_tool_bindings,
+        bindings=record.document.function_tool_bindings,
         home=home,
         roots=roots,
         mounted=mounted,
+        _retained=retained_remote_tools,
     )
-    if (
-        _record(home, preset_id, revision) != record
-        or _settings(home, agent) != settings
-        or mounted.loading_result_for_host(app_home=home, source_roots=roots)
-        is not agent.generation
-    ):
-        raise ValueError
-    return PreparedFunctionToolProfile(
+    profile = PreparedFunctionToolProfile(
         home,
         roots,
         record,
@@ -347,7 +407,267 @@ def _prepare(home, roots, mounted, preset_id, revision, remote_catalog):
         mounted,
         get_ident(),
         remote_tools,
+        configuration,
+        manifests,
     )
+    profile._require_configuration_current()
+    _require_typed_authorizations(profile)
+    profile._require_configuration_current()
+    return profile
+
+
+def _compile_configuration(home, roots, mounted, preset_id, revision, lease):
+    values, dependencies = _configuration_values(home, roots, mounted, preset_id, revision)
+    try:
+        metadata = capture_profile_metadata(*values)
+    except _ProfileMetadataCacheIneligible:
+        # Cache limits are implementation bounds, not new Profile validity
+        # limits. This strategy retains no prepared DTO and redoes the original
+        # proof on every acquisition/check; authority failures never select it.
+        metadata = _UncachedProfileMetadata(home, roots, mounted, preset_id, revision)
+    return _PreparedFunctionToolConfiguration(metadata, dependencies, lease)
+
+
+class _UncachedProfileMetadata(NamedTuple):
+    home: Path
+    roots: tuple[Path, ...]
+    mounted: MountedPluginRuntime
+    preset_id: str
+    revision: str
+
+    def __repr__(self):
+        return "<uncached Profile configuration>"
+
+    def require_integrity(self):
+        if type(self.mounted) is not MountedPluginRuntime:
+            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable")
+
+    def materialize(self):
+        values, _ = _configuration_values(
+            self.home, self.roots, self.mounted, self.preset_id, self.revision
+        )
+        return values
+
+    def require_matches(self, *values):
+        from branespace.app.services.agent_runs.sequential.memory_outer_values import (
+            _worker_recipe_identity,
+        )
+
+        current = self.materialize()
+        if len(values) != 8 or current != values:
+            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
+        old_agent, fresh_agent = values[1], current[1]
+        if (
+            fresh_agent.generation is not old_agent.generation
+            or fresh_agent.worker_recipe is not old_agent.worker_recipe
+            or fresh_agent.model.handler is not old_agent.model.handler
+            or fresh_agent.role.facet is not old_agent.role.facet
+            or fresh_agent.role.handler_registration is not old_agent.role.handler_registration
+            or _worker_recipe_identity(fresh_agent.role.worker_recipe_snapshot)
+            != _worker_recipe_identity(old_agent.role.worker_recipe_snapshot)
+            or any(
+                fresh.handler is not old.handler
+                for fresh, old in zip(current[6], values[6], strict=True)
+            )
+            or any(
+                fresh is not None and fresh.resolved.handler is not old.resolved.handler
+                for fresh, old in zip(current[4:6], values[4:6], strict=True)
+            )
+        ):
+            raise FunctionToolProfileConfigurationChanged("function_tool_profile_stale")
+
+
+def _configuration_values(home, roots, mounted, preset_id, revision):
+    record = _record(home, preset_id, revision)
+    document = record.document
+    generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
+    discovery = generation._published_source_discovery
+    activation_candidates = generation._published_activation_candidates
+    model = prepare_function_tool_model(
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted,
+        document=document,
+        _source_discovery=discovery,
+        _activation_candidates=activation_candidates,
+    )
+    agent = prepare_function_tool_agent(
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted,
+        document=document,
+        model=model,
+        _configured_model=True,
+        _source_discovery=discovery,
+    )
+    settings = _settings(home, agent)
+    computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
+        selection_id=document.computer_selection_id,
+        durable_quarantined_physical_resource_lock_ids=(
+            durable_quarantined_computer_resource_lock_ids(home=home)
+        ),
+    )
+    image = _native(
+        home,
+        roots,
+        mounted,
+        document,
+        "image_generation",
+        "image.generate",
+        _source_discovery=discovery,
+        _activation_candidates=activation_candidates,
+    )
+    web = _native(
+        home,
+        roots,
+        mounted,
+        document,
+        "web_search",
+        "web.search",
+        _source_discovery=discovery,
+        _activation_candidates=activation_candidates,
+    )
+    dependencies = {("profile", record.preset_id)}
+    projections = _projections(
+        home,
+        roots,
+        agent,
+        document,
+        mounted=mounted,
+        _source_discovery=discovery,
+        _dependencies=dependencies,
+    )
+    dependencies, manifests = _configuration_dependencies(
+        home,
+        roots,
+        generation,
+        record,
+        model,
+        image,
+        web,
+        projections,
+        dependencies,
+        discovery,
+    )
+    if (
+        _record(home, preset_id, revision) != record
+        or _settings(home, agent) != settings
+        or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
+    ):
+        raise ValueError
+    return (
+        (record, agent, settings, computer, image, web, projections, manifests),
+        frozenset(dependencies),
+    )
+
+
+def _configuration_dependencies(
+    home, roots, generation, record, model, image, web, projections, dependencies, discovery
+):
+    from branespace.app.services.agent_tools.function_tool_selection import (
+        saved_tool_connection_ids,
+    )
+    from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+
+    document = record.document
+    plugin_ids = {
+        document.agent_provider_plugin_id,
+        document.model_provider_plugin_id,
+        "ai.branespace.core.agent_runtime",
+        "ai.branespace.core.models",
+    }
+    if document.memory_plugin_id is not None:
+        plugin_ids.add(document.memory_plugin_id)
+    plugin_ids.update(item.provider_plugin_id for item in model.binding_context.bindings)
+    connection_types = set()
+    model_type = model.authority_scope.payload["connection"]["connection_type_id"]
+    if model_type is not None:
+        connection_types.add(model_type)
+    for native in (image, web):
+        if native is not None:
+            plugin_ids.update(
+                (
+                    native.resolved.provider.provider_plugin_id,
+                    native.resolved.contract.steward_plugin_id,
+                )
+            )
+            if native.resolved.authority.connection_type_id is not None:
+                connection_types.add(native.resolved.authority.connection_type_id)
+    for binding in document.function_tool_bindings.bindings:
+        value = binding.payload
+        plugin_ids.update((value["provider_plugin_id"], value["contract_steward_plugin_id"]))
+    remote_sources = {
+        item.payload["source_id"]
+        for item in document.function_tool_bindings.bindings
+        if item.payload["source_class"] == "remote_mcp"
+    }
+    for contribution in _current_contributions(generation):
+        for source in contribution.remote_sources:
+            if source.payload["source_id"] in remote_sources:
+                plugin_ids.add(contribution.plugin_id)
+    connection_ids = set(
+        saved_tool_connection_ids(
+            home=home,
+            bindings=tuple(item.payload for item in document.function_tool_bindings.bindings),
+        ).values()
+    )
+    with closing(connect_readonly_database(database_path(home))) as db:
+        store = SQLiteConnectionStore(db)
+        for connection_type in connection_types:
+            default = store.get_global_default(connection_type)
+            if default is not None:
+                connection_ids.add(default.connection_id)
+        for connection_id in connection_ids:
+            connection = store.get(connection_id)
+            if connection is None:
+                raise ValueError
+            plugin_ids.add(connection.declaring_plugin_id)
+    dependencies.update(("connection", item) for item in connection_ids)
+    dependencies.update(("connection_type", item) for item in connection_types)
+    dependencies.update(("plugin", item) for item in plugin_ids)
+    source = _source_evidence(
+        app_home=home,
+        source_roots=roots,
+        selected_plugin_ids=tuple(sorted(plugin_ids)),
+        _source_discovery=discovery,
+    )
+    manifests = []
+    for activation in generation.activated_manifest_digests:
+        if activation.plugin_id not in plugin_ids:
+            continue
+        item = _require_source_activation(source=source, activation=activation)
+        manifests.append(
+            ActivatedPluginManifest(
+                plugin_id=item.manifest.id,
+                manifest=item.manifest,
+                name=item.manifest.name,
+                version=item.manifest.version,
+                manifest_path=item.manifest_path,
+                manifest_digest=activation.manifest_digest,
+                runtime_artifact_revision=activation.runtime_artifact_revision,
+            )
+        )
+    return dependencies, tuple(manifests)
+
+
+def _require_typed_authorizations(profile, *, selected=None):
+    from branespace.app.services.authorizations.resource_authorization import (
+        resolve_oauth_typed_binding_authorization,
+    )
+
+    for binding in profile.record.document.function_tool_bindings.bindings:
+        if (
+            binding.payload["source_class"] == "typed_capability"
+            and binding.payload["authentication_class"] == "oauth_bearer"
+            and (selected is None or binding.digest in selected)
+        ):
+            resolve_oauth_typed_binding_authorization(
+                home=profile.home,
+                plugin_source_roots=profile.source_roots,
+                mounted_runtime=profile.mounted_runtime,
+                binding=binding,
+                maintenance=True,
+            )
 
 
 def _settings(home, agent):
@@ -371,7 +691,17 @@ def _settings(home, agent):
     )
 
 
-def _native(home, roots, mounted, document, role, capability):
+def _native(
+    home,
+    roots,
+    mounted,
+    document,
+    role,
+    capability,
+    *,
+    _source_discovery=None,
+    _activation_candidates=None,
+):
     provider = getattr(document, role + "_provider_id")
     if provider is None:
         return None
@@ -383,10 +713,15 @@ def _native(home, roots, mounted, document, role, capability):
         provider_id=provider,
         provider_plugin_id=getattr(document, role + "_provider_plugin_id"),
         model_id=getattr(document, role + "_model_id"),
+        _source_discovery=_source_discovery,
+        _activation_candidates=_activation_candidates,
     )
     if result is None:
         raise ValueError
     resolved = result.resolved
+    # Keep this observation after the provider's options callback, and share
+    # only its inert source across the following source/runtime checks.
+    discovery = _source_discovery or discover_source_plugins(roots)
     source = _source_evidence(
         app_home=home,
         source_roots=roots,
@@ -394,9 +729,16 @@ def _native(home, roots, mounted, document, role, capability):
             resolved.provider.provider_plugin_id,
             resolved.contract.steward_plugin_id,
         ),
+        _source_discovery=discovery,
     )
     _require_source_activation(source=source, activation=resolved.activation)
-    fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+    fresh = _require_mounted_runtime_current(
+        home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted,
+        selected_plugin_ids=(resolved.provider.provider_plugin_id,),
+        _source_discovery=discovery,
+    )
     for expected, candidates in (
         (resolved.provider, fresh.active_capabilities.descriptors_for(capability)),
         (resolved.authority, fresh.agent_tool_authorities),
@@ -442,7 +784,10 @@ def _require_computer_source(profile, computer):
     """Use the retained computer preparation's exact catalog and current source."""
     catalog = computer._catalog
     with catalog._lock:
-        catalog._require_live_preparation_locked(computer._prepared_resource_for_currentness())
+        resource = catalog._require_live_preparation_locked(
+            computer._prepared_resource_for_currentness()
+        )
+        catalog._require_current_challenge_runtime_identity_locked(resource)
     if computer._used or not _sequential_binding_matches_direct(
         sequential=computer.binding, direct=computer._direct_binding_for_currentness()
     ):
@@ -461,28 +806,32 @@ def _require_computer_source(profile, computer):
     ):
         raise ValueError
     runtime = profile.agent.generation
-    fresh = load_plugin_runtime_providers(
-        home=profile.home, plugin_source_roots=profile.source_roots
+    published = runtime._publication_metadata is not None
+    discovery = None if published else discover_source_plugins(profile.source_roots)
+    fresh = _require_mounted_runtime_current(
+        home=profile.home,
+        plugin_source_roots=profile.source_roots,
+        mounted_runtime=profile.mounted_runtime,
+        selected_plugin_ids=(computer.binding["provider_plugin_id"],),
+        _source_discovery=discovery,
     )
-    value = computer.binding
-    source = _source_evidence(
-        app_home=profile.home,
-        source_roots=profile.source_roots,
-        selected_plugin_ids=(value["provider_plugin_id"], value["contract_steward_plugin_id"]),
-    )
-    facets = []
-    for snapshot in (runtime, fresh):
-        matches = tuple(
-            facet
-            for facet in snapshot.computer_provider_runtime_facets
-            if (facet.provider_id, facet.provider_plugin_id)
-            == (value["provider_id"], value["provider_plugin_id"])
-        )
-        if len(matches) != 1:
-            raise ValueError
-        facets.append(_facet_identity(matches[0]))
-    if facets[0] != facets[1]:
+    if fresh is not runtime:
         raise ValueError
+    value = computer.binding
+    matches = tuple(
+        facet
+        for facet in runtime.computer_provider_runtime_facets
+        if (facet.provider_id, facet.provider_plugin_id)
+        == (value["provider_id"], value["provider_plugin_id"])
+    )
+    if len(matches) != 1:
+        raise ValueError
+    if _facet_identity(matches[0]) != _facet_identity(resource.facet):
+        raise ValueError
+    if published:
+        # Canonical publication renewed provider/steward dependencies above;
+        # resource, binding and presenter custody remain separate live checks.
+        return
     activations = tuple(
         item
         for item in fresh.activated_manifest_digests
@@ -490,11 +839,28 @@ def _require_computer_source(profile, computer):
     )
     if len(activations) != 1:
         raise ValueError
+    source = _source_evidence(
+        app_home=profile.home,
+        source_roots=profile.source_roots,
+        selected_plugin_ids=(value["provider_plugin_id"], value["contract_steward_plugin_id"]),
+        _source_discovery=discovery,
+    )
     _require_source_activation(source=source, activation=activations[0])
     _require_steward_package(source, matches[0].contract_sidecar)
 
 
-def _projections(home, roots, agent, document, *, mounted, selected=None, fresh_runtime=None):
+def _projections(
+    home,
+    roots,
+    agent,
+    document,
+    *,
+    mounted,
+    selected=None,
+    fresh_runtime=None,
+    _source_discovery=None,
+    _dependencies=None,
+):
     from branespace.app.services.agent_tools.function_tool_leaf_authority import (
         typed_read_leaf_scope,
     )
@@ -513,7 +879,19 @@ def _projections(home, roots, agent, document, *, mounted, selected=None, fresh_
         return ()
     fresh = fresh_runtime
     if fresh is None:
-        fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+        fresh = _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=tuple(
+                plugin_id
+                for binding in bindings
+                for plugin_id in (
+                    binding.payload["provider_plugin_id"],
+                    binding.payload["contract_steward_plugin_id"],
+                )
+            ),
+        )
     source = _source_evidence(
         app_home=home,
         source_roots=roots,
@@ -525,6 +903,7 @@ def _projections(home, roots, agent, document, *, mounted, selected=None, fresh_
                 binding.payload["contract_steward_plugin_id"],
             )
         ),
+        _source_discovery=_source_discovery,
     )
     records = {record.manifest.id: record for record in source.records}
     projections = []
@@ -554,13 +933,15 @@ def _projections(home, roots, agent, document, *, mounted, selected=None, fresh_
         ):
             raise ValueError
         if oauth:
-            resolve_oauth_typed_binding_authorization(
+            authorization = resolve_oauth_typed_binding_authorization(
                 home=home,
                 plugin_source_roots=roots,
                 mounted_runtime=mounted,
                 binding=binding,
                 maintenance=True,
             )
+            if _dependencies is not None:
+                _dependencies.add(("connection", authorization.snapshot.binding["connection_id"]))
         for contribution in (current.provider_contribution, current.steward_contribution):
             record = records[contribution.plugin_id]
             if manifest_contract_digest(record.manifest) != contribution.activated_manifest_digest:

@@ -126,6 +126,35 @@ class OAuthSourceSetupTests(unittest.TestCase):
             command_origin="local.cli",
         )
 
+    def test_web_can_create_oauth_source_without_registration_or_network_effects(self):
+        from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+            AppFunctionToolPresetEndpoint,
+        )
+        from tests.integration.extensions.mcp_gateway.test_http_client_selection import (
+            RemoteClientHttpTests,
+        )
+
+        profiles = AppFunctionToolPresetEndpoint(
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+        )
+        self.addCleanup(profiles.close)
+        client = RemoteClientHttpTests.http(self, profiles)
+        body = {name: value for name, value in self.body.items() if name != "command_origin"}
+        before = last_event_sequence(self.home)
+        with patch("socket.getaddrinfo", side_effect=AssertionError("source setup did DNS")):
+            response = client.post("/api/v1/agent-tool-remote-sources", json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            source = response.json()["source"]
+            self.assertEqual(source["authentication_class"], "oauth_bearer")
+            self.assertEqual(source["connection_id"], self.connection.connection_id)
+            self.assertEqual(last_event_sequence(self.home), before + 1)
+            duplicate = client.post("/api/v1/agent-tool-remote-sources", json=body)
+            self.assertEqual(duplicate.status_code, 200, duplicate.text)
+            self.assertTrue(duplicate.json()["duplicate"])
+            self.assertEqual(last_event_sequence(self.home), before + 1)
+
     def registration_command(self):
         source = self.commands.create(**self.body).source
         commands = OAuthClientRegistrationCommands(

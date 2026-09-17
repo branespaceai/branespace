@@ -6,6 +6,10 @@ Date: 2026-06-12
 
 Accepted
 
+Amended by ADR-165 on 2026-09-09 for plugin-declared skill resources and the
+optional Run-bound skill-reading context. It adds no effect authority or generic
+provider invoker; existing public execution packages retain their bytes.
+
 Amended by ADR-130 on 2026-08-21: the Core repository's top-level
 `plugins/` catalog contains only Core contract-steward manifests; concrete
 first-party implementations use independent repositories, and conformance-only

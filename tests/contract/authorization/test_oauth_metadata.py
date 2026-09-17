@@ -49,6 +49,13 @@ def adapter_request(value):
 
 
 class OAuthPublicMetadataTests(unittest.TestCase):
+    def test_large_public_scope_catalogs_keep_the_same_bounded_vocabulary(self):
+        scopes = [f"resource{i:03}:read" for i in range(512)]
+        observed = document(resource_document(scopes_supported=scopes))
+        self.assertEqual(list(observed.payload["public_document"]["scopes_supported"]), scopes)
+        with self.assertRaises(OAuthContractValidationError):
+            document(resource_document(scopes_supported=scopes + ["overflow"]))
+
     def test_exact_public_projection_and_adapter_fields_match_the_companion(self):
         observed = document()
         sent = adapter_request(observed)
@@ -63,7 +70,7 @@ class OAuthPublicMetadataTests(unittest.TestCase):
         for value in (sent, result):
             self.assertEqual(fields[value.SCHEMA_ID], sorted(value.payload))
 
-    def test_well_known_locations_are_derived_without_hints_or_fallbacks(self):
+    def test_primary_well_known_locations_are_derived_from_the_identifier(self):
         for role, suffix in (
             ("protected_resource", "oauth-protected-resource"),
             ("authorization_server", "oauth-authorization-server"),
@@ -76,7 +83,6 @@ class OAuthPublicMetadataTests(unittest.TestCase):
         for value, role in (
             ("https://example.com/resource?next=evil", "protected_resource"),
             ("https://example.com/" + "a" * 2020, "protected_resource"),
-            ("https://EXAMPLE.com/", "authorization_server"),
             (ISSUER, "browser_launch"),
         ):
             with self.assertRaises(OAuthContractValidationError):
@@ -108,13 +114,12 @@ class OAuthPublicMetadataTests(unittest.TestCase):
                 "https://changed.example"
             )
 
-    def test_missing_malformed_or_canonical_duplicate_server_lists_reject(self):
+    def test_missing_malformed_or_literal_duplicate_server_lists_reject(self):
         for servers in (
             [],
             None,
             ISSUER,
             [ISSUER] * 2,
-            ["https://a.example/tenant", "HTTPS://A.EXAMPLE:443/t%65nant"],
             ["https://" + str(index) + ".example" for index in range(17)],
             ["http://issuer.example"],
             ["https://127.0.0.1/issuer"],
@@ -172,7 +177,6 @@ class OAuthPublicMetadataTests(unittest.TestCase):
             value,
         )
         for field, invalid in (
-            ("issuer", "HTTPS://ISSUER.EXAMPLE/tenant"),
             ("authorization_response_iss_parameter_supported", 1),
             ("authorization_response_iss_parameter_supported", "true"),
             ("code_challenge_methods_supported", ["S256", "S256"]),

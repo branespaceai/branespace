@@ -17,10 +17,6 @@ from branespace.app.runtime.agent_run_worker import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
-    _require_source_activation,
-    _source_evidence,
-)
 from branespace.app.services.agent_runs.sequential.currentness_computer import (
     SequentialComputerCurrentnessProof,
 )
@@ -43,16 +39,18 @@ from branespace.app.services.agent_tools.function_tool_admission import Function
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     FunctionToolAgentUnavailable,
 )
+from branespace.app.services.agent_tools.function_tool_execution_facts import (
+    FunctionToolExecutionFacts,
+    require_function_tool_execution_facts,
+)
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    FunctionToolProfileConfigurationChanged,
+    FunctionToolProfileUnavailable,
     PreparedFunctionToolProfile,
-    _native,
-    _projections,
-    _record,
-    _settings,
+    _require_typed_authorizations,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeOperationScopeUnavailable,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
     function_tool_turn_for_run,
@@ -70,13 +68,13 @@ from branespace.kernel.domain.agent_tools.primitives import require_correlation_
 from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
-    sequential_function_tool_context_egress_scope,
+    SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 
 
 class FunctionToolSessionUnavailable(RuntimeError):
@@ -101,6 +99,7 @@ class FunctionToolRunCurrentness:
         connection,
         transactions,
         memory=None,
+        execution_facts=None,
     ):
         if (
             type(profile) is not PreparedFunctionToolProfile
@@ -112,6 +111,7 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_binding_invalid")
         binding, authority = claim.binding, claim.authority_scope
+        self._execution_facts = require_function_tool_execution_facts(binding, execution_facts)
         document = profile.record.document
         if (
             binding.payload["memory_mode"] != document.memory_mode.value
@@ -225,6 +225,12 @@ class FunctionToolRunCurrentness:
 
     def _read_composition(self, delegation, selected, *, connection=None, cancellation=False):
         profile = self._profile
+        if (
+            self._current_binding_digest("function_tool_session_binding_changed")
+            != self._execution_facts.binding_digest
+        ):
+            raise FunctionToolSessionUnavailable("function_tool_session_binding_changed")
+        self._require_profile_configuration()
         if self._memory is not None:
             memory = self._memory.currentness.inspect_bound_memory_pair_currentness(
                 binding=self._binding,
@@ -236,41 +242,12 @@ class FunctionToolRunCurrentness:
                 raise FunctionToolSessionUnavailable("function_tool_memory_changed")
             if memory is not SEQUENTIAL_EXECUTION_CURRENT:
                 raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
-        if (
-            _record(profile.home, profile.record.preset_id, profile.record.revision)
-            != profile.record
-            or _settings(profile.home, profile.agent) != profile.worker_settings
-        ):
-            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed")
-        # One fresh runtime observation serves every selected participant in this
-        # boundary check. It is never retained for another admission or delivery.
-        fresh_runtime = load_plugin_runtime_providers(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-        )
-        profile.agent.require_current(
-            home=profile.home,
-            plugin_source_roots=profile.source_roots,
-            mounted_runtime=profile.mounted_runtime,
-            document=profile.record.document,
-            _fresh_runtime=fresh_runtime,
-        )
         for name, capability in (
             ("image_generation", "image.generate"),
             ("web_search", "web.search"),
         ):
             prepared = getattr(profile, name)
             if prepared is not None:
-                current = _native(
-                    profile.home,
-                    profile.source_roots,
-                    profile.mounted_runtime,
-                    profile.record.document,
-                    name,
-                    capability,
-                )
-                if current != prepared:
-                    raise FunctionToolSessionUnavailable("function_tool_session_native_changed")
                 self._require_exact_grant(
                     capability, RiskClass.HIGH, prepared.authority_scope, connection=connection
                 )
@@ -291,88 +268,42 @@ class FunctionToolRunCurrentness:
             raise _FunctionToolCurrentnessReadUnavailable(
                 "function_tool_session_computer_unavailable"
             )
-        plugins = {
-            self._binding.payload[field]
-            for field in (
-                "agent_provider_plugin_id",
-                "agent_contract_steward_plugin_id",
-                "model_provider_plugin_id",
-                "model_contract_steward_plugin_id",
-            )
-        }
         active_plugins = {
             self._binding.payload["agent_provider_plugin_id"],
             self._binding.payload["model_provider_plugin_id"],
         }
-        typed = tuple(
-            item
-            for item in profile.record.document.function_tool_bindings.bindings
-            if item.digest in selected and item.payload["source_class"] == "typed_capability"
-        )
-        if typed:
-            current = _projections(
-                profile.home,
-                profile.source_roots,
-                profile.agent,
-                profile.record.document,
-                mounted=profile.mounted_runtime,
-                selected=selected,
-                fresh_runtime=fresh_runtime,
-            )
-            retained = {
-                item.projection.payload["projection_id"]: item for item in profile.projections
-            }
-            for item in current:
-                old = retained[item.projection.payload["projection_id"]]
-                if item != old or item.handler is not old.handler:
-                    raise FunctionToolSessionUnavailable("function_tool_typed_provider_changed")
+        _require_typed_authorizations(profile, selected=selected)
+        for binding in profile.record.document.function_tool_bindings.bindings:
+            if binding.digest in selected and binding.payload["source_class"] == "typed_capability":
                 active_plugins.update(
-                    (item.provider_contribution.plugin_id, item.steward_contribution.plugin_id)
-                )
-                plugins.update(
-                    (item.provider_contribution.plugin_id, item.steward_contribution.plugin_id)
-                )
-        for remote in profile.remote_tools:
-            if remote.binding.digest in selected:
-                remote.require_current()
-                active_plugins.add(remote.binding.payload["provider_plugin_id"])
-                plugins.update(
-                    remote.binding.payload[field]
-                    for field in (
-                        "provider_plugin_id",
-                        "contract_steward_plugin_id",
+                    (
+                        binding.payload["provider_plugin_id"],
+                        binding.payload["contract_steward_plugin_id"],
                     )
                 )
-        source = _source_evidence(
-            app_home=profile.home,
-            source_roots=profile.source_roots,
-            selected_plugin_ids=tuple(sorted(plugins)),
-        )
-        runtime = profile.agent.generation
-        manifests = []
-        # Core contract packages can be inert declarations; only the selected
-        # runtime providers contribute activated-manifest admission evidence.
-        for plugin_id in sorted(active_plugins):
-            activations = tuple(
-                item for item in runtime.activated_manifest_digests if item.plugin_id == plugin_id
-            )
-            if len(activations) != 1:
-                raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
-            activation = activations[0]
-            record = _require_source_activation(source=source, activation=activation)
-            manifests.append(
-                ActivatedPluginManifest(
-                    plugin_id=plugin_id,
-                    manifest=record.manifest,
-                    name=record.manifest.name,
-                    version=record.manifest.version,
-                    manifest_path=record.manifest_path,
-                    manifest_digest=activation.manifest_digest,
-                    runtime_artifact_revision=activation.runtime_artifact_revision,
-                )
-            )
+        remote_observations = {}
+        for remote in profile.remote_tools:
+            if remote.binding.digest in selected:
+                remote._require_current_with_observations(remote_observations)
+                active_plugins.add(remote.binding.payload["provider_plugin_id"])
+        # Configuration metadata is fixed, but changes during the independent
+        # Computer, Memory or remote checks must stop this retained Run too.
+        self._require_profile_configuration()
         self._require_model_grants(connection=connection)
-        return FunctionToolRuntimeEvidence(runtime, tuple(manifests))
+        manifests = tuple(item for item in profile._manifests if item.plugin_id in active_plugins)
+        if {item.plugin_id for item in manifests} != active_plugins:
+            raise FunctionToolSessionUnavailable("function_tool_session_source_changed")
+        return FunctionToolRuntimeEvidence(profile.agent.generation, manifests)
+
+    def _require_profile_configuration(self):
+        try:
+            self._profile._require_configuration_current()
+        except FunctionToolProfileConfigurationChanged:
+            raise FunctionToolSessionUnavailable("function_tool_session_profile_changed") from None
+        except FunctionToolProfileUnavailable:
+            raise _FunctionToolCurrentnessReadUnavailable(
+                "function_tool_profile_unavailable"
+            ) from None
 
     def inspect_lifecycle_currentness(self, *, phase, job, run, delegation):
         """Read exact terminal authority after worker reap; cannot reopen callbacks.
@@ -447,13 +378,22 @@ class FunctionToolRunCurrentness:
                 scope.revoke()
 
     def _require_model_grants(self, *, connection=None):
-        for authority in (
-            self._profile.agent.model.authority_scope,
-            sequential_function_tool_context_egress_scope(self._binding),
-        ):
-            self._require_exact_grant(
-                "model.infer", RiskClass.HIGH, authority, connection=connection
+        for expected in (self._execution_facts.model_scope, self._execution_facts.context_scope):
+            record, _ = SQLiteScopedPermissionGrantStore(
+                self._connection if connection is None else connection
+            ).get_current_with_event_revision(
+                caller_plugin_id=self._execution_facts.caller_plugin_id,
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=expected.schema_id,
+                authority_scope_digest=expected.digest,
             )
+            if (
+                record is None
+                or record.status is not ScopedPermissionGrantStatus.ACTIVE
+                or canonical_json_bytes(record.authority_scope) != expected.payload_bytes
+            ):
+                raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
 
     def _require_exact_grant(self, capability, risk, authority, *, connection=None):
         record, _ = SQLiteScopedPermissionGrantStore(
@@ -588,7 +528,8 @@ class FunctionToolRunCurrentness:
             or move.sequence != ordinal
             or move.move_type != role.move_type
             or move.state is not state
-            or move.payload.get("binding_digest") != self._binding.digest
+            or move.payload.get("binding_digest")
+            != self._current_binding_digest("function_tool_session_model_move_changed")
             or prefix.delegation_id != self._delegation.delegation_id
             or prefix.move_count != ordinal
             or prefix.last_move_id != move_id
@@ -695,7 +636,8 @@ class FunctionToolRunCurrentness:
                 or turn.execution_profile != self._binding.payload["execution_profile"]
                 or (turn.job_id, turn.run_id, turn.agent_run_invocation_id)
                 != (self._job.id, self._run.id, metadata["invocation_id"])
-                or bound.payload["agent_binding_digest"] != self._binding.digest
+                or bound.payload["agent_binding_digest"]
+                != self._current_binding_digest("function_tool_session_turn_changed")
                 or bound.payload["host_generation_id"]
                 != self._binding.payload["host_generation_id"]
                 or bound.payload["plan_commitment"] != metadata["plan_commitment"]
@@ -723,11 +665,30 @@ class FunctionToolRunCurrentness:
         except ValueError, StopIteration:
             raise FunctionToolSessionUnavailable("function_tool_session_turn_changed") from None
 
+    def _current_binding_digest(self, reason):
+        """Join current payload bytes; entry owners retain their custody checks."""
+        binding, facts = self._binding, self._execution_facts
+        if (
+            type(binding) is not SequentialAgentRunBinding
+            or type(facts) is not FunctionToolExecutionFacts
+            or type(facts.binding_bytes) is not bytes
+            or type(facts.binding_digest) is not str
+        ):
+            raise FunctionToolSessionUnavailable(reason)
+        try:
+            if canonical_json_bytes(binding.payload) == facts.binding_bytes:
+                return facts.binding_digest
+        except Exception:
+            pass
+        # Preserve the original validation and failure classification when the
+        # admitted bytes cannot be established. Changed DTOs are not cached.
+        return binding.digest
+
     def _affinity(self, run_id, binding_digest, worker_generation):
         self._check()
         if (run_id, binding_digest, worker_generation) != (
             self._run.id,
-            self._binding.digest,
+            self._current_binding_digest("function_tool_session_affinity_changed"),
             self._worker_generation,
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_affinity_changed")

@@ -6,6 +6,7 @@ import base64
 import json
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from uuid import uuid4
 
 from branespace.plugin_api.contracts.agent_tools_v1 import AgentToolArgumentsSchema
@@ -30,6 +31,13 @@ class RemoteError:
     """A correlated remote error, with no raw message or no-effect claim."""
 
     __slots__ = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Decimal:
+    """A finite wire number's exact token, never a canonical JSON scalar."""
+
+    text: str
 
 
 def header_name(value: str) -> str:
@@ -100,7 +108,7 @@ def parse_json(raw: bytes):
             number = float(text)
             if not math.isfinite(number):
                 raise WireInvalid
-            return number
+            return _Decimal(text)
 
         def invalid(_):
             raise WireInvalid
@@ -294,17 +302,21 @@ def catalog_page(result) -> tuple[list[dict], str | None]:
             "title",
             "description",
             "inputSchema",
+            "outputSchema",
             "annotations",
             "icons",
             "_meta",
         }:
             raise WireInvalid
-        schema = AgentToolArgumentsSchema(tool.get("inputSchema"))
+        if "outputSchema" in tool and type(tool["outputSchema"]) is not dict:
+            raise WireInvalid
+        # Output schemas are advisory metadata, not a sealed result contract.
+        schema = AgentToolArgumentsSchema(_arguments_schema(tool.get("inputSchema")))
         definitions.append(
             {
                 "remote_tool_id": tool.get("name"),
                 "public_name": tool.get("title", tool.get("name")),
-                "public_description": tool.get("description", ""),
+                "public_description": _public_description(tool.get("description", "")),
                 "arguments_schema_canonical_json": schema.canonical_json,
                 "arguments_schema_digest": schema.digest,
             }
@@ -312,6 +324,113 @@ def catalog_page(result) -> tuple[list[dict], str | None]:
     # Validate all page definitions now, but never publish a prefix catalog.
     McpCatalogReadResponse.from_definitions(definitions)
     return definitions, cursor
+
+
+def _arguments_schema(value, *, root=True):
+    """Project MCP schema metadata into the host's closed validation dialect."""
+    if type(value) is not dict:
+        raise WireInvalid
+    node = dict(value)
+    for field in ("title", "description"):
+        if field in node and type(node.pop(field)) is not str:
+            raise WireInvalid
+    if "$schema" in node and (
+        not root
+        or node.pop("$schema")
+        not in {
+            "https://json-schema.org/draft/2020-12/schema",
+            "https://json-schema.org/draft/2019-09/schema",
+            "http://json-schema.org/draft-07/schema#",
+        }
+    ):
+        raise WireInvalid
+    if node.get("type") == "object":
+        properties = node.get("properties", {})
+        if type(properties) is not dict:
+            raise WireInvalid
+        node["properties"] = {
+            name: _arguments_schema(child, root=False) for name, child in properties.items()
+        }
+        node.setdefault("required", [])
+        # Omitted/true allows extra keys remotely. Offer only the narrower,
+        # declared-property subset that the host can seal and validate.
+        additional = node.get("additionalProperties", True)
+        if type(additional) is not bool:
+            raise WireInvalid
+        node["additionalProperties"] = False
+    elif node.get("type") == "array" and "items" in node:
+        node["items"] = _arguments_schema(node["items"], root=False)
+    # The host rejects every remaining unsupported validation keyword.
+    return node
+
+
+def _public_description(value):
+    if type(value) is not str:
+        raise WireInvalid
+    encoded = value.encode("utf-8", "strict")
+    if len(encoded) <= 2048:
+        return value
+    suffix = " [truncated]"
+    return encoded[: 2048 - len(suffix)].decode("utf-8", "ignore") + suffix
+
+
+def _has_decimal(value):
+    if type(value) is _Decimal:
+        return True
+    if type(value) is dict:
+        return any(_has_decimal(child) for child in value.values())
+    if type(value) is list:
+        return any(_has_decimal(child) for child in value)
+    return False
+
+
+def _decimal_json_text(value, maximum):
+    """Render a complete structured value without losing decimal tokens."""
+    parts, size, nodes = [], 0, 0
+
+    def emit(text):
+        nonlocal size
+        size += len(text.encode("utf-8", "strict"))
+        if size > maximum:
+            raise WireInvalid
+        parts.append(text)
+
+    def visit(item, depth):
+        nonlocal nodes
+        nodes += 1
+        if nodes > 4096 or depth > 16:
+            raise WireInvalid
+        if type(item) is _Decimal:
+            emit(item.text)
+        elif type(item) is dict:
+            emit("{")
+            for ordinal, (key, child) in enumerate(item.items()):
+                if type(key) is not str:
+                    raise WireInvalid
+                if ordinal:
+                    emit(",")
+                emit(json.dumps(key, ensure_ascii=False))
+                emit(":")
+                visit(child, depth + 1)
+            emit("}")
+        elif type(item) is list:
+            if len(item) > 256:
+                raise WireInvalid
+            emit("[")
+            for ordinal, child in enumerate(item):
+                if ordinal:
+                    emit(",")
+                visit(child, depth + 1)
+            emit("]")
+        elif item is None or type(item) in {str, bool, int}:
+            if type(item) is int and not -(2**63) <= item < 2**63:
+                raise WireInvalid
+            emit(json.dumps(item, ensure_ascii=False, allow_nan=False))
+        else:
+            raise WireInvalid
+
+    visit(value, 1)
+    return "".join(parts)
 
 
 def invocation_result(result, request):
@@ -346,9 +465,14 @@ def invocation_result(result, request):
         if size > 65_536:
             raise WireInvalid
         text.append(item["text"])
+    result_text = "\n".join(text)
+    if "structuredContent" in result and _has_decimal(result["structuredContent"]):
+        prefix = (result_text + "\n\n" if result_text else "") + "MCP structured content (JSON):\n"
+        rendered = _decimal_json_text(
+            result["structuredContent"], 65_536 - len(prefix.encode("utf-8"))
+        )
+        return McpToolInvokeResponse.from_result(request, result_text=prefix + rendered).payload
     options = (
         {"result_json_value": result["structuredContent"]} if "structuredContent" in result else {}
     )
-    return McpToolInvokeResponse.from_result(
-        request, result_text="\n".join(text), **options
-    ).payload
+    return McpToolInvokeResponse.from_result(request, result_text=result_text, **options).payload

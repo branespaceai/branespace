@@ -28,7 +28,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(
             adr_declared_amendment_targets(adr),
-            {"013", "040", "064", "071", "074", "079", "081", "116"},
+            {"013", "040", "064", "071", "074", "079", "081", "116", "118"},
         )
         self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
         self.assertNotIn("Before acceptance", adr)

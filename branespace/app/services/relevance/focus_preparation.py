@@ -10,37 +10,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.agent_sessions.commands import AgentSessionUnavailable
-from branespace.app.services.agent_sessions.corpus_revision import (
-    read_agent_session_corpus_revision,
-)
-from branespace.app.services.spatial_semantic_record_neighborhoods.queries_v2 import (
-    SpatialSemanticFocusPage,
-    SpatialSemanticFocusPageStoreError,
-    read_spatial_semantic_focus_page,
-)
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.relevance.query_v1 import (
-    MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
-    MAX_RELEVANCE_QUERY_TEXT_ITEMS,
-    MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
+from branespace.data_layer.sqlite.database.manager import (
+    DatabaseSessionError,
+    SQLiteDatabaseSessionFactory,
+    database_path,
 )
+from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
+from branespace.data_layer.sqlite.relevance_projections.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID,
+    SQLiteMessageRelevanceSource,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.feedback import CONTEXT_USEFULNESS
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
-)
-from branespace.kernel.domain.substrate.message_content import (
-    MessageContentValidationError,
-    message_content_payload_from_bytes,
-)
-from branespace.kernel.domain.substrate.objects import (
-    ObjectId,
-    ObjectIdValidationError,
-    ObjectNotFoundError,
-    ObjectStoreIntegrityError,
 )
 
 RELEVANCE_COMPLETED_FOCUS_DIGEST_PROTOCOL = "branespace.relevance_query.completed_focus_digest.v1"
@@ -85,118 +71,70 @@ def read_completed_relevance_focus(
     focus_session_id: str,
     focus_turn_id: str | None,
 ) -> RelevanceCompletedFocus:
-    """Read one bounded page of exact, completed, content-addressed messages."""
+    """Seal all retained message membership without loading its text into a request."""
 
     try:
         home = resolve_home(app_home)
-        revision = read_agent_session_corpus_revision(app_home=home)
-        page = read_spatial_semantic_focus_page(
-            app_home=home,
-            focus_session_id=focus_session_id,
-            focus_turn_id=focus_turn_id,
-            corpus_revision=revision,
-        )
-        if (
-            type(page) is not SpatialSemanticFocusPage
-            or page.focus_archived
-            or not page.records
-            or page.focus_session_id != focus_session_id
-            or page.focus_turn_id != focus_turn_id
-            or page.corpus_revision != revision
-        ):
-            raise ValueError
-        objects = LocalObjectStore(root=home / "objects")
-        items: list[dict[str, str]] = []
-        version_facts: list[dict[str, object]] = []
-        aggregate_bytes = 0
-        for record in page.records:
-            for message_id, object_id in (
-                (record.submitted_message_id, record.submitted_content_object_id),
-                (record.output_message_id, record.output_content_object_id),
-            ):
-                raw = objects.get_bounded(
-                    ObjectId(object_id),
-                    max_bytes=_MAX_FOCUS_OBJECT_BYTES,
-                )
-                if raw is None:
-                    raise ValueError
-                content = message_content_payload_from_bytes(raw)
-                text = "\n\n".join(block["text"] for block in content["blocks"])
-                encoded = text.encode("utf-8", errors="strict")
-                aggregate_bytes += len(encoded)
-                if (
-                    not text
-                    or len(text) > MAX_RELEVANCE_QUERY_TEXT_CHARACTERS
-                    or aggregate_bytes > MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES
-                    or len(items) >= MAX_RELEVANCE_QUERY_TEXT_ITEMS
-                ):
-                    raise ValueError
-                items.append(
-                    {
-                        "content_brane_id": message_id,
-                        "content_version_brane_id": f"object:{object_id}",
-                        "text": text,
-                    }
-                )
-                version_facts.append(
-                    {
-                        "message_id": message_id,
-                        "content_object_id": object_id,
-                        "completed_event_sequence": record.completed_event_sequence,
-                    }
-                )
+        with SQLiteDatabaseSessionFactory(database_path(home)).readonly() as connection:
+            source = SQLiteMessageRelevanceSource(connection)
+            count, revision = source.focus_revision(focus_session_id)
+            if count == 0:
+                raise ValueError("conversation has no eligible messages")
+            feedback_revision = SQLiteFeedbackStore(connection).context_revision(
+                actor_id="local.node.operator",
+                authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+                brane_id=focus_session_id,
+                kind=CONTEXT_USEFULNESS,
+            )
         content_digest = _canonical_digest(
             {
-                "protocol": RELEVANCE_COMPLETED_FOCUS_DIGEST_PROTOCOL,
-                "focus_session_id": focus_session_id,
-                "focus_turn_id": focus_turn_id,
-                "versions": version_facts,
+                "protocol": "branespace.relevance_query.retained_message_focus.v1",
+                "conversation_id": focus_session_id,
+                "revision": revision,
+                "message_count": count,
             }
         )
         focus_value = {
-            "authority_id": "ai.branespace.core.conversations/local",
+            "authority_id": MESSAGE_SOURCE_AUTHORITY_ID,
             "conversation_brane_id": focus_session_id,
-            "conversation_version_brane_id": (
-                f"{focus_session_id}@completed:{content_digest.removeprefix('sha256:')}"
-            ),
-            "completed_content_revision": max(
-                record.completed_event_sequence for record in page.records
-            ),
+            "conversation_version_brane_id": f"{focus_session_id}@messages:{revision}",
+            "completed_content_revision": revision,
             "completed_content_digest": content_digest,
+        }
+        query = {
+            "mode": "authority_query",
+            "modality": "text",
+            "material_class": "conversation.message_references",
+            "snapshot": {"message_count": count, "feedback_revision": feedback_revision},
         }
         return RelevanceCompletedFocus(
             context_focus=focus_value,
-            authority_query={
-                "mode": "authority_query",
-                "modality": "text",
-                "material_class": "conversation.completed_content",
-                "items": items,
-            },
-            focus_digest=_canonical_digest(
-                {
-                    "protocol": RELEVANCE_FOCUS_OPERATION_DIGEST_PROTOCOL,
-                    "focus": focus_value,
-                    "query_versions": version_facts,
-                }
-            ),
+            authority_query=query,
+            focus_digest=_canonical_digest({"focus": focus_value, "query": query}),
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
         )
-    except (
-        AgentSessionUnavailable,
-        MessageContentValidationError,
-        ObjectIdValidationError,
-        ObjectNotFoundError,
-        ObjectStoreIntegrityError,
-        OSError,
-        SpatialSemanticFocusPageStoreError,
-        TypeError,
-        UnicodeError,
-        ValueError,
-    ) as exc:
-        raise RelevanceCompletedFocusUnavailable(
-            "completed conversation focus is unavailable"
-        ) from exc
+    except (DatabaseSessionError, OSError, TypeError, ValueError) as exc:
+        raise RelevanceCompletedFocusUnavailable("conversation focus is unavailable") from exc
+
+
+def validate_relevance_focus_inputs(
+    *,
+    focus_session_id: str,
+    focus_turn_id: str | None,
+    caller_coordinate: str,
+) -> None:
+    """Validate host-owned focus identity before query or authorization inspection."""
+    _uuid("focus_session_id", focus_session_id)
+    if focus_turn_id is not None:
+        _uuid("focus_turn_id", focus_turn_id)
+    if (
+        type(caller_coordinate) is not str
+        or not caller_coordinate
+        or caller_coordinate != caller_coordinate.strip()
+        or len(caller_coordinate) > 512
+    ):
+        raise ValueError("caller_coordinate is invalid")
 
 
 def _canonical_digest(payload: Mapping[str, Any]) -> str:

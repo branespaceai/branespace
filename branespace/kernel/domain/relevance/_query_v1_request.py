@@ -258,6 +258,25 @@ def _validate_query(value: Any) -> Mapping[str, Any]:
             "relevance.query.v1 supports only the text modality."
         )
     if mode == "authority_query":
+        if query.get("material_class") == "conversation.message_references":
+            _exact_fields(
+                query,
+                frozenset({"mode", "modality", "material_class", "snapshot"}),
+                "paged conversation query",
+            )
+            snapshot = _json_object(query["snapshot"], "query.snapshot")
+            _exact_fields(
+                snapshot, frozenset({"message_count", "feedback_revision"}), "query.snapshot"
+            )
+            _positive_bounded_integer(
+                "query.snapshot.message_count",
+                snapshot["message_count"],
+                maximum=MAX_RELEVANCE_QUERY_JSON_SAFE_INTEGER,
+            )
+            _nonnegative_bounded_integer(
+                "query.snapshot.feedback_revision", snapshot["feedback_revision"]
+            )
+            return query
         _exact_fields(query, _AUTHORITY_QUERY_FIELDS, "authority query representation")
         _identifier("query.material_class", query["material_class"])
         items = _bounded_sequence(

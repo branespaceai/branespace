@@ -1,4 +1,4 @@
-import type { OAuthReview, OAuthSetupView } from "../contracts/oauthConnections";
+import type { OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../contracts/oauthConnections";
 import {
   invalidRemoteResponse, remoteConnectionIdentity, remoteIdentity, remoteInteger,
   remoteOneOf, remoteRecord, remoteString,
@@ -6,15 +6,19 @@ import {
 
 export function parseOAuthSetup(value: unknown, connectionId: string): OAuthSetupView {
   const hasRegistrations = value !== null && typeof value === "object" && Object.hasOwn(value, "registrations");
+  const hasClientSetup = value !== null && typeof value === "object" && Object.hasOwn(value, "client_setup");
   const v = remoteRecord(value, ["schema_version", "connection_id", "request_id", "step", "options", "review",
-    ...(hasRegistrations ? ["registrations"] : [])]);
+    ...(hasRegistrations ? ["registrations"] : []), ...(hasClientSetup ? ["client_setup"] : [])]);
   if (v.schema_version !== 1 || remoteConnectionIdentity(v.connection_id) !== connectionId) return invalidRemoteResponse();
-  const step = remoteOneOf(v.step, ["idle", "registration", "options", "review"]);
+  const step = remoteOneOf(v.step, ["idle", "registration_required", "client_setup", "registration", "options", "review"]);
   const registrations = v.registrations ?? null;
+  const clientSetup = v.client_setup == null ? null : parseClientSetup(v.client_setup);
   const requestId = v.request_id === null ? null : remoteIdentity(v.request_id);
-  if ((step === "idle") !== (requestId === null) || (step === "options") !== (v.options !== null) ||
+  if ((step === "idle" || step === "registration_required") !== (requestId === null) || (step === "options") !== (v.options !== null) ||
       (step === "review") !== (v.review !== null) ||
-      (step === "registration") !== (registrations !== null)) return invalidRemoteResponse();
+      (step === "registration") !== (registrations !== null) ||
+      (step === "client_setup") !== (clientSetup !== null) ||
+      (clientSetup !== null && clientSetup.operation_id !== requestId)) return invalidRemoteResponse();
   let options: OAuthSetupView["options"] = null;
   if (v.options !== null) {
     const o = remoteRecord(v.options, ["expires_at_epoch_ms", "items"]);
@@ -43,8 +47,37 @@ export function parseOAuthSetup(value: unknown, connectionId: string): OAuthSetu
       expiresAtEpochMs: remoteInteger(o.expires_at_epoch_ms, 1), items: Object.freeze(items),
     });
   }
-  return Object.freeze({ connectionId, requestId, step, options, registrationOptions,
+  return Object.freeze({ connectionId, requestId, step, options, registrationOptions, clientSetup,
     review: v.review === null ? null : parseOAuthReview(v.review) });
+}
+
+function parseClientSetup(value: unknown): OAuthClientSetupView {
+  const hasConfiguration = value !== null && typeof value === "object" && Object.hasOwn(value, "configuration");
+  const v = remoteRecord(value, ["operation_id", "record_digest", "rendering_digest", "state", "display_text",
+    "presenter_session_id", "host_generation_id", "nonce", "issued_at_epoch_ms", "expires_at_epoch_ms", "reason", ...(hasConfiguration ? ["configuration"] : [])]);
+  let configuration: OAuthClientSetupView["configuration"] = null;
+  if (v.configuration != null) {
+    const c = remoteRecord(v.configuration, ["issuers", "issuer", "methods", "metadata_uri", "scopes"]);
+    if (!Array.isArray(c.issuers) || c.issuers.length > 16 || !Array.isArray(c.methods) || c.methods.length > 3 || !Array.isArray(c.scopes) || c.scopes.length > 64) return invalidRemoteResponse();
+    configuration = Object.freeze({
+      issuers: Object.freeze(c.issuers.map(item => remoteString(item, 2048))),
+      issuer: c.issuer === null ? null : remoteString(c.issuer, 2048),
+      methods: Object.freeze(c.methods.map(item => remoteOneOf(item, ["metadata_document", "dynamic", "manual"]))),
+      metadata_uri: remoteString(c.metadata_uri, 2048),
+      scopes: Object.freeze(c.scopes.map(item => remoteString(item, 128))),
+    });
+  }
+  const result: OAuthClientSetupView = {
+    configuration,
+    operation_id: remoteIdentity(v.operation_id), record_digest: digest(v.record_digest), rendering_digest: digest(v.rendering_digest),
+    state: remoteOneOf(v.state, ["metadata_review", "reading_metadata", "issuer_selection", "client_configuration", "registration_review", "registering", "ready", "declined", "failed_no_effect", "outcome_unknown"]),
+    display_text: typeof v.display_text === "string" && v.display_text.length <= 16384 ? v.display_text : invalidRemoteResponse(),
+    presenter_session_id: remoteIdentity(v.presenter_session_id), host_generation_id: remoteIdentity(v.host_generation_id),
+    nonce: hex(v.nonce, 64), issued_at_epoch_ms: remoteInteger(v.issued_at_epoch_ms, 1), expires_at_epoch_ms: remoteInteger(v.expires_at_epoch_ms, 1),
+    reason: v.reason === null ? null : remoteOneOf(v.reason, ["declined", "expired", "source_changed", "unsupported_metadata", "network_unavailable", "registration_unconfirmed"]),
+  };
+  if (result.expires_at_epoch_ms <= result.issued_at_epoch_ms || result.expires_at_epoch_ms - result.issued_at_epoch_ms > 120000) return invalidRemoteResponse();
+  return Object.freeze(result);
 }
 
 export function parseOAuthReview(value: unknown): OAuthReview {

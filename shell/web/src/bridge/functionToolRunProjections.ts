@@ -6,6 +6,7 @@ import type {
 import {
   TEXT_FUNCTION_TOOLS,
   CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
 } from "../contracts/functionTools";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 import {
@@ -18,6 +19,7 @@ import {
   type UnsignedToolOperationProof,
 } from "../presenter/functionToolProof";
 import type { UnsignedWebShellPresenterProof } from "../presenter/presenterProof";
+import { presenterTimestampForComparison } from "../presenter/presenterTimestamp";
 import {
   requireBoolean,
   requireExactRecord,
@@ -145,7 +147,7 @@ export function parseFunctionToolInitial(
     turn.preset_id !== selection.presetId ||
     turn.preset_revision !== selection.presetRevision ||
     !["disabled", "bound"].includes(plan.memory_mode as string) ||
-    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS].includes(
+    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS].includes(
       plan.execution_profile as never,
     ) ||
     fingerprint !==
@@ -383,11 +385,11 @@ function requireLiveInterval(
   parentExpiry: string,
 ): void {
   if (
-    issued < parentIssued ||
+    presenterTimestampForComparison(issued) < presenterTimestampForComparison(parentIssued) ||
     Date.parse(issued) > Date.now() ||
     Date.parse(expires) <= Date.now() ||
     expires <= issued ||
-    expires > parentExpiry
+    presenterTimestampForComparison(expires) > presenterTimestampForComparison(parentExpiry)
   )
     throw invalid();
 }

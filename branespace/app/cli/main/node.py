@@ -30,6 +30,7 @@ from branespace.app.services.plugin_management.lifecycle import list_plugins
 from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
 )
+from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadataError
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
     ensure_home,
@@ -242,6 +243,9 @@ def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
         return 1
     except ShellAuthorityHandoffCodeError:
         print(SHELL_AUTHORITY_HANDOFF_CODE_ERROR, file=sys.stderr)
+        return 1
+    except InstalledRuntimeMetadataError as exc:
+        print(f"Shell browser connection could not be prepared: {exc}", file=sys.stderr)
         return 1
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +20,7 @@ from branespace.app.services.agent_runs.sequential import (
 from branespace.app.services.agent_runs.sequential import (
     response_construction_session_initialization as session_service,
 )
+from branespace.app.services.agent_runs.sequential import session_readback
 from branespace.app.services.agent_runs.sequential.consumption_authority import (
     _memory_consumption_authority_facts,
     _memory_consumption_authority_is_current_in_current_transaction,
@@ -53,6 +55,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
@@ -85,6 +88,115 @@ from tests.integration.agents.runs.test_sequential_response_construction_prepara
 
 
 class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase):
+    def test_correlated_readback_rejects_extra_missing_ambiguous_and_wrong_actor_events(self):
+        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
+            approved = _approved(arranged)
+            captured = {}
+            original = session_readback._strict_session_initialization_readback
+            read_events = SQLiteEventStore.list_events_for_job_or_run
+
+            def read_in_snapshot(store, **identities):
+                self.assertTrue(store._connection.in_transaction)
+                return read_events(store, **identities)
+
+            def readback(**values):
+                captured.update(values)
+                with patch.object(SQLiteEventStore, "list_events_for_job_or_run", read_in_snapshot):
+                    return original(**values)
+
+            with (
+                patch.object(
+                    session_service,
+                    "_transaction_utc_timestamp",
+                    return_value=arranged.postapproval_at,
+                ),
+                patch.object(
+                    session_service, "_strict_session_initialization_readback", side_effect=readback
+                ),
+            ):
+                initialized, handoff = _initialize(approved)
+            self.assertEqual(initialized.state, "initialized")
+            live = handoff.claim_initialized()
+            handoff.acknowledge_initialized(live)
+            try:
+                expected = original(**captured)
+                with closing(
+                    connect_existing_database(database_path(arranged.base.app_home))
+                ) as connection:
+                    store = SQLiteEventStore(connection)
+                    job_id, run_id = captured["expected_job"].id, captured["expected_run"].id
+                    first = store.list_events_for_job_or_run(job_id=job_id, run_id=run_id)[0]
+                    mutations = (
+                        (
+                            "extra",
+                            "INSERT INTO events (id,event_type,actor_id,source,payload_json) "
+                            "VALUES ('extra','unexpected','actor','test',json_object('run_id',?))",
+                            (run_id,),
+                        ),
+                        ("actor", "UPDATE events SET actor_id='foreign' WHERE id=?", (first.id,)),
+                        (
+                            "missing",
+                            "UPDATE events SET payload_json=json_set(payload_json,'$.job_id','foreign') WHERE id=?",
+                            (first.id,),
+                        ),
+                        (
+                            "ambiguous",
+                            'UPDATE events SET payload_json=\'{"job_id":"foreign",\''
+                            " || substr(payload_json,2) WHERE id=?",
+                            (first.id,),
+                        ),
+                        (
+                            "order",
+                            "UPDATE events SET event_type='runtime.run.created' WHERE id=?",
+                            (first.id,),
+                        ),
+                    )
+                    with closing(sqlite3.connect(":memory:")) as preserved:
+                        connection.backup(preserved)
+                        for label, sql, params in mutations:
+                            with self.subTest(label=label):
+                                try:
+                                    connection.execute("DROP TRIGGER events_no_update")
+                                    connection.execute(sql, params)
+                                    with self.assertRaisesRegex(
+                                        RuntimeError, "initialization events are incoherent"
+                                    ):
+                                        original(**captured)
+                                finally:
+                                    preserved.backup(connection)
+                                self.assertEqual(original(**captured), expected)
+                        turn_values = dict(captured, require_turn_binding=True)
+                        with self.assertRaisesRegex(RuntimeError, "turn binding is missing"):
+                            original(**turn_values)
+                        for source, actor, accepted in (
+                            (
+                                session_readback.AGENT_SESSION_TURN_EVENT_SOURCE,
+                                captured["initiator"].actor_id,
+                                True,
+                            ),
+                            ("foreign", captured["initiator"].actor_id, False),
+                            (session_readback.AGENT_SESSION_TURN_EVENT_SOURCE, "foreign", False),
+                        ):
+                            try:
+                                store.append(
+                                    event_type=session_readback.FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+                                    actor_id=actor,
+                                    source=source,
+                                    payload={"job_id": job_id, "run_id": run_id},
+                                )
+                                if accepted:
+                                    self.assertEqual(original(**turn_values), expected)
+                                else:
+                                    with self.assertRaisesRegex(
+                                        RuntimeError, "turn binding is missing"
+                                    ):
+                                        original(**turn_values)
+                            finally:
+                                preserved.backup(connection)
+                self.assertEqual(original(**captured), expected)
+            finally:
+                live._revoke_after_execution()
+
     def test_disabled_memory_consumes_v2_with_exact_postcommit_custody(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)

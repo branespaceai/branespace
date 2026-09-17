@@ -34,6 +34,7 @@ CAPABILITIES = (
     "connection.authorization.oauth.browser.launch",
     "connection.authorization.oauth.code.exchange",
     "connection.authorization.oauth.token.refresh",
+    "connection.authorization.oauth.client.setup",
 )
 CALLER = "ai.branespace.fixture.caller"
 PROVIDER = "ai.branespace.fixture.provider"

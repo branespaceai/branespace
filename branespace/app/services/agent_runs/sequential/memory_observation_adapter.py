@@ -210,16 +210,24 @@ class SequentialADR121MemoryObserveOwner:
         if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
             raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
         participant, operation_id = identities[0]
+        participant_snapshot = self._prepared_owner._participant_snapshot(participant)
+        metadata = (
+            participant if participant_snapshot is None else participant_snapshot._materialize()
+        )
         if (
             type(participant) is not PreparedMemoryObserveParticipant
-            or participant is not plan.participants[0]
-            or participant.binding.caller_plugin_id != self._identity.agent_provider_plugin_id
-            or participant.provider.provider_id != self._identity.memory_observe_provider_id
-            or participant.binding.digest != self._identity.memory_observe_binding_digest
-            or participant.binding.payload["memory_scope_digest"]
-            != self._identity.memory_scope_digest
+            or participant
+            is not (
+                plan.participants[0]
+                if participant_snapshot is None
+                else participant_snapshot.participant_token
+            )
+            or metadata.binding.caller_plugin_id != self._identity.agent_provider_plugin_id
+            or metadata.provider.provider_id != self._identity.memory_observe_provider_id
+            or metadata.binding.digest != self._identity.memory_observe_binding_digest
+            or metadata.binding.payload["memory_scope_digest"] != self._identity.memory_scope_digest
             or not _resolve_memory_observe_execution_profile(
-                participant=participant
+                participant=metadata
             ).persistence_admitted
         ):
             raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
@@ -245,7 +253,7 @@ class SequentialADR121MemoryObserveOwner:
         intent, outcome = _operation_fact_pair(
             self._event_reader,
             operation_id=operation_id,
-            participant=participant,
+            participant=metadata,
             parent_operation_id=parent_operation_id,
         )
         lane_state = _observe_lane_state(

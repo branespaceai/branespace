@@ -53,5 +53,20 @@
   ],
   "streams": [],
   "migrations": [],
-  "settings_schema": {}
+  "settings_schema": {},
+  "semantic_facets": [
+    {
+      "facet_id": "message.text",
+      "stable_brane_type": "core.message",
+      "version_brane_type": "core.message",
+      "has_version_relation_type": null,
+      "material_kind": "text",
+      "material_selector": "/text",
+      "representation_recipe_id": "message.text.v1",
+      "presentable_source_relation_type": "core.conversation.has_message"
+    }
+  ],
+  "relevance_routes": [
+    {"authority_mode_id": "local", "kind": "host_local_projection"}
+  ]
 }

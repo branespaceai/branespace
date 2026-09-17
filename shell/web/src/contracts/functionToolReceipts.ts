@@ -1,13 +1,15 @@
 import type { AgentSessionTurn, AgentSessionTurnState } from "./agentic";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "./functionTools";
 
 export function isFunctionToolSessionTurn(turn: AgentSessionTurn): boolean {
   return (
     turn.executionProfile === TEXT_FUNCTION_TOOLS ||
-    turn.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
+    turn.executionProfile === CONTEXTUAL_FUNCTION_TOOLS ||
+    turn.executionProfile === OPTIONAL_CONTEXT_FUNCTION_TOOLS
   );
 }
 

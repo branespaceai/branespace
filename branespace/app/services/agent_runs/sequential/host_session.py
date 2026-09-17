@@ -83,6 +83,8 @@ _OPERATIONS = frozenset(
     {
         "seal_base",
         "seal_transient",
+        "skill_catalog",
+        "skill_read",
         "emit_activity",
         "memory_recall",
         "model_inference",
@@ -133,6 +135,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         "_semantic_operation_count",
         "_session_id",
         "_transient_text",
+        "_skill_resources",
         "_web_search_callback",
         "_worker_generation_id",
     )
@@ -157,6 +160,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         image_generation_callback: SequentialImageGenerationCallback | None = None,
         web_search_callback: SequentialWebSearchCallback | None = None,
         activity_sink: _SequentialAgentActivitySink | None = None,
+        skill_resources=None,
     ) -> None:
         _require_host_collaborators(
             run=run,
@@ -196,6 +200,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._image_generation_callback = image_generation_callback
         self._web_search_callback = web_search_callback
         self._activity_sink = exact_activity_sink
+        self._skill_resources = skill_resources
         self._owner_thread_id = get_ident()
         self._bind_worker_execution(
             job_id=run.job_id,
@@ -318,6 +323,34 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
                 operation="seal_transient",
                 semantic_ordinal=operation_ordinal,
             )
+
+    def skill_catalog(self, *, operation_ordinal, payload):
+        return self._read_skill("skill_catalog", operation_ordinal, payload)
+
+    def read_skill_resource(self, *, operation_ordinal, payload):
+        return self._read_skill("skill_read", operation_ordinal, payload)
+
+    def _read_skill(self, operation, ordinal, payload):
+        self._begin_operation(operation, ordinal)
+        try:
+            if self._skill_resources is None:
+                raise ValueError("Skill resources are unavailable.")
+            callback = (
+                self._skill_resources.catalog
+                if operation == "skill_catalog"
+                else self._skill_resources.read
+            )
+            result = callback(_json_object(payload))
+            return self._finish_success(
+                operation=operation,
+                semantic_ordinal=ordinal,
+                role=None,
+                durable_ordinal=None,
+                requires_durable_currentness=False,
+                result=result,
+            )
+        except Exception:
+            self._finish_raised_protocol_failure(operation=operation, semantic_ordinal=ordinal)
 
     def recall_bound_memory(
         self,
@@ -1195,6 +1228,7 @@ class SequentialAgentWorkerHostSession(_SequentialHostExecutionCoordination):
         self._base_text = None
         self._memory_text = ()
         self._transient_text.clear()
+        self._skill_resources = None
         self._memory_move = None
 
     def __repr__(self) -> str:

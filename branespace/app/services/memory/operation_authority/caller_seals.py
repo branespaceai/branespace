@@ -8,8 +8,9 @@ from typing import NoReturn
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON,
     _ProfileScopedCallerEvidence,
+    _published_caller_evidence_coordinates,
+    _revalidate_published_caller_evidence,
     _revalidate_stored_caller_evidence,
-    _revalidate_stored_caller_evidence_structure,
     _unavailable,
     _validate_execution_identity_final_plan,
     _validate_final_plan,
@@ -44,6 +45,7 @@ class _FinalizedProfileCallerSeal:
         "__lock",
         "__participant_seals",
         "__plan",
+        "__published_evidence",
         "__state",
     )
 
@@ -73,6 +75,17 @@ class _FinalizedProfileCallerSeal:
         self.__binding = binding
         self.__authority_scope = authority_scope
         self.__plan = plan
+        self.__published_evidence = None
+        if identity_backed and evidence.profile == "sequential":
+            _validate_execution_identity_final_plan(
+                evidence=evidence,
+                execution_identity=execution_identity,
+                plan=plan,
+            )
+            self.__published_evidence = (
+                execution_identity._snapshot_for_plan(plan),
+                _published_caller_evidence_coordinates(evidence),
+            )
         self.__lock = RLock()
         self.__state = "live"
         participant_seal_type = (
@@ -156,19 +169,28 @@ class _FinalizedProfileCallerSeal:
             ):
                 raise _unavailable()
             evidence = self.__evidence
-        if evidence.profile == "sequential":
-            _revalidate_stored_caller_evidence_structure(evidence, execution_identity)
-        else:
+            published = self.__published_evidence
+        if evidence.profile != "sequential":
             _revalidate_stored_caller_evidence(evidence)
-        _validate_execution_identity_final_plan(
-            evidence=evidence,
-            execution_identity=execution_identity,
-            plan=plan,
-        )
+        if published is not None:
+            _revalidate_published_caller_evidence(
+                evidence=evidence,
+                execution_identity=execution_identity,
+                plan=plan,
+                snapshot=published[0],
+                coordinates=published[1],
+            )
+        else:
+            _validate_execution_identity_final_plan(
+                evidence=evidence,
+                execution_identity=execution_identity,
+                plan=plan,
+            )
         with self.__lock:
             if (
                 self.__state != "live"
                 or self.__evidence is not evidence
+                or self.__published_evidence is not published
                 or self.__execution_identity is not execution_identity
                 or self.__plan is not plan
             ):
@@ -208,6 +230,66 @@ class _FinalizedProfileCallerSeal:
             execution_identity=execution_identity,
             plan=plan,
         )
+
+    def _revalidate_coordination_structure(
+        self,
+        *,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
+        """Validate this complete retained lane without participants re-entering its owner."""
+        if type(plan) is PreparedMemoryRecallPlan:
+            caller_type = _FinalizedMemoryRecallCallerSeal
+            participant_type = _MemoryRecallParticipantCallerSeal
+        elif type(plan) is PreparedMemoryObservePlan:
+            caller_type = _FinalizedMemoryObserveCallerSeal
+            participant_type = _MemoryObserveParticipantCallerSeal
+        else:
+            raise _unavailable()
+        if (
+            type(self) is not caller_type
+            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+            or type(participant_seals) is not tuple
+            or any(type(seal) is not participant_type for seal in participant_seals)
+        ):
+            raise _unavailable()
+        with self.__lock:
+            if (
+                self.__state != "live"
+                or self.__execution_identity is not execution_identity
+                or self.__plan is not plan
+                or self.__participant_seals is not participant_seals
+            ):
+                raise _unavailable()
+            evidence = self.__evidence
+            participants = plan.participants
+        if type(participants) is not tuple or len(participants) != len(participant_seals):
+            raise _unavailable()
+        for ordinal, (participant, participant_seal) in enumerate(
+            zip(participants, participant_seals, strict=True)
+        ):
+            if not participant_seal._is_live_for_owner(
+                owner=self,
+                participant=participant,
+                ordinal=ordinal,
+            ):
+                raise _unavailable()
+        self._revalidate_execution_identity_and_seal_structure(
+            execution_identity=execution_identity,
+            plan=plan,
+        )
+        with self.__lock:
+            if (
+                self.__state != "live"
+                or self.__evidence is not evidence
+                or self.__execution_identity is not execution_identity
+                or self.__plan is not plan
+                or self.__participant_seals is not participant_seals
+                or plan.participants is not participants
+            ):
+                raise _unavailable()
 
     def _execution_identity_for_coordination(
         self,

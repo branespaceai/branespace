@@ -1,4 +1,4 @@
-import type { OAuthAuthorizationStatus, OAuthConnectionOperations, OAuthReview, OAuthTarget } from "../contracts/oauthConnections";
+import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthConnectionOperations, OAuthReview, OAuthTarget } from "../contracts/oauthConnections";
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 import { parseOAuthSetup } from "./oauthSetupResponses";
@@ -12,7 +12,7 @@ type Options<K extends keyof OAuthConnectionOperations> = Parameters<OAuthConnec
 
 export function createOAuthConnectionOperations(client: TrustedRouteClient, presenter?: {
   current(): { metadata: WebShellPresenterSessionMetadata; generation: string };
-  sign(review: OAuthReview, decision: "approve" | "deny"): Promise<Record<string, unknown>>;
+  sign(review: OAuthReview | OAuthClientSetupView, decision: "approve" | "deny"): Promise<Record<string, unknown>>;
 }): OAuthConnectionOperations {
   function identity() {
     if (presenter === undefined) throw new Error("OAuth presenter unavailable.");
@@ -49,12 +49,14 @@ export function createOAuthConnectionOperations(client: TrustedRouteClient, pres
         presenter: identity(), source_id: remoteSourceIdentity(options.sourceId),
         expected_source_revision: revision, consumer_class: consumer,
         replace_existing: remoteBoolean(options.replaceExisting),
+        ...(options.configureClient === undefined ? {} : { configure_client: remoteBoolean(options.configureClient) }),
       });
     },
     selectOAuthSetup(options: Options<"selectOAuthSetup">) {
       return setup("select", options, {
         presenter: identity(), request_id: remoteIdentity(options.requestId),
         option_id: remoteIdentity(options.optionId), allow_refresh: remoteBoolean(options.allowRefresh),
+        ...(options.clientSetupInput === undefined ? {} : { client_setup_input: options.clientSetupInput }),
       });
     },
     async decideOAuthSetup(options: Options<"decideOAuthSetup">) {

@@ -25,9 +25,11 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     ProviderContractSidecarResult,
     handler_ready_active_capabilities,
-    load_plugin_runtime_providers,
 )
 from branespace.app.services.plugin_runtime.dtos import ProviderHandlerReference
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _require_mounted_runtime_current,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.authority import ModelToolsAuthorityScope
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
@@ -78,6 +80,24 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
         document: SequentialAgentRunFunctionToolPresetDocument,
         _fresh_runtime: PluginRuntimeLoadingResult | None = None,
     ) -> None:
+        self._validated_current_observation(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            document=document,
+            _fresh_runtime=_fresh_runtime,
+        )
+
+    def _validated_current_observation(
+        self,
+        *,
+        home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        document: SequentialAgentRunFunctionToolPresetDocument,
+        _fresh_runtime: PluginRuntimeLoadingResult | None = None,
+    ) -> PreparedFunctionToolModel:
+        """Return detached current evidence after the ordinary exact comparison."""
         if mounted_runtime is not self.mounted_runtime:
             raise FunctionToolModelUnavailable("function_tool_model_stale")
         current = prepare_function_tool_model(
@@ -93,6 +113,7 @@ class PreparedFunctionToolModel(_ResolvedFunctionToolModel):
             or current != self
         ):
             raise FunctionToolModelUnavailable("function_tool_model_stale")
+        return current
 
 
 def prepare_function_tool_model(
@@ -102,6 +123,8 @@ def prepare_function_tool_model(
     mounted_runtime: MountedPluginRuntime,
     document: SequentialAgentRunFunctionToolPresetDocument,
     _fresh_runtime: PluginRuntimeLoadingResult | None = None,
+    _source_discovery=None,
+    _activation_candidates=None,
 ) -> PreparedFunctionToolModel:
     """Read one exact current model; never substitute a model, mode or binding.
 
@@ -124,14 +147,28 @@ def prepare_function_tool_model(
         with mounted_runtime.open_operation_scope() as scope:
             return scope._run_while_active(
                 lambda: _prepare_current(
-                    resolved_home, roots, mounted_runtime, document, _fresh_runtime
+                    resolved_home,
+                    roots,
+                    mounted_runtime,
+                    document,
+                    _fresh_runtime,
+                    _source_discovery,
+                    _activation_candidates,
                 )
             )
     except Exception:
         raise FunctionToolModelUnavailable("function_tool_model_unavailable") from None
 
 
-def _prepare_current(home, roots, mounted, document, fresh_runtime=None):
+def _prepare_current(
+    home,
+    roots,
+    mounted,
+    document,
+    fresh_runtime=None,
+    source_discovery=None,
+    activation_candidates=None,
+):
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if generation is None:
         raise ValueError
@@ -143,7 +180,14 @@ def _prepare_current(home, roots, mounted, document, fresh_runtime=None):
     contract = requirement["model_contract_id"]
     current = _resolve(generation, document, contract)
     if fresh_runtime is None:
-        fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+        fresh_runtime = _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=tuple(
+                item.provider_plugin_id for item in current.binding_context.bindings
+            ),
+        )
     fresh = _resolve(fresh_runtime, document, contract)
     if fresh != current:
         raise ValueError
@@ -153,6 +197,8 @@ def _prepare_current(home, roots, mounted, document, fresh_runtime=None):
         runtime_snapshot=fresh_runtime,
         provider_id=document.model_provider_id,
         model_id=document.model_id,
+        _source_discovery=source_discovery,
+        _activation_candidates=activation_candidates,
     )
     authority = fresh.authority_scope.payload
     if (
@@ -175,7 +221,7 @@ def _prepare_current(home, roots, mounted, document, fresh_runtime=None):
         raise ValueError
     if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
         raise ValueError
-    # Keep the actual mounted handler, not a callable from the fresh inspection.
+    # Keep the actual mounted handler and detached current role evidence.
     return PreparedFunctionToolModel(
         current.provider,
         current.provider_activation,

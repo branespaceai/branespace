@@ -25,8 +25,11 @@ class _EqualityEvasiveModuleName(str):
         del prefix, args
         return False
 
+    def partition(self, separator: str):
+        raise AssertionError("A module-name subclass must not control root matching")
 
-class _CountingModulePrefixes:
+
+class _CountingModuleRoots:
     def __init__(self, values: frozenset[str]) -> None:
         self._values = values
         self.probes = 0
@@ -37,35 +40,61 @@ class _CountingModulePrefixes:
 
 
 class PluginRuntimeSnapshotImportTests(unittest.TestCase):
-    def test_exact_owned_name_work_depends_on_name_depth_not_owned_name_count(
+    def test_exact_owned_name_needs_one_probe_regardless_of_name_depth_or_owner_count(
         self,
     ) -> None:
-        prefixes = _CountingModulePrefixes(
+        roots = _CountingModuleRoots(
             frozenset(
                 {
                     *(f"runtime_cleanup_owned_{index}" for index in range(4_096)),
                     "runtime_cleanup_target",
-                    "runtime_cleanup_target.package",
                 }
             )
         )
 
         self.assertFalse(
             runtime_imports.exact_module_name_is_owned(
-                "runtime_cleanup_unrelated.deep.module",
-                prefixes,
+                "runtime_cleanup_unrelated" + ".deep" * 64,
+                roots,
             )
         )
-        self.assertLessEqual(prefixes.probes, 3)
+        self.assertEqual(roots.probes, 1)
 
-        prefixes.probes = 0
+        roots.probes = 0
         self.assertTrue(
             runtime_imports.exact_module_name_is_owned(
-                "runtime_cleanup_target.package.child",
-                prefixes,
+                "runtime_cleanup_target" + ".child" * 64,
+                roots,
             )
         )
-        self.assertLessEqual(prefixes.probes, 2)
+        self.assertEqual(roots.probes, 1)
+
+    def test_root_ownership_matches_complete_parent_prefix_ownership(self) -> None:
+        owners = ("plugin.child.entry", "second", "third.deep.helper")
+        roots = frozenset(name.partition(".")[0] for name in owners)
+        prefixes = {
+            ".".join(parts[:index])
+            for owner in owners
+            for parts in (owner.split("."),)
+            for index in range(1, len(parts) + 1)
+        }
+
+        def previous(name):
+            while name:
+                if name in prefixes:
+                    return True
+                name, separator, _ = name.rpartition(".")
+                if not separator:
+                    return False
+            return False
+
+        for root in ("", "plugin", "plugin_extra", "second", "third", "unrelated"):
+            for suffix in ("", ".", ".child", ".child.entry", "..odd", ".deep" * 64):
+                name = root + suffix
+                with self.subTest(name=name):
+                    self.assertEqual(
+                        runtime_imports.exact_module_name_is_owned(name, roots), previous(name)
+                    )
 
     def test_scope_restores_preexisting_identities_and_keeps_only_unrelated_new_modules(
         self,

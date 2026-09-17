@@ -341,7 +341,8 @@ async def post_plugin_install(
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin install was rejected.")
     reconciliation = runtime_reconciliation(
-        required=projection.release_replaced,
+        required=projection.release_replaced
+        and _plugin_runtime_change(services, validated_plugin_id),
         services=services,
     )
     if reconciliation == "managed_reconnect":
@@ -418,7 +419,7 @@ async def post_plugin_lifecycle_change(
     except PluginLifecycleCommandRejected:
         raise_http_error(422, f"Plugin {operation} was rejected.")
     reconciliation = runtime_reconciliation(
-        required=projection.changed,
+        required=projection.changed and _plugin_runtime_change(services, validated_plugin_id),
         services=services,
     )
     if reconciliation == "managed_reconnect":
@@ -459,7 +460,9 @@ async def post_plugin_activate(
     except PluginLifecycleCommandRejected:
         raise_http_error(422, "Plugin activation was rejected.")
     reconciliation = runtime_reconciliation(
-        required=projection.activated and not projection.already_activated,
+        required=projection.activated
+        and not projection.already_activated
+        and _plugin_runtime_change(services, validated_plugin_id),
         services=services,
     )
     if reconciliation == "managed_reconnect":
@@ -480,6 +483,11 @@ def require_plugin_lifecycle_command(services: HttpServices) -> PluginLifecycleC
     if command is None:
         raise_http_error(503, "Plugin lifecycle command service was not configured.")
     return command
+
+
+def _plugin_runtime_change(services, plugin_id):
+    endpoint = services.skill_management_endpoint
+    return endpoint is None or endpoint.requires_runtime_reconciliation(plugin_id)
 
 
 def runtime_reconciliation(

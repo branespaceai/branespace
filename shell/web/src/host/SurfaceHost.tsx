@@ -1,3 +1,5 @@
+import type { MemoryRebuildOperations } from "../contracts/memoryRebuild";
+import type { FeedbackOperations } from "../contracts/feedback";
 import {
   Show,
   createEffect,
@@ -25,6 +27,9 @@ import type { ConnectionOperations } from "../contracts/connections";
 import type { RemoteToolOperations } from "../contracts/remoteTools";
 import type { FunctionToolProfileOperations } from "../contracts/functionTools";
 import type { FunctionToolGrantOperations } from "../contracts/functionToolGrants";
+import type { OpenFunctionToolProfileDetails } from "../contracts/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../contracts/agenticRunDefaults";
+import type { SystemModuleOpenRequest } from "../composition/systemModules";
 import type { DomainRecordAuthorityOperations } from "../contracts/domainRecordAuthorities";
 import type { RelevanceAuthorizationOperations } from "../contracts/relevanceAuthorizations";
 import type {
@@ -49,11 +54,13 @@ import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 
 interface SurfaceHostProps {
   pluginSettings: PluginSettingsOperations | undefined;
+  memoryRebuilds?: MemoryRebuildOperations;
   pluginLifecycle: PluginLifecycleOperations | undefined;
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
   agenticHost: AgenticHostOperations | undefined;
   domainRecords?: DomainRecordOperations | undefined;
   spatialSemanticRecords?: SpatialSemanticRecordOperations | undefined;
+  feedback?: FeedbackOperations | undefined;
   onboarding: (OnboardingOperations & PluginLifecycleOperations) | undefined;
   pluginRegistries: PluginRegistryOperations | undefined;
   pluginViews?: PluginViewOperations | undefined;
@@ -68,6 +75,7 @@ interface SurfaceHostProps {
   workspaceCommands?: TrustedCommandOperations | undefined;
   workspaceAuthorityState?: "active" | "locked" | "suspended";
   systemModules?: readonly BundledSystemModuleRegistration[];
+  agenticRunDefaults?: AgenticRunDefaultsSource;
 }
 
 type ShellTheme = "dark" | "light" | "system" | "windows98";
@@ -116,6 +124,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     });
   const [systemSectionRequest, setSystemSectionRequest] =
     createSignal<SystemSectionRequest>();
+  const [moduleRequest, setModuleRequest] = createSignal<SystemModuleOpenRequest>();
+  const [moduleNavigationUnavailable, setModuleNavigationUnavailable] = createSignal(false);
   const [onboardingRequest, setOnboardingRequest] = createSignal<number>();
   const [coreConfigurationRevision, setCoreConfigurationRevision] = createSignal(0);
   const [relevanceAuthorizationRevision, setRelevanceAuthorizationRevision] =
@@ -149,6 +159,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let systemDialog: HTMLDialogElement | undefined;
   let systemMenu: HTMLDetailsElement | undefined;
   let systemSummary: HTMLElement | undefined;
+  let profileDetailsOrigin: HTMLElement | undefined;
+  let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
+  let disposed = false;
+  let moduleSettingsOrigin: HTMLElement | undefined;
+  let moduleRequestId = 0;
   let themeMenu: HTMLDetailsElement | undefined;
   let removePopupMenuListeners: () => void = () => {};
   let removeSystemThemeListener: () => void = () => {};
@@ -173,6 +188,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       preference.removeEventListener?.("change", update);
   });
   onCleanup(() => {
+    disposed = true;
+    finishProfileDetails("cancelled");
     removePopupMenuListeners();
     removeSystemThemeListener();
     if (documentThemeBeforeMount === null) {
@@ -224,22 +241,80 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   }
 
   function openSystemSection(section: SystemSection): void {
+    finishProfileDetails("cancelled");
+    profileDetailsOrigin = undefined;
     systemSectionRequestId += 1;
     setSystemSectionRequest({ id: systemSectionRequestId, section });
     setSystemOpen(true);
     closeSystemMenu();
   }
 
+  const openFunctionToolProfileDetails: OpenFunctionToolProfileDetails = (target) => {
+    if (disposed || props.workspaceAuthorityState === "locked" ||
+        props.workspaceAuthorityState === "suspended") return Promise.resolve("cancelled");
+    finishProfileDetails("cancelled");
+    const authority = props.workspaceCommands ?? props.agenticHost;
+    const profiles = props.functionToolProfiles;
+    const grants = props.functionToolGrants;
+    const authorityState = props.workspaceAuthorityState;
+    const completion = new Promise<"closed" | "cancelled">((resolve) => {
+      completeProfileDetails = (outcome) => resolve(
+        !disposed && authority === (props.workspaceCommands ?? props.agenticHost) &&
+        profiles === props.functionToolProfiles && grants === props.functionToolGrants &&
+        authorityState === props.workspaceAuthorityState ? outcome : "cancelled",
+      );
+    });
+    profileDetailsOrigin =
+      document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    setSystemSectionRequest({
+      id: ++systemSectionRequestId,
+      section: "profiles",
+      profileDetails: { ...target },
+    });
+    setSystemOpen(true);
+    closeSystemMenu();
+    return completion;
+  };
+
+  function finishProfileDetails(outcome: "closed" | "cancelled"): void {
+    const complete = completeProfileDetails;
+    completeProfileDetails = undefined;
+    complete?.(outcome);
+  }
+
+  function openAgenticSettings(): void {
+    moduleSettingsOrigin = systemOpen()
+      ? profileDetailsOrigin ?? systemSummary
+      : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    closeSystemSettings(false);
+    setModuleNavigationUnavailable(false);
+    setModuleRequest({
+      id: ++moduleRequestId,
+      moduleId: "ai.branespace.shell.agentic-settings",
+      contributionId: "settings",
+    });
+  }
+
   function openOnboardingWizard(): void {
+    finishProfileDetails("cancelled");
+    profileDetailsOrigin = undefined;
+    setSystemSectionRequest(undefined);
     onboardingRequestId += 1;
     setOnboardingRequest(onboardingRequestId);
     setSystemOpen(false);
     closeSystemMenu();
   }
 
-  function closeSystemSettings(): void {
+  function closeSystemSettings(restoreFocus = true): void {
+    if (!systemOpen()) return;
     setSystemOpen(false);
-    window.setTimeout(() => systemSummary?.focus(), 0);
+    const origin = profileDetailsOrigin;
+    profileDetailsOrigin = undefined;
+    setSystemSectionRequest(undefined);
+    finishProfileDetails("closed");
+    if (restoreFocus) window.setTimeout(() => {
+      if (!disposed && !systemOpen()) (origin?.isConnected ? origin : systemSummary)?.focus();
+    }, 0);
   }
 
   function selectTheme(next: ShellTheme): void {
@@ -273,6 +348,18 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       }}
     >
       {props.recoveryRegion}
+      <Show when={moduleNavigationUnavailable()}>
+        <div class="status-message" role="alert">
+          Agentic Engine settings are unavailable. Check the module's status in System → Modules.
+          <button
+            type="button"
+            class="system-action"
+            onClick={() => setModuleNavigationUnavailable(false)}
+          >
+            Dismiss
+          </button>
+        </div>
+      </Show>
       <header class="product-toolbar">
         <div class="product-brand" aria-label="Branespace">
           <img
@@ -444,13 +531,22 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               </details>
 
               <SystemModuleHost
+                moduleRequest={moduleRequest()}
+                onModuleRequestUnavailable={() => {
+                  moduleSettingsOrigin = undefined;
+                  setModuleNavigationUnavailable(true);
+                }}
                 registrations={props.systemModules ?? []}
                 inventory={moduleInventoryState().inventory}
                 inventoryError={moduleInventoryState().error}
                 inventoryLoading={moduleInventoryState().loading}
                 safeMode={workspaceState().safeMode}
                 onRequestCloseMenu={closeSystemMenu}
-                onRequestRestoreFocus={() => systemSummary?.focus()}
+                onRequestRestoreFocus={() => {
+                  const origin = moduleSettingsOrigin;
+                  moduleSettingsOrigin = undefined;
+                  (origin?.isConnected ? origin : systemSummary)?.focus();
+                }}
               />
 
               <details class="system-menu__submenu system-menu__about">
@@ -506,6 +602,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             spatialSemanticRecords={
               props.workspaceCommands ?? props.spatialSemanticRecords
             }
+            feedback={props.workspaceCommands ?? props.feedback}
             compactControls
             onActivate={() => undefined}
             onArchiveDialogClose={() =>
@@ -514,6 +611,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             onOpenRelevancePermissions={() =>
               openSystemSection("permissions")
             }
+            onOpenFunctionToolProfileDetails={openFunctionToolProfileDetails}
+            onOpenAgenticSettings={openAgenticSettings}
+            agenticRunDefaults={props.agenticRunDefaults}
             onUtilityStateChange={setWorkspaceState}
             showViewMenu={false}
             spatialEnabledByDefault
@@ -547,8 +647,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           event.preventDefault();
           closeSystemSettings();
         }}
-        onClose={() => {
-          if (systemOpen()) setSystemOpen(false);
+        onClose={(event) => {
+          if (!event.currentTarget.open && systemOpen()) closeSystemSettings();
         }}
         onClick={(event) => {
           if (event.target === event.currentTarget) closeSystemSettings();
@@ -561,12 +661,15 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       >
         <SystemSurface
           agenticHost={props.agenticHost}
+          agenticRunDefaults={props.agenticRunDefaults}
+          onOpenAgenticSettings={openAgenticSettings}
           compositionPresets={props.onboarding}
           coreConfigurationRevision={coreConfigurationRevision()}
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
           pluginSettings={props.pluginSettings}
+          memoryRebuilds={props.memoryRebuilds}
           pluginRegistries={props.pluginRegistries}
           connections={props.connections}
           remoteTools={props.remoteTools}

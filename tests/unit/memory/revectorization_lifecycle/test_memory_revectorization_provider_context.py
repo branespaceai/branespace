@@ -4,6 +4,7 @@ import base64
 import struct
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -341,6 +342,39 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
         self.assertNotIn(JOB_ID, rendered)
         self.assertNotIn(SOURCE_VECTOR_DIGEST, rendered)
         harness.controller.freeze()
+
+    def test_cloud_batch_keeps_exact_authority_and_normal_credential_resolution(self) -> None:
+        child = _embedding_child()
+        binding = replace(
+            child.binding, provider_class="cloud_api", data_egress_class="external_provider"
+        )
+        authority = ModelEmbeddingAuthorityScope.from_parts(
+            provider_id=binding.provider_id,
+            provider_plugin_id=binding.provider_plugin_id,
+            provider_class=binding.provider_class,
+            model_id=binding.model_id,
+            vector_space_digest=binding.vector_space_digest,
+            data_egress_class=binding.data_egress_class,
+            connection_type_id=binding.connection_type_id,
+        )
+        cloud_child = replace(child, binding=binding, authority_scope=authority)
+        with patch(__name__ + "._embedding_child", return_value=cloud_child):
+            harness = _Harness()
+
+        def invoke(**kwargs):
+            self.assertIs(kwargs["child"], cloud_child)
+            self.assertIsNone(kwargs["vault"])
+            self.assertIsNone(kwargs["pre_provider_revalidation"]())
+            return _successful_embedding_result(1)
+
+        with patch.object(
+            provider_context, "_invoke_presealed_model_embedding", side_effect=invoke
+        ):
+            harness.context.provider_database.with_transaction(harness.confirmation_work)
+            result = harness.context.embed_documents(text_inputs=("public test memory",))
+            harness.context.provider_database.with_transaction(harness.confirmation_work)
+        self.assertEqual(result.float_vectors, ((1.0, 1.0),))
+        self.assertIsNone(harness.controller.freeze().failure_state)
 
     def test_source_confirmation_must_commit_before_every_embedding_batch(self) -> None:
         harness = _Harness()

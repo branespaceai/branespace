@@ -114,6 +114,7 @@ export interface ParsedResult {
 }
 
 export interface ParsedFederation {
+  readonly focusVersionId?: string;
   readonly state: SpatialRelevanceFederationState;
   readonly algorithmDigest: string;
   readonly routeIdentity: string;
@@ -121,7 +122,9 @@ export interface ParsedFederation {
 }
 
 export function parseFederation(value: unknown, expectedLimit: number): ParsedFederation {
+  const hasFocusVersion = typeof value === "object" && value !== null && "focus_version_id" in value;
   const record = exactRecord(value, [
+    ...(hasFocusVersion ? ["focus_version_id"] : []),
     "schema_id",
     "schema_version",
     "algorithm",
@@ -218,6 +221,7 @@ export function parseFederation(value: unknown, expectedLimit: number): ParsedFe
   return {
     state,
     algorithmDigest,
+    ...(record.focus_version_id == null ? {} : { focusVersionId: braneId(record.focus_version_id, "Relevance focus version") }),
     routeIdentity: routes.participating
       .map((route) => `${route.routeCoordinateDigest}:${route.requestRouteDigest}`)
       .join("\u0000"),
@@ -520,9 +524,18 @@ function parseResult(
   if (
     facet.sourcePluginId !== parentPlugin ||
     target.authorityId !== presentableParent.authorityId ||
-    !sourceLineage.some((item) => braneReferencesEqual(item.source, presentableParent)) ||
+    !(sourceLineage.length === 0 &&
+      braneReferencesEqual(target, presentableParent) &&
+      target.braneTypeId === target.versionBraneTypeId &&
+      target.braneId === target.versionBraneId) &&
+      !sourceLineage.some((item) => braneReferencesEqual(item.source, presentableParent)) ||
     contributions.some((item) =>
-      !braneReferencesEqual(item.presentableParent, presentableParent)
+      !braneReferencesEqual(item.presentableParent, presentableParent) ||
+      (item.sourceLineage.length === 0 && !(
+        braneReferencesEqual(item.target, item.presentableParent) &&
+        item.target.braneTypeId === item.target.versionBraneTypeId &&
+        item.target.braneId === item.target.versionBraneId
+      ))
     )
   ) {
     throw new TypeError("Relevance result source identity is inconsistent.");
@@ -759,7 +772,7 @@ function parseFacet(value: unknown): FacetReference {
 }
 
 function parseSourceLineage(value: unknown): readonly SourceLineage[] {
-  return array(value, MAX_LINEAGE_ITEMS, "Relevance source lineage", 1)
+  return array(value, MAX_LINEAGE_ITEMS, "Relevance source lineage", 0)
     .map((item) => {
       const record = exactRecord(
         item,

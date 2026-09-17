@@ -128,8 +128,18 @@ class OAuthPublicMetadataAdapter:
             or value["membrane_id"] != OAUTH_PUBLIC_METADATA_MEMBRANE_ID
             or type(value["membrane_revision"]) is not int
             or value["membrane_revision"] != OAUTH_PUBLIC_METADATA_MEMBRANE_REVISION
-            or value["request_schema_digest"] != OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST
-            or value["result_schema_digest"] != OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST
+            or (value["request_schema_digest"], value["result_schema_digest"])
+            not in (
+                (
+                    OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
+                    OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,
+                ),
+                # Decode the exact descriptor pair already present in canonical events.
+                (
+                    "sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
+                    "sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
+                ),
+            )
         ):
             raise OAuthContractValidationError("oauth_metadata_adapter_descriptor_invalid")
         for name, item in value.items():

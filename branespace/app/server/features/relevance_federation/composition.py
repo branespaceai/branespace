@@ -12,6 +12,7 @@ from branespace.app.services.relevance.authorization_ceremony import (
 from branespace.app.services.relevance.coordinator import (
     RelevanceCoordinationLaneState,
     RelevanceCoordinationResult,
+    RelevanceLanePreparationState,
 )
 from branespace.app.services.relevance.federation import RelevanceFederationState
 from branespace.app.services.relevance.maintenance_authorization_ceremony import (
@@ -24,6 +25,7 @@ from branespace.surfaces.http.features.relevance_federation.contracts import (
     RelevanceAuthorizationEndpointUnavailable,
     RelevanceAuthorizationListProjection,
     RelevanceAuthorizationRouteProjection,
+    RelevanceFederationEndpointNeedsAttention,
     RelevanceFederationEndpointNoEnabledRoutes,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointProjection,
@@ -105,12 +107,22 @@ class AppRelevanceFederationEndpoint:
             if lane.state is RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
         )
         if not accepted_lanes:
+            if any(
+                lane.reason_code == RelevanceLanePreparationState.INDEXING_NEEDS_ATTENTION.value
+                for lane in enabled_lanes
+            ):
+                raise RelevanceFederationEndpointNeedsAttention
             if all(lane.reason_code == _SCOPED_GRANT_UNAVAILABLE for lane in enabled_lanes):
                 raise RelevanceFederationEndpointPermissionNeeded
             raise RelevanceFederationEndpointUnavailable
         if result.federation.state is RelevanceFederationState.UNAVAILABLE:
             raise RelevanceFederationEndpointUnavailable
-        return RelevanceFederationEndpointProjection(payload=result.federation.payload)
+        return RelevanceFederationEndpointProjection(
+            payload=result.federation.payload,
+            focus_version_id=accepted_lanes[0].request.payload["focus"][
+                "conversation_version_brane_id"
+            ],
+        )
 
     def inspect_authorizations(
         self,
@@ -276,9 +288,7 @@ class AppRelevanceFederationEndpoint:
                     destination_id=route.destination_id,
                     data_egress_class=route.data_egress_class,
                     embedding_recipient_id=route.embedding_recipient_id,
-                    embedding_data_egress_class=(
-                        route.embedding_data_egress_class
-                    ),
+                    embedding_data_egress_class=(route.embedding_data_egress_class),
                     embedding_target_digest=route.embedding_target_digest,
                     embedding_binding_digest=route.embedding_binding_digest,
                 )

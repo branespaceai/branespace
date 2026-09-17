@@ -13,15 +13,21 @@ import uuid
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event, current_thread
 
 from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
+from branespace.app.services.agent_sessions.function_tool_preparation import (
+    FunctionToolRunRolesToolsChanged,
+    PreparedFunctionToolRunRoles,
+)
 from branespace.app.services.agent_tools.function_tool_leaf_authority import (
     prepared_function_tool_leaves,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
 )
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
@@ -38,7 +44,8 @@ from branespace.kernel.domain.agent_tools.authority import ToolUseAuthorityScope
 from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import validate_preset_revision
 from branespace.kernel.domain.agents.sequential_session_metadata import (
-    sequential_function_tool_context_egress_scope,
+    SequentialAgentRunBinding,
+    sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
@@ -77,6 +84,10 @@ _MAX_SNAPSHOTS = 16
 
 class FunctionToolAuthorityUnavailable(RuntimeError):
     """Content-free failed preparation or command, never a tool settlement."""
+
+
+class FunctionToolAuthorityToolsChanged(FunctionToolAuthorityUnavailable):
+    """The saved catalog lineage requires Profile review, not another grant."""
 
 
 class FunctionToolAuthorityConflict(FunctionToolAuthorityUnavailable):
@@ -136,6 +147,17 @@ class _Snapshot:
     deadline: float
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _DetachedFunctionToolGrantReview:
+    """Reviewed grant data only; no preparation, pin, handler or Run custody."""
+
+    home: Path
+    preset_id: str
+    preset_revision: str
+    snapshot: _Snapshot
+    owner_thread: object
+
+
 class FunctionToolProfileAuthority:
     """One host-affine prepared Profile; bounded immutable requirement snapshots.
 
@@ -159,16 +181,118 @@ class FunctionToolProfileAuthority:
                 or type(computer) is not SequentialRunComputerResourcePreparation
             ):
                 raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
-            self._profile, self._computer = profile, computer
-            self._memory = memory
-            self._clock = monotonic
-            self._owner_thread = current_thread()
-            self._closed = Event()
-            self._busy = False
-            self._snapshots: dict[str, _Snapshot] = {}
-            self._binding = profile.bind(computer=computer, memory=memory)
-            self._memory_children = self._read_memory_children()
-            self._requirements = self._derive()
+            self._initialize(
+                profile,
+                computer,
+                memory,
+                monotonic,
+                profile.bind(computer=computer, memory=memory),
+            )
+
+    @classmethod
+    def from_initial_consent(cls, prepared, *, monotonic=time.monotonic):
+        """Check consent custody once and use its exact already constructed binding."""
+        from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+            PreparedFunctionToolInitialConsent,
+        )
+
+        with _boundary():
+            if type(prepared) is not PreparedFunctionToolInitialConsent:
+                raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
+            prepared.require_current()
+            authority = cls.__new__(cls)
+            authority._initialize(
+                prepared.profile, prepared.computer, prepared.memory, monotonic, prepared.binding
+            )
+            return authority
+
+    @classmethod
+    def from_prepared_roles(cls, roles: PreparedFunctionToolRunRoles, *, monotonic=time.monotonic):
+        """Reuse exact local role metadata; inspection still revalidates before publication."""
+        with _boundary():
+            if type(roles) is not PreparedFunctionToolRunRoles:
+                raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
+
+            def construct():
+                roles._require_context_current()
+                authority = cls.__new__(cls)
+                authority._initialize(
+                    roles.profile, roles.computer, roles.memory, monotonic, roles.binding
+                )
+                return authority
+
+            return roles._scope._run_while_active(construct)
+
+    def _initialize(self, profile, computer, memory, monotonic, binding):
+        if (
+            type(profile) is not PreparedFunctionToolProfile
+            or type(computer) is not SequentialRunComputerResourcePreparation
+            or type(binding) is not SequentialAgentRunBinding
+        ):
+            raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
+        self._initialize_metadata(
+            profile.home, profile.record.preset_id, profile.record.revision, monotonic
+        )
+        self._profile, self._computer, self._memory = profile, computer, memory
+        self._binding = binding
+        self._memory_children = self._read_memory_children()
+        self._requirements = self._derive()
+
+    def _initialize_metadata(self, home, preset_id, preset_revision, monotonic):
+        self._home, self._preset_id, self._preset_revision = home, preset_id, preset_revision
+        self._clock = monotonic
+        self._owner_thread = current_thread()
+        self._closed = Event()
+        self._busy = False
+        self._snapshots: dict[str, _Snapshot] = {}
+        self._profile = self._computer = self._memory = self._binding = None
+        self._memory_children = None
+        self._requirements = ()
+
+    def _detach_review(self, snapshot_id):
+        with self._entry():
+            snapshot = self._snapshots[snapshot_id]
+            self._require_deadline(snapshot)
+            return _DetachedFunctionToolGrantReview(
+                self._home,
+                self._preset_id,
+                self._preset_revision,
+                snapshot,
+                self._owner_thread,
+            )
+
+    @classmethod
+    def _from_detached_review(cls, review, *, monotonic):
+        """Permit only old-key revocation and completed-command inspection."""
+        with _boundary():
+            if (
+                type(review) is not _DetachedFunctionToolGrantReview
+                or review.owner_thread is not current_thread()
+            ):
+                raise ValueError
+            authority = cls.__new__(cls)
+            authority._initialize_metadata(
+                review.home, review.preset_id, review.preset_revision, monotonic
+            )
+            authority._require_deadline(review.snapshot)
+            authority._snapshots[review.snapshot.identity] = review.snapshot
+            return authority
+
+    def _adopt_review(self, review):
+        """Join fresh roles to exactly the reviewed requests; retain old CAS/deadline."""
+        with self._entry():
+            if (
+                type(review) is not _DetachedFunctionToolGrantReview
+                or review.owner_thread is not self._owner_thread
+                or (review.home, review.preset_id, review.preset_revision)
+                != (self._home, self._preset_id, self._preset_revision)
+                or self._profile is None
+                or tuple(_reviewed_requirement(item) for item in self._requirements)
+                != tuple(_reviewed_requirement(item) for item in review.snapshot.requirements)
+            ):
+                raise FunctionToolAuthorityConflict("tool_profile_review_changed")
+            self._require_deadline(review.snapshot)
+            self._snapshots[review.snapshot.identity] = review.snapshot
 
     def inspect(self) -> FunctionToolGrantInspection:
         with self._entry(), self._profile.mounted_runtime.open_operation_scope() as operation:
@@ -203,8 +327,8 @@ class FunctionToolProfileAuthority:
         self._snapshots[snapshot.identity] = snapshot
         return FunctionToolGrantInspection(
             snapshot.identity,
-            self._profile.record.preset_id,
-            self._profile.record.revision,
+            self._preset_id,
+            self._preset_revision,
             self._binding.digest,
             tuple(item.view for item in snapshot.requirements),
             max(0, math.floor(snapshot.deadline - self._now())),
@@ -223,7 +347,7 @@ class FunctionToolProfileAuthority:
             snapshot, requirements = self._select(
                 "revoke",
                 {
-                    "expected_preset_revision": self._profile.record.revision,
+                    "expected_preset_revision": self._preset_revision,
                     "requirement_id": requirement_id,
                 },
             )
@@ -231,7 +355,7 @@ class FunctionToolProfileAuthority:
             if requirement.role != "leaf_effect":
                 raise FunctionToolAuthorityUnavailable("tool_profile_dependency_not_remote_leaf")
             result = query_function_tool_leaf_dependents(
-                home=self._profile.home,
+                home=self._home,
                 grant=requirement.grant,
                 limit=limit,
                 after_preset_id=after_preset_id,
@@ -260,6 +384,24 @@ class FunctionToolProfileAuthority:
                 return operation._run_while_active(
                     lambda: self._mutate("authorize_all", command_origin, idempotency_key, payload)
                 )
+
+    def _completed_authorize_all(
+        self,
+        *,
+        grant_requirements_snapshot_id,
+        expected_preset_revision,
+        idempotency_key,
+        command_origin,
+    ):
+        """Read the original command before reacquiring any live preparation."""
+        _admit("authorize_all", command_origin)
+        with self._entry():
+            payload = self._payload(
+                expected_preset_revision, snapshot_id=grant_requirements_snapshot_id
+            )
+            if self._completed("authorize_all", command_origin, idempotency_key, payload):
+                return self._result("authorize_all", expected_preset_revision, True)
+            return None
 
     def revoke(
         self,
@@ -377,7 +519,7 @@ class FunctionToolProfileAuthority:
 
     def _select(self, action, payload):
         self._expire()
-        if payload["expected_preset_revision"] != self._profile.record.revision:
+        if payload["expected_preset_revision"] != self._preset_revision:
             raise FunctionToolAuthorityConflict("tool_profile_revision_conflict")
         if action == "authorize_all":
             snapshot = self._snapshots.get(payload["snapshot_id"])
@@ -457,7 +599,10 @@ class FunctionToolProfileAuthority:
 
         for role, authority in (
             ("model_tools", model.authority_scope),
-            ("conversation_context", sequential_function_tool_context_egress_scope(self._binding)),
+            (
+                "conversation_context",
+                sequential_function_tool_context_egress_scope_v4(self._binding),
+            ),
         ):
             append(
                 role,
@@ -564,11 +709,12 @@ class FunctionToolProfileAuthority:
         )
 
     def _require_current(self):
-        if (
-            self._closed.is_set()
-            or self._profile.bind(computer=self._computer, memory=self._memory) != self._binding
-            or self._read_memory_children() != self._memory_children
-        ):
+        if self._closed.is_set() or self._profile is None:
+            raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
+        self._profile.require_binding_current(
+            self._binding, computer=self._computer, memory=self._memory
+        )
+        if self._read_memory_children() != self._memory_children:
             raise FunctionToolAuthorityUnavailable("tool_profile_authority_stale")
 
     def _payload(self, revision, **selectors):
@@ -577,7 +723,7 @@ class FunctionToolProfileAuthority:
             if name != "expected_grant_revision":
                 require_correlation_id(value)
         return {
-            "preset_id": self._profile.record.preset_id,
+            "preset_id": self._preset_id,
             "expected_preset_revision": revision,
             **selectors,
         }
@@ -593,13 +739,11 @@ class FunctionToolProfileAuthority:
         return scope, command_idempotency_request_digest(scope=scope, payload=payload)
 
     def _result(self, action, revision, duplicate):
-        return FunctionToolAuthorityMutationResult(
-            self._profile.record.preset_id, revision, action, duplicate
-        )
+        return FunctionToolAuthorityMutationResult(self._preset_id, revision, action, duplicate)
 
     @property
     def _database(self):
-        return database_path(self._profile.home)
+        return database_path(self._home)
 
     def _now(self):
         value = self._clock()
@@ -648,6 +792,13 @@ def _admit(action, origin):
         raise FunctionToolAuthorityUnavailable("tool_profile_grant_command_denied") from None
 
 
+def _reviewed_requirement(requirement):
+    return (
+        requirement.request,
+        replace(requirement.view, requirement_id="", grant_status="missing", grant_revision=None),
+    )
+
+
 @contextmanager
 def _boundary():
     try:
@@ -656,5 +807,7 @@ def _boundary():
         raise
     except TransactionOutcomeUnknownError:
         raise FunctionToolAuthorityOutcomeUnknown("tool_profile_grant_outcome_unknown") from None
+    except FunctionToolProfileToolsChanged, FunctionToolRunRolesToolsChanged:
+        raise FunctionToolAuthorityToolsChanged("profile_tools_changed") from None
     except Exception:
         raise FunctionToolAuthorityUnavailable("tool_profile_authority_unavailable") from None

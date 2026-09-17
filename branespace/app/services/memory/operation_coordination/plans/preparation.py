@@ -8,6 +8,7 @@ from branespace.app.services.memory.operation_contracts.bindings import (
     derive_memory_recall_binding,
 )
 from branespace.app.services.memory.operation_coordination.plans.currentness import (
+    _discover_memory_provider_sources,
     _MemoryProviderRuntimeCurrentness,
     _MemoryRetentionInferenceCurrentness,
     _profile_memory_runtime_evidence,
@@ -54,6 +55,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 
 
 def prepare_memory_observe_participant(
@@ -620,11 +622,15 @@ def _prepare_memory_observe_profile_participant(
     retention_currentness: _MemoryRetentionInferenceCurrentness | None,
     selection: MemoryObserveParticipantSelection,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> PreparedMemoryObserveParticipant:
+    if _source_discovery is None:
+        _source_discovery = _discover_memory_provider_sources(provider_currentness)
     evidence = _profile_memory_runtime_evidence(
         runtime_snapshot=runtime_snapshot,
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     _revalidate_profile_dependencies(
         home=home,
@@ -635,6 +641,7 @@ def _prepare_memory_observe_profile_participant(
         owner_activation=evidence.provider_activation,
         dependency=selection.dependency,
         sealed_embedding_binding=sealed_embedding_binding,
+        _source_discovery=_source_discovery,
     )
     return _assemble_memory_observe_participant(
         selection=selection,
@@ -652,11 +659,15 @@ def _prepare_memory_recall_profile_participant(
     retention_currentness: _MemoryRetentionInferenceCurrentness | None,
     selection: MemoryRecallParticipantSelection,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> PreparedMemoryRecallParticipant:
+    if _source_discovery is None:
+        _source_discovery = _discover_memory_provider_sources(provider_currentness)
     evidence = _profile_memory_runtime_evidence(
         runtime_snapshot=runtime_snapshot,
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     _revalidate_profile_dependencies(
         home=home,
@@ -667,6 +678,7 @@ def _prepare_memory_recall_profile_participant(
         owner_activation=evidence.provider_activation,
         dependency=selection.dependency,
         sealed_embedding_binding=sealed_embedding_binding,
+        _source_discovery=_source_discovery,
     )
     return _assemble_memory_recall_participant(
         selection=selection,
@@ -684,11 +696,17 @@ def _require_prepared_memory_profile_participant_current(
     retention_currentness: _MemoryRetentionInferenceCurrentness | None,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     sealed_embedding_binding: ModelEmbeddingOperationBindingContext | None,
+    _source_discovery: SourcePluginDiscovery | None = None,
 ) -> None:
+    # This whole reconstruction is callback-free. A caller may supply only its
+    # own fresh discovery from the same validation boundary, never sealed state.
+    if _source_discovery is None:
+        _source_discovery = _discover_memory_provider_sources(provider_currentness)
     evidence = _profile_memory_runtime_evidence(
         runtime_snapshot=runtime_snapshot,
         caller_activation=caller_activation,
         provider_currentness=provider_currentness,
+        _source_discovery=_source_discovery,
     )
     if type(participant) is PreparedMemoryObserveParticipant:
         expected = _prepare_memory_observe_profile_participant(
@@ -700,6 +718,7 @@ def _require_prepared_memory_profile_participant_current(
             retention_currentness=retention_currentness,
             selection=participant.selection,
             sealed_embedding_binding=sealed_embedding_binding,
+            _source_discovery=_source_discovery,
         )
     elif type(participant) is PreparedMemoryRecallParticipant:
         expected = _prepare_memory_recall_profile_participant(
@@ -711,6 +730,7 @@ def _require_prepared_memory_profile_participant_current(
             retention_currentness=retention_currentness,
             selection=participant.selection,
             sealed_embedding_binding=sealed_embedding_binding,
+            _source_discovery=_source_discovery,
         )
     else:
         raise _plan_unavailable()

@@ -176,13 +176,14 @@ export interface SpatialSemanticNeighborhoodV2 {
   readonly focusTurnId: string | null;
   readonly sourceWatermark: number;
   readonly conversationWatermark: number;
-  readonly providerId: typeof SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID;
-  readonly providerPluginId: typeof SPATIAL_LOCAL_LEXICAL_PLUGIN_ID;
-  readonly providerCapabilityName: typeof SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY;
+  readonly providerId: string;
+  readonly providerPluginId: string;
+  readonly providerCapabilityName: "relevance.query";
   readonly candidateSnapshotTruncated: boolean;
   readonly nextCursor: string | null;
   readonly nodes: readonly SpatialSemanticNeighborhoodNode[];
   readonly edges: readonly SpatialSemanticNeighborhoodEdge[];
+  readonly focusVersionId?: string;
 }
 
 export type SpatialSemanticNeighborhood =
@@ -207,8 +208,13 @@ export type SpatialRelevanceFederationState =
 
 export type SpatialRelevanceQueryFailure =
   | "permission_needed"
+  | "indexing_needs_attention"
   | "no_routes"
   | "unavailable";
+
+export class SpatialRelevanceIndexingPending extends Error {
+  constructor() { super("Related context is being indexed."); }
+}
 
 export class SpatialRelevanceQueryError extends Error {
   readonly outcome: SpatialRelevanceQueryFailure;
@@ -303,6 +309,7 @@ export interface SpatialSemanticRecordNeighborhoodV2 {
  * provider output contributes identities, ordinal rank, and provenance only.
  */
 export interface SpatialRelevanceRecordNeighborhoodV1 {
+  readonly focusVersionId?: string;
   readonly schemaId: typeof SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID;
   readonly state: "ready" | "empty";
   readonly federationState: SpatialRelevanceFederationState;
@@ -403,7 +410,15 @@ export interface AgenticSpatialSurfaceV3 {
   ): readonly SpatialSemanticItem[];
   getSemanticNeighborhood(): SpatialSemanticNeighborhood | null;
   getSemanticNeighborhoodFreshness(): SpatialSemanticNeighborhoodFreshness;
+  /** Confirmed read failures only; an invalidated or pending projection is not an error. */
+  getSemanticNeighborhoodProblem?():
+    | "unavailable"
+    | "permission_needed"
+    | "indexing_needs_attention"
+    | undefined;
   getSemanticFocus?(): SpatialSemanticFocus | undefined;
+  /** Explicitly starts a fresh related-conversation read for the current view. */
+  refreshSemanticNeighborhood?(): void;
   /** Loads one exact continuation page, when the current v2 projection has one. */
   loadMoreSemanticNeighborhood?(): Promise<boolean>;
   resolveMessagePresentation(

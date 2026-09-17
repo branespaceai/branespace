@@ -11,6 +11,7 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_remote_tool_source,
 )
 from branespace.app.services.authorizations.plugin_registrations import (
+    _registration_manifest_from_activated,
     current_registration_manifest,
     plugin_registration_slot,
     registration_from_declaration,
@@ -18,6 +19,7 @@ from branespace.app.services.authorizations.plugin_registrations import (
 )
 from branespace.app.services.connections.contract_resolution import (
     ResolvedConnectionType,
+    _resolve_connection_type_from_activated,
     resolve_activated_connection_type,
     validate_connection_settings_against_schema,
 )
@@ -71,6 +73,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
 class OAuthSourceUnavailable(ValueError):
     def __init__(self):
         super().__init__("oauth_source_unavailable")
+
+
+class OAuthSourceRegistrationRequired(OAuthSourceUnavailable):
+    """A current custom source exists, but has no locally registered client."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -154,6 +160,7 @@ def resolve_oauth_source_origin(
     revision,
     connection_id=None,
     consumer_class="remote_mcp",
+    _source_observation=None,
 ):
     """Shared registration/selection admission; mutating callers hold the local writer."""
     source = None
@@ -180,15 +187,32 @@ def resolve_oauth_source_origin(
     connection, connection_revision = SQLiteConnectionStore(
         database
     ).get_active_with_event_revision(connection_id)
-    declaration = resolve_activated_connection_type(
-        home, plugin_source_roots, connection.connection_type_id
+    declaration = (
+        resolve_activated_connection_type(
+            home, plugin_source_roots, connection.connection_type_id, database=database
+        )
+        if _source_observation is None
+        else _resolve_connection_type_from_activated(
+            _source_observation.activated_plugins, connection.connection_type_id
+        )
     )
     profile = current_oauth_profile(
-        runtime=runtime, home=home, plugin_source_roots=plugin_source_roots
+        runtime=runtime,
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        database=database,
+        _source_observation=_source_observation,
     )
     if consumer_class == "typed_capability":
         source, projection = _typed_source(
-            runtime, source_id, connection, declaration, profile, database, plugin_source_roots
+            runtime,
+            source_id,
+            connection,
+            declaration,
+            profile,
+            database,
+            plugin_source_roots,
+            _source_observation,
         )
     elif source is None:
         source = resolve_remote_tool_source(
@@ -227,7 +251,9 @@ def resolve_oauth_source_origin(
     )
 
 
-def _typed_source(runtime, provider_id, connection, declaration, profile, database, roots):
+def _typed_source(
+    runtime, provider_id, connection, declaration, profile, database, roots, observation
+):
     owner = require_current_authorization_resource(
         runtime, provider_id=provider_id, connection_type_id=connection.connection_type_id
     )
@@ -257,11 +283,12 @@ def _typed_source(runtime, provider_id, connection, declaration, profile, databa
     if len(families) != 1:
         raise OAuthSourceUnavailable
     steward, family = families[0]
-    current_registration_manifest(
+    _registration_manifest(
         database=database,
-        plugin_source_roots=roots,
+        roots=roots,
         plugin_id=steward.plugin_id,
-        expected_runtime_artifact_revision=steward.runtime_artifact_revision,
+        artifact_revision=steward.runtime_artifact_revision,
+        observation=observation,
     )
     endpoint = _connection_endpoint(connection, declaration, value["endpoint_setting_field"])
     binding = {
@@ -340,6 +367,7 @@ def resolve_oauth_source_registration(
     callback_uri,
     connection_id=None,
     consumer_class="remote_mcp",
+    _source_observation=None,
 ):
     """Shared live registration ancestry for explicit selection and discovery.
 
@@ -355,6 +383,7 @@ def resolve_oauth_source_registration(
         revision=revision,
         connection_id=connection_id,
         consumer_class=consumer_class,
+        _source_observation=_source_observation,
     )
     if type(origin.source) in (ResolvedRemoteToolSource, ResolvedOAuthTypedSource):
         return origin, _plugin_registration(
@@ -362,6 +391,7 @@ def resolve_oauth_source_registration(
             roots=plugin_source_roots,
             origin=origin,
             callback_uri=callback_uri,
+            observation=_source_observation,
         )
     registration = SQLiteAuthorizationRegistrationStore(
         database,
@@ -374,7 +404,7 @@ def resolve_oauth_source_registration(
         )
     )
     if registration is None:
-        raise OAuthSourceUnavailable
+        raise OAuthSourceRegistrationRequired
     value, source = registration.payload, origin.source.content.payload
     provenance = value["origin"]
     if (
@@ -409,13 +439,27 @@ def resolve_oauth_source_registration(
     return origin, registration
 
 
-def _plugin_registration(*, database, roots, origin, callback_uri):
-    source = origin.source
-    manifest = current_registration_manifest(
+def _registration_manifest(*, database, roots, plugin_id, artifact_revision, observation):
+    if observation is not None:
+        return _registration_manifest_from_activated(
+            observation.activated_plugins, plugin_id, artifact_revision
+        )
+    return current_registration_manifest(
         database=database,
         plugin_source_roots=roots,
+        plugin_id=plugin_id,
+        expected_runtime_artifact_revision=artifact_revision,
+    )
+
+
+def _plugin_registration(*, database, roots, origin, callback_uri, observation=None):
+    source = origin.source
+    manifest = _registration_manifest(
+        database=database,
+        roots=roots,
         plugin_id=source.owner.plugin_id,
-        expected_runtime_artifact_revision=source.owner.runtime_artifact_revision,
+        artifact_revision=source.owner.runtime_artifact_revision,
+        observation=observation,
     )
     declarations = tuple(
         item
@@ -484,7 +528,9 @@ def oauth_selection_parents(origin, registration):
     }
 
 
-def current_oauth_profile(*, runtime, home, plugin_source_roots):
+def current_oauth_profile(
+    *, runtime, home, plugin_source_roots, database=None, _source_observation=None
+):
     """Join the mounted declaration to canonical activation; callers hold the writer for mutations."""
     try:
         profile = require_current_authorization_profile(
@@ -492,20 +538,26 @@ def current_oauth_profile(*, runtime, home, plugin_source_roots):
             profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
             profile_digest=STANDARD_OAUTH_AUTHORIZATION_PROFILE.digest,
         )
-        catalog = list_activated_plugin_contracts(
-            home=home, plugin_source_roots=plugin_source_roots
-        )
-        statuses, error = activation_statuses_for_home(home)
-        owners = tuple(
-            item for item in catalog.activated_plugins if item.plugin_id == OAUTH_STEWARD_PLUGIN_ID
-        )
+        if _source_observation is None:
+            catalog = list_activated_plugin_contracts(
+                home=home, plugin_source_roots=plugin_source_roots, database=database
+            )
+            statuses, error = activation_statuses_for_home(home, database=database)
+            if (
+                error is not None
+                or catalog.lifecycle_error is not None
+                or catalog.activation_error is not None
+                or catalog.source_error_count
+                or catalog.source_conflict_count
+            ):
+                raise OAuthSourceUnavailable
+            activated = catalog.activated_plugins
+        else:
+            activated = _source_observation.activated_plugins
+            statuses = _source_observation.activation_statuses
+        owners = tuple(item for item in activated if item.plugin_id == OAUTH_STEWARD_PLUGIN_ID)
         if (
-            error is not None
-            or catalog.lifecycle_error is not None
-            or catalog.activation_error is not None
-            or catalog.source_error_count
-            or catalog.source_conflict_count
-            or len(owners) != 1
+            len(owners) != 1
             or owners[0].manifest_digest != profile.activated_manifest_digest
             or statuses[OAUTH_STEWARD_PLUGIN_ID].runtime_artifact_revision
             != profile.runtime_artifact_revision

@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from contextlib import contextmanager
+from itertools import islice
 
 from branespace.data_layer.sqlite.authorizations.ceremony_graph import AuthorizationCeremonyGraph
 from branespace.data_layer.sqlite.authorizations.custody import (
@@ -75,6 +76,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
 )
 
 from . import ceremony_credentials
+from .ceremony_read_memo import lookup_unchanged, replay_unchanged, replayed_fact_prefix
 from .ceremony_records import (
     _CONSUMED_STAGES,
     _LIFECYCLE,
@@ -111,7 +113,7 @@ class SQLiteAuthorizationCeremonyStore:
     def get_authorization(self, authorization_id):
         identity(authorization_id)
         with self._snapshot():
-            return self._read(authorization_id)[0]
+            return self._read_snapshot(authorization_id)
 
     def get_for_binding_digest(self, binding_digest):
         """Locate an exact publication, then replay and require its current pointer."""
@@ -126,7 +128,7 @@ class SQLiteAuthorizationCeremonyStore:
                 raise AuthorizationCeremonyUnavailable
             if not rows:
                 return None
-            snapshot = self._read(rows[0]["identity"])[0]
+            snapshot = self._read_snapshot(rows[0]["identity"])
             if (
                 snapshot is None
                 or snapshot.binding is None
@@ -142,7 +144,7 @@ class SQLiteAuthorizationCeremonyStore:
             event = self._reservation(operation_id)
             if event is None:
                 return None
-            snapshot = self._read(event.payload["authorization_id"])[0]
+            snapshot = self._read_snapshot(event.payload["authorization_id"])
             return next(
                 op
                 for op in snapshot.operations
@@ -153,32 +155,44 @@ class SQLiteAuthorizationCeremonyStore:
         """Resolve the one canonical identity, including a settled absent predecessor."""
         validate_connection_id(connection_id)
         with self._snapshot():
-            identities = set()
-            rows = self._db.execute(
-                "SELECT * FROM events WHERE event_type = ? AND "
-                "(json_extract(payload_json, '$.connection_id') = ? OR "
-                "json_extract(payload_json, '$.operation_record.connection_id') = ?)",
-                (OPERATION_RESERVED_EVENT, connection_id, connection_id),
+            authorization_id = self.authorization_id_for_connection(
+                connection_id, authorization_profile_id
             )
-            for row in rows:
-                fact = event_from_row(row)
-                if (fact.source, fact.actor_id) != (
-                    OPERATION_EVENT_SOURCE,
-                    "ai.branespace.core.connections"
-                    if fact.payload.get("operation_kind") == "refresh"
-                    else "local.node.operator",
-                ):
-                    raise AuthorizationCeremonyUnavailable
-                value = replay_operation_event(
-                    None,
-                    OPERATION_RESERVED_EVENT,
-                    parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
-                ).record.payload
-                if value["authorization_profile_id"] == authorization_profile_id:
-                    identities.add(value["authorization_id"])
-            if len(identities) > 1:
+            return None if authorization_id is None else self._read_snapshot(authorization_id)
+
+    def authorization_id_for_connection(self, connection_id, authorization_profile_id):
+        """Read a unique canonical lookup coordinate; this does not prove readiness."""
+        validate_connection_id(connection_id)
+        with self._snapshot():
+            return lookup_unchanged(self, connection_id, authorization_profile_id)
+
+    def _lookup_authorization_id(self, connection_id, authorization_profile_id):
+        identities = set()
+        rows = self._db.execute(
+            "SELECT * FROM events WHERE event_type = ? AND "
+            "(json_extract(payload_json, '$.connection_id') = ? OR "
+            "json_extract(payload_json, '$.operation_record.connection_id') = ?)",
+            (OPERATION_RESERVED_EVENT, connection_id, connection_id),
+        )
+        for row in rows:
+            fact = event_from_row(row)
+            if (fact.source, fact.actor_id) != (
+                OPERATION_EVENT_SOURCE,
+                "ai.branespace.core.connections"
+                if fact.payload.get("operation_kind") == "refresh"
+                else "local.node.operator",
+            ):
                 raise AuthorizationCeremonyUnavailable
-            return None if not identities else self._read(identities.pop())[0]
+            value = replay_operation_event(
+                None,
+                OPERATION_RESERVED_EVENT,
+                parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
+            ).record.payload
+            if value["authorization_profile_id"] == authorization_profile_id:
+                identities.add(value["authorization_id"])
+        if len(identities) > 1:
+            raise AuthorizationCeremonyUnavailable
+        return None if not identities else identities.pop()
 
     def find_pending_callback(self, state_digest):
         """State hash locates an attempt only; the caller still must prove issuer and state."""
@@ -766,6 +780,9 @@ class SQLiteAuthorizationCeremonyStore:
             "OR json_extract(payload_json, '$.operation_record.authorization_id') = ? ORDER BY sequence",
             (authorization_id, authorization_id),
         )
+        prefix = replayed_fact_prefix(self, authorization_id)
+        if prefix is not None:
+            return prefix + tuple(event_from_row(row) for row in islice(rows, len(prefix), None))
         return tuple(event_from_row(row) for row in rows)
 
     @contextmanager
@@ -780,6 +797,17 @@ class SQLiteAuthorizationCeremonyStore:
         finally:
             self._read_scope = self._read_cache = None
 
+    def _read_snapshot(self, authorization_id):
+        """Public reads need no detached copy of the retained replay's Event history."""
+        if (
+            self._read_scope is not None
+            or type(self) is not SQLiteAuthorizationCeremonyStore
+            or "_read" in vars(self)
+            or "_replay" in vars(self)
+        ):
+            return self._read(authorization_id)[0]
+        return replay_unchanged(self, authorization_id, replay_ceremony, snapshot_only=True)
+
     def _read(self, authorization_id, *, repair=False):
         key = None
         if self._read_scope is not None:
@@ -793,7 +821,9 @@ class SQLiteAuthorizationCeremonyStore:
         return result
 
     def _replay(self, authorization_id, *, repair=False):
-        return replay_ceremony(self, authorization_id, repair=repair)
+        if repair or type(self) is not SQLiteAuthorizationCeremonyStore:
+            return replay_ceremony(self, authorization_id, repair=repair)
+        return replay_unchanged(self, authorization_id, replay_ceremony)
 
     @staticmethod
     def _absence_digest(operation, approval, diagnostic_code):

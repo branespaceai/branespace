@@ -125,6 +125,10 @@ def _revalidate_memory_observe_profile_lane(
     """Recheck one exact profile lane, its grant, and the owning agent flow."""
 
     try:
+        if type(prepared_owner) is not _PreparedMemoryObserveProfileCoordination:
+            return "unavailable"
+        snapshot = prepared_owner._participant_snapshot(participant)
+        metadata = participant if snapshot is None else snapshot._materialize()
         lane_custody._revalidate_claimed_semantic_currentness(
             _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
             prepared_owner=prepared_owner,
@@ -136,7 +140,7 @@ def _revalidate_memory_observe_profile_lane(
         return "unavailable"
     grant_state = _inspect_current_memory_observe_authority(
         app_home=app_home,
-        participant=participant,
+        participant=metadata,
     )
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED
@@ -159,7 +163,7 @@ def _revalidate_memory_observe_profile_lane(
         return "unavailable"
     final_grant = _inspect_current_memory_observe_authority(
         app_home=app_home,
-        participant=participant,
+        participant=metadata,
     )
     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED

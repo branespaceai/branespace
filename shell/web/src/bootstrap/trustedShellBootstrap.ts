@@ -4,6 +4,8 @@ import {
   redeemWebShellPresenterHandoff,
   registerShellSessionReattachment,
 } from "../bridge/shellAuthorityClient";
+import { fetchJson } from "../bridge/apiClient";
+import { parsePluginRuntime } from "../bridge/pluginRuntimeInventoryParser";
 import {
   BrowserBindingClientError,
   registerBrowserBinding,
@@ -136,6 +138,7 @@ export async function bootstrapShellSession(
     const presenterKey = await importPresenterKey(presenterSessionKey);
     presenterSessionKey = undefined;
     if (authorityMode === "development_reattachment_v1") {
+      const runtimeGenerationId = await developmentRuntimeGeneration(commandAuthorityToken, options, controller.signal);
       await registerReloadReattachmentBestEffort(
         presenter.presenterSessionId,
         commandAuthorityToken,
@@ -158,7 +161,7 @@ export async function bootstrapShellSession(
           expiresAt: presenter.expiresAt,
         },
         presenterKey,
-        { apiBase: options.apiBase, fetchImpl: options.fetchImpl },
+        { apiBase: options.apiBase, fetchImpl: options.fetchImpl, runtimeGenerationId },
       );
       commandAuthorityToken = undefined;
       return { state: "redeemed", session };
@@ -196,14 +199,24 @@ async function bootstrapPairedBrowserBinding(
   options: BootstrapOptions & { signal: AbortSignal },
 ): Promise<ShellBootstrapResult> {
   const existing = await store.load(shellOrigin);
-  let binding: BrowserBindingRecord;
-  if (existing === undefined) {
-    binding = await store.claimPending(
-      await createPendingBrowserBinding(shellOrigin),
-    );
-  } else {
-    binding = existing;
+  if (existing?.state === "active") {
+    try {
+      return await renewAndRetainBrowserBinding(existing, store, options);
+    } catch (error) {
+      if (
+        !(error instanceof BrowserBindingClientError) ||
+        (error.code !== "binding_revoked" && error.code !== "not_found")
+      ) {
+        throw error;
+      }
+      // This explicit launch supplies fresh dual-proof pairing authority.
+      // Retire only definitively lost custody, never a transient or invalid proof.
+      await store.clearIfMatches(existing.bindingId);
+    }
   }
+  const binding = existing?.state === "pending"
+    ? existing
+    : await store.claimPending(await createPendingBrowserBinding(shellOrigin));
   if (binding.state === "pending") {
     await registerBrowserBinding(
       binding,
@@ -477,6 +490,7 @@ async function bootstrapReattachedShellSession(
 
     const presenterKey = await importPresenterKey(presenterKeyText);
     presenterKeyText = undefined;
+    const runtimeGenerationId = await developmentRuntimeGeneration(authorityToken, options, controller.signal);
     const replacement = await reattachmentRecordFromMaterial(result.reattachment);
     try {
       await store.replace(replacement);
@@ -495,7 +509,7 @@ async function bootstrapReattachedShellSession(
         expiresAt: result.presenterSession.expiresAt,
       },
       presenterKey,
-      { apiBase: options.apiBase, fetchImpl: options.fetchImpl },
+      { apiBase: options.apiBase, fetchImpl: options.fetchImpl, runtimeGenerationId },
     );
     authorityToken = undefined;
     return { state: "redeemed", session };
@@ -580,4 +594,14 @@ function decodeCanonicalBase64Url32(value: string): Uint8Array<ArrayBuffer> {
     bytes[index] = decoded.charCodeAt(index);
   }
   return bytes;
+}
+
+/** v1 development handoffs lack the generation that v2 renewals already return.
+ * Read the existing authenticated runtime projection; it grants no authority.
+ */
+async function developmentRuntimeGeneration(token: string, options: BootstrapOptions, signal: AbortSignal): Promise<string> {
+  return parsePluginRuntime(await fetchJson<unknown>("/api/v1/plugins/runtime", {
+    apiBase: options.apiBase, fetchImpl: options.fetchImpl, signal,
+    headers: { Authorization: `Bearer ${token}` }, maxResponseBytes: 4_194_304,
+  })).generationId;
 }

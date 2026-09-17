@@ -8,6 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -19,6 +20,11 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
+from branespace.app.services.agent_runs.sequential.memory_observation import (
+    SequentialMemoryObservation,
+)
+from branespace.app.services.agent_sessions import function_tool_execution as execution
+from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
 from branespace.app.services.agent_sessions.commands import AgentSessionService
 from branespace.app.services.agent_sessions.function_tool_context import (
     prepare_function_tool_cli_turn,
@@ -131,6 +137,18 @@ def install_memory(harness):
 
 
 class FunctionToolMemoryTests(unittest.TestCase):
+    def test_complete_snapshot_is_visible_while_memory_observation_is_blocked(self):
+        self._exercise(preview_case="blocked")
+
+    def test_turn_cancellation_after_run_success_suppresses_snapshot_and_publication(self):
+        self._exercise(preview_case="cancel")
+
+    def test_raising_snapshot_observer_does_not_skip_observation_or_publication(self):
+        self._exercise(preview_case="observer_failure")
+
+    def test_oversized_snapshot_keeps_full_final_answer_and_memory_observation(self):
+        self._exercise(preview_case="oversized")
+
     def test_real_worker_recalls_into_model_then_observes_one_completed_turn(self):
         self._exercise()
 
@@ -143,7 +161,9 @@ class FunctionToolMemoryTests(unittest.TestCase):
     def test_returned_recall_waits_for_its_inflight_cancellation_result(self):
         self._exercise(cancel=True, wait_for_cancellation=False)
 
-    def _exercise(self, *, with_remote=False, cancel=False, wait_for_cancellation=True):
+    def _exercise(
+        self, *, with_remote=False, cancel=False, wait_for_cancellation=True, preview_case=None
+    ):
         source = (
             remote_worker.WORKER_SOURCE.replace(
                 "    transcript = None",
@@ -252,7 +272,81 @@ class FunctionToolMemoryTests(unittest.TestCase):
         self.assertEqual(initialized.state.value, "initialized")
         self.addCleanup(initialized.custody.close)
         controls, cancellations = [], []
+        expected_output = model.PRIVATE_OUTPUT
         with ExitStack() as effects:
+            preview = None
+            if preview_case is not None:
+                hub = AgentSessionActivityHub()
+                preview = hub.answer_snapshot_publisher_for(
+                    session_id=session.session_id, turn_id=turn.turn_id
+                )
+                if preview_case == "oversized":
+                    expected_output = "complete answer " * 1200
+                    harness.set_response(
+                        {
+                            "schema_version": 1,
+                            "response_kind": "assistant",
+                            "assistant_text": expected_output,
+                            "stop_reason": "complete",
+                        }
+                    )
+                if preview_case == "observer_failure":
+                    effects.enter_context(patch.object(hub, "publish", side_effect=RuntimeError))
+                if preview_case == "cancel":
+                    publish = execution._publish_answer_snapshot
+
+                    def cancel_before_snapshot(*args, **kwargs):
+                        service.cancel_turn(
+                            session_id=session.session_id,
+                            turn_id=turn.turn_id,
+                            command_origin="local.cli",
+                            authority_scope=f"app_home:{harness.home}",
+                            idempotency_key=str(uuid4()),
+                        )
+                        return publish(*args, **kwargs)
+
+                    effects.enter_context(
+                        patch.object(execution, "_publish_answer_snapshot", cancel_before_snapshot)
+                    )
+                if preview_case == "blocked":
+                    entered, release = Event(), Event()
+                    observe = SequentialMemoryObservation.observe_known_terminal
+                    pool = effects.enter_context(ThreadPoolExecutor(max_workers=1))
+
+                    def inspect_pending():
+                        try:
+                            self.assertTrue(entered.wait(15))
+                            items = hub.snapshot(session_id=session.session_id, after_by_turn={})
+                            self.assertEqual(len(items), 1)
+                            self.assertEqual(
+                                tuple(items[0].payload["text_blocks"]), (expected_output,)
+                            )
+                            current = service.get_turn(
+                                session_id=session.session_id, turn_id=turn.turn_id
+                            )
+                            self.assertEqual(current.state, "running")
+                            self.assertIsNone(current.output_message_id)
+                            self.assertEqual(
+                                memory_log.read_text().splitlines(),
+                                ["recall provider call sentinel"],
+                            )
+                        finally:
+                            release.set()
+
+                    inspected_preview = pool.submit(inspect_pending)
+
+                    def blocked_observation(owner, **kwargs):
+                        entered.set()
+                        self.assertTrue(release.wait(15))
+                        return observe(owner, **kwargs)
+
+                    effects.enter_context(
+                        patch.object(
+                            SequentialMemoryObservation,
+                            "observe_known_terminal",
+                            blocked_observation,
+                        )
+                    )
             if with_remote:
                 self._remote_effects(effects, harness, roles.profile)
             if cancel:
@@ -297,14 +391,24 @@ class FunctionToolMemoryTests(unittest.TestCase):
                     patch.object(FunctionToolNativeRoles, "invoke_memory", cancel_after_recall)
                 )
             terminal = execute_function_tool_cli_turn(
-                initialized.custody, live_control_ready=controls.append
+                initialized.custody,
+                live_control_ready=controls.append,
+                answer_snapshot_publisher=preview,
             )
+            if preview_case == "blocked":
+                inspected_preview.result(timeout=15)
+            elif preview_case is not None:
+                self.assertEqual(hub.snapshot(session_id=session.session_id, after_by_turn={}), ())
             if cancel:
                 self.assertEqual(len(cancellations), 1)
                 cancellation = cancellations[0].result(timeout=30)
                 self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
         observed = inspect_function_tool_run(home=harness.home, job_id=terminal.job_id)
-        self.assertEqual(terminal.state.value, "cancelled" if cancel else "completed", observed)
+        self.assertEqual(
+            terminal.state.value,
+            "cancelled" if cancel or preview_case == "cancel" else "completed",
+            observed,
+        )
         self.assertEqual(observed["record"]["move_count"], 1 if cancel else 4 if with_remote else 2)
         self.assertEqual(
             memory_log.read_text().splitlines(),
@@ -313,12 +417,13 @@ class FunctionToolMemoryTests(unittest.TestCase):
         if cancel:
             self.assertEqual(harness.requests(), [])
             self.assertIsNone(terminal.output_message_id)
+        elif preview_case == "cancel":
+            self.assertIsNone(terminal.output_message_id)
+            self.assertEqual(observed["record"]["run_state"], "completed")
         else:
             self.assertIn("Synthetic remembered preference.", repr(harness.requests()))
             self.assertEqual(len(harness.requests()), 2 if with_remote else 1)
-            self.assertEqual(
-                service._turn_view(terminal).output_text_blocks, (model.PRIVATE_OUTPUT,)
-            )
+            self.assertEqual(service._turn_view(terminal).output_text_blocks, (expected_output,))
 
     def _remote_effects(self, effects, harness, selected):
         binding = selected.record.document.function_tool_bindings.bindings[0]

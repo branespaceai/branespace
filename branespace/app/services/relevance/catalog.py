@@ -17,7 +17,6 @@ from branespace.app.services.connections import (
 from branespace.app.services.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
-    resolve_domain_record_authority,
 )
 from branespace.app.services.domain_records.catalog import (
     ActivatedDomainRecordType,
@@ -76,6 +75,7 @@ from .authorization_ceremony import (
     RelevanceAuthorizationRouteInspection,
     RelevanceAuthorizationRouteState,
 )
+from .canonical_sources import resolve_canonical_source_authority
 from .coordinator import build_relevance_query_authority_scope_for_caller
 from .routes import (
     ActivatedRelevanceSource,
@@ -175,21 +175,12 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                 source=source,
                 resolution=resolve_relevance_route(source=source, selected_authority=None),
             )
-        if not records:
-            return _failed_discovery(source, "relevance.source_authority_unavailable")
-        activated = records[0]
+        activated = records[0] if records else None
         try:
-            if any(
-                record.authority != activated.authority
-                or record.plugin_version != source.source_plugin_version
-                or record.manifest_digest != source.source_manifest_digest
-                or record.runtime_artifact_revision != source.source_runtime_artifact_revision
-                for record in records
-            ):
-                raise ValueError
-            selected = resolve_domain_record_authority(
+            selected = resolve_canonical_source_authority(
                 app_home=self._app_home,
-                activated=activated,
+                source=source,
+                records=records,
             )
         except DomainRecordAuthorityUnavailable, ValueError:
             return _failed_discovery(
@@ -618,7 +609,7 @@ def _scope_query_descriptor(query_mode: RelevanceQueryMode) -> Mapping[str, Any]
     return {
         "mode": "authority_query",
         "modality": "text",
-        "material_class": "conversation.completed_content",
+        "material_class": "conversation.message_references",
     }
 
 

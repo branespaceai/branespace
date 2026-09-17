@@ -12,8 +12,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataRequest,
     OAuthPublicMetadataResult,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import bounded_value
 
 from ._private import _PrivateValue
+from .client_setup import (
+    OAuthClientSetupContext,
+    OAuthClientSetupHttpResponse,
+    encode_client_registration,
+    parse_client_setup_result,
+)
 from .resource import OAuthProtectedResourceContext, send_protected_resource_request
 from .token import (
     OAuthPrivateTokenParameters,
@@ -24,6 +31,10 @@ from .token import (
 )
 
 __all__ = (
+    "OAuthClientSetupContext",
+    "OAuthClientSetupHttpResponse",
+    "encode_client_registration",
+    "parse_client_setup_result",
     "OAuthProtectedResourceContext",
     "send_protected_resource_request",
     "OAuthEffectContext",
@@ -185,9 +196,11 @@ class OAuthPrivateBrowserResult(_PrivateValue):
 class OAuthMetadataHttpResponse(_PrivateValue):
     """Finite body for the fixed metadata parser; one consume, then invalid."""
 
-    __slots__ = ("_request", "_status", "_body", "_lock")
+    __slots__ = ("_request", "_status", "_body", "_lock", "_discovery")
 
-    def __init__(self, request: OAuthMetadataReadRequest, *, status: int, body: bytes):
+    def __init__(
+        self, request: OAuthMetadataReadRequest, *, status: int, body: bytes, discovery=None
+    ):
         if (
             type(request) is not OAuthMetadataReadRequest
             or type(status) is not int
@@ -199,7 +212,15 @@ class OAuthMetadataHttpResponse(_PrivateValue):
         ):
             raise ValueError("authorization_metadata_response_invalid")
         self._request, self._status, self._body = request, status, body
+        self._discovery = bounded_value(discovery) if discovery is not None else None
         self._lock = RLock()
+
+    @property
+    def discovery(self):
+        with self._lock:
+            if self._request is None:
+                raise ValueError("authorization_metadata_response_unavailable")
+            return self._discovery
 
     def consume_for(self, request: OAuthMetadataReadRequest) -> tuple[int, bytes]:
         with self._lock:
@@ -211,7 +232,7 @@ class OAuthMetadataHttpResponse(_PrivateValue):
 
     def close(self):
         with self._lock:
-            self._request = self._status = self._body = None
+            self._request = self._status = self._body = self._discovery = None
 
 
 class OAuthPrivateMetadataResult(_PrivateValue):

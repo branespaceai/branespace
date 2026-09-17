@@ -15,7 +15,7 @@ from branespace.kernel.domain.governance.credential_response_policy import (
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
-PRIVATE = "fictional-operation-affine-credential"
+PRIVATE = "fixture-user:fixture-grant:fictional-operation-affine-credential"
 DIGEST = "sha256:" + "1" * 64
 
 

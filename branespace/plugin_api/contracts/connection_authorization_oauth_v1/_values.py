@@ -15,7 +15,9 @@ MAX_METADATA_BYTES = 131_072
 MAX_JSON_DEPTH = 16
 MAX_JSON_NODES = 4096
 MAX_URI_BYTES = 2048
+MAX_SCOPE_COUNT = 512
 SIGNED_64_MAX = (1 << 63) - 1
+_OAUTH_CANONICAL_C0 = re.compile(r"[\x00-\x1f]")
 
 
 class OAuthContractValidationError(ValueError):
@@ -69,22 +71,33 @@ def value_digest(protocol, value):
 
 
 def bounded_value(value, *, maximum_bytes=MAX_METADATA_BYTES):
-    nodes, bytes_seen = 0, 0
+    nodes, bytes_seen, canonical_bytes = 0, 0, 0
 
     def visit(item, depth):
-        nonlocal nodes, bytes_seen
+        nonlocal nodes, bytes_seen, canonical_bytes
         nodes += 1
         if nodes > MAX_JSON_NODES or depth > MAX_JSON_DEPTH:
             raise OAuthContractValidationError("oauth_json_limit")
         if item is None or type(item) is bool:
+            canonical_bytes += 5 if item is False else 4
             return item
         if type(item) is int and -(1 << 63) <= item <= SIGNED_64_MAX:
+            canonical_bytes += len(str(item))
             return item
         if type(item) is str:
             result = text(item, maximum_bytes, minimum=0)
-            bytes_seen += len(result.encode("utf-8"))
+            utf8_bytes = len(result.encode("utf-8"))
+            bytes_seen += utf8_bytes
             if bytes_seen > maximum_bytes:
                 raise OAuthContractValidationError("oauth_json_limit")
+            # Canonical v1 uses six-byte escapes for every C0 control character.
+            canonical_bytes += (
+                2
+                + utf8_bytes
+                + result.count('"')
+                + result.count("\\")
+                + 5 * len(_OAUTH_CANONICAL_C0.findall(result))
+            )
             return result
         if isinstance(item, Mapping):
             result = {}
@@ -92,15 +105,19 @@ def bounded_value(value, *, maximum_bytes=MAX_METADATA_BYTES):
                 if type(key) is not str or key in result:
                     raise OAuthContractValidationError("oauth_json_invalid")
                 result[visit(key, depth + 1)] = visit(child, depth + 1)
+            canonical_bytes += 2 + len(result) + max(0, len(result) - 1)
             return result
         if type(item) is list or isinstance(item, FrozenJsonArray):
             if len(item) > MAX_JSON_NODES:
                 raise OAuthContractValidationError("oauth_json_limit")
-            return [visit(child, depth + 1) for child in item]
+            result = [visit(child, depth + 1) for child in item]
+            canonical_bytes += 2 + max(0, len(result) - 1)
+            return result
         raise OAuthContractValidationError("oauth_json_invalid")
 
     result = visit(value, 1)
-    if len(canonical_json_bytes(result)) > maximum_bytes:
+    # Keep this after validation so oversized encoding cannot mask invalid input.
+    if canonical_bytes > maximum_bytes:
         raise OAuthContractValidationError("oauth_json_limit")
     return freeze_json_like(result)
 

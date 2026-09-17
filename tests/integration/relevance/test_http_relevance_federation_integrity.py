@@ -20,6 +20,46 @@ from tests.integration.relevance.test_http_relevance_federation import (
 
 
 class HttpRelevanceFederationIntegrityTests(unittest.TestCase):
+    def test_surface_returns_immutable_messages_without_version_lineage(self) -> None:
+        payload = self._immutable_message_payload()
+        response = self._response_for(payload)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["results"][0]
+        self.assertEqual(result["target"]["brane_type_id"], "core.message")
+        self.assertEqual(result["source_lineage"], [])
+        self.assertEqual(result["contributions"][0]["source_lineage"], [])
+
+    def test_empty_lineage_requires_an_immutable_self_presenting_target(self) -> None:
+        for section in ("result", "contribution"):
+            for mismatch in ("version_id", "version_type", "parent"):
+                with self.subTest(section=section, mismatch=mismatch):
+                    payload = self._immutable_message_payload()
+                    result = payload["results"][0]
+                    item = result if section == "result" else result["contributions"][0]
+                    if mismatch == "parent":
+                        item["presentable_parent"]["brane_id"] = "different-parent"
+                    elif mismatch == "version_id":
+                        item["target"]["version_brane_id"] = "different-version"
+                        item["presentable_parent"] = copy.deepcopy(item["target"])
+                    else:
+                        item["target"]["version_brane_type_id"] = "core.message.version"
+                        item["presentable_parent"] = copy.deepcopy(item["target"])
+                    response = self._response_for(payload)
+                    self.assertEqual(response.status_code, 503, response.text)
+
+    @classmethod
+    def _immutable_message_payload(cls) -> dict[str, object]:
+        payload = cls._payload()
+        result = payload["results"][0]
+        for item in (result, *result["contributions"]):
+            target = item["target"]
+            target["brane_type_id"] = target["version_brane_type_id"] = "core.message"
+            target["version_brane_id"] = target["brane_id"]
+            item["presentable_parent"] = copy.deepcopy(target)
+            item["source_lineage"] = []
+        return payload
+
     def test_surface_reconciles_contributions_with_route_claim_counts(self) -> None:
         zero_claims = self._payload()
         zero_claims["routes"]["participating"][0]["claim_count"] = 0

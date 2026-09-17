@@ -8,6 +8,15 @@ Accepted
 
 Accepted on 2026-07-17.
 
+In-place amendment on 2026-09-15: the old retention child admitted only ordinary
+`model.infer.v1`, whose valid text envelope did not prove complete JSON
+extraction. The focused new rule admits an independently bound
+`model.infer.structured.v1` child under ADR-071/081, with a distinct Memory-only
+callback and successful-result validation. It applies inside existing
+native-function-tool Agent profiles without changing their main model contract
+or worker protocol. Existing Memory semantics, exact leaf grants, private corpus,
+embedding identity and uncertain-effect rules are preserved.
+
 In-place amendment on 2026-07-17: the old rule required normal observe and
 recall to use the plugin-private effective active generation but did not admit
 the pre-final-binding read needed to discover that target. The new rule admits
@@ -67,7 +76,35 @@ contract, vector space, and authority scope without changing Memory's private
 text-only corpus, `model.embed.v1` binding, active-generation pin, recall,
 observation, or revectorization semantics.
 
-Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
+In-place amendment on 2026-09-11: embedding compatibility follows the complete
+provider-declared semantic descriptor (provider/plugin, model and revision,
+dimensions, both preprocessing identities, encoding, normalization and metric).
+The v1 artifact leaf remains historical provenance, not mathematical semantics.
+A current runtime may preserve an existing generation's exact descriptor when
+successful activation evidence and verified historical artifacts reconstruct
+that descriptor with every semantic field unchanged. This applies to scoped
+and whole-runtime provenance. Executable integrity and operation authority still
+bind the current activated runtime independently. Providers must change their
+semantic revision/preprocessing identities whenever embedding behavior changes.
+This replaces the byte-identical subset rule, which falsely invalidated Memory
+when inference code changed in a shared source file.
+
+The same amendment admits cloud and credential-bearing rebuild targets through
+the ordinary exact model binding and secret custody. A trusted local owner must
+explicitly approve the exact collection and target binding for an external
+rebuild; preview is read-only, selection alone is not consent, and the resulting
+Job authorization is the durable, revocable corpus-disclosure authority. It is
+checked on acquisition, every batch and promotion together with the exact child
+model grant. Approval may atomically grant that exact model scope through the
+existing scoped-permission service together with Job creation; preview grants
+nothing, and selection does not authorize this grant. The local-owner collection policy applies to the first-party
+private Memory corpus; providers with additional source restrictions must reject
+a rebuild before disclosing any restricted or policy-unknown source. This does
+not authorize silent migration of a collection, a general corpus export, or
+bypassing provider-owned source restrictions. Uncertain dispatched batches must
+not be automatically repeated.
+
+Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116, ADR-118
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
 ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-088, ADR-095, ADR-097, ADR-103,
@@ -272,7 +309,8 @@ inspection facility, router, persistent catalog/projection, setting, or grant.
 For Observe/Recall it does not restrict the resulting exact embedding target to
 a local model; downstream connection, egress, and model authority remain
 independently sealed under `model.embed.v1`. The bounded autonomous
-revectorization runner has the narrower local/secretless eligibility rule below.
+revectorization runner uses the same provider classes with explicit collection
+consent and the exact Job authority described below.
 
 Disablement preserves the private database. This decision adds no uninstall
 operation. Any future successful uninstall must remove only that plugin's
@@ -294,6 +332,74 @@ default.
 
 The contracts do not require every strategy to use embeddings. Vector-backed
 providers bind that dependency exactly and obey the rules below.
+
+### Structured retention inference
+
+The 2026-09-15 amendment admits the separate
+`memory.operation.retention_inference_dependency.structured.v1` identity for
+the exact `model.infer.structured.v1` child package defined by ADR-071. The
+nominal retention dependency may represent either that exact tuple or the
+original `model.infer.v1` tuple; no other package is implicitly compatible.
+The structured dependency retains the existing closed caller activation,
+provider activation, sidecar, authority and binding fields. Its new schema
+identity participates in its digest and the parent child reference. Old
+dependencies retain their original identity, fields, bytes and digest.
+
+An upgraded Memory release declares only the exact structured retention
+requirement and its handler calls only the structured callback. An earlier
+loaded release keeps its ordinary requirement, code and context until explicit
+lifecycle replacement. The resolver matches the Memory release's declared
+accepted package to the selected provider's exact sidecar; missing or ambiguous
+matches reject without a host preference or fallback. No new provider identity,
+handler facet or context discriminator is required for this exact uptake.
+
+The existing Memory dependency-profile parent reference shape may carry this
+new exact child identity and digest without a new parent schema version. This
+admits a new referent; it does not reinterpret or relabel an old child. The
+changed reference is committed by the Memory observation binding and the outer
+Agent binding. Preparation, currentness, disclosure and operation admission
+must use those freshly derived exact bindings; a prior admitted Run, grant or
+prepared configuration alone does not authorize the changed binding.
+
+The host selects the distinct nominal `_MemoryObserveStructuredProviderContext`
+only from a sealed structured child and the Memory plugin's exact declared
+accepted contract requirement. It exposes the one-shot
+`infer_retention_structured(text_inputs=..., result_schema=...,
+max_output_tokens=...)` callback. `result_schema` is the exact closed ADR-071
+schema object; the output-token argument remains optional. Only a complete,
+host-validated `ModelInferenceStructuredResponse` returns to the Memory plugin.
+There is no ordinary `infer_retention` callback on this context. The original
+`_MemoryObserveProviderContext` and `infer_retention` retain their existing
+contract and return type. No `hasattr` negotiation, generic invoker, provider
+override or silent fallback is admitted. These are host-only context types;
+no new public context ABI or Engine worker protocol is introduced.
+
+Memory supplies its static extraction schema and retains all domain checks:
+retain/decline consistency, proposition count, uniqueness, bounded scalar text
+and private persistence. Core owns only generic schema/value mechanics and
+exact mediation. The schema cannot turn output into policy or permission.
+Retention instructions, original input order, recalled-context order and the
+768-token policy are not changed by this amendment. Token/reasoning tuning is
+separate provider or consumer policy, not a substitute for structured validation.
+
+The exact existing `model.infer.authority_scope.v1` grant for Memory's selected
+caller/provider/model/egress/connection is freshly checked. It neither grants
+the new package's compatibility nor replaces Memory/outer flow admission.
+No grant is migrated, rewritten, revoked or automatically created merely by
+this amendment. Missing structured support rejects before inference egress.
+Incomplete, stopped, refused or invalid output never becomes a Memory decline
+or retained result. Observation failure retains the existing transaction and
+`outcome_unknown` rules; an uncertain observation is never automatically retried.
+
+This child is independent of the Agent's main model. ADR-159's current native
+MCP profiles retain their exact `model.infer.tools.v1` or
+`model.infer.contextual_tools.v1` main binding, scopes and worker callbacks;
+their existing bound-Memory role can admit the structured retention child.
+Fresh Memory/outer binding admission is required, not a structured native-tools
+model mode. Main Engine action/finalizer inference, contextual structured
+variants, public Memory contracts, recall and embedding semantics are unchanged.
+Schema and result bodies remain transient; durable diagnostics gain no prompts,
+Memory text, extraction output, refusal prose or ordinary content hashes.
 
 ### Content-free model target and options query
 
@@ -340,25 +446,13 @@ whole runtime artifact revision. The operation binding separately seals the
 currently activated whole runtime revision in both cases; scoped identity
 never weakens full-stage loading or currentness checks.
 
-The bounded autonomous revectorization path invokes
-`model.provider_options.v1` only for its exact desired embedding target during
-start admission and each newly acquired or restart-reacquired runner context.
-Before that provider-owned resolver runs, the host requires the exact authority
-descriptor `provider_class = local_runtime`, `data_egress_class =
-local_process`, and an exact provider-owned connection type with no secret
-requirements. The resolver receives only the bounded model selector and
-validated non-secret settings. It may establish only the selected model's
-availability, embedding capability, and closed `model.embed.vector_space.v1`
-identity. Any mismatch, drift, unavailable inspection, or nonmatching provider
-classification blocks start or acquisition before corpus disclosure.
-
-That revectorization-path restriction is not inspection of Core state, Memory schema,
-plugin SQL, model files, or arbitrary metadata, and it creates no reusable
-inspection facility. It is an initial eligibility limit on this autonomous
-runner, not a permanent architectural ban on external revectorization.
-External revectorization remains unavailable until complete corpus-wide source
-policy and target-specific egress admission can satisfy the conjunctive rule
-below; this amendment grants it no metadata-inspection exception.
+The rebuild runner resolves the exact desired embedding provider using the
+ordinary content-free `model.provider_options.v1` contract and validated
+non-secret connection settings. Both local and external targets are eligible;
+credentials are resolved only inside an authorized embedding invocation. An
+external target additionally requires explicit local-owner approval of the
+previewed collection and exact target binding. The one Job authorization records
+that admission and grants no ambient or reusable corpus access.
 
 ### Vector-space invariant
 
@@ -376,59 +470,25 @@ equivalence, or immutable remote weights or service behavior. Those limits do
 not permit Core to omit any other vector-space leaf or relax provider-managed
 revision honesty.
 
-Core may bind one active generation carrying a historical v1 whole-runtime
-artifact leaf to the current runtime only when all of these facts hold:
+Core may retain the exact historical v1 descriptor when all semantic leaves
+match the current provider's resolved target and its provenance is proven:
 
-1. a successful activation event for the same provider plugin and historical
-   runtime revision proves whole-runtime fallback: its manifest digest differs
-   from the current scoped activation and either (a) it carries an exact empty
-   `provider_runtime_artifacts` list, or (b) the field is absent and its
-   sequence is strictly earlier than the selected plugin's first
-   activation-success event carrying that top-level key, regardless of the
-   marker value. A non-empty list is scoped evidence, not fallback evidence.
-   Field absence at or after the marker, duplicate top-level keys, or malformed
-   selected-plugin compatibility provenance makes the entire proof unavailable;
-2. the stored vector-space digest reconstructs exactly with the historical
-   successful whole runtime revision as `provider_artifact_digest` and every
-   other vector-space leaf exactly equal to the current resolved target;
-3. both that historical stage and the current stage verify under ADR-118 for
-   the same provider plugin;
-4. applying the current provider/capability declaration to both verified
-   stages yields the same scoped provider artifact digest; and
-5. the current handler, resolver, contract, authority, manifest, and whole
-   runtime remain independently current for the operation.
+- a successful activation for the same plugin identifies the historical runtime
+  and its exact provider/capability artifact declaration (or valid pre-declaration
+  whole-runtime fallback);
+- both the historical and current content-addressed stages verify;
+- the historical declaration reconstructs the artifact leaf, and substituting
+  only that leaf into the current descriptor reconstructs the stored digest;
+- duplicate, malformed, missing or ambiguous evidence denies compatibility.
 
-This is an exact compatibility proof, not a vector identity migration. The
-operation continues to carry and return the historical vector-space payload
-and digest while executing the independently sealed current whole runtime.
-Core never rewrites the Memory-private generation, substitutes the scoped
-digest into its stored vector, or treats a missing stage or approximate match
-as equality. If any proof input is absent, ambiguous, drifted, or unequal,
-admission fails before Memory text or an embedding request is disclosed.
-
-The application binding service owns this compatibility path. It supports only
-`model.embed.vector_space.v1` generations whose artifact leaf is an exact
-successful historical fallback whole runtime revision for the same provider
-plugin. Lookup is bounded by distinct canonical fallback revisions, not
-activation-row count, so repeated valid success rows cannot crowd out a retained
-candidate. Missing or null runtime revisions are otherwise non-candidates. Any
-selected-plugin row with duplicate top-level keys, any malformed non-null
-`runtime_artifact_revision`, any canonical-revision row with malformed or
-contradictory manifest/marker provenance, or any field absence at or after the
-first marker denies the whole proof rather than being skipped. It remains
-necessary while such generations may be active and may be removed only after no
-retained generation can reference that legacy shape or a separately accepted
-migration preserves those identities.
-
-Recall pins one exact active generation/fingerprint before query embedding and
-uses only it through return; reveal authority is revalidated before private text
-crosses to the agent. It never mixes spaces, silently substitutes a model,
-falls back to lexical retrieval, or asks Core to normalize provider scores.
-Retry may repeat an authorized query-embedding disclosure and cost.
-
-Local aliases resolve to actual digests. Cloud identities without exposed
-immutable weights remain honestly provider-managed. Declared drift fails
-closed.
+No old runtime is loaded and no stored vector or private generation is relabeled.
+The operation continues to carry the historical descriptor while its separate
+binding, capability registry, settings and permission evidence reference the
+current runtime. Changes to model revision, dimensions, preprocessing,
+normalization, encoding, metric or provider identity require rebuilding.
+Provider-declared semantics are a contract: code hashing does not prove model
+behavior, and a provider must revise its semantic identifiers when that behavior
+changes. Matching dimensions alone never proves compatibility.
 
 ### Settings options and actions
 
@@ -509,17 +569,16 @@ provider calls.
 An already-active target is a zero-call no-op; only one build may exist per
 corpus, and settings-revision drift before promotion conflicts.
 
-A changed scoped provider artifact is vector-space drift even when the plugin's
-provider id and model selector are unchanged. It cannot use legacy equivalence;
-the existing generation stays active until ordinary shadow-generation
-revectorization proves and promotes the new exact space.
+An artifact-only change may preserve the existing descriptor through the proven
+semantic compatibility rule above. A semantic change requires shadow-generation
+rebuilding and atomic promotion; settings changes never silently relabel vectors.
 
 Changing a setting, selecting a catalog entry, or holding an ordinary embedding
 grant is not authority to disclose an existing corpus. External
-revectorization requires explicit corpus-wide, target-specific egress
-admission conjunctive with every retained item's/source's sealed policy.
-Disallowed or unknown policy blocks the build; it cannot produce a partial
-cloud generation or override a prior local-only restriction.
+revectorization requires the local owner's explicit collection-wide, target-specific
+disclosure approval, retained in the Job authorization. Providers must also honor
+any additional source restrictions before the first disclosure; a disallowed or
+unknown source policy cannot yield a partial cloud generation.
 
 ### Authority, effects, and durable content
 
@@ -713,7 +772,7 @@ generic durable reaction system.
 
 The scoped provider artifact corrects incidental coupling between vector-space
 availability and unrelated same-plugin features without weakening exact
-runtime loading. Legacy compatibility costs bounded reads and verification of
+runtime loading. Historical compatibility costs bounded reads and verification of
 historical content-addressed stages; unavailable stages fail closed and no
 manual database rewrite is an accepted recovery path.
 

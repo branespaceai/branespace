@@ -99,7 +99,9 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         )
         self.discovery_command = dict(
             authority_requirement_id=inspection.authority_requirement_id,
-            command_origin=ORIGIN["command_origin"],
+            # This fixture uses the one-off CLI discovery interface. HTTP uses
+            # discover_command with its explicit idempotency key and revisions.
+            command_origin="local.cli",
         )
         catalog_grant_command(
             self.authority,
@@ -148,6 +150,18 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
             reader = FunctionToolPresetService(home=self.home)
             self.addCleanup(reader.close)
             self.assertEqual(reader.get(saved.preset_id), saved)
+            from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
+                _projection,
+            )
+
+            projected = _projection(reader.get(saved.preset_id))
+            refreshed = self.options(observation.operation_id)
+            for selection in projected.function_tool_bindings:
+                current = next(item for item in refreshed.options if item.selection_key == selection.selection_key)
+                self.assertIsNone(selection.connection_id)
+                self.assertIsNone(selection.catalog_operation_id)
+                self.assertEqual(selection.review_digest, current.review_digest)
+                self.assertNotEqual(selection.binding_id, current.binding_id)
         self.assertEqual(len(seen), 1)
         with closing(connect_readonly_database(database_path(self.home))) as database:
             record = SQLiteSequentialAgentRunCompositionPresetStore(database).get(saved.preset_id)

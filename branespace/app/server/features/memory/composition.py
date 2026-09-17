@@ -13,6 +13,7 @@ from branespace.app.services.memory.revectorizations.cancel_dtos import (
 )
 from branespace.app.services.memory.revectorizations.commands import (
     _start_memory_revectorization_from_local_http,
+    preview_memory_revectorization,
 )
 from branespace.app.services.memory.revectorizations.dtos import (
     MemoryRevectorizationStartResult,
@@ -25,6 +26,7 @@ from branespace.app.services.memory.revectorizations.wake_worker import (
     MemoryRevectorizationWakeSubmissionResult,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationCancelProjection,
     MemoryRevectorizationStartProjection,
@@ -100,6 +102,7 @@ class AppMemoryRevectorizationEndpoint:
         memory_provider_id: str,
         memory_scope_id: str,
         expected_settings_revision: str,
+        approved_rebuild_digest: str | None = None,
     ) -> MemoryRevectorizationStartProjection:
         result, cancellation = await _run_sync_to_settlement(
             _start_memory_revectorization_from_local_http,
@@ -111,6 +114,7 @@ class AppMemoryRevectorizationEndpoint:
             plugin_source_roots=self._plugin_source_roots,
             verified_authority_scope=authority_scope,
             idempotency_key=idempotency_key,
+            approved_rebuild_digest=approved_rebuild_digest,
         )
         projection = start_projection_from_result(result)
         if (
@@ -122,6 +126,29 @@ class AppMemoryRevectorizationEndpoint:
         if cancellation is not None:
             raise cancellation
         return projection
+
+    async def preview(
+        self,
+        *,
+        authority_scope: str,
+        memory_provider_id: str,
+        memory_scope_id: str,
+        expected_settings_revision: str,
+    ) -> MemoryRevectorizationStartProjection:
+        result, cancellation = await _run_sync_to_settlement(
+            preview_memory_revectorization,
+            home=self._app_home,
+            mounted_runtime=self._mounted_runtime,
+            memory_provider_id=memory_provider_id,
+            memory_scope_id=memory_scope_id,
+            expected_settings_revision=expected_settings_revision,
+            plugin_source_roots=self._plugin_source_roots,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            verified_http_authority_scope=authority_scope,
+        )
+        if cancellation is not None:
+            raise cancellation
+        return start_projection_from_result(result)
 
     async def cancel(
         self,
@@ -202,6 +229,12 @@ def start_projection_from_result(
         requested_provider_id=result.requested_provider_id,
         memory_scope_id=result.memory_scope_id,
         expected_settings_revision=result.expected_settings_revision,
+        approval_digest=result.approval_digest,
+        source_model_id=result.source_model_id,
+        target_provider_id=result.target_provider_id,
+        target_model_id=result.target_model_id,
+        external_egress=result.external_egress,
+        latest_job_id=result.latest_job_id,
         result_state=result.result_state,
         result_reason=result.result_reason,
         job_id=result.job_id,

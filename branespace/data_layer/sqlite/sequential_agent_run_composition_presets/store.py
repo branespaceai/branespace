@@ -344,7 +344,6 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
         if (
             preset.status is not AgentRunCompositionPresetStatus.ACTIVE
             or preset.revision != default.preset_revision
-            or type(preset.document) is SequentialAgentRunFunctionToolPresetDocument
         ):
             raise SequentialAgentRunCompositionPresetValidationError(
                 "default sequential composition preset is not current and active."
@@ -384,7 +383,10 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             preset_revision=row["preset_revision"],
             set_at=row["set_at"],
         )
-        preset = self._required_record(default.preset_id)
+        # A legacy-only listing still exposes the shared Agent default pointer.
+        preset = SQLiteSequentialAgentRunCompositionPresetStore(self._connection)._required_record(
+            default.preset_id
+        )
         if preset.status is not AgentRunCompositionPresetStatus.ACTIVE:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "sequential composition preset default references a deleted preset."

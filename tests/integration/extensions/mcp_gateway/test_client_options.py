@@ -358,12 +358,21 @@ class RemoteClientOptionsTests(unittest.TestCase):
             values = getattr(self.runtime, name)
             for replacement in (values[:-1], values + (values[-1],)):
                 changed = replace(self.runtime, **{name: replacement})
-                with (
-                    patch(MODULE + ".load_plugin_runtime_providers", return_value=changed),
-                    self.subTest(name=name, count=len(replacement)),
-                    self.assertRaises(RemoteToolClientOptionsUnavailable),
-                ):
-                    self.catalog.issue(**self.query)
+                mounted = mount_plugin_runtime(
+                    home=self.home, loading_result=changed, source_roots=self.roots
+                )
+                catalog = RemoteToolClientOptionsCatalog(
+                    home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+                )
+                try:
+                    with (
+                        self.subTest(name=name, count=len(replacement)),
+                        self.assertRaises(RemoteToolClientOptionsUnavailable),
+                    ):
+                        catalog.issue(**self.query)
+                finally:
+                    catalog.close()
+                    asyncio.run(mounted.stop())
 
     def test_complete_catalog_accepts_256_clients_and_rejects_overflow_without_a_prefix(self):
         gateway = next(

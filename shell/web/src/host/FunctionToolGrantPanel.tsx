@@ -1,9 +1,10 @@
-import { For, Show } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type {
   FunctionToolGrantOperations,
   FunctionToolGrantRequirement,
 } from "../contracts/functionToolGrants";
 import type { FunctionToolProfile } from "../contracts/functionTools";
+import type { AgenticRunDefaultsSource } from "../contracts/agenticRunDefaults";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
 import { UiAlert } from "./UiPrimitives";
 import { RememberedToolConsents } from "./RememberedToolConsents";
@@ -12,213 +13,153 @@ export function FunctionToolGrantPanel(props: {
   readonly profile: FunctionToolProfile;
   readonly operations: FunctionToolGrantOperations | undefined;
   readonly onBusyChange?: (busy: boolean) => void;
+  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly onOpenRunSettings?: () => void;
+  readonly onReviewTools?: () => void;
 }) {
-  const controller = createFunctionToolGrantController(props);
+  const [consentBusy, setConsentBusy] = createSignal(false);
+  const controller = createFunctionToolGrantController({
+    get profile() { return props.profile; },
+    get operations() { return props.operations; },
+    get runDefaults() { return props.runDefaults; },
+  });
+  createEffect(() => props.onBusyChange?.(controller.mutating() || consentBusy()));
+  onCleanup(() => props.onBusyChange?.(false));
+  const pending = () => controller.review()?.requirements.filter((item) => item.grantStatus !== "active") ?? [];
+  const allowed = () => controller.review()?.requirements.filter((item) => item.grantStatus === "active") ?? [];
+  const duration = () => {
+    const seconds = controller.lifetime();
+    return seconds !== undefined && seconds % 60 === 0
+      ? `${seconds / 60} minute${seconds === 60 ? "" : "s"}`
+      : `${seconds} second${seconds === 1 ? "" : "s"}`;
+  };
   const roleLabel = (requirement: FunctionToolGrantRequirement) => {
-    const name =
-      props.profile.functionToolBindings.find(
-        (tool) => tool.bindingId === requirement.toolBindingId,
-      )?.publicName ?? "Selected tool";
+    const name = props.profile.functionToolBindings.find((tool) => tool.bindingId === requirement.toolBindingId)?.publicName ?? "Selected tool";
     switch (requirement.role) {
-      case "model_tools":
-        return "Model inference with tools";
-      case "conversation_context":
-        return "Conversation context disclosure";
-      case "agent_use":
-        return `${name} · Agent use`;
-      case "leaf_effect":
-        return `${name} · MCP invocation`;
-      case "native_image_generation":
-        return "Native image generation";
-      case "native_web_search":
-        return "Native Web search";
-      case "memory_retention":
-        return "Memory retention model";
-      case "memory_embedding":
-        return "Memory embedding model";
+      case "model_tools": return "Use the selected model";
+      case "conversation_context": return "Share conversation context";
+      case "agent_use": return `${name} · Agent use`;
+      case "leaf_effect": return `${name} · MCP invocation`;
+      case "native_image_generation": return "Generate images";
+      case "native_web_search": return "Search the web";
+      case "memory_retention": return "Process memories";
+      case "memory_embedding": return "Index memories";
     }
   };
-  return (
-    <section
-      class="function-tool-grants"
-      aria-label="Profile permissions"
-      aria-busy={controller.reading() || controller.mutating()}
-    >
-      <h5>Profile permissions</h5>
-      <RememberedToolConsents profileId={props.profile.presetId} operations={props.operations} onBusyChange={props.onBusyChange} />
-      <p class="system-muted">
-        Review model, conversation context, and selected tool permissions for
-        these computer limits. MCP calls use your explicit operation or remembered
-        approval choices.
-      </p>
-      <div class="profile-editor-fields function-tool-grants__policy">
-        <label>
-          Computer action limit
-          <input
-            type="number"
-            min="1"
-            max="16"
-            step="1"
-            value={controller.allowance()}
-            disabled={controller.mutating()}
-            onInput={(event) =>
-              controller.setAllowance(event.currentTarget.valueAsNumber)
-            }
-          />
-        </label>
-        <label>
-          Run lifetime (seconds)
-          <input
-            type="number"
-            min="1"
-            max="3600"
-            step="1"
-            value={controller.lifetime()}
-            disabled={controller.mutating()}
-            onInput={(event) =>
-              controller.setLifetime(event.currentTarget.valueAsNumber)
-            }
-          />
-        </label>
+  const Requirement = (row: { requirement: FunctionToolGrantRequirement }) => (
+    <li>
+      <div class="function-tool-grants__requirement-heading">
+        <strong>{roleLabel(row.requirement)}</strong>
+        <span class="function-tool-grants__status">{row.requirement.grant.riskClass} risk</span>
       </div>
-      <Show when={!controller.validPolicy()}>
-        <UiAlert severity="warning">
-          Choose a whole number from 1 to 16 actions and 1 to 3600 seconds.
-        </UiAlert>
+      <p class="function-tool-grants__destination">Destination: {row.requirement.destination}</p>
+      <Show when={row.requirement.authenticationClass === "static_bearer" || row.requirement.authenticationClass === "oauth_bearer"}>
+        <p class="function-tool-grants__destination">Uses the connection’s sign-in credential.</p>
       </Show>
-      <button
-        class="system-action"
-        type="button"
-        disabled={
-          !props.operations ||
-          controller.reading() ||
-          controller.mutating() ||
-          !controller.validPolicy()
-        }
-        onClick={() => void controller.inspect()}
-      >
-        {controller.reading()
-          ? "Reviewing permissions…"
-          : "Review current permissions"}
-      </button>
-      <Show when={!props.operations}>
-        <p class="system-muted">Reconnect to review or change permissions.</p>
+      <Show when={row.requirement.role === "conversation_context"}>
+        <p>Send conversation history and selected artifacts to the saved model.</p>
       </Show>
-      <Show when={controller.notice()}>
-        {(notice) => (
-          <UiAlert severity={notice().severity}>{notice().text}</UiAlert>
-        )}
+      <Show when={row.requirement.role === "model_tools"}><p>Send the conversation and tool definitions to the selected model.</p></Show>
+      <Show when={row.requirement.role === "agent_use"}><p>Let the agent choose this tool while working on your request.</p></Show>
+      <Show when={row.requirement.role === "leaf_effect"}><p>Let this tool call the connected service after any required operation approval.</p></Show>
+      <details class="function-tool-grants__permission-details">
+        <summary>Permission details</summary>
+        <p>{row.requirement.dataEgressClass.replaceAll("_", " ")} · {row.requirement.effectClass.replaceAll("_", " ")}</p>
+        <Show when={row.requirement.role === "conversation_context"}>
+          <p>This saved Profile context permission survives ordinary restarts while the approved provider, model, tools, policies and limits stay the same. Tool arguments and computer actions require their own permissions.</p>
+        </Show>
+        <Show when={row.requirement.authenticationClass === "static_bearer" || row.requirement.authenticationClass === "oauth_bearer"}>
+          <p>The destination must be trusted not to reflect or disclose the credential. Fixed response scans do not guarantee credential confidentiality. Returned content may contain prompt injection. Admitted catalog entries may be shown in the Shell; catalog entries and tool results may be sent to this Profile's selected model.</p>
+        </Show>
+        <Show when={row.requirement.operationApprovalClass === "per_operation"}>
+          <p>Each invocation requires approval unless you explicitly remember consent for this MCP tool and connection.</p>
+        </Show>
+        <details>
+          <summary>Technical identifiers</summary>
+          <dl>
+            <dt>Caller</dt><dd>{row.requirement.grant.callerPluginId}</dd>
+            <dt>Capability</dt><dd>{row.requirement.grant.capabilityName}</dd>
+            <dt>Scope</dt><dd>{row.requirement.grant.authorityScopeSchemaId}</dd>
+            <dt>Scope digest</dt><dd>{row.requirement.grant.authorityScopeDigest}</dd>
+          </dl>
+        </details>
+      </details>
+      <Show when={row.requirement.grantStatus === "active"}>
+        <button
+          class="system-action system-action--danger"
+          type="button"
+          disabled={!controller.revocable()}
+          aria-label={`Revoke ${roleLabel(row.requirement)} for all exact grant dependents`}
+          onClick={() => void controller.revoke(row.requirement)}
+        >Revoke shared permission</button>
       </Show>
-      <Show when={controller.review()}>
-        {(review) => (
-          <>
-            <p class="system-muted">
-              Computer: {review().computerDisplayLabel}. One initial goal; up to{" "}
-              {review().computerAllowance} computer actions over{" "}
-              {review().delegationLifetimeSeconds} seconds. This review does not
-              start a Run.
-            </p>
-            <Show
-              when={controller.expired()}
-              fallback={
-                <p class="system-muted">
-                  This captured review is valid for at most{" "}
-                  {review().expiresInSeconds} seconds.
-                </p>
-              }
-            >
-              <UiAlert severity="warning">
-                This permission review expired. Review current permissions again
-                before making a change.
-              </UiAlert>
+    </li>
+  );
+  return (
+    <section class="function-tool-grants" aria-label="Profile permissions" aria-busy={controller.reading() || controller.mutating() || consentBusy()}>
+      <div class="function-tool-grants__heading">
+        <h5>Permissions</h5>
+        <button
+          class={`system-action${controller.review() ? " function-tool-grants__text-action" : ""}`}
+          type="button"
+          disabled={!props.operations || !props.runDefaults || controller.reading() || controller.mutating()}
+          onClick={() => void controller.inspect()}
+        >
+          {controller.reading()
+            ? controller.checkingDefaults() ? "Checking saved settings…" : controller.checkingTools() ? "Checking and refreshing tools…" : "Reviewing permissions…"
+            : controller.review() ? "Refresh status" : "Review current permissions"}
+        </button>
+      </div>
+      <div class="function-tool-grants__limits">
+        <Show when={controller.validPolicy()} fallback={<span>Saved Run settings are unavailable.</span>}>
+          <span>Saved Run limits: {controller.allowance()} computer action{controller.allowance() === 1 ? "" : "s"} · {duration()}.</span>
+        </Show>
+        <Show when={props.onOpenRunSettings}>
+          <button class="system-action function-tool-grants__text-action" type="button" disabled={controller.mutating() || consentBusy()} onClick={() => props.onOpenRunSettings?.()}>Run settings</button>
+        </Show>
+      </div>
+      <Show when={!props.operations}><p class="system-muted">Reconnect to review or change permissions.</p></Show>
+      <Show when={!controller.validPolicy()}><UiAlert severity="warning">Open Run settings to check the saved limits, or review permissions to reload them.</UiAlert></Show>
+      <Show when={controller.notice()}>{(notice) => <UiAlert severity={notice().severity}>{notice().text}</UiAlert>}</Show>
+      <Show when={controller.toolsChanged() && props.onReviewTools}>
+        <button class="system-action" type="button"
+          disabled={controller.reading() || controller.mutating() || consentBusy()}
+          onClick={() => props.onReviewTools?.()}>Review profile tools</button>
+      </Show>
+      <Show when={controller.review()} fallback={<Show when={!controller.reading() && !controller.notice()}><p class="system-muted">Review what this profile needs, then allow the permissions you want to use.</p></Show>}>
+        <Show when={pending().length > 0} fallback={<p class="function-tool-grants__ready" role="status">All {allowed().length} permissions are allowed. You can return to your conversation.</p>}>
+          <div class="function-tool-grants__pending">
+            <p><strong>{pending().length === 1 ? "1 permission needs your approval" : `${pending().length} permissions need your approval`}</strong></p>
+            <ul class="function-tool-grants__requirements" aria-label="Permissions needing approval">
+              <For each={pending()}>{(requirement) => <Requirement requirement={requirement} />}</For>
+            </ul>
+            <Show when={pending().some((item) => item.authenticationClass === "static_bearer" || item.authenticationClass === "oauth_bearer")}>
+              <p class="function-tool-grants__disclosure">The services marked above receive your sign-in credential. Trust them to keep it private; response checks cannot guarantee this. Tool descriptions may appear here and, with results, go to the selected model. Treat returned content as untrusted.</p>
             </Show>
-            <p class="system-muted">
-              Revoking a permission affects every Profile, running task, or
-              direct caller that depends on the exact same grant. Use “Show
-              shared permission” under a selected MCP tool to inspect saved
-              Profile dependencies.
-            </p>
-            <ol class="function-tool-grants__requirements">
-              <For each={review().requirements}>
-                {(requirement) => (
-                  <li>
-                    <div>
-                      <strong>{roleLabel(requirement)}</strong>
-                      <span class="function-tool-grants__status">
-                        {requirement.grantStatus}
-                      </span>
-                    </div>
-                    <p>Destination: {requirement.destination}</p>
-                    <Show
-                      when={requirement.authenticationClass === "static_bearer" || requirement.authenticationClass === "oauth_bearer"}
-                    >
-                      <p>
-                        This destination receives the connection's bearer
-                        credential. It must be trusted not to reflect or
-                        disclose it. Fixed response scans do not guarantee
-                        credential confidentiality. Returned content remains
-                        untrusted and may contain prompt injection. Admitted
-                        catalog entries may be shown in the Shell; catalog
-                        entries and tool results may be sent to this Profile's
-                        selected model.
-                      </p>
-                    </Show>
-                    <p>
-                      {requirement.grant.riskClass} risk ·{" "}
-                      {requirement.dataEgressClass.replaceAll("_", " ")} ·{" "}
-                      {requirement.effectClass.replaceAll("_", " ")}
-                    </p>
-                    <Show
-                      when={
-                        requirement.operationApprovalClass === "per_operation"
-                      }
-                    >
-                      <p>Each invocation requires approval unless you explicitly remember consent for this MCP tool and connection.</p>
-                    </Show>
-                    <details>
-                      <summary>Exact permission identity</summary>
-                      <dl>
-                        <dt>Caller</dt>
-                        <dd>{requirement.grant.callerPluginId}</dd>
-                        <dt>Capability</dt>
-                        <dd>{requirement.grant.capabilityName}</dd>
-                        <dt>Scope</dt>
-                        <dd>{requirement.grant.authorityScopeSchemaId}</dd>
-                        <dt>Scope digest</dt>
-                        <dd>{requirement.grant.authorityScopeDigest}</dd>
-                      </dl>
-                    </details>
-                    <Show when={requirement.grantStatus === "active"}>
-                      <button
-                        class="system-action system-action--danger"
-                        type="button"
-                        disabled={!controller.writable()}
-                        aria-label={`Revoke ${roleLabel(requirement)} for all exact grant dependents`}
-                        onClick={() => void controller.revoke(requirement)}
-                      >
-                        Revoke shared permission
-                      </button>
-                    </Show>
-                  </li>
-                )}
-              </For>
-            </ol>
-            <button
-              class="system-action"
-              type="button"
-              disabled={
-                !controller.writable() ||
-                review().requirements.every(
-                  (item) => item.grantStatus === "active",
-                )
-              }
-              onClick={() => void controller.authorize()}
-            >
-              Authorize captured permission set
+            <p class="system-muted">MCP calls still use your explicit operation or remembered approval choices. Allowing permissions does not start a Run.</p>
+            <button class="system-action function-tool-grants__allow" type="button" disabled={!controller.writable()} onClick={() => void controller.authorize()}>
+              {controller.reading()
+                ? controller.checkingDefaults() ? "Checking settings…" : controller.checkingTools() ? "Checking tools…" : "Checking permissions…"
+                : controller.mutating() ? "Allowing permissions…" : pending().length === 1 ? "Allow permission" : `Allow ${pending().length} permissions`}
             </button>
-          </>
-        )}
+            <Show when={controller.expired()}><p class="system-muted">Permissions will be checked again when you allow them.</p></Show>
+          </div>
+        </Show>
+        <Show when={allowed().length > 0}>
+          <details class="function-tool-grants__secondary">
+            <summary>Allowed permissions ({allowed().length})</summary>
+            <p class="system-muted">Revoking a permission affects every Profile, running task, or direct caller that depends on the same grant. Use “Show shared permission” under a selected MCP tool to inspect saved Profile dependencies.</p>
+            <Show when={controller.expired()}><p class="system-muted">Refresh status before revoking a permission.</p></Show>
+            <ul class="function-tool-grants__requirements" aria-label="Allowed permissions">
+              <For each={allowed()}>{(requirement) => <Requirement requirement={requirement} />}</For>
+            </ul>
+          </details>
+        </Show>
       </Show>
+      <details class="function-tool-grants__secondary function-tool-grants__remembered">
+        <summary>Remembered approvals</summary>
+        <RememberedToolConsents profileId={props.profile.presetId} operations={props.operations} onBusyChange={setConsentBusy} />
+      </details>
     </section>
   );
 }

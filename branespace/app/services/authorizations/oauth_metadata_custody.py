@@ -113,13 +113,17 @@ class OAuthMetadataCustody:
                 raise OAuthMetadataCustodyUnavailable
             self._dispatched = True
             self._require_current()
-            status, body = self._read()
+            received = self._read()
+            status, body = received[:2]
+            discovery = received[2] if len(received) == 3 else None
             self._require_current()
-            response = OAuthMetadataHttpResponse(self._request, status=status, body=body)
+            response = OAuthMetadataHttpResponse(
+                self._request, status=status, body=body, discovery=discovery
+            )
             # Independently parse transport custody before trusting plugin output.
             document = (
                 OAuthPublicMetadataDocument.from_bytes(
-                    body, metadata_role=self._role, source_uri=self._source
+                    body, metadata_role=self._role, source_uri=self._source, discovery=discovery
                 )
                 if status == 200
                 else None

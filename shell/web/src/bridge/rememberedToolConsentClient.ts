@@ -10,11 +10,13 @@ export function createRememberedToolConsentOperations(client: TrustedRouteClient
   return {
     async listRememberedToolConsents(options) {
       const profile = functionToolProfileId(options.presetId);
+      const requestHeaders = headers();
       const page = requireExactRecord(await client.get(`${ROOT}?profile_id=${profile}${options.afterId ? `&after_id=${functionToolOpaqueId(options.afterId)}` : ""}`, {
-        headers: headers(),
+        headers: requestHeaders,
         signal: options.signal,
         maxResponseBytes: 262_144
       }), ["profile_id", "approvals", "next_cursor"]);
+      if (headers()["Branespace-Presenter-Session-Id"] !== requestHeaders["Branespace-Presenter-Session-Id"]) throw invalid();
       if (page.profile_id !== profile) throw invalid();
       const approvals = requireArray(page.approvals, "Remembered approvals").map(value => parse(value, profile));
       if (approvals.length > 50 || new Set(approvals.map(item => item.consentId)).size !== approvals.length) throw invalid();
@@ -26,8 +28,9 @@ export function createRememberedToolConsentOperations(client: TrustedRouteClient
     async revokeRememberedToolConsent(options) {
       const profile = functionToolProfileId(options.presetId),
         id = functionToolOpaqueId(options.consentId);
+      const requestHeaders = headers();
       const result = parse(await client.post(`${ROOT}/${id}/revoke`, {
-        headers: headers(),
+        headers: requestHeaders,
         signal: options.signal,
         maxResponseBytes: 16_384,
         body: {
@@ -35,6 +38,7 @@ export function createRememberedToolConsentOperations(client: TrustedRouteClient
           expected_revision: functionToolInteger(options.expectedRevision, 1, 2)
         }
       }), profile);
+      if (headers()["Branespace-Presenter-Session-Id"] !== requestHeaders["Branespace-Presenter-Session-Id"]) throw invalid();
       if (result.consentId !== id || result.state !== "revoked") throw invalid();
       return result;
     }

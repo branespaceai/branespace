@@ -26,6 +26,7 @@ _MAX_CURSOR_BYTES = 160
 _MAX_BOUND_TEXT_BYTES = 2_048
 _MAX_SEMANTIC_PAGE_RESULTS = 256
 _LANE_CONTRACTS = {
+    "relevance_message": "relevance.query.v1",
     "message": "spatial.semantic_neighborhood.rank.v2",
     "record": "spatial.semantic_record_neighborhood.rank.v2",
 }

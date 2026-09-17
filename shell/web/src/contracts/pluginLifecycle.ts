@@ -78,6 +78,7 @@ export type ManagedRuntimeReconciler = (
 ) => Promise<ManagedRuntimeMutationOutcome>;
 
 export interface PluginLifecycleOperations {
+  readonly skills?: import("./skills").SkillOperations;
   installPlugin(
     options: PluginLifecycleMutationOptions,
   ): Promise<PluginLifecycleMutationResult>;

@@ -72,17 +72,27 @@ def _operation_approval(approvals, operation_id, phase=None):
     )
 
 
-def operation_authority(approvals, operation, binding):
+def operation_authority(approvals, operation, binding, *, _replay_approval_digests=None):
     if operation.state.kind == "refresh":
         return next(
             (
                 a
                 for a in approvals
-                if binding is not None and a.digest == binding["ceremony_approval_digest"]
+                if binding is not None
+                and _approval_digest(a, _replay_approval_digests)
+                == binding["ceremony_approval_digest"]
             ),
             None,
         )
     return _operation_approval(approvals, operation.record.payload["operation_id"])
+
+
+def _approval_digest(approval, replay_digests):
+    if replay_digests is not None:
+        cached = replay_digests.get(approval.payload["approval_id"])
+        if cached is not None and cached[0] is approval:
+            return cached[1]
+    return approval.digest
 
 
 class AuthorizationCeremonyUnavailable(RuntimeError):

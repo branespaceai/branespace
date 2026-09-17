@@ -1,5 +1,23 @@
 """Canonical candidate evidence and atomic generation/pointer publication."""
 
+from dataclasses import fields
+from types import MappingProxyType
+
+from branespace.kernel.domain.external_authorizations.effects import (
+    ExternalCustodyState,
+    ExternalEffectState,
+)
+from branespace.kernel.domain.external_authorizations.operations import (
+    ExternalAuthorizationOperationState,
+)
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+    OAuthCeremonyApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+    OAuthCeremonyEffect,
+    OAuthPendingAttempt,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
     BINDING_SCHEMA_ID,
     POINTER_SCHEMA_ID,
@@ -8,7 +26,20 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credenti
     authorization_binding,
     credential_pointer,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+    OAuthMetadataEffectSnapshot,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+    OAuthAuthorizationServerCandidates,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+    OAuthOperationSnapshot,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
+    OAuthAuthorizationOperation,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+    OAuthRefreshEffect,
     OAuthRefreshValidation,
     require_refresh_candidate,
 )
@@ -17,6 +48,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
     record,
     value_digest,
 )
+
+from .custody import AuthorizationCustodySnapshot
 
 _PREFIX = "kernel.connection_authorization.oauth."
 CANDIDATE_VALIDATED = _PREFIX + "credential_candidate.validated"
@@ -65,6 +98,77 @@ _FIELDS = {
         "protocol_error_code",
     },
 }
+_PARENT_PROOF_TYPES = frozenset(
+    (
+        OAuthCredentialValidation,
+        OAuthRefreshValidation,
+        OAuthOperationSnapshot,
+        OAuthAuthorizationOperation,
+        ExternalAuthorizationOperationState,
+        OAuthCeremonyApproval,
+        OAuthMetadataEffectSnapshot,
+        OAuthCeremonyEffect,
+        OAuthRefreshEffect,
+        ExternalEffectState,
+        OAuthPendingAttempt,
+        OAuthAuthorizationServerCandidates,
+        AuthorizationCustodySnapshot,
+        ExternalCustodyState,
+    )
+)
+
+
+class _UncacheableParentProof(Exception):
+    pass
+
+
+def _parent_proof_witness(validation, parents):
+    """Detach exact replay inputs, including mutable descendants of frozen DTOs.
+
+    This is proof reuse within one serial reconstruction, not live authority.
+    Unknown shapes and capture limits retain the original complete validation.
+    """
+    active = set()
+    nodes, characters = 0, 0
+
+    def capture(value, depth):
+        nonlocal nodes, characters
+        nodes += 1
+        kind = type(value)
+        if nodes > 65536 or depth > 64:
+            raise _UncacheableParentProof
+        if kind is str:
+            characters += len(value)
+            if characters > 1048576:
+                raise _UncacheableParentProof
+        if kind is int and not -(1 << 63) <= value < 1 << 63:
+            raise _UncacheableParentProof
+        if value is None or kind in (str, int, bool):
+            return kind, value
+        if id(value) in active:
+            raise _UncacheableParentProof
+        active.add(id(value))
+        try:
+            if kind in (dict, MappingProxyType):
+                return kind, tuple(
+                    (capture(key, depth + 1), capture(item, depth + 1))
+                    for key, item in value.items()
+                )
+            if kind in (tuple, list, FrozenJsonArray):
+                return kind, tuple(capture(item, depth + 1) for item in value)
+            if kind in _PARENT_PROOF_TYPES:
+                return kind, tuple(
+                    (field.name, capture(getattr(value, field.name), depth + 1))
+                    for field in fields(value)
+                )
+            raise _UncacheableParentProof
+        finally:
+            active.remove(id(value))
+
+    try:
+        return capture((validation, parents), 0)
+    except _UncacheableParentProof:
+        return None
 
 
 class AuthorizationPublicationConflict(ValueError):
@@ -315,6 +419,14 @@ class CredentialPublicationReplay:
         self.binding = self.pointer = self._binding_event = None
         self.binding_revision = self.pointer_revision = 0
         self._pending_pointer_event = None
+        self._last_parent_proof = None
+
+    def _require_validation_parents(self, validation, parents, *, initial=False):
+        witness = _parent_proof_witness(validation, parents)
+        if initial or witness is None or witness != self._last_parent_proof:
+            self._last_parent_proof = None
+            validation.require_parents(**parents)
+            self._last_parent_proof = witness
 
     def apply(self, event, *, operation, approval, effects, custody, lifecycle, lease, previous):
         v = record(bounded_value(event.payload, maximum_bytes=65536), _FIELDS[event.event_type])
@@ -395,8 +507,9 @@ class CredentialPublicationReplay:
                 if operation.state.kind == "refresh"
                 else OAuthCredentialValidation
             )(v["validation_fact"])
-            validation.require_parents(
-                **candidate_parents(
+            self._require_validation_parents(
+                validation,
+                candidate_parents(
                     operation=operation,
                     approval=approval,
                     effects=effects,
@@ -404,7 +517,8 @@ class CredentialPublicationReplay:
                     lifecycle=lifecycle,
                     pointer=self.pointer,
                     binding=self.binding,
-                )
+                ),
+                initial=True,
             )
             if v != validation_event(validation) or v["operation_id"] in self.validations:
                 raise AuthorizationPublicationConflict
@@ -413,8 +527,9 @@ class CredentialPublicationReplay:
         validation = self.validations.get(v["operation_id"])
         if validation is None:
             raise AuthorizationPublicationConflict
-        validation.require_parents(
-            **candidate_parents(
+        self._require_validation_parents(
+            validation,
+            candidate_parents(
                 operation=operation,
                 approval=approval,
                 effects=effects,
@@ -422,7 +537,7 @@ class CredentialPublicationReplay:
                 lifecycle=lifecycle,
                 pointer=self.pointer,
                 binding=self.binding,
-            )
+            ),
         )
         if operation.state.kind == "refresh":
             expected = dict(

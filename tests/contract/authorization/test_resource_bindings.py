@@ -298,6 +298,14 @@ class OAuthResourceBindingTests(unittest.TestCase):
                 oauth_protected_resource_digest,
                 oauth_registration_issuer_digest,
             ):
+                if function is oauth_registration_issuer_digest and uri in (
+                    "https://RESOURCE.example/workspace",
+                    "https://resource.example:443/workspace",
+                ):
+                    self.assertNotEqual(
+                        function(uri), function("https://resource.example/workspace")
+                    )
+                    continue
                 with (
                     self.subTest(uri=uri, function=function.__name__),
                     self.assertRaises(OAuthContractValidationError),

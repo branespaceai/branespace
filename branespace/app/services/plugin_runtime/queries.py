@@ -59,6 +59,7 @@ from .lifecycle import AppLifecycleHookHandlerReference
 from .model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
+from .publication_metadata import RuntimePublicationMetadata
 from .relevance_authority_local_readiness_facets import (
     RelevanceAuthorityLocalReadinessRuntimeFacet,
 )
@@ -129,6 +130,21 @@ class PluginRuntimeLoadingResult:
     relevance_authority_local_readiness_runtime_facets: tuple[
         RelevanceAuthorityLocalReadinessRuntimeFacet, ...
     ] = ()
+    _publication_metadata: RuntimePublicationMetadata | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    @property
+    def _published_source_discovery(self):
+        """Detached loaded-release metadata for one cold compilation."""
+        publication = self._publication_metadata
+        return None if publication is None else publication.source_discovery()
+
+    @property
+    def _published_activation_candidates(self):
+        """Detached activation evidence from the same load-time observation."""
+        publication = self._publication_metadata
+        return None if publication is None else publication.materialize_activation_candidates()
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:

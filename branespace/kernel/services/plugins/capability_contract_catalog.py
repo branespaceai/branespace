@@ -10,13 +10,10 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractReference,
 )
 from branespace.kernel.domain.capabilities.contract_manifests import (
-    capability_contract_digest,
-    capability_contract_schema_digest,
-    capability_semantic_profile_digest,
+    _capability_contract_digests,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
-    CapabilityContractSchemaRole,
 )
 from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
@@ -207,22 +204,11 @@ def _package_record(
     package: CapabilityContractPackage,
 ) -> DeclaredCapabilityContractPackage:
     steward_plugin_id = source_record.manifest.id
-    semantic_digest = capability_semantic_profile_digest(
-        steward_plugin_id=steward_plugin_id,
-        capability_name=package.capability_name,
-        profile=package.semantic_profile,
-    )
-    request_digest = capability_contract_schema_digest(
-        steward_plugin_id=steward_plugin_id,
-        capability_name=package.capability_name,
-        schema_role=CapabilityContractSchemaRole.REQUEST,
-        schema=package.request_schema,
-    )
-    response_digest = capability_contract_schema_digest(
-        steward_plugin_id=steward_plugin_id,
-        capability_name=package.capability_name,
-        schema_role=CapabilityContractSchemaRole.RESPONSE,
-        schema=package.response_schema,
+    semantic_digest, request_digest, response_digest, contract_digest = (
+        _capability_contract_digests(
+            steward_plugin_id=steward_plugin_id,
+            package=package,
+        )
     )
     return DeclaredCapabilityContractPackage(
         source_root=source_record.source_root,
@@ -230,10 +216,7 @@ def _package_record(
         declared_steward_plugin_id=steward_plugin_id,
         contract_id=package.contract_id,
         capability_name=package.capability_name,
-        contract_digest=capability_contract_digest(
-            steward_plugin_id=steward_plugin_id,
-            package=package,
-        ),
+        contract_digest=contract_digest,
         profile_id=package.semantic_profile.profile_id,
         media_type=package.semantic_profile.media_type,
         semantic_profile_document=package.semantic_profile.document,

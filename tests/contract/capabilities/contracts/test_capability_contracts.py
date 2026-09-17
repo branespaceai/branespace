@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import unittest
+from copy import copy
+from unittest.mock import patch
 
+from branespace.kernel.domain.capabilities import contract_manifests
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
     parse_capability_contract_packages,
@@ -24,10 +27,109 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.domain.capabilities.contract_schema import (
     normalize_capability_contract_schema,
 )
+from branespace.kernel.domain.substrate.json_values import JsonValueValidationError
 from tests.support.capabilities.capability_contract_fixture import valid_package_value
 
 
 class CapabilityContractCanonicalJsonTests(unittest.TestCase):
+    def test_control_and_literal_backslash_sequences_keep_exact_bytes_in_keys_and_values(
+        self,
+    ) -> None:
+        vectors = (
+            ("\b\f\n\r\t", rb'"\u0008\u000c\u000a\u000d\u0009"'),
+            (r"\b\f\n\r\t", rb'"\\b\\f\\n\\r\\t"'),
+            ("\\\n", rb'"\\\u000a"'),
+            ("\\\\\n", rb'"\\\\\u000a"'),
+            ("\\\\\\\n", rb'"\\\\\\\u000a"'),
+            (r"\\\n", rb'"\\\\\\n"'),
+            ('"\\\t/', rb'"\"\\\u0009/"'),
+            ("\n\\", rb'"\u000a\\"'),
+        )
+        for value, expected in vectors:
+            with self.subTest(value=repr(value)):
+                self.assertEqual(canonical_json_bytes(value), expected)
+                self.assertEqual(
+                    canonical_json_bytes({value: value}),
+                    b"{" + expected + b":" + expected + b"}",
+                )
+
+    def test_unicode_order_and_spelling_preserve_distinct_scalar_sequences(self) -> None:
+        value = {
+            "\U00010000": "é",
+            "\ue000": "e\u0301",
+            "é": 0,
+            "e\u0301": 1,
+            "\U0010ffff": "\u2028\u2029",
+        }
+
+        self.assertEqual(
+            canonical_json_bytes(value),
+            '{"e\u0301":1,"é":0,"\ue000":"e\u0301",'
+            '"\U00010000":"é","\U0010ffff":"\u2028\u2029"}'.encode(),
+        )
+
+    def test_validation_keeps_normalization_then_keys_then_sorted_values_order(self) -> None:
+        scalar_error = "canonical JSON object key must contain only Unicode scalar values."
+        integer_error = "canonical JSON integers must be signed 64-bit values."
+        value_error = (
+            "canonical JSON values must contain only objects, arrays, strings, integers, "
+            "booleans, and null."
+        )
+        normalization_error = "canonical JSON input must be JSON-compatible."
+        cases = (
+            ({"a": 1.5, "\ud800": 0}, scalar_error, None),
+            ({"z": 1.5, "a": 2**63}, integer_error, None),
+            ({"z": 1.5, "a": -(2**63) - 1}, integer_error, None),
+            ({"z": 2**63, "a": 1.5}, value_error, None),
+            (
+                {"a": "\ud800", "z": object()},
+                normalization_error,
+                "value must be JSON-compatible.",
+            ),
+            (
+                {"\ud800": 0, "z": float("inf")},
+                normalization_error,
+                "JSON numbers must be finite.",
+            ),
+            (0.0, value_error, None),
+            (-0.0, value_error, None),
+            (1.5, value_error, None),
+            (float("nan"), normalization_error, "JSON numbers must be finite."),
+            (float("-inf"), normalization_error, "JSON numbers must be finite."),
+        )
+        for value, expected, cause in cases:
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(CapabilityContractDeclarationValidationError) as raised:
+                    canonical_json_bytes(value)
+                self.assertEqual(str(raised.exception), expected)
+                if cause is None:
+                    self.assertIsNone(raised.exception.__cause__)
+                else:
+                    self.assertIs(type(raised.exception.__cause__), JsonValueValidationError)
+                    self.assertEqual(str(raised.exception.__cause__), cause)
+                    self.assertIsNone(raised.exception.__cause__.__cause__)
+
+    def test_all_ascii_escapes_and_unicode_scalars_preserve_exact_v1_bytes(self) -> None:
+        ascii_value = "".join(chr(value) for value in range(128))
+        expected_ascii = (
+            "".join(f"\\u00{value:02x}" for value in range(32))
+            + " !\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`"
+            + "abcdefghijklmnopqrstuvwxyz{|}~\x7f"
+        )
+        unicode_value = "é中🌍\u2028\u2029\ud7ff\ue000\uffff\U0010ffff"
+        self.assertEqual(
+            canonical_json_bytes(ascii_value + unicode_value),
+            ('"' + expected_ascii + unicode_value + '"').encode(),
+        )
+        # Literal backslash sequences stay distinct from control characters.
+        self.assertEqual(canonical_json_bytes(r"\n\u000a"), b'"\\\\n\\\\u000a"')
+        for surrogate in ("\ud800", "\udfff", "\ud83c\udf0d"):
+            with (
+                self.subTest(surrogate=repr(surrogate)),
+                self.assertRaises(CapabilityContractDeclarationValidationError),
+            ):
+                canonical_json_bytes("prefix" + surrogate + "suffix")
+
     def test_canonical_json_has_exact_language_independent_bytes(self) -> None:
         value = {
             "z": -2,
@@ -326,6 +428,69 @@ class CapabilityContractInstanceTests(unittest.TestCase):
 
 
 class CapabilityContractDigestTests(unittest.TestCase):
+    def test_aggregate_digest_preserves_input_and_component_validation_order(self) -> None:
+        owner = "ai.branespace.fixture.contracts"
+        with patch.object(
+            contract_manifests,
+            "capability_semantic_profile_digest",
+            side_effect=AssertionError("Invalid input reached component validation"),
+        ) as semantic:
+            for steward, expected in (
+                (" invalid", "steward_plugin_id"),
+                (owner, "package must be a CapabilityContractPackage"),
+            ):
+                with (
+                    self.subTest(steward=steward),
+                    self.assertRaisesRegex(CapabilityContractDeclarationValidationError, expected),
+                ):
+                    capability_contract_digest(steward_plugin_id=steward, package=object())
+            semantic.assert_not_called()
+
+        for field, schema_calls in (
+            ("semantic_profile", 0),
+            ("request_schema", 1),
+            ("response_schema", 2),
+        ):
+            package = copy(parse_capability_contract_packages([valid_package_value()])[0])
+            object.__setattr__(package, field, object())
+            with (
+                self.subTest(field=field),
+                patch.object(
+                    contract_manifests,
+                    "capability_semantic_profile_digest",
+                    wraps=contract_manifests.capability_semantic_profile_digest,
+                ) as semantic,
+                patch.object(
+                    contract_manifests,
+                    "capability_contract_schema_digest",
+                    wraps=contract_manifests.capability_contract_schema_digest,
+                ) as schema,
+                self.assertRaises(CapabilityContractDeclarationValidationError),
+            ):
+                capability_contract_digest(steward_plugin_id=owner, package=package)
+            self.assertEqual(semantic.call_count, 1)
+            self.assertEqual(schema.call_count, schema_calls)
+            self.assertEqual(
+                [call.kwargs["schema_role"] for call in schema.call_args_list],
+                [CapabilityContractSchemaRole.REQUEST, CapabilityContractSchemaRole.RESPONSE][
+                    :schema_calls
+                ],
+            )
+
+    def test_aggregate_digest_revalidates_changed_component_values_without_a_cache(self) -> None:
+        owner = "ai.branespace.fixture.contracts"
+        package = parse_capability_contract_packages([valid_package_value()])[0]
+        original = capability_contract_digest(steward_plugin_id=owner, package=package)
+        request = copy(package.request_schema)
+        package = copy(package)
+        object.__setattr__(package, "request_schema", request)
+        object.__setattr__(request, "schema", {"type": "string", "maxLength": 8})
+        changed = capability_contract_digest(steward_plugin_id=owner, package=package)
+        self.assertNotEqual(changed, original)
+        object.__setattr__(request, "schema", {"type": "string", "minLength": 1.5})
+        with self.assertRaises(CapabilityContractDeclarationValidationError):
+            capability_contract_digest(steward_plugin_id=owner, package=package)
+
     def test_component_and_package_digests_are_stable_literal_vectors(self) -> None:
         package = parse_capability_contract_packages([valid_package_value()])[0]
 

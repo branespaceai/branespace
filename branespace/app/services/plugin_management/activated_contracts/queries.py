@@ -57,12 +57,15 @@ def list_activated_plugin_contracts(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    database=None,
 ) -> ActivatedPluginContractCatalogResult:
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home, database=database)
+    activation_statuses, activation_error = activation_statuses_for_home(
+        app_home, database=database
+    )
     activation_candidates = discover_activation_manifest_candidates(discovery)
 
     if lifecycle_error is None and activation_error is None:

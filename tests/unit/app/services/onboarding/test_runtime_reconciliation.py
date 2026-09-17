@@ -29,6 +29,9 @@ from branespace.app.services.plugin_runtime.computer_mount_state import (
     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
     MountedComputerResourcesUnavailable,
 )
+from branespace.app.services.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetQueryNotFound,
+)
 from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
 )
@@ -40,6 +43,37 @@ MODULE = "branespace.app.services.onboarding.runtime_reconciliation"
 
 
 class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
+    def test_adding_tools_to_the_standard_agent_makes_it_user_managed(self):
+        inference, current = _inference(), _sequential(computer_resource_reference=_uuid("2"))
+        with (
+            patch(
+                f"{MODULE}.list_agent_run_composition_presets",
+                return_value=SimpleNamespace(default=_default(inference)),
+            ),
+            patch(
+                f"{MODULE}.list_sequential_agent_run_composition_presets",
+                return_value=SimpleNamespace(default=_default(current)),
+            ),
+            patch(f"{MODULE}.get_agent_run_composition_preset", return_value=inference),
+            patch(
+                f"{MODULE}.get_sequential_agent_run_composition_preset",
+                side_effect=SequentialAgentRunCompositionPresetQueryNotFound,
+            ),
+            patch(f"{MODULE}.FunctionToolPresetService") as tool_profiles,
+            patch(f"{MODULE}.resolve_standard_agent_tool_selections") as resolve,
+            patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
+        ):
+            self.assertEqual(
+                reconcile_standard_sequential_preset_resource_state(
+                    home=None,
+                    mounted_runtime=_runtime(resource_reference=_uuid("2")),
+                ),
+                "not_managed",
+            )
+        tool_profiles.return_value.get.assert_called_once_with(current.preset_id)
+        resolve.assert_not_called()
+        replace.assert_not_called()
+
     def test_exact_shape_custom_default_is_not_mutated(self) -> None:
         inference = _inference()
         custom = _sequential(

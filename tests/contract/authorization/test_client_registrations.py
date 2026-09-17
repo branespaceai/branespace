@@ -248,7 +248,7 @@ class OAuthClientRegistrationTests(unittest.TestCase):
             {"default_scopes": ["read write"]},
             {"default_scopes": ["a\\b"]},
             {"allowed_scopes": ["a" * 129]},
-            {"allowed_scopes": ["scope" + str(i).zfill(3) for i in range(65)]},
+            {"allowed_scopes": ["scope" + str(i).zfill(3) for i in range(513)]},
             {"scope_derivation_policy": "remote"},
             {"audience_mechanism": "none"},
             {"issuer_response_validation": "optional"},
@@ -268,7 +268,6 @@ class OAuthClientRegistrationTests(unittest.TestCase):
     def test_destination_callback_and_client_identifier_grammar_is_bounded(self):
         value = registration_payload()
         for field, invalid in (
-            ("issuer", "https://ISSUER.example/tenant"),
             ("protected_resource", "https://resource.example/workspace?audience=other"),
             ("client_id", "x" * 1025),
             ("client_id", "synthetic\nheader"),

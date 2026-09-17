@@ -89,6 +89,10 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                 "model.infer.request.contextual_tools.v1",
                 "model.infer.contextual_tools.authority_scope.v1",
             ),
+            (
+                "model.infer.request.contextual_tools.v2",
+                "model.infer.contextual_tools.authority_scope.v2",
+            ),
         )
         for request, scope in pairs:
             selected = {
@@ -117,12 +121,11 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                     for rejected in (
                         selected | {"response_schema_id": "model.infer.response.v1"},
                         selected | {"authority_scope_schema_id": "model.infer.authority_scope.v1"},
-                        selected
-                        | {
-                            "authority_scope_schema_id": next(
-                                other for _, other in pairs if other != scope
-                            )
-                        },
+                        *(
+                            selected | {"authority_scope_schema_id": other}
+                            for _, other in pairs
+                            if other != scope
+                        ),
                         selected | {"request_schema_id": "model.infer.request.v1"},
                     ):
                         with self.assertRaises(ModelInvocationValidationError):

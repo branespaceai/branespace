@@ -146,10 +146,19 @@ class SequentialADR121MemoryRecallOwner:
             if len(plan.participants) != 1 or len(lanes) != 1 or len(identities) != 1:
                 raise ValueError
             participant, operation_id = identities[0]
+            participant_snapshot = self._prepared_owner._participant_snapshot(participant)
+            metadata = (
+                participant if participant_snapshot is None else participant_snapshot._materialize()
+            )
             if (
                 type(participant) is not PreparedMemoryRecallParticipant
-                or participant is not plan.participants[0]
-                or participant.selection.participant_required is not True
+                or participant
+                is not (
+                    plan.participants[0]
+                    if participant_snapshot is None
+                    else participant_snapshot.participant_token
+                )
+                or metadata.selection.participant_required is not True
             ):
                 raise ValueError
             draft = _prepare_memory_operation_intent_draft(
@@ -157,6 +166,7 @@ class SequentialADR121MemoryRecallOwner:
                 operation_id=operation_id,
                 parent_operation_id=parent_operation_id,
                 participant=participant,
+                participant_snapshot=participant_snapshot,
             )
             actor_id, payload = _memory_operation_intent_draft_values(draft)
             result = SequentialMemoryRecallIntentDraft(actor_id=actor_id, payload=payload)

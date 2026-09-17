@@ -7,7 +7,7 @@ this entry point nor its caller can manufacture initial or operation consent.
 
 from __future__ import annotations
 
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, suppress
 from datetime import UTC, datetime
 from threading import current_thread
 from uuid import uuid4
@@ -100,6 +100,8 @@ from branespace.app.services.connections.remote_tool_execution import RemoteFunc
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
+from branespace.app.services.plugin_management.skills.provenance import skill_provenance_recorder
+from branespace.app.services.plugin_management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
@@ -127,7 +129,12 @@ _UNAVAILABLE = "function_tool_coordinator_unavailable"
 
 
 def execute_function_tool_cli_launch(
-    custody, *, activity_sink=None, computer_process_gates=None, live_control_ready=None
+    custody,
+    *,
+    activity_sink=None,
+    computer_process_gates=None,
+    live_control_ready=None,
+    provisional_response_ready=None,
 ):
     """Execute once on the consent owner's thread; release output only after closure."""
     return _execute_function_tool_launch(
@@ -138,6 +145,7 @@ def execute_function_tool_cli_launch(
         computer_process_gates=computer_process_gates,
         computer_presenter_factory=lambda *_: LocalSequentialComputerOperationApprovalPresenter(),
         live_control_ready=live_control_ready,
+        provisional_response_ready=provisional_response_ready,
     )
 
 
@@ -149,6 +157,7 @@ def execute_function_tool_web_launch(
     computer_process_gates=None,
     computer_presenter_factory=None,
     live_control_ready=None,
+    provisional_response_ready=None,
 ):
     """Attach the actual Web tool presenter before the first worker model request.
 
@@ -166,6 +175,7 @@ def execute_function_tool_web_launch(
         computer_process_gates=computer_process_gates,
         computer_presenter_factory=computer_presenter_factory or (lambda *_: None),
         live_control_ready=live_control_ready,
+        provisional_response_ready=provisional_response_ready,
     )
 
 
@@ -178,6 +188,7 @@ def _execute_function_tool_launch(
     computer_process_gates,
     computer_presenter_factory,
     live_control_ready,
+    provisional_response_ready,
 ):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
@@ -248,6 +259,7 @@ def _execute_function_tool_launch(
                 connection=connection,
                 transactions=transactions,
                 memory=memory,
+                execution_facts=prepared.execution_facts,
             )
             resources.callback(live.close)
             if live._turn != turn:
@@ -291,6 +303,18 @@ def _execute_function_tool_launch(
                 original_input=request.text_goals,
                 activity_sink=activity,
                 native_roles=native,
+                skill_resources=RunSkillResources(
+                    home=profile.home,
+                    roots=profile.source_roots,
+                    goal=request.text_goals,
+                    workspace=prepared.operation_workspace,
+                    record=skill_provenance_recorder(
+                        connection=connection,
+                        transactions=transactions,
+                        run_id=live._run.id,
+                        actor_id=profile.agent.caller_activation.plugin_id,
+                    ),
+                ),
             )
             resources.callback(_retire_host, host, worker)
             semantic = _semantic(prepared, claim, computer_plan, request, values, session_id)
@@ -304,6 +328,9 @@ def _execute_function_tool_launch(
                 claim,
                 live,
                 live_control_ready=live_control_ready,
+                provisional_response_ready=(
+                    provisional_response_ready if prepared.construction is None else None
+                ),
             )
         return result
     except Exception:
@@ -349,6 +376,7 @@ def _callbacks(
         read_current_boundary=live.read_current_boundary,
         read_settlement_boundary=live.read_settlement_boundary,
         remote_tools=profile.remote_tools,
+        execution_facts=live._execution_facts,
     )
     resources.callback(admission.close)
     with transactions.transaction() as scope:
@@ -579,7 +607,18 @@ def _terminalizer(connection, transactions, live):
     )
 
 
-def _execute(worker, host, semantic, callbacks, terminalizer, claim, live, *, live_control_ready):
+def _execute(
+    worker,
+    host,
+    semantic,
+    callbacks,
+    terminalizer,
+    claim,
+    live,
+    *,
+    live_control_ready,
+    provisional_response_ready=None,
+):
     provider_result, failure = None, None
     cancellation, cancel_requested = None, False
     host.mark_worker_execution_started()
@@ -661,6 +700,10 @@ def _execute(worker, host, semantic, callbacks, terminalizer, claim, live, *, li
         if failure is None
         else terminalizer.terminalize_failure(**values, reason_code=failure)
     )
+    if terminal.state == "succeeded" and provisional_response_ready is not None:
+        # A transient observer cannot alter known Run truth or skip Memory.
+        with suppress(BaseException):
+            provisional_response_ready(terminal.response)
     return _terminal_result(terminal, claim, native=host._native)
 
 

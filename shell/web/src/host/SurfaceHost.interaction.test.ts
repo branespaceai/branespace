@@ -1,9 +1,11 @@
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { OnboardingApplyResult } from "../contracts/onboarding";
 import type { PluginInventory } from "../contracts/pluginSystem";
 import type { BundledSystemModuleRegistration } from "../composition/systemModules";
+import type { FunctionToolProfileDetailsRequest, OpenFunctionToolProfileDetails } from "../contracts/profileNavigation";
 import { NATIVE_DOM_HOST_ID } from "../composition/hostRegistry";
 
 const captured = vi.hoisted(() => ({
@@ -557,6 +559,186 @@ describe("Shell application surface composition", () => {
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       expect(document.activeElement).toBe(systemSummary);
     }
+  });
+
+  test("opens exact profile details without replacing the composer and restores its action focus", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const workspace = host.querySelector<HTMLElement>("[data-workspace-surface]")!;
+    const draft = document.createElement("textarea");
+    draft.value = "Preserve this unsent message and its context.";
+    draft.setSelectionRange(8, 12);
+    const action = document.createElement("button");
+    action.textContent = "Review tool permissions";
+    workspace.append(draft, action);
+    const target: FunctionToolProfileDetailsRequest = {
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      computerAllowance: 3, delegationLifetimeSeconds: 420,
+    };
+    const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
+    expect(open).toBeTypeOf("function");
+    action.focus();
+    const completed = vi.fn();
+    const completion = open(target).then(completed);
+    await Promise.resolve();
+    expect(completed).not.toHaveBeenCalled();
+    const request = captured.systemProps?.sectionRequest as {
+      id: number; section: string; profileDetails: FunctionToolProfileDetailsRequest;
+    };
+    expect(request).toMatchObject({ section: "profiles", profileDetails: target });
+    expect(request.profileDetails).not.toBe(target);
+    expect(host.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(true);
+    button(host, "Close settings").click();
+    await completion;
+    expect(completed).toHaveBeenCalledExactlyOnceWith("closed");
+    button(host, "Close settings").click();
+    await Promise.resolve();
+    expect(completed).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(captured.systemProps?.sectionRequest).toBeUndefined();
+    expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
+    expect(draft.value).toBe("Preserve this unsent message and its context.");
+    expect([draft.selectionStart, draft.selectionEnd]).toEqual([8, 12]);
+    expect(document.activeElement).toBe(action);
+    void open(target);
+    expect((captured.systemProps?.sectionRequest as { id: number }).id).toBeGreaterThan(request.id);
+  });
+
+  test("completes only the current direct profile review and cancels superseded navigation", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
+    const target: FunctionToolProfileDetailsRequest = {
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      computerAllowance: 3, delegationLifetimeSeconds: 420,
+    };
+    const first = open(target);
+    const second = open({ ...target, presetId: `preset_${"3".repeat(32)}` });
+    await expect(first).resolves.toBe("cancelled");
+    button(host, "Close settings").click();
+    await expect(second).resolves.toBe("closed");
+
+    const replacedBySettings = open(target);
+    button(host, "Profiles").click();
+    await expect(replacedBySettings).resolves.toBe("cancelled");
+    button(host, "Close settings").click();
+  });
+
+  test("cancels direct profile review on authority replacement and disposal", async () => {
+    const [authorityState, setAuthorityState] = createSignal<"active" | "locked">("active");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => ProductSurfaceHost({
+      ...emptyOperations, get workspaceAuthorityState() { return authorityState(); },
+    }), host);
+    activeDisposers.push(dispose);
+    const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
+    const target: FunctionToolProfileDetailsRequest = {
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      computerAllowance: 3, delegationLifetimeSeconds: 420,
+    };
+    const retired = open(target);
+    setAuthorityState("locked");
+    button(host, "Close settings").click();
+    await expect(retired).resolves.toBe("cancelled");
+    await expect(open(target)).resolves.toBe("cancelled");
+    expect(host.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(false);
+    setAuthorityState("active");
+    const pending = open(target);
+    dispose();
+    await expect(pending).resolves.toBe("cancelled");
+    await expect(open(target)).resolves.toBe("cancelled");
+  });
+
+  test("native dialog close completes its review without closing a subsequently opened review", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const open = captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails;
+    const target: FunctionToolProfileDetailsRequest = {
+      presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+      computerAllowance: 3, delegationLifetimeSeconds: 420,
+    };
+    const first = open(target);
+    const dialog = host.querySelector<HTMLDialogElement>(".system-modal")!;
+    dialog.removeAttribute("open");
+    dialog.dispatchEvent(new Event("close"));
+    await expect(first).resolves.toBe("closed");
+    const second = open(target);
+    const completed = vi.fn();
+    void second.then(completed);
+    dialog.dispatchEvent(new Event("close"));
+    await Promise.resolve();
+    expect(dialog.open).toBe(true);
+    expect(completed).not.toHaveBeenCalled();
+    button(host, "Close settings").click();
+    await expect(second).resolves.toBe("closed");
+  });
+
+  test.each(["composer", "profile details"])("opens registered Agentic settings from %s and returns focus without changing its draft", async (origin) => {
+    const runtimeDisposed = vi.fn();
+    const registered = systemModuleRegistration(runtimeDisposed);
+    const defaults = {
+      getSnapshot: vi.fn(), refresh: vi.fn(), subscribe: vi.fn(),
+    };
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost({
+      ...emptyOperations, agenticRunDefaults: defaults,
+      systemModules: [{ ...registered, descriptor: {
+        ...registered.descriptor, id: "ai.branespace.shell.agentic-settings",
+        views: [{ ...registered.descriptor.views[0]!, id: "settings", title: "Agentic Engine settings" }],
+      } }],
+    }), host));
+    (captured.systemProps?.onInventoryStateChange as (value: unknown) => void)({
+      inventory: memoryInventory(), loading: false, error: undefined,
+    });
+    const workspace = host.querySelector<HTMLElement>("[data-workspace-surface]")!;
+    const draft = document.createElement("textarea");
+    draft.value = "Keep my draft.";
+    const trigger = document.createElement("button");
+    trigger.textContent = "Run settings";
+    workspace.append(draft, trigger);
+    trigger.focus();
+    expect(captured.workspaceProps?.agenticRunDefaults).toBe(defaults);
+    expect(captured.systemProps?.agenticRunDefaults).toBe(defaults);
+    if (origin === "profile details") {
+      void (captured.workspaceProps?.onOpenFunctionToolProfileDetails as OpenFunctionToolProfileDetails)({
+        presetId: `preset_${"1".repeat(32)}`, expectedRevision: `rev_${"2".repeat(32)}`,
+        computerAllowance: 3, delegationLifetimeSeconds: 420,
+      });
+      expect(host.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(true);
+    }
+    const open = (origin === "composer" ? captured.workspaceProps : captured.systemProps)?.onOpenAgenticSettings as () => void;
+    expect(open).toBeTypeOf("function");
+    open();
+    await waitFor(() => document.body.querySelector(".system-module-dialog__mount")?.textContent?.includes("Memory manager content") === true);
+    expect(document.body.querySelector<HTMLDialogElement>(".system-module-dialog")?.open).toBe(true);
+    expect(host.querySelector<HTMLDialogElement>(".system-modal")?.open).toBe(false);
+    document.body.querySelector<HTMLButtonElement>('button[aria-label="Close module manager"]')?.click();
+    await waitFor(() => runtimeDisposed.mock.calls.length === 1);
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(trigger);
+    expect(draft.value).toBe("Keep my draft.");
+    expect(host.querySelector("[data-workspace-surface]")).toBe(workspace);
+    expect(defaults.refresh).not.toHaveBeenCalled();
+  });
+
+  test("explains unavailable Agentic settings without replacing the workspace", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    expect(captured.systemProps?.agenticRunDefaults).toBeUndefined();
+    (captured.systemProps?.onInventoryStateChange as (value: unknown) => void)({
+      inventory: memoryInventory(), loading: false, error: undefined,
+    });
+    (captured.workspaceProps?.onOpenAgenticSettings as () => void)();
+    expect(host.textContent).toContain("Agentic Engine settings are unavailable");
+    expect(host.querySelector("[data-workspace-surface]")).not.toBeNull();
+    button(host, "Dismiss").click();
+    expect(host.textContent).not.toContain("Agentic Engine settings are unavailable");
   });
 
   test("dismisses an open nested System submenu with Escape and restores root focus", async () => {

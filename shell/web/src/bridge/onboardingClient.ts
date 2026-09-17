@@ -21,6 +21,7 @@ import type {
 } from "../contracts/onboarding";
 import type { JsonValue } from "../contracts/pluginSettings";
 import { ApiClientError } from "./apiClient";
+import { createFunctionToolProfileOperations } from "./functionToolClient";
 import type { TrustedRouteClient } from "./trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 65_536;
@@ -474,7 +475,7 @@ export async function getSequentialCompositionPresets(
   client: TrustedRouteClient,
   options: { signal?: AbortSignal } = {},
 ): Promise<SequentialCompositionPresetList> {
-  return parseSequentialPresetList(
+  const catalog = parseSequentialPresetList(
     await client.get(
       "/api/v1/agent-run-sequential-composition-presets?limit=100",
       {
@@ -483,6 +484,27 @@ export async function getSequentialCompositionPresets(
       },
     ),
   );
+  if (
+    catalog.defaultPresetId !== null &&
+    !catalog.presets.some((preset) => preset.presetId === catalog.defaultPresetId)
+  ) {
+    // The Agent default is shared, but this endpoint lists workspace profiles
+    // only. Resolve the other supported document instead of trusting a dangling
+    // pointer or requiring it to appear in the wrong catalog.
+    const preset = await createFunctionToolProfileOperations(
+      client,
+    ).inspectFunctionToolProfile({
+      presetId: catalog.defaultPresetId,
+      signal: options.signal,
+    });
+    if (
+      preset.status !== "active" ||
+      preset.revision !== catalog.defaultPresetRevision
+    ) {
+      throw new TypeError("Sequential composition preset default correlation is invalid.");
+    }
+  }
+  return { defaultPresetId: catalog.defaultPresetId, presets: catalog.presets };
 }
 
 function parseOnboarding(value: unknown): OnboardingSnapshot {
@@ -603,7 +625,7 @@ function parseDefaultSelection(
 function parsePlugin(value: unknown): OnboardingPluginStatus {
   const source = record(value);
   const readinessRequirement = string(source.readiness_requirement);
-  if (readinessRequirement !== "source" && readinessRequirement !== "runtime") {
+  if (readinessRequirement !== "source" && readinessRequirement !== "activation" && readinessRequirement !== "runtime") {
     throw new TypeError("Onboarding plugin readiness requirement is invalid.");
   }
   return {
@@ -699,7 +721,9 @@ function sequentialPresetBody(input: SequentialCompositionPresetCreateInput) {
 
 function parseSequentialPresetList(
   value: unknown,
-): SequentialCompositionPresetList {
+): SequentialCompositionPresetList & {
+  readonly defaultPresetRevision: string | null;
+} {
   const source = exactRecord(
     value,
     [
@@ -727,7 +751,9 @@ function parseSequentialPresetList(
   if (number(source.returned_count) !== presets.length) {
     throw new TypeError("Sequential composition preset count is inconsistent.");
   }
-  if (source.default === null) return { defaultPresetId: null, presets };
+  if (source.default === null) {
+    return { defaultPresetId: null, defaultPresetRevision: null, presets };
+  }
   const defaultRecord = exactRecord(
     source.default,
     ["preset_id", "preset_revision", "set_at"],
@@ -739,12 +765,12 @@ function parseSequentialPresetList(
   const defaultPreset = presets.find(
     (candidate) => candidate.presetId === defaultPresetId,
   );
-  if (defaultPreset === undefined || defaultPreset.revision !== defaultRevision) {
+  if (defaultPreset !== undefined && defaultPreset.revision !== defaultRevision) {
     throw new TypeError(
       "Sequential composition preset default correlation is invalid.",
     );
   }
-  return { defaultPresetId, presets };
+  return { defaultPresetId, defaultPresetRevision: defaultRevision, presets };
 }
 
 function parseSequentialPreset(value: unknown): SequentialCompositionPreset {

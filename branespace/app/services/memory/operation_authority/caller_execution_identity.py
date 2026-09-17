@@ -28,6 +28,14 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+from .prepared_pair_snapshot import (
+    _capture_payload_witness,
+    _PreparedMemoryPairSnapshot,
+    _PreparedMemoryPlanSnapshot,
+    _require_payload_witness,
+)
 
 if TYPE_CHECKING:
     from branespace.app.services.agent_runs.memory_aware.bindings import (
@@ -65,6 +73,8 @@ class _MemoryProfileCallerExecutionIdentity:
         "__recall_plan",
         "__retired_observe",
         "__retired_recall",
+        "__snapshot",
+        "__plan_snapshots",
         "__state",
     )
 
@@ -92,6 +102,13 @@ class _MemoryProfileCallerExecutionIdentity:
         self.__authority_scope = authority_scope
         self.__recall_plan = recall_plan
         self.__observe_plan = observe_plan
+        self.__snapshot = None
+        self.__plan_snapshots = None
+        original_bytes = (
+            (canonical_json_bytes(binding.payload), canonical_json_bytes(authority_scope.payload))
+            if branch == "sequential"
+            else None
+        )
         self.__agent_role_view = _normalized_agent_role_view(branch, binding)
         self.__model_role_view = _normalized_model_role_view(branch, binding)
         self.__recall_lane_views = _normalized_lane_views(recall_plan)
@@ -101,6 +118,45 @@ class _MemoryProfileCallerExecutionIdentity:
         self.__state = "live"
         self.__lock = RLock()
         self._revalidate_currentness()
+        if branch == "sequential":
+            witness = _validate_sequential_identity_structure(
+                outer_prebinding=outer_prebinding,
+                binding=binding,
+                authority_scope=authority_scope,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+            )
+            if (witness[0][1], witness[1][1]) != original_bytes:
+                raise _unavailable()
+            from .prepared_pair_snapshot import _capture_prepared_memory_pair
+
+            snapshot = _capture_prepared_memory_pair(
+                outer=outer_prebinding,
+                binding=binding,
+                authority_scope=authority_scope,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+            )
+            # Prove the detached facts themselves before publishing them. The
+            # custody tokens remain the original objects; only values are copied.
+            copied_binding, copied_scope, copied_recall, copied_observe = snapshot._materialize()
+            copied_binding.__post_init__()
+            copied_scope.__post_init__()
+            _validate_sequential_plan_join(copied_binding.payload, copied_recall, copied_observe)
+            if (
+                canonical_json_bytes(copied_binding.payload) != witness[0][1]
+                or canonical_json_bytes(copied_scope.payload) != witness[1][1]
+            ):
+                raise _unavailable()
+            self.__snapshot = snapshot
+            self.__plan_snapshots = (snapshot._plan(recall_plan), snapshot._plan(observe_plan))
+            self._require_sequential_payloads(
+                outer_prebinding=outer_prebinding,
+                binding=binding,
+                authority_scope=authority_scope,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+            )
 
     def _revalidate_currentness(self) -> None:
         self._revalidate_structure()
@@ -133,6 +189,7 @@ class _MemoryProfileCallerExecutionIdentity:
             model_role_view = self.__model_role_view
             recall_lane_views = self.__recall_lane_views
             observe_lane_views = self.__observe_lane_views
+            witness = self.__snapshot
         if branch == "memory_aware":
             _validate_legacy_identity(
                 outer_prebinding=outer,
@@ -142,13 +199,31 @@ class _MemoryProfileCallerExecutionIdentity:
                 observe_plan=observe_plan,
             )
         elif branch == "sequential":
-            _validate_sequential_identity_structure(
-                outer_prebinding=outer,
-                binding=binding,
-                authority_scope=authority,
-                recall_plan=recall_plan,
-                observe_plan=observe_plan,
-            )
+            if witness is None:
+                _validate_sequential_identity_structure(
+                    outer_prebinding=outer,
+                    binding=binding,
+                    authority_scope=authority,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+            else:
+                from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+                    _AgentRunSequentialMemoryOuterPrebinding,
+                )
+
+                if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
+                    raise _unavailable()
+                # The outer join already proves these exact retained records
+                # around the plan and role comparisons. Consume its fresh exit
+                # snapshot, then keep our own final proof around role views.
+                payload = outer._revalidate_retained_execution_join_structure(
+                    execution_identity=self,
+                    binding=binding,
+                    authority_scope=authority,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
         else:
             raise _unavailable()
         with self.__lock:
@@ -157,6 +232,7 @@ class _MemoryProfileCallerExecutionIdentity:
                 or self.__outer_prebinding is not outer
                 or self.__binding is not binding
                 or self.__authority_scope is not authority
+                or self.__snapshot is not witness
                 or self.__recall_plan is not recall_plan
                 or self.__observe_plan is not observe_plan
                 or self.__agent_role_view != agent_role_view
@@ -164,12 +240,99 @@ class _MemoryProfileCallerExecutionIdentity:
                 or self.__recall_lane_views != recall_lane_views
                 or self.__observe_lane_views != observe_lane_views
                 or self.__state != "live"
-                or _normalized_agent_role_view(branch, binding) != agent_role_view
-                or _normalized_model_role_view(branch, binding) != model_role_view
-                or _normalized_lane_views(recall_plan) != recall_lane_views
-                or _normalized_lane_views(observe_plan) != observe_lane_views
+                or (
+                    _normalized_sequential_agent_role_view(payload)
+                    if witness is not None
+                    else _normalized_agent_role_view(branch, binding)
+                )
+                != agent_role_view
+                or (
+                    _normalized_sequential_model_role_view(payload)
+                    if witness is not None
+                    else _normalized_model_role_view(branch, binding)
+                )
+                != model_role_view
+                or (witness is None and _normalized_lane_views(recall_plan) != recall_lane_views)
+                or (witness is None and _normalized_lane_views(observe_plan) != observe_lane_views)
             ):
                 raise _unavailable()
+            if witness is not None:
+                self._require_sequential_payloads(
+                    outer_prebinding=outer,
+                    binding=binding,
+                    authority_scope=authority,
+                    recall_plan=recall_plan,
+                    observe_plan=observe_plan,
+                )
+
+    def _require_sequential_payloads(
+        self, *, outer_prebinding, binding, authority_scope, recall_plan, observe_plan
+    ):
+        """Read immutable published facts after checking exact live custody."""
+        from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+            _AgentRunSequentialMemoryOuterPrebinding,
+        )
+
+        from .prepared_pair_snapshot import _PreparedMemoryPairSnapshot
+
+        if (
+            type(self) is not _MemoryProfileCallerExecutionIdentity
+            or type(outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding
+            or type(binding) is not SequentialAgentRunBinding
+            or type(authority_scope) is not SequentialAgentRunAuthorityScope
+            or type(recall_plan) is not PreparedMemoryRecallPlan
+            or type(observe_plan) is not PreparedMemoryObservePlan
+        ):
+            raise _unavailable()
+        with self.__lock:
+            snapshot = self.__snapshot
+            if (
+                self.__state != "live"
+                or self.__branch != "sequential"
+                or type(snapshot) is not _PreparedMemoryPairSnapshot
+                or self.__outer_prebinding is not outer_prebinding
+                or self.__binding is not binding
+                or self.__authority_scope is not authority_scope
+                or self.__recall_plan is not recall_plan
+                or self.__observe_plan is not observe_plan
+            ):
+                raise _unavailable()
+            snapshot._require_tokens(
+                outer=outer_prebinding,
+                binding=binding,
+                authority_scope=authority_scope,
+                recall_plan=recall_plan,
+                observe_plan=observe_plan,
+            )
+            return snapshot.payloads
+
+    def _snapshot_for_plan(self, plan):
+        """Return this exact live pair's immutable facts; legacy stays explicit."""
+        with self.__lock:
+            if self.__state != "live":
+                raise _unavailable()
+            if plan is not self.__recall_plan and plan is not self.__observe_plan:
+                raise _unavailable()
+            if self.__branch == "memory_aware":
+                return None
+            if (
+                self.__branch != "sequential"
+                or type(self.__plan_snapshots) is not tuple
+                or len(self.__plan_snapshots) != 2
+                or type(self.__snapshot) is not _PreparedMemoryPairSnapshot
+            ):
+                raise _unavailable()
+            ordinal = 0 if plan is self.__recall_plan else 1
+            snapshot = self.__plan_snapshots[ordinal]
+            if (
+                type(snapshot) is not _PreparedMemoryPlanSnapshot
+                or snapshot[0] is not self.__snapshot
+                or type(snapshot[1]) is not int
+                or snapshot[1] != ordinal
+            ):
+                raise _unavailable()
+            snapshot._require_tokens()
+            return snapshot
 
     def _retire_plan_from_coordination(
         self,
@@ -255,16 +418,31 @@ class _MemoryProfileCallerExecutionIdentity:
                 raise _unavailable()
         self._revalidate_currentness()
 
-    def _revalidate_caller_evidence_structure(
+    def _revalidate_caller_evidence_and_plan_structure(
         self,
         *,
         outer_prebinding: object,
         profile: str,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     ) -> None:
+        """Validate one exact evidence/plan join without repeating its identity walk."""
         with self.__lock:
-            if profile != self.__branch or outer_prebinding is not self.__outer_prebinding:
+            if (
+                self.__state != "live"
+                or profile != self.__branch
+                or outer_prebinding is not self.__outer_prebinding
+                or (plan is not self.__recall_plan and plan is not self.__observe_plan)
+            ):
                 raise _unavailable()
         self._revalidate_structure()
+        with self.__lock:
+            if (
+                self.__state != "live"
+                or profile != self.__branch
+                or outer_prebinding is not self.__outer_prebinding
+                or (plan is not self.__recall_plan and plan is not self.__observe_plan)
+            ):
+                raise _unavailable()
 
     def _revalidate_plan(
         self,
@@ -294,6 +472,13 @@ class _MemoryProfileCallerExecutionIdentity:
             if recall_plan is not self.__recall_plan or observe_plan is not self.__observe_plan:
                 raise _unavailable()
         self._revalidate_currentness()
+        with self.__lock:
+            if (
+                self.__state != "live"
+                or recall_plan is not self.__recall_plan
+                or observe_plan is not self.__observe_plan
+            ):
+                raise _unavailable()
 
     def _revalidate_pair_structure(
         self,
@@ -479,13 +664,6 @@ def _mint_sequential_memory_profile_caller_execution_identity(
     observe_plan: PreparedMemoryObservePlan,
 ) -> _MemoryProfileCallerExecutionIdentity:
     try:
-        _validate_sequential_identity_structure(
-            outer_prebinding=outer_prebinding,
-            binding=binding,
-            authority_scope=authority_scope,
-            recall_plan=recall_plan,
-            observe_plan=observe_plan,
-        )
         return _MemoryProfileCallerExecutionIdentity(
             _guard=_SEQUENTIAL_MINT_GUARD,
             branch="sequential",
@@ -592,7 +770,7 @@ def _validate_sequential_identity_structure(
     authority_scope: object,
     recall_plan: object,
     observe_plan: object,
-) -> None:
+):
     from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
         _AgentRunSequentialMemoryOuterPrebinding,
     )
@@ -608,8 +786,31 @@ def _validate_sequential_identity_structure(
     ):
         raise _unavailable()
     binding.__post_init__()
+    binding_witness = _capture_payload_witness(binding)
     authority_scope.__post_init__()
+    authority_witness = _capture_payload_witness(authority_scope)
     if authority_scope.payload["binding_digest"] != binding.digest:
+        raise _unavailable()
+    _validate_sequential_plan_join(binding.payload, recall_plan, observe_plan)
+    outer_prebinding._revalidate_execution_join_structure(
+        binding=binding,
+        authority_scope=authority_scope,
+        recall_plan=recall_plan,
+        observe_plan=observe_plan,
+    )
+
+    _require_payload_witness(binding, binding_witness)
+    _require_payload_witness(authority_scope, authority_witness)
+    return binding_witness, authority_witness
+
+
+def _validate_sequential_plan_join(payload, recall_plan, observe_plan) -> None:
+    if (
+        type(recall_plan) is not PreparedMemoryRecallPlan
+        or type(observe_plan) is not PreparedMemoryObservePlan
+        or len(recall_plan.participants) != 1
+        or len(observe_plan.participants) != 1
+    ):
         raise _unavailable()
     recall_plan.__post_init__()
     observe_plan.__post_init__()
@@ -622,7 +823,6 @@ def _validate_sequential_identity_structure(
         raise _unavailable()
     recall.__post_init__()
     observe.__post_init__()
-    payload = binding.payload
     if (
         payload["memory_mode"] != "bound"
         or recall_plan.caller_activation is not observe_plan.caller_activation
@@ -662,12 +862,6 @@ def _validate_sequential_identity_structure(
         or payload["memory_observe_dependency_id"] != "agent.memory_dependency.observe.v1"
     ):
         raise _unavailable()
-    outer_prebinding._revalidate_execution_join_structure(
-        binding=binding,
-        authority_scope=authority_scope,
-        recall_plan=recall_plan,
-        observe_plan=observe_plan,
-    )
 
 
 def _normalized_agent_role_view(branch: str, binding: object) -> tuple[object, ...]:
@@ -681,21 +875,24 @@ def _normalized_agent_role_view(branch: str, binding: object) -> tuple[object, .
             binding.payload["runtime_requirement_digest"],
         )
     if branch == "sequential" and type(binding) is SequentialAgentRunBinding:
-        value = binding.payload
-        return (
-            value["agent_provider_id"],
-            value["agent_provider_plugin_id"],
-            value["agent_manifest_digest"],
-            value["agent_runtime_artifact_revision"],
-            value["runtime_requirement_digest"],
-            value["agent_contract_steward_plugin_id"],
-            value["agent_contract_id"],
-            value["agent_contract_digest"],
-            value["agent_runtime_sidecar_steward_plugin_id"],
-            value["agent_runtime_sidecar_contract_id"],
-            value["agent_runtime_sidecar_contract_digest"],
-        )
+        return _normalized_sequential_agent_role_view(binding.payload)
     raise _unavailable()
+
+
+def _normalized_sequential_agent_role_view(value) -> tuple[object, ...]:
+    return (
+        value["agent_provider_id"],
+        value["agent_provider_plugin_id"],
+        value["agent_manifest_digest"],
+        value["agent_runtime_artifact_revision"],
+        value["runtime_requirement_digest"],
+        value["agent_contract_steward_plugin_id"],
+        value["agent_contract_id"],
+        value["agent_contract_digest"],
+        value["agent_runtime_sidecar_steward_plugin_id"],
+        value["agent_runtime_sidecar_contract_id"],
+        value["agent_runtime_sidecar_contract_digest"],
+    )
 
 
 def _revoke_sequential_outer(outer_prebinding: object) -> None:
@@ -720,23 +917,26 @@ def _normalized_model_role_view(branch: str, binding: object) -> tuple[object, .
             binding.payload["model_authority_scope_digest"],
         )
     if branch == "sequential" and type(binding) is SequentialAgentRunBinding:
-        value = binding.payload
-        return (
-            value["model_provider_id"],
-            value["model_provider_plugin_id"],
-            value["model_manifest_digest"],
-            value["model_runtime_artifact_revision"],
-            value["model_id"],
-            value["model_contract_steward_plugin_id"],
-            value["model_contract_id"],
-            value["model_contract_digest"],
-            value["model_runtime_sidecar_steward_plugin_id"],
-            value["model_runtime_sidecar_contract_id"],
-            value["model_runtime_sidecar_contract_digest"],
-            value["model_authority_scope_schema_id"],
-            value["model_authority_scope_digest"],
-        )
+        return _normalized_sequential_model_role_view(binding.payload)
     raise _unavailable()
+
+
+def _normalized_sequential_model_role_view(value) -> tuple[object, ...]:
+    return (
+        value["model_provider_id"],
+        value["model_provider_plugin_id"],
+        value["model_manifest_digest"],
+        value["model_runtime_artifact_revision"],
+        value["model_id"],
+        value["model_contract_steward_plugin_id"],
+        value["model_contract_id"],
+        value["model_contract_digest"],
+        value["model_runtime_sidecar_steward_plugin_id"],
+        value["model_runtime_sidecar_contract_id"],
+        value["model_runtime_sidecar_contract_digest"],
+        value["model_authority_scope_schema_id"],
+        value["model_authority_scope_digest"],
+    )
 
 
 def _normalized_lane_views(

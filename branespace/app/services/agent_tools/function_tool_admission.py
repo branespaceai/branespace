@@ -9,6 +9,7 @@ It cannot dispatch, approve, grant, or expose a provider to an Agent worker.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from threading import get_ident
@@ -16,6 +17,11 @@ from typing import Any
 
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     require_function_tool_model_consumer,
+)
+from branespace.app.services.agent_tools.function_tool_execution_facts import (
+    FunctionToolExecutionFacts,
+    FunctionToolGrantFacts,
+    require_function_tool_execution_facts,
 )
 from branespace.app.services.agent_tools.function_tool_leaf_authority import typed_read_leaf_scope
 from branespace.app.services.agent_tools.function_tool_preparation import (
@@ -48,7 +54,6 @@ from branespace.kernel.domain.agents.sequential_requirements import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     SequentialAgentRunBinding,
-    sequential_function_tool_context_egress_scope,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
@@ -122,6 +127,7 @@ class FunctionToolRunAdmission:
             [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
         ],
         remote_tools: tuple[PreparedRemoteFunctionTool, ...] = (),
+        execution_facts: FunctionToolExecutionFacts | None = None,
         read_settlement_boundary: Callable[
             [TransactionScope, tuple[str, ...]], FunctionToolRuntimeEvidence
         ]
@@ -137,6 +143,7 @@ class FunctionToolRunAdmission:
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
         self._binding = binding
+        self._execution_facts = require_function_tool_execution_facts(binding, execution_facts)
         self._bindings = SavedToolBindingSet(
             tuple(SavedToolBinding(item) for item in binding.payload["function_tool_bindings"])
         )
@@ -175,11 +182,10 @@ class FunctionToolRunAdmission:
             require_correlation_id(item) for item in (job_id, run_id, worker_generation)
         )
         self._model_scope = ModelToolsAuthorityScope(
-            binding.payload["model_authority_scope_schema_id"],
-            binding.payload["model_tools_authority_scope"],
+            self._execution_facts.model_scope.schema_id,
+            json.loads(self._execution_facts.model_scope.payload_bytes),
         )
         self._model_scope.require_binding_set(self._bindings)
-        self._context_scope = sequential_function_tool_context_egress_scope(binding)
         self._leaf_scopes = leaf_scopes
         self._use_scopes = tuple(
             ToolUseAuthorityScope.from_binding_set(
@@ -210,11 +216,14 @@ class FunctionToolRunAdmission:
 
     @property
     def model_scope(self) -> ModelToolsAuthorityScope:
-        return self._model_scope
+        facts = self._execution_facts.model_scope
+        return ModelToolsAuthorityScope(facts.schema_id, json.loads(facts.payload_bytes))
 
     @property
     def context_egress_scope(self) -> FunctionToolContextEgressAuthorityScope:
-        return self._context_scope
+        return FunctionToolContextEgressAuthorityScope(
+            json.loads(self._execution_facts.context_scope.payload_bytes)
+        )
 
     def require_model_session(
         self,
@@ -368,6 +377,7 @@ class FunctionToolRunAdmission:
             release = self._require_agent(runtime, evidence.activated_manifests)
             self._require_model(runtime, evidence.activated_manifests)
             requirements = []
+            remote_observations = {}
             found = selected is None
             for binding, use, leaf in zip(
                 self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
@@ -375,7 +385,7 @@ class FunctionToolRunAdmission:
                 if model_only or (selected is not None and binding.digest != selected):
                     continue
                 found = True
-                risk = self._require_leaf(evidence, binding, leaf)
+                risk = self._require_leaf(evidence, binding, leaf, remote_observations)
                 provider_manifest = _exact_manifest(
                     evidence,
                     binding.payload["provider_plugin_id"],
@@ -436,11 +446,11 @@ class FunctionToolRunAdmission:
         finally:
             self._checking = False
 
-    def _require_leaf(self, evidence, binding, leaf):
+    def _require_leaf(self, evidence, binding, leaf, remote_observations):
         value = binding.payload
         if value["source_class"] == "remote_mcp":
             prepared = self._remote_tools[binding.digest]
-            prepared.require_current()
+            prepared._require_current_with_observations(remote_observations)
             expected = prepared.authority_scope
             if prepared._route._runtime_snapshot is not evidence.runtime or (
                 leaf.schema_id,
@@ -601,29 +611,35 @@ class FunctionToolRunAdmission:
         ]
         if len(handlers) != 1 or not callable(handlers[0].handler):
             raise FunctionToolAdmissionError("tool_model_handler_unavailable")
-        self._require_grant(
-            "model.infer",
-            provider.risk_class,
-            self._model_scope.schema_id,
-            self._model_scope.payload,
+        self._require_grant_facts(
+            "model.infer", provider.risk_class, self._execution_facts.model_scope
         )
-        self._require_grant(
-            "model.infer",
-            provider.risk_class,
-            self._context_scope.schema_id,
-            self._context_scope.payload,
+        self._require_grant_facts(
+            "model.infer", provider.risk_class, self._execution_facts.context_scope
         )
 
     def _require_grant(
         self, capability: str, risk: RiskClass, schema_id: str, payload: Mapping[str, Any]
     ) -> None:
-        digest = scoped_authority_scope_digest(payload)
+        self._require_grant_facts(
+            capability,
+            risk,
+            FunctionToolGrantFacts(
+                schema_id, scoped_authority_scope_digest(payload), canonical_json_bytes(payload)
+            ),
+        )
+
+    def _require_grant_facts(
+        self, capability: str, risk: RiskClass, facts: FunctionToolGrantFacts
+    ) -> None:
+        # Only fixed expected bytes are retained. Grant status and the complete
+        # stored payload are still observed afresh at each authority boundary.
         key = dict(
-            caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
+            caller_plugin_id=self._execution_facts.caller_plugin_id,
             capability_name=capability,
             risk_class=risk,
-            authority_scope_schema_id=schema_id,
-            authority_scope_digest=digest,
+            authority_scope_schema_id=facts.schema_id,
+            authority_scope_digest=facts.digest,
         )
         store = SQLiteScopedPermissionGrantStore(self._connection)
         if self._remote_tools:
@@ -632,7 +648,7 @@ class FunctionToolRunAdmission:
             record = store.get(**key)
         if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
             raise FunctionToolAdmissionError("tool_scoped_grant_required")
-        if canonical_json_bytes(record.authority_scope) != canonical_json_bytes(payload):
+        if canonical_json_bytes(record.authority_scope) != facts.payload_bytes:
             raise FunctionToolAdmissionError("tool_scoped_grant_invalid")
 
     def close(self) -> None:

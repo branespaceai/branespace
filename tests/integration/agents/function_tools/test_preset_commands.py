@@ -121,6 +121,58 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
         with closing(connect_database(database_path(self.home))) as connection:
             return SQLiteEventStore(connection).list_events()
 
+    def test_warming_observes_committed_revision_and_failure_preserves_saved_success(self):
+        observed = []
+
+        def warm(**values):
+            with closing(connect_database(database_path(self.home))) as connection:
+                self.assertFalse(connection.in_transaction)
+                record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
+                    values["preset_id"]
+                )
+                self.assertEqual(record.revision, values["expected_revision"])
+                observed.append((record.preset_id, record.revision))
+            raise RuntimeError("optional preparation unavailable")
+
+        with patch(
+            "branespace.app.services.agent_tools.function_tool_profile_preparation."
+            "warm_function_tool_profile_configuration",
+            side_effect=warm,
+        ):
+            created = self.create()
+            options = self.options(created)
+            replaced = self.service.replace(
+                preset_id=created.preset_id,
+                expected_revision=created.revision,
+                document=self.body() | {"display_name": "Saved despite warm failure"},
+                tool_options_snapshot_id=options.tool_options_snapshot_id,
+                tool_binding_ids=[],
+                **ORIGIN,
+            ).preset
+        self.assertEqual(
+            observed,
+            [(created.preset_id, created.revision), (replaced.preset_id, replaced.revision)],
+        )
+        self.assertEqual(self.service.get(created.preset_id), replaced)
+        self.assertEqual(len(self.events()), len(self.before) + 2)
+        self.assertFalse(self.computer_calls.exists())
+
+    def test_rejected_save_does_not_publish_preparation(self):
+        options = self.options()
+        with patch(
+            "branespace.app.services.agent_tools.function_tool_profile_preparation."
+            "warm_function_tool_profile_configuration"
+        ) as warm:
+            with self.assertRaises(FunctionToolPresetError):
+                self.service.create(
+                    document=self.body() | {"model_provider_plugin_id": "ai.branespace.foreign"},
+                    tool_options_snapshot_id=options.tool_options_snapshot_id,
+                    tool_binding_ids=[options.options[0].binding_id],
+                    **ORIGIN,
+                )
+            warm.assert_not_called()
+        self.assertEqual(self.events(), self.before)
+
     def test_current_selection_create_read_complete_replace_and_runtime_free_delete(self):
         created = self.create()
         selection = (

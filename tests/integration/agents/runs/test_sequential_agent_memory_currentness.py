@@ -4,17 +4,92 @@ import copy
 import pickle
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agent_runs.sequential.memory_currentness import (
     SequentialADR121MemoryPairCurrentness,
+    _require_exact_execution_pair,
+)
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentity,
+    _MemoryProfileCallerExecutionIdentityUnavailable,
+)
+from branespace.app.services.memory.operation_coordination.plans.models import (
+    MemoryOperationPlanError,
 )
 from branespace.data_layer.sqlite.plugins import active_generation_fences
 from tests.support.agents.sequential_runtime import sequential_runtime_fixture
 
 
 class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
+    def test_pair_checks_structure_once_and_preserves_exact_identity_fences(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary), handler_source=source, memory_mode="bound"
+            ) as arranged,
+        ):
+            owners = arranged.memory_owners
+            assert owners is not None
+            proof = owners.currentness
+            arguments = {
+                "execution_identity": proof._execution_identity,
+                "recall_plan": proof._recall_plan,
+                "observe_plan": proof._observe_plan,
+                "sequential_binding": proof._sequential_binding,
+                "sequential_authority_scope": proof._sequential_authority_scope,
+                "host_generation_id": proof._host_generation_id,
+            }
+            validate = _MemoryProfileCallerExecutionIdentity._revalidate_structure
+            with patch.object(
+                _MemoryProfileCallerExecutionIdentity,
+                "_revalidate_structure",
+                autospec=True,
+                side_effect=validate,
+            ) as checked:
+                _require_exact_execution_pair(**arguments)
+                checked.assert_called_once_with(proof._execution_identity)
+
+            # Equal replacement values do not carry the captured pair's identity.
+            for field in (
+                "recall_plan",
+                "observe_plan",
+                "sequential_binding",
+                "sequential_authority_scope",
+            ):
+                with self.subTest(replaced=field), self.assertRaises(ValueError):
+                    _require_exact_execution_pair(
+                        **(arguments | {field: replace(arguments[field])})
+                    )
+            with self.assertRaises(ValueError):
+                _require_exact_execution_pair(**(arguments | {"host_generation_id": str(uuid4())}))
+
+            participant = proof._recall_plan.participants[0]
+            original_selection = participant.selection
+            try:
+                object.__setattr__(
+                    participant,
+                    "selection",
+                    replace(original_selection, participant_required=False),
+                )
+                with self.assertRaises(MemoryOperationPlanError):
+                    _require_exact_execution_pair(**arguments)
+            finally:
+                object.__setattr__(participant, "selection", original_selection)
+            _require_exact_execution_pair(**arguments)
+            proof._execution_identity._revoke()
+            with self.assertRaises(_MemoryProfileCallerExecutionIdentityUnavailable):
+                _require_exact_execution_pair(**arguments)
+            self.assertTrue(all(not path.exists() for path in arranged.memory_call_logs))
+
     def test_fixture_releases_initial_generation_fence_before_execution(self) -> None:
         source = (
             "def handle(request, context):\n"

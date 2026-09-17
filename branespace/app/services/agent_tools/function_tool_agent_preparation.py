@@ -28,10 +28,12 @@ from branespace.app.services.agent_tools.function_tool_model_preparation import 
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
 from branespace.app.services.plugin_runtime.dtos import AgentRunSequentialWorkerHandlerDeclaration
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _require_mounted_runtime_current,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
 from branespace.kernel.domain.agents.sequential_composition_presets import (
@@ -105,12 +107,17 @@ def prepare_function_tool_agent(
     document: SequentialAgentRunFunctionToolPresetDocument,
     model: PreparedFunctionToolModel,
     _fresh_runtime: PluginRuntimeLoadingResult | None = None,
+    _detach_current_model: bool = False,
+    _configured_model: bool = False,
+    _source_discovery=None,
 ) -> PreparedFunctionToolAgent:
     """Retain one actual mounted launch recipe after source and package inspection."""
     try:
         if (
             type(document) is not SequentialAgentRunFunctionToolPresetDocument
             or type(model) is not PreparedFunctionToolModel
+            or type(_detach_current_model) is not bool
+            or type(_configured_model) is not bool
             or type(mounted_runtime) is not MountedPluginRuntime
             or not isinstance(home, Path)
             or type(plugin_source_roots) is not tuple
@@ -123,21 +130,53 @@ def prepare_function_tool_agent(
         roots = tuple(root.resolve() for root in plugin_source_roots)
         with mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(
-                lambda: _prepare(home, roots, mounted_runtime, document, model, _fresh_runtime)
+                lambda: _prepare(
+                    home,
+                    roots,
+                    mounted_runtime,
+                    document,
+                    model,
+                    _fresh_runtime,
+                    _detach_current_model,
+                    _configured_model,
+                    _source_discovery,
+                )
             )
     except Exception:
         raise FunctionToolAgentUnavailable("function_tool_agent_unavailable") from None
 
 
-def _prepare(home, roots, mounted, document, model, fresh_runtime=None):
+def _prepare(
+    home,
+    roots,
+    mounted,
+    document,
+    model,
+    fresh_runtime=None,
+    detach_current_model=False,
+    configured_model=False,
+    source_discovery=None,
+):
     if fresh_runtime is None:
-        fresh_runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
-    model.require_current(
-        home=home,
-        plugin_source_roots=roots,
-        mounted_runtime=mounted,
-        document=document,
-        _fresh_runtime=fresh_runtime,
+        fresh_runtime = _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=(document.agent_provider_plugin_id,)
+            + tuple(item.provider_plugin_id for item in model.binding_context.bindings),
+        )
+    # The configuration compiler just admitted this model. Canonical changes
+    # during compilation invalidate the unpublished configuration at its exit.
+    current_model = (
+        model
+        if configured_model
+        else model._validated_current_observation(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            document=document,
+            _fresh_runtime=fresh_runtime,
+        )
     )
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if generation is not model.generation:
@@ -151,6 +190,7 @@ def _prepare(home, roots, mounted, document, model, fresh_runtime=None):
             document.agent_provider_plugin_id,
             document.model_provider_plugin_id,
         ),
+        _source_discovery=source_discovery,
     )
     role, activation, declaration = _resolve(generation, source, document)
     fresh_role, fresh_activation, fresh_declaration = _resolve(fresh_runtime, source, document)
@@ -167,7 +207,7 @@ def _prepare(home, roots, mounted, document, model, fresh_runtime=None):
         activation,
         tool_value_digest(declaration.schema_id, declaration.payload),
         role,
-        model,
+        current_model if detach_current_model else model,
         generation,
         mounted,
     )

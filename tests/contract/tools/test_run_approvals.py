@@ -6,7 +6,10 @@ from branespace.kernel.domain.agent_tools.approvals import (
     ToolDelegationAllowance,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority import (
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agent_tools.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
@@ -125,6 +128,33 @@ def approval_payload(bindings=None, origin="local.http"):
 
 
 class RunToolApprovalContractTests(unittest.TestCase):
+    def test_optional_profile_leaf_and_operation_keep_their_exact_model_scope(self):
+        bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
+        profile = OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        scope = model_scope(bindings, profile)
+        leaf = ToolLeafConsumerRequirement.from_bound_run(
+            bindings=bindings,
+            binding_id=IDENTITY,
+            execution_profile=profile,
+            job_id=IDENTITY,
+            run_id=OTHER_IDENTITY,
+            worker_generation=IDENTITY,
+            agent_release=agent_release(),
+        )
+        self.assertEqual(leaf.payload["execution_profile"], profile)
+        value = approval_payload(bindings)
+        value["execution_profile"] = profile
+        value["leaf_consumer_requirement_digest"] = leaf.digest
+        value["destination_model"].update(
+            authority_scope_schema_id=scope.schema_id, authority_scope_digest=scope.digest
+        )
+        self.assertEqual(ToolOperationApproval(value).payload["execution_profile"], profile)
+        value["destination_model"]["authority_scope_schema_id"] = (
+            "model.infer.contextual_tools.authority_scope.v1"
+        )
+        with self.assertRaises(AgentToolContractValidationError):
+            ToolOperationApproval(value)
+
     def test_leaf_requirement_precedes_proposal_and_never_contains_dispatch_authority(self):
         bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
         root = bindings.digest

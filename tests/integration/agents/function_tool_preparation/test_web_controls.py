@@ -17,6 +17,7 @@ from branespace.app.server.features.agent_runs.function_tool_inspection import (
 from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.artifacts import import_artifact
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agent_sessions import function_tool_routes as routes
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
@@ -38,8 +39,10 @@ from tests.system.computer.executions import test_server_lifespan_shutdown as li
 class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpointTests):
     """Run the same worker scenario through the actual ASGI surface and schemas."""
 
-    def setUp(self):
-        super().setUp()
+    expect_answer_snapshot = True
+
+    def setUp(self, *, with_memory=False, tool_names=("first", "second")):
+        super().setUp(with_memory=with_memory, tool_names=tool_names)
         self.client = TestClient(
             create_asgi_app(
                 services=replace(
@@ -64,6 +67,31 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
 
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
         super().test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
+        completed = self.f.f.sessions.get_session(session_id=self.f.f.session_id).turns[-1]
+        activity = self.activity_hub.snapshot(session_id=self.f.f.session_id, after_by_turn={})
+        expected = [
+            ("status", "core", {"message": "Inspecting the selected tool."}),
+            ("reasoning_summary", "agent", {"summary": "Checking the result."}),
+        ]
+        if self.expect_answer_snapshot:
+            expected.append(
+                (
+                    "output_text_snapshot",
+                    "core",
+                    {"text_blocks": list(completed.output_text_blocks)},
+                )
+            )
+        self.assertEqual(
+            [(item.kind, item.source_class, to_json_compatible(item.payload)) for item in activity],
+            expected,
+        )
+        self.assertEqual([item.sequence for item in activity], list(range(1, len(expected) + 1)))
+        self.assertTrue(
+            all(
+                (item.session_id, item.turn_id) == (self.f.f.session_id, completed.turn_id)
+                for item in activity
+            )
+        )
         # Retiring all transient approval custody does not retire durable history.
         self.f.registry.close()
         path = f"/api/v1/agent-sessions/{self.f.f.session_id}"
@@ -87,6 +115,30 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         self.assertEqual(page["items"][0]["effect_certainty"], "confirmed")
         self.assertNotIn("hosted Web argument", receipts.text)
         self.assertNotIn("hosted Web result", receipts.text)
+
+    def test_activity_observer_failure_keeps_the_same_http_turn_and_effect_counts(self):
+        with patch.object(
+            self.activity_hub,
+            "publish",
+            side_effect=RuntimeError("fixture_activity_observer_failed"),
+        ) as publish:
+            self.exercise_hosted_tool_worker(retire=False)
+        self.assertEqual(publish.call_count, 3)
+        completed = self.f.f.sessions.get_session(session_id=self.f.f.session_id).turns[-1]
+        self.assertEqual(
+            [
+                (call.kwargs["session_id"], call.kwargs["turn_id"])
+                for call in publish.call_args_list
+            ],
+            [(self.f.f.session_id, completed.turn_id)] * 3,
+        )
+        self.assertEqual(
+            [call.kwargs["kind"] for call in publish.call_args_list],
+            ["status", "reasoning_summary", "output_text_snapshot"],
+        )
+        self.assertEqual(
+            self.activity_hub.snapshot(session_id=self.f.f.session_id, after_by_turn={}), ()
+        )
 
     def test_retiring_exact_tool_presenter_invalidates_pending_approval_without_dispatch(self):
         self.exercise_hosted_tool_worker(retire=True)
@@ -247,14 +299,32 @@ class _HttpControls:
         return headers
 
     def request(self, method, path, **values):
-        response = self.client.request(method, path, **values)
-        self.case.assertEqual(response.headers.get("cache-control"), "no-store")
-        if response.status_code == 409:
-            raise FunctionToolWebEndpointConflict()
-        if response.status_code == 503:
-            raise FunctionToolWebEndpointUnavailable()
-        self.case.assertIn(response.status_code, (200, 202), response.text)
-        return response.json()
+        # A long-poll budget can end before the owner publishes another revision.
+        # Continue only read observations; never replay a submission or decision.
+        for _ in range(4):
+            response = self.client.request(method, path, **values)
+            self.case.assertEqual(response.headers.get("cache-control"), "no-store")
+            if response.status_code == 409:
+                raise FunctionToolWebEndpointConflict()
+            if response.status_code == 503:
+                raise FunctionToolWebEndpointUnavailable()
+            self.case.assertIn(response.status_code, (200, 202), response.text)
+            result = response.json()
+            query = values.get("params", {})
+            if not (
+                method == "GET"
+                and query.get("wait_ms", 0) > 0
+                and (
+                    path.endswith("/function-tool-operation-approval")
+                    and result.get("state") == "idle"
+                    or path.endswith("/initial-consent")
+                    and query.get("after_revision", 0) > 0
+                    and result.get("revision", 0) <= query["after_revision"]
+                    and result.get("state") in ("preparing", "prepared", "running")
+                )
+            ):
+                break
+        return result
 
 
 class _BoundaryEndpoint:

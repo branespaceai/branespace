@@ -183,6 +183,11 @@ def _revalidate_caller_evidence(
         ):
             raise ValueError
         _revalidate_stored_caller_evidence(evidence)
+        if (
+            _require_evidence_outer(evidence) is not outer_prebinding
+            or evidence.selections is not selections
+        ):
+            raise ValueError
     except _MemoryProfileScopedCallerUnavailable:
         raise
     except Exception:
@@ -207,11 +212,12 @@ def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence) -
         raise _unavailable() from None
 
 
-def _revalidate_stored_caller_evidence_structure(
+def _revalidate_stored_caller_evidence_and_plan_structure(
     evidence: _ProfileScopedCallerEvidence,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
+    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
 ) -> None:
-    """Recheck transferred sequential evidence without refreshing its outer roles."""
+    """Recheck the complete sequential evidence/plan join without refreshing outer roles."""
 
     try:
         if (
@@ -231,9 +237,10 @@ def _revalidate_stored_caller_evidence_structure(
             is not _SequentialMemoryProfileCallerConstructionPairCustody
         ):
             raise ValueError
-        execution_identity._revalidate_caller_evidence_structure(
+        execution_identity._revalidate_caller_evidence_and_plan_structure(
             outer_prebinding=evidence.outer_prebinding,
             profile=evidence.profile,
+            plan=plan,
         )
         if (
             _selection_snapshots(
@@ -249,7 +256,10 @@ def _revalidate_stored_caller_evidence_structure(
         raise _unavailable() from None
 
 
-def _revalidate_evidence_outer(evidence: _ProfileScopedCallerEvidence) -> None:
+def _require_evidence_outer(
+    evidence: _ProfileScopedCallerEvidence,
+) -> _AgentRunMemoryAwareOuterPrebinding | _AgentRunSequentialMemoryOuterPrebinding:
+    """Authenticate the closed owner branch without performing its currentness read."""
     if type(evidence) is not _ProfileScopedCallerEvidence:
         raise _unavailable()
     try:
@@ -269,17 +279,21 @@ def _revalidate_evidence_outer(evidence: _ProfileScopedCallerEvidence) -> None:
                 raise ValueError
         else:
             raise ValueError
-        if evidence.profile == "memory_aware":
-            evidence.outer_prebinding._revalidate_currentness()
-        else:
-            evidence.outer_prebinding._revalidate_currentness()
+        return evidence.outer_prebinding
+    except Exception:
+        raise _unavailable() from None
+
+
+def _revalidate_evidence_outer(evidence: _ProfileScopedCallerEvidence) -> None:
+    try:
+        _require_evidence_outer(evidence)._revalidate_currentness()
     except Exception:
         raise _unavailable() from None
 
 
 def _outer_type_matches_profile(evidence: _ProfileScopedCallerEvidence) -> bool:
     try:
-        _revalidate_evidence_outer(evidence)
+        _require_evidence_outer(evidence)
     except Exception:
         return False
     return True
@@ -360,25 +374,12 @@ def _revalidate_plan_caller_activation(
     evidence: _ProfileScopedCallerEvidence,
     caller_activation: object,
 ) -> None:
-    _revalidate_evidence_outer(evidence)
-    if evidence.profile == "memory_aware":
-        from branespace.app.services.agent_runs.memory_aware.bindings import (
-            _AgentRunMemoryAwareOuterPrebinding,
-        )
-
-        outer = evidence.outer_prebinding
-        if type(outer) is not _AgentRunMemoryAwareOuterPrebinding:
-            raise _unavailable()
-        outer._revalidate_memory_plan_caller_activation(caller_activation)
-        return
-    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
-        _AgentRunSequentialMemoryOuterPrebinding,
-    )
-
-    outer = evidence.outer_prebinding
-    if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
-        raise _unavailable()
+    # Both admitted owner implementations refresh their own source/runtime
+    # evidence before checking the exact retained activation object.
+    outer = _require_evidence_outer(evidence)
     outer._revalidate_memory_plan_caller_activation(caller_activation)
+    if _require_evidence_outer(evidence) is not outer:
+        raise _unavailable()
 
 
 def _selection_snapshots(
@@ -500,7 +501,15 @@ def _validate_execution_identity_final_plan(
             raise ValueError
         sequential = evidence.profile == "sequential"
         if sequential:
-            _revalidate_stored_caller_evidence_structure(evidence, execution_identity)
+            retained_evidence = (
+                evidence.outer_prebinding,
+                evidence.profile,
+                evidence.role,
+                evidence.capability_name,
+                evidence.selections,
+                evidence.selection_snapshots,
+                evidence.construction_pair_custody,
+            )
         else:
             _revalidate_evidence_outer(evidence)
             execution_identity._revalidate_caller_evidence(
@@ -517,19 +526,24 @@ def _validate_execution_identity_final_plan(
             raise ValueError
         if type(plan) is not plan_type:
             raise ValueError
-        plan.__post_init__()
+        metadata_plan = (
+            execution_identity._snapshot_for_plan(plan)._materialize() if sequential else plan
+        )
+        metadata_plan.__post_init__()
         if sequential:
-            execution_identity._revalidate_plan_structure(plan)
+            _revalidate_stored_caller_evidence_and_plan_structure(
+                evidence, execution_identity, plan
+            )
         else:
             _revalidate_plan_caller_activation(
                 evidence=evidence,
                 caller_activation=plan.caller_activation,
             )
             execution_identity._revalidate_plan(plan)
-        if len(plan.participants) != len(evidence.selection_snapshots):
+        if len(metadata_plan.participants) != len(evidence.selection_snapshots):
             raise ValueError
         for participant, snapshot in zip(
-            plan.participants,
+            metadata_plan.participants,
             evidence.selection_snapshots,
             strict=True,
         ):
@@ -537,7 +551,7 @@ def _validate_execution_identity_final_plan(
                 raise ValueError
             participant.__post_init__()
             if (
-                participant.caller_activation is not plan.caller_activation
+                participant.caller_activation is not metadata_plan.caller_activation
                 or not _prepared_selection_matches_prebinding(
                     participant=participant,
                     snapshot=snapshot,
@@ -545,6 +559,16 @@ def _validate_execution_identity_final_plan(
                 )
             ):
                 raise ValueError
+        if sequential and (
+            evidence.outer_prebinding is not retained_evidence[0]
+            or evidence.profile != retained_evidence[1]
+            or evidence.role != retained_evidence[2]
+            or evidence.capability_name != retained_evidence[3]
+            or evidence.selections is not retained_evidence[4]
+            or evidence.selection_snapshots is not retained_evidence[5]
+            or evidence.construction_pair_custody is not retained_evidence[6]
+        ):
+            raise ValueError
     except _MemoryProfileScopedCallerUnavailable:
         raise
     except Exception:
@@ -691,3 +715,47 @@ def _raise_admission_failure(error: BaseException) -> NoReturn:
     if isinstance(error, Exception):
         raise _unavailable() from None
     raise error
+
+
+def _published_caller_evidence_coordinates(evidence):
+    if type(evidence) is not _ProfileScopedCallerEvidence:
+        raise _unavailable()
+    if any(
+        type(value) is not str
+        for value in (evidence.profile, evidence.role, evidence.capability_name)
+    ):
+        raise _unavailable()
+    return (
+        evidence.outer_prebinding,
+        evidence.profile,
+        evidence.role,
+        evidence.capability_name,
+        evidence.selections,
+        evidence.selection_snapshots,
+        evidence.construction_pair_custody,
+    )
+
+
+def _revalidate_published_caller_evidence(
+    *, evidence, execution_identity, plan, snapshot, coordinates
+):
+    """Check live ownership around immutable facts already joined at seal mint."""
+    current = _published_caller_evidence_coordinates(evidence)
+    if (
+        any(current[i] is not coordinates[i] for i in (0, 4, 5, 6))
+        or any(current[i] != coordinates[i] for i in (1, 2, 3))
+        or current[1] != "sequential"
+        or execution_identity._snapshot_for_plan(plan) is not snapshot
+    ):
+        raise _unavailable()
+    outer = _require_evidence_outer(evidence)
+    execution_identity._revalidate_caller_evidence_and_plan_structure(
+        outer_prebinding=outer,
+        profile="sequential",
+        plan=plan,
+    )
+    final = _published_caller_evidence_coordinates(evidence)
+    if any(final[i] is not current[i] for i in (0, 4, 5, 6)) or any(
+        final[i] != current[i] for i in (1, 2, 3)
+    ):
+        raise _unavailable()

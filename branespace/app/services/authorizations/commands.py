@@ -5,11 +5,18 @@ from contextlib import closing
 from branespace.app.services.authorizations.discovery_attempt import open_oauth_metadata_discovery
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
+from branespace.data_layer.sqlite.authorizations.refresh import (
+    AuthorizationCeremonyConflict,
+    require_refresh_grant,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+    maintenance_scope,
 )
 
 
@@ -104,10 +111,25 @@ def inspect_oauth_authorization(*, home, connection_id):
             require_coordinator_start=unavailable,
         )
         snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
-        return authorization_status(snapshot, connection_id)
+        refresh_authorized = False
+        if snapshot is not None and snapshot.binding is not None:
+            try:
+                approval = next(
+                    a
+                    for a in snapshot.approvals
+                    if a.digest == snapshot.binding["ceremony_approval_digest"]
+                )
+                require_refresh_grant(
+                    db, authority=maintenance_scope(binding=snapshot.binding, approval=approval)
+                )
+            except (StopIteration, ValueError, AuthorizationCeremonyConflict):
+                pass
+            else:
+                refresh_authorized = True
+        return authorization_status(snapshot, connection_id, refresh_authorized=refresh_authorized)
 
 
-def authorization_status(snapshot, connection_id):
+def authorization_status(snapshot, connection_id, *, refresh_authorized=False):
     operation = None if snapshot is None or not snapshot.operations else snapshot.operations[-1]
     pending = (
         None if snapshot is None or not snapshot.disconnect_requested else snapshot.disconnects[-1]
@@ -146,5 +168,7 @@ def authorization_status(snapshot, connection_id):
         if snapshot is None or snapshot.pointer is None
         else snapshot.pointer["bundle_revision"],
         "expires_at_epoch_ms": None if metadata is None else metadata["expires_at_epoch_ms"],
-        "refresh_available": False if metadata is None else metadata["refresh_available"],
+        "refresh_available": bool(
+            metadata is not None and metadata["refresh_available"] and refresh_authorized
+        ),
     }

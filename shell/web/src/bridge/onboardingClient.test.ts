@@ -6,12 +6,68 @@ import {
   SequentialPresetCompatibilityError,
 } from "./onboardingClient";
 import { ApiClientError } from "./apiClient";
+import { fixtureProfile, wire } from "../../test-support/functionTools";
 import type {
   TrustedRouteClient,
   TrustedRoutePostOptions,
 } from "./trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("resolves a shared Agent default outside the workspace-only catalog", async () => {
+    const saved = fixtureProfile();
+    const client = sharedDefaultClient(saved);
+    const signal = new AbortController().signal;
+    const result = await createOnboardingOperations(client).listSequentialCompositionPresets({ signal });
+    expect(result).toEqual({ defaultPresetId: saved.presetId, presets: [] });
+    expect(client.get).toHaveBeenCalledTimes(2);
+    expect(client.get).toHaveBeenLastCalledWith(
+      `/api/v1/agent-run-sequential-function-tool-composition-presets/${saved.presetId}`,
+      expect.objectContaining({ signal }),
+    );
+    expect(client.put).not.toHaveBeenCalled();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test.each(["wrong identity", "wrong revision", "deleted", "wrong family", "missing"])(
+    "rejects a shared Agent default with %s instead of accepting an unverified pointer",
+    async (failure) => {
+      const saved = fixtureProfile();
+      const client = sharedDefaultClient(saved);
+      const returned = {
+        ...saved,
+        ...(failure === "wrong identity" ? { presetId: `preset_${"a".repeat(32)}` } : {}),
+        ...(failure === "wrong revision" ? { revision: `rev_${"a".repeat(32)}` } : {}),
+        ...(failure === "deleted" ? { status: "deleted", deletedAt: saved.updatedAt } : {}),
+        ...(failure === "wrong family" ? { family: "agent.run.composition_preset.sequential_trusted_host.v5" } : {}),
+      };
+      const readCatalog = client.get.getMockImplementation()!;
+      client.get.mockImplementation(async (path, options) => {
+        if (path.includes("function-tool")) {
+          if (failure === "missing") throw new ApiClientError("Not found", "http", 404);
+          return wire(returned);
+        }
+        return readCatalog(path, options);
+      });
+      await expect(createOnboardingOperations(client).listSequentialCompositionPresets()).rejects.toThrow();
+      expect(client.get).toHaveBeenCalledTimes(2);
+      expect(client.put).not.toHaveBeenCalled();
+      expect(client.post).not.toHaveBeenCalled();
+    },
+  );
+
+  test("retains revision correlation for a default present in the workspace catalog", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const saved = sequentialPreset();
+    client.get.mockResolvedValue({
+      family: "agent.run.composition_preset.sequential_trusted_host.v1",
+      execution_profile: "agent.run.sequential.trusted_host.v1",
+      limit: 100, returned_count: 1, next_after_preset_id: null, presets: [saved],
+      default: { preset_id: saved.preset_id, preset_revision: `rev_${"a".repeat(32)}`, set_at: saved.updated_at },
+    });
+    await expect(createOnboardingOperations(client).listSequentialCompositionPresets()).rejects.toThrow("default correlation");
+    expect(client.get).toHaveBeenCalledTimes(1);
+  });
+
   test("reads the closed recommendation and submits credentials only in the onboarding body", async () => {
     const post = vi.fn(async (path: string, _options: TrustedRoutePostOptions) => {
       if (path === "/api/v1/onboarding/apply") {
@@ -657,6 +713,18 @@ function preset() {
     availability: "available",
     availability_reason: null,
   };
+}
+
+function sharedDefaultClient(saved: ReturnType<typeof fixtureProfile>) {
+  return {
+    get: vi.fn<TrustedRouteClient["get"]>(async (path) => path.includes("function-tool") ? wire(saved) : {
+      family: "agent.run.composition_preset.sequential_trusted_host.v1",
+      execution_profile: "agent.run.sequential.trusted_host.v1",
+      limit: 100, returned_count: 0, next_after_preset_id: null, presets: [],
+      default: { preset_id: saved.presetId, preset_revision: saved.revision, set_at: saved.updatedAt },
+    }),
+    post: vi.fn(), put: vi.fn(), delete: vi.fn(), postBinary: vi.fn(), postWithoutBody: vi.fn(),
+  } satisfies TrustedRouteClient;
 }
 
 function sequentialPreset() {

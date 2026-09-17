@@ -30,6 +30,37 @@ from .admission import (
 class _MemoryProfileLaneClaimsMixin:
     __slots__ = ()
 
+    def _require_ready_fanout_link(
+        self,
+        *,
+        _guard: object,
+        capsule: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+    ) -> None:
+        """Check only this lane's local custody during a callback-free batch read."""
+        self._require_lane_guard(_guard)
+        if self._is_exact_memory_recall_profile_lane_execution_custody(self):
+            seal_type = _MemoryRecallParticipantCallerSeal
+        elif self._is_exact_memory_observe_profile_lane_execution_custody(self):
+            seal_type = _MemoryObserveParticipantCallerSeal
+        else:
+            raise _pin_unavailable()
+        if type(participant_seal) is not seal_type or type(ordinal) is not int or ordinal < 0:
+            raise _pin_unavailable()
+        with self._MemoryProfileLaneExecutionCustody__lock:
+            if (
+                self._MemoryProfileLaneExecutionCustody__state != "ready"
+                or self._MemoryProfileLaneExecutionCustody__claim_mode is not None
+                or self._MemoryProfileLaneExecutionCustody__capsule is not capsule
+                or self._MemoryProfileLaneExecutionCustody__prepared_owner is not prepared_owner
+                or self._MemoryProfileLaneExecutionCustody__participant_seal is not participant_seal
+                or type(self._MemoryProfileLaneExecutionCustody__ordinal) is not int
+                or self._MemoryProfileLaneExecutionCustody__ordinal != ordinal
+            ):
+                raise _pin_unavailable()
+
     def _participant_and_operation_nonce_for_fanout(
         self,
         *,

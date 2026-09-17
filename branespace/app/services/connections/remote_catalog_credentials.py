@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from contextlib import closing
 
+from branespace.app.services.connections.remote_catalog_authority import (
+    RemoteCatalogAuthorityUnavailable,
+)
+from branespace.app.services.plugin_runtime.queries import _revalidate_exact_provider_runtime_route
 from branespace.app.services.secrets.mcp_bearer_response import (
     MCP_NORMALIZED_RESPONSE_LIMIT,
     McpBearerResponseCustody,
@@ -13,12 +17,17 @@ from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
+from branespace.data_layer.sqlite.connections.remote_client_selections import (
+    SQLiteRemoteClientSelectionStore,
+)
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
 )
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.remote_tools.client_selections import remote_client_selection_id
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
 
@@ -51,6 +60,8 @@ def require_catalog_bearer_current(context):
         or context._requirement.authority.payload["bearer_response_guard_digest"] is None
     ):
         raise ValueError("catalog_bearer_unavailable")
+    if context._record.payload["credential_fences"]["credential_revision"] is not None:
+        return _require_oauth_bearer_current(context)
     context._owner._require_current(context)
     with closing(connect_readonly_database(context._owner._path)) as database:
         store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
@@ -58,6 +69,67 @@ def require_catalog_bearer_current(context):
         if current is None or current.record != context._record:
             raise ValueError("catalog_bearer_unavailable")
         store.require_dispatch_current(current)
+    context._require_live()
+    return current
+
+
+def _require_oauth_bearer_current(context):
+    from branespace.app.services.authorizations.resource_authorization import (
+        _resolve_catalog_dispatch_snapshot,
+    )
+
+    owner, requirement = context._owner, context._requirement
+    authority, selection = owner._authority, requirement.selection
+    with authority._lock:
+        # Finish materialization before opening the final canonical read. A later
+        # callback repeats this whole sequence; nothing is retained on custody.
+        authority._options._revalidate_selection(selection, requirement.generation)
+        if authority._options._require_saved_selection(selection) != requirement.saved_selection:
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+        participants = authority._prepare_catalog_participants(selection, requirement.generation)
+
+        def read():
+            with closing(connect_readonly_database(owner._path)) as database:
+                transactions = SQLiteUnitOfWork(database)
+                with sqlite_read_snapshot(database):
+                    store = SQLiteCatalogOperationStore(database, transactions=transactions)
+                    current = store.get(context._record.payload["operation_id"])
+                    if current is None or current.record != context._record:
+                        raise ValueError("catalog_bearer_unavailable")
+                    current, oauth = _resolve_catalog_dispatch_snapshot(
+                        database=database,
+                        transactions=transactions,
+                        home=authority._home,
+                        roots=authority._roots,
+                        mounted=authority._mounted,
+                        selection=selection,
+                        expected=current,
+                    )
+                    scope, grant, _ = authority._catalog_scope_from_participants(
+                        selection, requirement.generation, participants, oauth=oauth, recipient=None
+                    )
+                    saved = SQLiteRemoteClientSelectionStore(
+                        database, transactions=transactions
+                    ).get(
+                        remote_client_selection_id(
+                            source_id=selection.source_binding.payload["source_id"],
+                            connection_id=selection.connection_id,
+                        )
+                    )
+                    if (
+                        scope != requirement.authority
+                        or grant != requirement.grant
+                        or saved != requirement.saved_selection
+                    ):
+                        raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+                    return current
+
+        with authority._mounted.open_operation_scope() as runtime_scope:
+            current = runtime_scope._run_while_active(read)
+    # The reader is closed before another vault or provider boundary is crossed.
+    _revalidate_exact_provider_runtime_route(
+        runtime_snapshot=requirement.generation, seal=context._route
+    )
     context._require_live()
     return current
 

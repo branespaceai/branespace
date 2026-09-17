@@ -66,7 +66,10 @@ def _to_json_compatible(
     depth: int,
     active_container_ids: set[int],
 ) -> Any:
-    if value is None or isinstance(value, bool):
+    value_type = type(value)
+    if value is None or value_type is str or value_type is int or value_type is bool:
+        return value
+    if isinstance(value, bool):
         return value
     if isinstance(value, str):
         return value if type(value) is str else str.__str__(value)
@@ -77,7 +80,7 @@ def _to_json_compatible(
         if not math.isfinite(snapshot):
             raise JsonValueValidationError("JSON numbers must be finite.")
         return snapshot
-    if isinstance(value, Mapping):
+    if value_type is dict or value_type is MappingProxyType or isinstance(value, Mapping):
         validate_json_container(value, depth=depth, active_container_ids=active_container_ids)
         compatible: dict[str, Any] = {}
         try:

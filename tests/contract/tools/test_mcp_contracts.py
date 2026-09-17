@@ -132,12 +132,15 @@ class McpContractTests(unittest.TestCase):
         self.assertNotEqual(parsed.digest, AgentToolRemoteEndpointProjection(value).digest)
         with self.assertRaises(TypeError):
             parsed.payload["endpoint"] = "changed"
+        for endpoint in ("https://example.com", "https://example.com/"):
+            root = AgentToolRemoteEndpointProjection(value | {"endpoint": endpoint})
+            self.assertEqual(root.payload["endpoint"], endpoint)
         for changed in (
             {"settings": {}},
             {"schema_version": True},
             {"authentication_class": "guess"},
             {"endpoint": "http://example.com/mcp"},
-            {"endpoint": "https://example.com"},
+            {"endpoint": "https:///mcp"},
             {"endpoint": "https://user@example.com/mcp"},
             {"endpoint": "https://example.com/mcp?"},
             {"endpoint": "https://example.com/mcp#"},

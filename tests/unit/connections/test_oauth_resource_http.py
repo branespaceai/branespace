@@ -19,7 +19,7 @@ from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 
 TARGET = "https://resource.example/api/items?q=one%2Ftwo"
-TOKEN = "fixture.typed.resource.bearer"
+TOKEN = "fixture-user:fixture-grant:fixture.typed.resource.bearer"
 
 
 class OAuthResourceHttpTests(unittest.TestCase):
@@ -84,7 +84,8 @@ class OAuthResourceHttpTests(unittest.TestCase):
             [
                 b"GET /api/items?q=one%2Ftwo HTTP/1.1\r\nHost: resource.example\r\n"
                 b"Accept-Encoding: identity\r\nConnection: close\r\n"
-                b"Authorization: Bearer fixture.typed.resource.bearer\r\nContent-Length: 0\r\n"
+                b"Authorization: Bearer fixture-user:fixture-grant:fixture.typed.resource.bearer\r\n"
+                b"Content-Length: 0\r\n"
                 b"accept: application/json\r\n\r\n",
             ],
         )

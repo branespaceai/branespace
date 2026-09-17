@@ -6,6 +6,12 @@ Date: 2026-07-03
 
 Accepted
 
+Amended by ADR-121 on 2026-09-15 for the independently bound
+`model.infer.structured.v1` Memory child. The existing exact
+`model.infer.authority_scope.v1` and grants are unchanged. Separate package and
+binding admission is mandatory; a valid non-complete structured envelope yields
+a failed model-native result with a closed content-free reason, not success.
+
 Amended by ADR-121 on 2026-07-17 to add exact vector-space-scoped
 `model.embed` authority and separate metadata-only embedding facts without
 widening `model.infer` authority or facts.
@@ -73,6 +79,39 @@ host appends a metadata-only model invocation started event before calling the
 provider. It appends one metadata-only terminal event after provider execution
 or response validation. Generic capability traces remain a separate event
 family.
+
+## Structured Memory Child Terminal Facts
+
+For ADR-121's 2026-09-15 structured-retention amendment, a current exact
+caller/provider/model/egress/connection grant is required independently of the
+new package, sidecar and Memory/outer binding admission. The leaf permission
+schema and permitted effect do not change. No grant is migrated or rewritten,
+and a grant alone cannot prove structured eligibility.
+
+A valid returned structured envelope may produce a successful generic
+capability invocation. That fact proves the admitted handler envelope, not
+semantic structured-result success. Only `outcome=complete` with the exact
+validated JSON value produces the existing model-native `completed` fact.
+Non-complete outcomes produce the existing `failed` terminal state and event:
+
+| Structured outcome | Model terminal reason |
+| --- | --- |
+| max_output_tokens | model_result_max_output_tokens |
+| provider_stopped | model_result_provider_stopped |
+| refused | model_result_refused |
+
+These host-derived reasons carry no response value; provider error type,
+provider error reason and response error remain null. They do not fabricate a
+provider exception or extend ADR-139's provider-failure code catalog. The host
+returns a private fixed no-result state and never calls a semantic consumer
+with incomplete output. Invalid structured envelopes or complete instances
+reaching the host remain `response_invalid`. ADR-081 keeps provider-native wire
+and translation rejection in the typed `provider_failed` path, including JSON
+rejected before a structured envelope is returned. Both paths withhold the
+semantic result. Missing or uncertain post-dispatch facts
+retain their existing unknown-outcome meaning and never authorize replay.
+The terminal payload shape, event identities and all old records remain
+unchanged; new fixed reasons apply only to the exact structured package.
 
 ## Exact Authority
 

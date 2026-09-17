@@ -1,0 +1,93 @@
+"""Non-authorizing editor comparisons over already validated saved bindings.
+
+These projections preserve a user's selection across expiring options, without
+equating another account or silently accepting a changed tool definition. They
+are never accepted as save selectors, grants, or invocation authority.
+"""
+
+from collections.abc import Mapping
+from contextlib import closing
+from typing import Any
+
+from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+
+_IDENTITY_FIELDS = (
+    "source_class",
+    "source_id",
+    "provider_id",
+    "provider_plugin_id",
+    "projection_id",
+    "remote_tool_id",
+    "connection_binding_digest",
+)
+_TRANSIENT_FIELDS = frozenset(
+    {
+        "binding_id",
+        "ordinal",
+        # The definition digest includes the ordinal-derived tool alias. Its
+        # actual name, description and argument schema remain in the comparison.
+        "definition_digest",
+        "tool_options_snapshot_id",
+        "remote_client_options_snapshot_id",
+        "observed_catalog_revision",
+        "observed_catalog_digest",
+    }
+)
+
+
+def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        "selection_key": tool_value_digest(
+            "agent.tool.editor_selection.v1",
+            {key: binding[key] for key in _IDENTITY_FIELDS},
+        ),
+        "review_digest": tool_value_digest(
+            "agent.tool.editor_review.v1",
+            {key: value for key, value in binding.items() if key not in _TRANSIENT_FIELDS},
+        ),
+    }
+
+
+def saved_tool_connection_ids(*, home, bindings) -> dict[str, str]:
+    """Project exact historical targets without making saved intent depend on readiness.
+
+    A changed/expired catalog must not hide the Profile that needs repair. An
+    unavailable historical coordinate stays absent; it is never guessed from
+    the source's current account or used as authority for a catalog request.
+    """
+    selected = tuple(item for item in bindings if item["source_class"] == "remote_mcp")
+    if not selected:
+        return {}
+    connections, observations = {}, {}
+    try:
+        with closing(connect_readonly_database(database_path(home))) as database:
+            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
+            for binding in selected:
+                revision = binding["observed_catalog_revision"]
+                if revision not in observations:
+                    try:
+                        observations[revision] = store.historical_observation_at(revision)
+                    except Exception:
+                        observations[revision] = None
+                observation = observations[revision]
+                if observation is None:
+                    continue
+                record = observation.record.payload
+                scope = record["authority_scope"]
+                expected = {
+                    "source_id": scope["remote_source_id"],
+                    "remote_source_binding_digest": scope["remote_source_binding_digest"],
+                    "remote_client_binding_digest": scope["remote_client_binding_digest"],
+                    "connection_binding_digest": scope["connection_binding_digest"],
+                    "observed_catalog_digest": observation.terminal_fact["catalog_digest"],
+                }
+                if all(binding[key] == value for key, value in expected.items()):
+                    connections[binding["binding_id"]] = record["connection_id"]
+    except Exception:
+        # Inspection remains available even when a catalog's historical journal
+        # cannot be recovered. Refresh/preparation must reject the missing target.
+        return {}
+    return connections

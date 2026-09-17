@@ -1,6 +1,7 @@
 import type { SpatialSemanticNeighborhood } from "./spatial";
 import type { SequentialCompositionPresetList } from "./onboarding";
 import type { FunctionToolConversationOperations } from "./functionToolRuns";
+import type { AgenticRunDefaults } from "./agenticRunDefaults";
 
 export interface AgenticProvider {
   readonly providerId: string;
@@ -10,7 +11,8 @@ export interface AgenticProvider {
     | "model.infer"
     | "model.embed"
     | "memory.recall"
-    | "memory.observe";
+    | "memory.observe"
+    | "memory.revectorize";
   readonly riskClass: string;
 }
 
@@ -23,6 +25,7 @@ export interface AgenticProviderCatalog {
   readonly embeddingProviders: readonly AgenticProvider[];
   readonly memoryRecallProviders: readonly AgenticProvider[];
   readonly memoryObserveProviders: readonly AgenticProvider[];
+  readonly memoryRevectorizeProviders?: readonly AgenticProvider[];
 }
 
 export interface ModelOption {
@@ -476,6 +479,7 @@ export interface AgentSessionComputerOperationDecisionOutcome {
 export type AgentSessionActivityKind =
   | "status"
   | "output_text_delta"
+  | "output_text_snapshot"
   | "reasoning_summary"
   | "tool_started"
   | "tool_progress"
@@ -499,7 +503,7 @@ export interface AgentSessionActivity {
 }
 
 export interface AgentSessionLiveActivityItem {
-  readonly kind: Exclude<AgentSessionActivityKind, "output_text_delta">;
+  readonly kind: Exclude<AgentSessionActivityKind, "output_text_delta" | "output_text_snapshot">;
   readonly sourceClass: AgentSessionActivitySourceClass;
   readonly text: string;
   readonly toolName: string | null;
@@ -507,7 +511,8 @@ export interface AgentSessionLiveActivityItem {
 }
 
 export interface AgentSessionLiveActivity {
-  readonly outputText: string;
+  /** Incremental provider text, or Core's complete provisional answer blocks. */
+  readonly outputText: string | readonly string[];
   readonly items: readonly AgentSessionLiveActivityItem[];
 }
 
@@ -571,6 +576,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readonly skills?: Pick<import("./skills").SkillOperations, "list">;
   readonly functionTools?: FunctionToolConversationOperations;
   importLocalArtifact(options: {
     input: LocalArtifactImportInput;
@@ -645,6 +651,7 @@ export interface AgenticViewOperations {
     presetRevision: string;
     sequentialPresetId?: string;
     sequentialPresetRevision?: string;
+    runDefaults?: AgenticRunDefaults;
     modelId?: string;
     goalTextBlocks: readonly string[];
     attachments?: readonly ImportedLocalArtifact[];

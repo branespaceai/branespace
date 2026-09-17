@@ -7,6 +7,7 @@ composition is not claimed by these tests. No paid model or secret is used.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import shutil
 import tempfile
@@ -65,7 +66,11 @@ from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPe
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority import (
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+)
 from branespace.kernel.domain.agent_tools.operations import RunToolLimits
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_requirements import (
@@ -643,6 +648,7 @@ def register(context):
             saved_profile_tool_binding_set_digest=self.bindings.digest,
             saved_profile_tool_binding_digest=binding.digest,
             agent_use_scope_digest=self.admission.agent_use_scopes[0].digest,
+            leaf_scope_schema_id=self.leaf.schema_id,
             leaf_scope_digest=self.leaf.digest,
             leaf_consumer_requirement_digest=self.requirements[0].digest,
             provider={key: binding.payload[key] for key in raw["provider"]},
@@ -776,3 +782,40 @@ def register(context):
         with self.assertRaises((ToolCustodyError, SequentialAgentModelCallbackUnavailable)):
             self.invoke()
         self.assertEqual(len(self.requests()), 1)
+
+
+class OptionalAttachmentModelMoveTests(unittest.TestCase):
+    def test_same_optional_profile_keeps_exact_model_contract_with_zero_or_one_artifact(self):
+        artifact = {
+            "type": "artifact",
+            "artifact_id": str(uuid4()),
+            "artifact_version_id": str(uuid4()),
+            "content_object_id": hashlib.sha256(b"x").hexdigest(),
+            "display_name": "context.txt",
+            "media_type": "text/plain",
+            "size_bytes": 1,
+            "encoding": "base64",
+            "data": "eA==",
+        }
+        for artifacts in ((), (artifact,)):
+            with self.subTest(attachments=len(artifacts)):
+                harness = FunctionToolModelMoveTests()
+                try:
+                    harness.setUp(
+                        profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE, artifacts=artifacts
+                    )
+                    harness.invoke()
+                    requests = harness.requests()
+                    self.assertEqual(len(requests), 1)
+                    self.assertEqual(requests[0]["schema_version"], 2)
+                    self.assertEqual(
+                        requests[0]["input"][0], {"type": "text", "text": PRIVATE_INPUT}
+                    )
+                    self.assertEqual(requests[0]["input"][1:], list(artifacts))
+                    self.assertEqual(harness.scope.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
+                    self.assertIs(
+                        harness.store.list_moves_for_run(harness.run.id)[0].state,
+                        MoveState.COMPLETED,
+                    )
+                finally:
+                    harness.doCleanups()

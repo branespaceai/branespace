@@ -81,12 +81,18 @@ class ContextualModelInferenceRequest:
 
 
 def validate_contextual_model_infer_request_payload(payload: Any) -> Mapping[str, Any]:
+    return _validate_contextual_model_infer_request_payload(payload, require_artifact=True)
+
+
+def _validate_contextual_model_infer_request_payload(
+    payload: Any, *, require_artifact: bool, schema_version: int = 1
+) -> Mapping[str, Any]:
     value = _json_object(payload, "request payload")
     if set(value) - _REQUEST_FIELDS:
         raise ContextualModelInferenceContractValidationError(
             "request payload has unsupported fields."
         )
-    if value.get("schema_version") != MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_VERSION:
+    if value.get("schema_version") != schema_version:
         raise ContextualModelInferenceContractValidationError(
             "request payload schema_version is unsupported."
         )
@@ -163,7 +169,7 @@ def validate_contextual_model_infer_request_payload(payload: Any) -> Mapping[str
                 "request artifact bytes exceed the aggregate limit."
             )
 
-    if not has_text or artifact_count == 0:
+    if not has_text or (require_artifact and artifact_count == 0):
         raise ContextualModelInferenceContractValidationError(
             "contextual request requires text and at least one artifact."
         )

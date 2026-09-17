@@ -9,12 +9,17 @@ export const TEXT_FUNCTION_TOOLS =
   "agent.run.sequential.conversation_function_tools_trusted_host.v1";
 export const CONTEXTUAL_FUNCTION_TOOLS =
   "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v1";
+export const OPTIONAL_CONTEXT_FUNCTION_TOOLS =
+  "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2";
 export type FunctionToolExecutionProfile =
   | typeof TEXT_FUNCTION_TOOLS
-  | typeof CONTEXTUAL_FUNCTION_TOOLS;
+  | typeof CONTEXTUAL_FUNCTION_TOOLS
+  | typeof OPTIONAL_CONTEXT_FUNCTION_TOOLS;
 
 export interface FunctionToolOption {
   readonly bindingId: string;
+  readonly selectionKey: string;
+  readonly reviewDigest: string;
   readonly sourceClass: "typed_capability" | "remote_mcp";
   readonly sourceId: string;
   readonly providerId: string;
@@ -45,7 +50,8 @@ export interface FunctionToolOptions {
   readonly modelId: string;
   readonly modelContractId:
     | "model.infer.tools.v1"
-    | "model.infer.contextual_tools.v1";
+    | "model.infer.contextual_tools.v1"
+    | "model.infer.contextual_tools.v2";
   readonly presetId: string | null;
   readonly presetRevision: string | null;
   readonly options: readonly FunctionToolOption[];
@@ -136,6 +142,11 @@ export interface FunctionToolProfileMutation {
   readonly preset: FunctionToolProfile;
   readonly changed: boolean;
 }
+
+/** Optional additions to an existing Agent profile; identity remains unchanged. */
+export type AgentToolSelection = Pick<
+  FunctionToolProfileWrite, "executionProfile" | "snapshotId" | "bindingIds"
+>;
 export class FunctionToolProfileMutationError extends Error {
   constructor(readonly outcome: "refused" | "conflict" | "outcome_unknown") {
     super(

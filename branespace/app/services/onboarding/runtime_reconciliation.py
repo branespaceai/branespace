@@ -35,10 +35,15 @@ from branespace.app.services.plugin_runtime.scopes import (
 from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetQueryError,
+    SequentialAgentRunCompositionPresetQueryNotFound,
     get_sequential_agent_run_composition_preset,
     list_sequential_agent_run_composition_presets,
     replace_sequential_agent_run_composition_preset_family_v5,
     replace_sequential_agent_run_composition_preset_v5,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tools import (
+    FunctionToolPresetNotFound,
+    FunctionToolPresetService,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
@@ -273,10 +278,18 @@ def reconcile_standard_sequential_preset_resource_state(
         return "not_managed"
     if inference_listing.default.preset_revision != inference.revision:
         return "blocked"
-    sequential = get_sequential_agent_run_composition_preset(
-        home=home,
-        preset_id=managed_preset_id,
-    )
+    try:
+        sequential = get_sequential_agent_run_composition_preset(
+            home=home,
+            preset_id=managed_preset_id,
+        )
+    except SequentialAgentRunCompositionPresetQueryNotFound:
+        # Adding tools is an explicit customization, including for an onboarding-created ID.
+        try:
+            FunctionToolPresetService(home=home).get(managed_preset_id)
+        except FunctionToolPresetNotFound:
+            return "blocked"
+        return "not_managed"
     if sequential_listing.default.preset_revision != sequential.revision:
         return "blocked"
     if sequential.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:

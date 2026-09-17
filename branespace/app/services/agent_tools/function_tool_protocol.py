@@ -24,7 +24,7 @@ class FunctionToolProtocolState:
         self.correlations: set[str] = set()
 
     def admit(self, operation: str, payload: Mapping[str, Any]) -> None:
-        if operation == "tool_model_inference":
+        if operation in ("tool_model_inference", "tool_model_composed_inference"):
             if (
                 set(payload) != {"layout", "generation", "transcript_ordinal"}
                 or self.pending is not None
@@ -61,7 +61,7 @@ class FunctionToolProtocolState:
             raise ValueError("function tool continuation is unavailable.")
 
     def observe(self, operation: str, payload: Mapping[str, Any]) -> None:
-        if operation == "tool_model_inference":
+        if operation in ("tool_model_inference", "tool_model_composed_inference"):
             frame = validate_worker_tool_model_response(payload, self.definitions)
             if frame["response_kind"] != "assistant":
                 if self.stopped or frame["proposal_ordinal"] != self.proposals + 1:

@@ -66,6 +66,9 @@ from branespace.app.services.models.embedding.binding_evidence import (
     _ModelEmbeddingStaticEvidence as _ModelEmbeddingStaticEvidence,
 )
 from branespace.app.services.models.embedding.binding_evidence import (
+    _PreparedModelEmbeddingDefinition,
+)
+from branespace.app.services.models.embedding.binding_evidence import (
     _profile_scoped_source_roots as _profile_scoped_source_roots,
 )
 from branespace.app.services.models.embedding.binding_evidence import (
@@ -108,6 +111,10 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
+from branespace.app.services.plugin_runtime.mounted_currentness import (
+    _capture_published_runtime_participant,
+    _PublishedRuntimeParticipant,
+)
 from branespace.app.services.plugin_runtime.queries import (
     _ExactProviderRuntimeRouteSeal,
     _require_exact_provider_runtime_route_identity,
@@ -123,6 +130,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
     ModelEmbeddingVectorSpace,
 )
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
@@ -140,6 +148,9 @@ class _ProfileScopedModelEmbeddingRouteCurrentness:
     options_resolver_callable: Any = field(repr=False, compare=False)
     options_resolver_snapshot: ModelProviderOptionsResolverReference = field(repr=False)
     artifact_identities: tuple[tuple[str, str, tuple[str, ...]], ...] = field(repr=False)
+    _publication: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
+    _publication_identity: _PublishedRuntimeParticipant | None = field(default=None, repr=False)
+    _definition: _PreparedModelEmbeddingDefinition | None = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return "<profile-scoped model embedding route currentness>"
@@ -270,6 +281,7 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
     provider_id: str,
     model_id: str,
     host_revalidate: Callable[[], None],
+    mounted_runtime=None,
 ) -> tuple[
     ModelEmbeddingOperationBindingContext,
     _ProfileScopedModelEmbeddingBindingCurrentness,
@@ -281,6 +293,7 @@ def _resolve_profile_scoped_model_embedding_operation_binding(
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         roots = _profile_scoped_source_roots(plugin_source_roots)
         route = _capture_profile_scoped_model_embedding_route_currentness(
+            mounted_runtime=mounted_runtime,
             home=home,
             plugin_source_roots=roots,
             runtime_snapshot=runtime_snapshot,
@@ -388,12 +401,14 @@ def _capture_profile_scoped_model_embedding_route_currentness(
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
+    mounted_runtime=None,
 ) -> _ProfileScopedModelEmbeddingRouteCurrentness:
     """Capture the exact static route before any provider callback can run."""
 
     try:
         roots = _profile_scoped_source_roots(plugin_source_roots)
         return _resolve_profile_scoped_model_embedding_route_currentness(
+            mounted_runtime=mounted_runtime,
             app_home=resolve_home(home),
             plugin_source_roots=roots,
             runtime_snapshot=runtime_snapshot,
@@ -570,14 +585,41 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
+    mounted_runtime=None,
 ) -> _ProfileScopedModelEmbeddingRouteCurrentness:
     plugin_source_roots = _profile_scoped_source_roots(plugin_source_roots)
+    publication = None
+    published_sources = None
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    if runtime_snapshot._publication_metadata is not None:
+        provider = _exact_selected_route_entry(
+            runtime_snapshot.active_capabilities.descriptors_for(MODEL_EMBED_CAPABILITY_NAME),
+            identity=lambda candidate: (getattr(candidate, "provider_id", None),),
+            identity_fields=("provider_id",),
+            selected_identity=(provider_id,),
+            expected_type=ActiveCapabilityProviderDescriptor,
+        )
+        publication = _capture_published_runtime_participant(
+            mounted_runtime=mounted_runtime,
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=runtime_snapshot,
+            selected_plugin_ids=tuple(
+                dict.fromkeys((caller_plugin_id, provider.provider_plugin_id))
+            ),
+        )
+        discovery = publication._source_discovery()
+        if discovery.errors or discovery.conflicts:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        published_sources = discovery.records
     static = _resolve_model_embedding_static_evidence(
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
         profile_scoped=True,
+        _source_records=published_sources,
     )
     provider_plugin_id = static.provider_descriptor.provider_plugin_id
     runtime_route = _seal_exact_provider_runtime_route(
@@ -621,10 +663,16 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         provider_plugin_id: static.provider_activation,
     }
     artifact_identities = tuple(
-        _profile_scoped_runtime_artifact_identity(
-            app_home=app_home,
-            record=source_records[plugin_id],
-            activation=activations_by_id[plugin_id],
+        (
+            _profile_scoped_runtime_artifact_identity(
+                app_home=app_home,
+                record=source_records[plugin_id],
+                activation=activations_by_id[plugin_id],
+            )
+            if publication is None
+            else _profile_scoped_declared_artifact_identity(
+                record=source_records[plugin_id], activation=activations_by_id[plugin_id]
+            )
         )
         for plugin_id in dict.fromkeys((caller_plugin_id, provider_plugin_id))
     )
@@ -634,7 +682,7 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         capability_name=options_resolver.capability_name,
         resolver=options_resolver_callable,
     )
-    return _ProfileScopedModelEmbeddingRouteCurrentness(
+    route = _ProfileScopedModelEmbeddingRouteCurrentness(
         app_home=app_home,
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
@@ -646,7 +694,20 @@ def _resolve_profile_scoped_model_embedding_route_currentness(
         options_resolver_callable=options_resolver_callable,
         options_resolver_snapshot=options_resolver_snapshot,
         artifact_identities=artifact_identities,
+        _publication=publication,
+        _publication_identity=publication,
+        _definition=None
+        if publication is None
+        else _PreparedModelEmbeddingDefinition.capture(static),
     )
+
+    _require_profile_scoped_publication_current(
+        route=route,
+        runtime_snapshot=runtime_snapshot,
+        plugin_source_roots=plugin_source_roots,
+        expected_publication=publication,
+    )
+    return route
 
 
 def _profile_scoped_runtime_artifact_identity(
@@ -675,6 +736,26 @@ def _profile_scoped_runtime_artifact_identity(
     return activation.plugin_id, activation.runtime_artifact_revision, artifact_paths
 
 
+def _profile_scoped_declared_artifact_identity(
+    *, record: SourcePluginRecord, activation: ActivatedPluginManifestDigest
+) -> tuple[str, str, tuple[str, ...]]:
+    """Validate retained declaration values; the caller owns publication custody."""
+    if (
+        type(record) is not SourcePluginRecord
+        or type(activation) is not ActivatedPluginManifestDigest
+        or record.manifest.id != activation.plugin_id
+        or manifest_contract_digest(record.manifest) != activation.manifest_digest
+        or activation.runtime_artifact_revision is None
+        or not record.manifest.runtime_artifacts
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return (
+        activation.plugin_id,
+        activation.runtime_artifact_revision,
+        record.manifest.runtime_artifacts,
+    )
+
+
 def _revalidate_profile_scoped_model_embedding_route_currentness(
     *,
     plugin_source_roots: tuple[Path, ...],
@@ -689,6 +770,13 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         or plugin_source_roots != route._source_roots
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    publication = route._publication
+    _require_profile_scoped_publication_current(
+        route=route,
+        runtime_snapshot=runtime_snapshot,
+        plugin_source_roots=plugin_source_roots,
+        expected_publication=publication,
+    )
     sealed_static = route._static
     _require_exact_provider_runtime_route_identity(
         seal=route._runtime_route,
@@ -711,6 +799,8 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         caller_plugin_id=route.caller_plugin_id,
         provider_id=route.provider_id,
         profile_scoped=True,
+        _source_records=None if publication is None else sealed_static.source_records,
+        _prepared_definition=None if publication is None else route._definition,
     )
     options_resolver = _exact_selected_route_entry(
         runtime_snapshot.model_provider_option_resolvers,
@@ -741,10 +831,16 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         provider_plugin_id: static.provider_activation,
     }
     artifact_identities = tuple(
-        _profile_scoped_runtime_artifact_identity(
-            app_home=route.app_home,
-            record=source_records[plugin_id],
-            activation=activations_by_id[plugin_id],
+        (
+            _profile_scoped_runtime_artifact_identity(
+                app_home=route.app_home,
+                record=source_records[plugin_id],
+                activation=activations_by_id[plugin_id],
+            )
+            if publication is None
+            else _profile_scoped_declared_artifact_identity(
+                record=source_records[plugin_id], activation=activations_by_id[plugin_id]
+            )
         )
         for plugin_id in dict.fromkeys((route.caller_plugin_id, provider_plugin_id))
     )
@@ -769,6 +865,41 @@ def _revalidate_profile_scoped_model_embedding_route_currentness(
         or artifact_identities != route.artifact_identities
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    _require_profile_scoped_publication_current(
+        route=route,
+        runtime_snapshot=runtime_snapshot,
+        plugin_source_roots=plugin_source_roots,
+        expected_publication=publication,
+    )
+
+
+def _require_profile_scoped_publication_current(
+    *, route, runtime_snapshot, plugin_source_roots, expected_publication
+):
+    if (
+        type(runtime_snapshot) is not PluginRuntimeLoadingResult
+        or route._publication is not expected_publication
+        or route._publication_identity is not expected_publication
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    if expected_publication is None:
+        if runtime_snapshot._publication_metadata is not None:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        return
+    if type(
+        expected_publication
+    ) is not _PublishedRuntimeParticipant or expected_publication._selected != tuple(
+        dict.fromkeys(
+            (route.caller_plugin_id, route._static.provider_descriptor.provider_plugin_id)
+        )
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    expected_publication._require_current(
+        runtime_snapshot=runtime_snapshot,
+        home=route.app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
 
 
 def _require_profile_scoped_model_embedding_binding_matches_route(
@@ -814,6 +945,11 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
             current_vector_space=ModelEmbeddingVectorSpace.from_payload(current_payload),
             artifact_facet=static.provider_artifact_facet,
             expected_vector_space_digest=binding.vector_space_digest,
+            _history_reader=(
+                route._publication._read_runtime_history
+                if route._publication is not None and route._publication._mounted is not None
+                else None
+            ),
         )
     except ModelEmbeddingProviderArtifactCompatibilityError, TypeError, ValueError:
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None

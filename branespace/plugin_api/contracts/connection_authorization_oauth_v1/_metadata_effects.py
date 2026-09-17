@@ -115,6 +115,13 @@ def metadata_operation_seal(value):
 def validate_effect_identity(value, *, package, scope_schema_id, seal_schema_id, fields):
     """Common fixed package/provider identity; caller-specific authority is checked separately."""
     v = record(bounded_value(value, maximum_bytes=16384), fields)
+    from ._effects import RECORDED_PRE_AMENDMENT_CONTRACTS
+
+    if v["contract_digest"] not in (
+        package.contract_digest,
+        RECORDED_PRE_AMENDMENT_CONTRACTS.get(package.effect_kind, package.contract_digest),
+    ):
+        _invalid()
     fixed = {
         "schema_id": INVOCATION_SCHEMA_ID,
         "schema_version": 1,
@@ -123,7 +130,6 @@ def validate_effect_identity(value, *, package, scope_schema_id, seal_schema_id,
         "provider_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
         "contract_steward_plugin_id": OAUTH_STEWARD_PLUGIN_ID,
         "contract_id": package.contract_id,
-        "contract_digest": package.contract_digest,
         "risk_class": package.risk_class,
         "authority_scope_schema_id": scope_schema_id,
         "operation_seal_schema_id": seal_schema_id,
@@ -195,7 +201,7 @@ class OAuthMetadataEffect:
             or (s["metadata_role"], s["read_number"])
             not in (("protected_resource", 1), ("authorization_server", 2))
             or type(s["maximum_reads"]) is not int
-            or s["maximum_reads"] != 2
+            or s["maximum_reads"] not in (2, 6)
             or s["network_policy_id"] != "oauth_public_strict.v1"
             or s["discovery_rules_id"] != "connection.authorization.oauth.standard_discovery.v1"
             or scoped_authority_scope_digest(s) != v["authority_scope_digest"]

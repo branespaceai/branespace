@@ -49,6 +49,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginCapabilities,
     PluginManifestValidationError,
 )
+from branespace.kernel.domain.substrate.json_values import JsonValueValidationError
 from tests.support.capabilities.capability_contract_fixture import (
     aggregate_package_values,
     canonical_schema_size,
@@ -579,6 +580,34 @@ class CapabilityContractInstanceBudgetLimitTests(unittest.TestCase):
 
 
 class CapabilityContractDirectMappingIntegrityTests(unittest.TestCase):
+    def test_canonical_encoding_uses_one_mapping_snapshot_and_base_scalar_array_values(
+        self,
+    ) -> None:
+        source = CanonicalSnapshotMapping()
+
+        self.assertEqual(canonical_json_bytes(source), rb'{"items":[1,true,"\u000a"]}')
+        self.assertEqual(source.items_calls, 1)
+        self.assertFalse(source.touched)
+        for value in (1.5, float("inf")):
+            with self.subTest(value=value):
+                with self.assertRaises(CapabilityContractDeclarationValidationError) as raised:
+                    canonical_json_bytes(HostileFloat(value))
+                if value == 1.5:
+                    self.assertEqual(
+                        str(raised.exception),
+                        "canonical JSON values must contain only objects, arrays, strings, "
+                        "integers, booleans, and null.",
+                    )
+                    self.assertIsNone(raised.exception.__cause__)
+                else:
+                    self.assertEqual(
+                        str(raised.exception), "canonical JSON input must be JSON-compatible."
+                    )
+                    self.assertIs(type(raised.exception.__cause__), JsonValueValidationError)
+                    self.assertEqual(
+                        str(raised.exception.__cause__), "JSON numbers must be finite."
+                    )
+
     def test_canonical_json_rejects_duplicate_keys_from_custom_mapping(self) -> None:
         with self.assertRaisesRegex(
             CapabilityContractDeclarationValidationError,
@@ -791,6 +820,31 @@ class DuplicateKeyMapping(Mapping[str, int]):
 
     def items(self) -> Iterator[tuple[str, int]]:
         return iter((("duplicate", 1), ("duplicate", 2)))
+
+
+class CanonicalSnapshotMapping(BombMapping):
+    def __init__(self) -> None:
+        super().__init__()
+        self.items_calls = 0
+
+    def items(self) -> Iterator[tuple[str, Any]]:
+        self.items_calls += 1
+        if self.items_calls != 1:
+            raise AssertionError("canonical encoding reread the source mapping")
+        return iter((("items", EmptyIteratorList([1, True, "\n"])),))
+
+
+class EmptyIteratorList(list[Any]):
+    def __iter__(self) -> Iterator[Any]:
+        return iter(())
+
+
+class HostileFloat(float):
+    def __float__(self) -> float:
+        return 0.0
+
+    def __repr__(self) -> str:
+        return "0"
 
 
 class EquivocatingSchemaMapping(Mapping[str, str]):
