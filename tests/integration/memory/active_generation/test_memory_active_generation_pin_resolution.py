@@ -36,12 +36,12 @@ from branespace.app.services.memory.operation_coordination.plans.runtime_evidenc
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
-from tests.support.memory.operation_plans import _prepare_recall_participant
+from tests.support.memory.operations.operation_plans import _prepare_recall_participant
 
 OPERATION_NONCE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 VECTOR_SPACE_DIGEST = "sha256:" + ("a" * 64)

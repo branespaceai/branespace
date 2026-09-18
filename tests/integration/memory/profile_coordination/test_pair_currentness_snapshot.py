@@ -45,7 +45,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 _OWNER = "_PreparedMemoryProfileCoordination"
 _SNAPSHOT = _OWNER + "__revalidate_snapshot"

@@ -12,8 +12,8 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.runtime.agent_worker.session as worker_module
-import tests.support.memory.operation_plan_dependencies as dependency_fixtures
-import tests.support.memory.operation_plans as memory_provider_fixtures
+import tests.support.memory.operations.operation_plan_dependencies as dependency_fixtures
+import tests.support.memory.operations.operation_plans as memory_provider_fixtures
 from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
 )
@@ -77,7 +77,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     sequential_runtime_fixture,
 )

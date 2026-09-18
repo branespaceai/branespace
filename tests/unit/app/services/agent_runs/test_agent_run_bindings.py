@@ -43,7 +43,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from tests.support.agents.run_bindings import (
+from tests.support.agents.runs.bindings import (
     AGENT_AUTHORITY_SCOPE_DIGEST,
     AGENT_MANIFEST_DIGEST,
     AGENT_PLUGIN_ID,

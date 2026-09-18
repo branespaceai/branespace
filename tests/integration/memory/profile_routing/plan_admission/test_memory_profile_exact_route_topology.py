@@ -20,8 +20,8 @@ from branespace.app.services.memory.operation_contracts.dtos import (
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
 )
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory import profile_plan_admission as plan_fixtures
+from tests.support.memory.profiles import profile_plan_admission as plan_fixtures
+from tests.support.memory.providers import plugin as pin_fixtures
 
 
 class MemoryProfileExactRouteTopologyTests(unittest.TestCase):

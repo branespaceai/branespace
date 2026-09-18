@@ -107,7 +107,7 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionAdmissionReason,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     _binding,
     sequential_runtime_fixture,

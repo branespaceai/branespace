@@ -46,22 +46,22 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
-from tests.support.agents.sequential_public_preparation import (
+from tests.support.agents.sequential.public_preparation import (
     _BoundDecisionTerminal,
     _InterruptingBoundTerminal,
     _LiveCustodyHookFailure,
     prepare_bound_fixture,
     prepare_disabled_fixture,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     _provider_id,
 )

@@ -50,8 +50,8 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_inference import ModelInferenceResponse
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory.active_generation import (
+from tests.support.memory.providers import plugin as pin_fixtures
+from tests.support.memory.providers.active_generation import (
     _FIRST_GENERATION_PIN,
     _PROMPT_SENTINEL,
     _RECALLED_SENTINEL,

@@ -28,12 +28,12 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )
-from tests.support.memory.profile_scoped_callers import _total_memory_provider_calls
-from tests.support.memory.provider_database import _grant_exact_authority
+from tests.support.memory.profiles.profile_scoped_callers import _total_memory_provider_calls
+from tests.support.memory.providers.provider_database import _grant_exact_authority
 
 from .memory_profile_provider_database_admission_support import (
     _activate_recall_database_with_terminal_claim,

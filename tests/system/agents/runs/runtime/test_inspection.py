@@ -32,7 +32,7 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     capability_invocation_trace_payload_with_agent_run_initiator,
 )
 from branespace.kernel.services.agent_runs import AGENT_RUN_FACTS_UNAVAILABLE_REASON
-from tests.support.agents.run_facts import _rewind_completed_to_running
+from tests.support.agents.runs.facts import _rewind_completed_to_running
 from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
     grant_fixture_authority,
@@ -42,7 +42,7 @@ from tests.support.plugins.lifecycle import (
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
-_HARNESS_MODULE = "tests.support.agent_release_resilience.hard_crash"
+_HARNESS_MODULE = "tests.support.agents.release_resilience.hard_crash"
 _OWNER_START_TIMEOUT_SECONDS = 45.0
 _T1_TIMEOUT_SECONDS = 30.0
 _CHILD_EXIT_TIMEOUT_SECONDS = 15.0

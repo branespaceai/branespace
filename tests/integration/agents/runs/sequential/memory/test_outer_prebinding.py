@@ -86,11 +86,11 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tests.support.agents import sequential_runtime as runtime_support
-from tests.support.agents.sequential_memory_runtime import (
+from tests.support.agents.sequential import runtime as runtime_support
+from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     _binding,
@@ -101,13 +101,13 @@ from tests.support.agents.sequential_runtime import (
     _write_computer_plugin,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
     _retention_dependency,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     PROVIDER_TWO_PLUGIN_ID,
     _activation,
@@ -194,7 +194,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
 
     def test_outer_sources_share_mount_reader_with_independent_fresh_checks(self) -> None:
         from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
-        from tests.support.memory.operation_plans import _total_calls
+        from tests.support.memory.operations.operation_plans import _total_calls
 
         mounted = self._mount(self.fixture.runtime)
         outers = []

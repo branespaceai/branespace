@@ -26,17 +26,17 @@ from branespace.app.services.memory.operation_invocations.fanout_types import (
     _MemoryRecallFanoutResult,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from tests.support.agents.memory_aware_coordination import (
+from tests.support.agents.memory_aware.coordination import (
     _ORIGINAL_PROMPT,
     _build_profile_fixture_with_model,
     _coordinate_with_observe_probe,
     _prepared_execution,
 )
-from tests.support.agents.memory_aware_execution import (
+from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
     _request,
 )
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _memory_events,
 )

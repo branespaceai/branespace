@@ -40,7 +40,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from tests.support.memory.recall_invocation import (
+from tests.support.memory.operations.recall_invocation import (
     _AWAITABLE_CLOSE_INTERRUPT_SENTINEL,
     _PROVIDER_ERROR_SENTINEL,
     _PROVIDER_INTERRUPT_SENTINEL,

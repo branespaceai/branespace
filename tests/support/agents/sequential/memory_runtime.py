@@ -64,12 +64,12 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
     _retention_dependency_from_runtime,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _provider_id,
 )
 

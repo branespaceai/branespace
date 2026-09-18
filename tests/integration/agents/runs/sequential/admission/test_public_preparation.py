@@ -74,18 +74,18 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
-from tests.support.agents.sequential_public_preparation import (
+from tests.support.agents.sequential.public_preparation import (
     prepare_bound_fixture,
     prepare_disabled_fixture,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     AGENT_VERSION,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )

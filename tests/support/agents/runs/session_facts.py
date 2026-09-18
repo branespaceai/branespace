@@ -83,7 +83,7 @@ from branespace.kernel.domain.models.model_invocations import (
     model_invocation_started_payload,
     model_invocation_terminal_payload,
 )
-from tests.support.agents.run_bindings import (
+from tests.support.agents.runs.bindings import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     MODEL_MANIFEST_DIGEST,

@@ -41,7 +41,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_prepar
     _PRIVATE_GOAL,
     _prepare,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
     sequential_runtime_fixture,
 )

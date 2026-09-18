@@ -20,11 +20,11 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_PROVIDER_PLUGIN_ID,
     _write_model_provider,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     CORE_MEMORY_MANIFEST,
     PROVIDER_ONE_PLUGIN_ID,

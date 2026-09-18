@@ -51,7 +51,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 )
 from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.support.memory_revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
 
 HTTP_AUTHORITY_SCOPE = "fixture.local.http.verified-authority.v1"
 HTTP_IDEMPOTENCY_KEY = "fixture-memory-revectorization-cancel"

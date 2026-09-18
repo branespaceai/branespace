@@ -53,7 +53,7 @@ from branespace.data_layer.sqlite.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.plugin import (
+from tests.support.memory.providers.plugin import (
     ACTIVE_SCOPE_ID,
     CALLER_PLUGIN_ID,
     EMBEDDING_MODEL_ID,

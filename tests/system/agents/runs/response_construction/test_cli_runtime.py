@@ -43,8 +43,8 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
-from tests.support.agents.sequential_memory_runtime import _MEMORY_SCOPE_ID
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.memory_runtime import _MEMORY_SCOPE_ID
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     COMPUTER_PLUGIN_ID,
@@ -55,14 +55,14 @@ from tests.support.agents.sequential_runtime import (
     _write_agent_plugin,
     _write_computer_plugin,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
     _write_model_provider,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
 from tests.support.models.embedding_provider import _copy_contract_steward
 from tests.support.models.inference_provider import grant_scoped_model_infer
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin

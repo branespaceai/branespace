@@ -57,7 +57,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):

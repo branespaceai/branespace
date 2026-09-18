@@ -59,18 +59,18 @@ from branespace.kernel.domain.agents.sequential_run_challenge_primitives import 
 from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
-from tests.support.agents.sequential_public_preparation import (
+from tests.support.agents.sequential.public_preparation import (
     MEMORY_OBSERVE_PROVIDER_ID,
     MEMORY_RECALL_PROVIDER_ID,
     MEMORY_SCOPE_ID,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )

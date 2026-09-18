@@ -21,9 +21,9 @@ from branespace.app.services.memory.operation_invocations.fanout_validation impo
     _validate_profile_structural_inputs,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import _build_profile_fixture
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import _build_profile_fixture
 
 
 @contextmanager

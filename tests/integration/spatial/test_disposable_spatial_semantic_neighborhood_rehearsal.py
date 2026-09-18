@@ -62,7 +62,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.support.agents.session_run_facts import (
+from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
 )

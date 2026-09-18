@@ -26,7 +26,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.support.agents.memory_aware_http_contract import (
+from tests.support.agents.memory_aware.http_contract import (
     AGENT_PROVIDER_ID,
     AUTHORIZATION,
     CHILD_INVOCATION_ID,

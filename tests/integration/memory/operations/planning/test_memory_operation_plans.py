@@ -40,7 +40,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     PROVIDER_ONE_PLUGIN_ID,
     PROVIDER_TWO_PLUGIN_ID,

@@ -46,7 +46,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from tests.support.memory.operation_bindings import (
+from tests.support.memory.operations.operation_bindings import (
     _RUNTIME_ARTIFACT_REVISION,
     _memory_owner_activation,
 )

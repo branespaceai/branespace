@@ -47,12 +47,12 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     MEMORY_RECALL_REVEAL_DENIED_REASON,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import (
     _prepare_joined,
 )
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
     _marker,
@@ -61,7 +61,7 @@ from tests.support.memory.profile_fanout import (
     _read_private_items,
     _seed_private_item,
 )
-from tests.support.memory.provider_database import _grant_exact_authority
+from tests.support.memory.providers.provider_database import _grant_exact_authority
 from tests.support.substrate.home import initialized_home
 
 _PROMPT_SENTINEL = "profile Memory prompt sentinel 8cb7f"

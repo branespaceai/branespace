@@ -12,8 +12,8 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tests.support.agents.memory_aware_outer import _grant_scope
-from tests.support.memory import profile_scoped_callers as profile_fixtures
+from tests.support.agents.memory_aware.outer import _grant_scope
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 
 
 def _prepare(

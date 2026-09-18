@@ -36,15 +36,15 @@ from branespace.app.services.memory.operation_invocations.recall_execution impor
     _invoke_memory_recall_participant,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory import active_generation as semantic_fixtures
-from tests.support.memory import operation_fanout as fanout_fixtures
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory.operation_fanout import (
+from tests.support.memory.operations import operation_fanout as fanout_fixtures
+from tests.support.memory.operations.operation_fanout import (
     _BOUNDED_LIMITS_ID,
     _PERSISTENCE_ADMITTED_POLICY_ID,
     _observe_prebinding_plan,
     _recall_prebinding_plan,
 )
+from tests.support.memory.providers import active_generation as semantic_fixtures
+from tests.support.memory.providers import plugin as pin_fixtures
 
 _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 

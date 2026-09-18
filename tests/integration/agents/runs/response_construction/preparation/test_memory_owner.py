@@ -73,13 +73,13 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.sequential_memory_runtime import (
+from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
     SequentialBoundMemoryCoordination,
     finalize_sequential_bound_memory_coordination,
     prepare_sequential_bound_memory_admission,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     _binding,

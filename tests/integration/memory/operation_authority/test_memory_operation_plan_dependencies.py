@@ -13,14 +13,14 @@ from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_LOCAL_PROCESS,
     PROVIDER_CLASS_LOCAL_RUNTIME,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     _build_dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _activation,
     _assert_unavailable,
     _prepare_observe_participant,

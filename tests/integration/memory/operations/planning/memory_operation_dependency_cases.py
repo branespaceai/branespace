@@ -35,7 +35,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_DETERMINISTIC_TEST,
     ModelInferenceAuthorityScope,
 )
-from tests.support.memory.operation_bindings import (
+from tests.support.memory.operations.operation_bindings import (
     _MODEL_CONTRACT_DIGEST,
     _retention_inference_dependency,
 )

@@ -35,7 +35,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
 from branespace.data_layer.sqlite.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,
 )
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )

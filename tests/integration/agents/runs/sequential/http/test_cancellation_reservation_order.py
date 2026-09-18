@@ -29,7 +29,7 @@ from branespace.kernel.domain.agents.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
 )
 from tests.integration.agents.runs.sequential.http import test_challenge_custody as custody
-from tests.support.agents.sequential_http_cancellation import (
+from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.substrate.command_idempotency import initialize_home

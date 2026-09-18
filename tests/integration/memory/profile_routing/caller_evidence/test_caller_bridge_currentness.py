@@ -18,7 +18,7 @@ from branespace.app.services.memory.operation_authority import (
 from tests.integration.memory.profile_coordination import (
     test_sequential_seal_validation as sequential_fixture,
 )
-from tests.support.memory.profile_scoped_callers import (
+from tests.support.memory.profiles.profile_scoped_callers import (
     _begin_recall,
     _build_fixture,
     _total_memory_provider_calls,

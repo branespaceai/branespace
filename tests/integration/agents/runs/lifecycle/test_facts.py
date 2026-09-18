@@ -58,7 +58,7 @@ from branespace.kernel.services.agent_runs import (
     validate_agent_run_facts,
     validate_agent_run_running_prefix,
 )
-from tests.support.agents.run_facts import (
+from tests.support.agents.runs.facts import (
     _RUNTIME_EVENT_TYPES,
     _disable_event_immutability,
     _move_relations,

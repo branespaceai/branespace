@@ -33,7 +33,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
     MemoryProviderDatabaseMode,
 )
-from tests.support.memory.provider_database import (
+from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
     _write_json,

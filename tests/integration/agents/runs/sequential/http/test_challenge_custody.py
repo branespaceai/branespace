@@ -83,7 +83,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_approval_decision_result,
     new_sequential_run_challenge_packet,
 )
-from tests.support.agents.sequential_http_cancellation import (
+from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.computer.resources.descriptors import _descriptor

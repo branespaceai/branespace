@@ -42,7 +42,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     _activation,
     _build_fixture,
@@ -50,7 +50,7 @@ from tests.support.memory.operation_plans import (
     _profiles,
     _provider_id,
 )
-from tests.support.memory.plugin import model_selector_schema
+from tests.support.memory.providers.plugin import model_selector_schema
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID as MODEL_ID,
 )

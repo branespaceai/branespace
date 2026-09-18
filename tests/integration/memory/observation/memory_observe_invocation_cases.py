@@ -43,10 +43,10 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     RETENTION_MODEL_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
 )
 from tests.support.models.embedding_provider import (

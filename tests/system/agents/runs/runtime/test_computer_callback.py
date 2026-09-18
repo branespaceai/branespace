@@ -11,7 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.runtime.agent_worker.session as worker_module
-import tests.support.agents.sequential_runtime as runtime_fixtures
+import tests.support.agents.sequential.runtime as runtime_fixtures
 from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
@@ -62,7 +62,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 _PRIVATE_ARGUMENT = "computer-private-argument-f8206a11"
 

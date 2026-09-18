@@ -32,8 +32,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
-from tests.support.memory import operation_database as database_fixtures
-from tests.support.memory import operation_plans as plan_fixtures
+from tests.support.memory.operations import operation_database as database_fixtures
+from tests.support.memory.operations import operation_plans as plan_fixtures
 
 
 class MemoryOperationAuthorityCheckTests(unittest.TestCase):

@@ -41,7 +41,7 @@ from tests.integration.agents.function_tools.profiles.test_tool_options import (
 from tests.integration.agents.runs.composition.test_sequential_preset_v5_store import (
     _document_v5,
 )
-from tests.support.agents.sequential_runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
+from tests.support.agents.sequential.runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tools.repository.repository_paths import REPOSITORY_ROOT
 

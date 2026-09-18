@@ -121,7 +121,7 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _binding,
     _initialize,
 )
-from tests.support.agents.sequential_worker import stage_sequential_worker_recipe
+from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
 from tests.support.computer.resources.descriptors import _descriptor
 
 

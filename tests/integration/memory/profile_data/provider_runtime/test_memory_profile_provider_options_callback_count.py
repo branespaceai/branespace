@@ -20,8 +20,8 @@ from branespace.app.services.memory.operation_coordination.active_generation imp
 from branespace.app.services.models.embedding.bindings import (
     _revalidate_profile_scoped_model_embedding_operation_binding,
 )
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory import profile_plan_admission as plan_fixtures
+from tests.support.memory.profiles import profile_plan_admission as plan_fixtures
+from tests.support.memory.providers import plugin as pin_fixtures
 
 
 class MemoryProfileProviderOptionsCallbackCountTests(unittest.TestCase):

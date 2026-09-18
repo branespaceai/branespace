@@ -18,8 +18,8 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tests.support.agents import memory_aware_outer as fixtures
-from tests.support.agents.memory_aware_outer import (
+from tests.support.agents.memory_aware import outer as fixtures
+from tests.support.agents.memory_aware.outer import (
     _grant_scope,
     _zero_lane_authority_scope,
 )

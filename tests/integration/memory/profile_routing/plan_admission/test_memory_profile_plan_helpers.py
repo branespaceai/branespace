@@ -32,12 +32,12 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     PROVIDER_ONE_PLUGIN_ID,
     _activation,
@@ -46,7 +46,7 @@ from tests.support.memory.operation_plans import (
     _recall_selection,
     _total_calls,
 )
-from tests.support.memory.profile_routes import (
+from tests.support.memory.profiles.profile_routes import (
     _build_model_only_caller_fixture,
     _profile_route_and_provider,
     _recall_contract_identity,

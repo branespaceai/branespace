@@ -88,10 +88,10 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.sequential_execution_preparation import (
+from tests.support.agents.sequential.execution_preparation import (
     prepare_preconsent_sequential_agent_run_execution_fixture,
 )
-from tests.support.agents.sequential_memory_runtime import (
+from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
     SequentialBoundMemoryCoordination,
     SequentialBoundMemoryRuntimeOwners,
@@ -101,7 +101,7 @@ from tests.support.agents.sequential_memory_runtime import (
     release_sequential_bound_memory_initial_generation_fence_for_test_fixture,
     sequential_bound_memory_binding_fields,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_PROVIDER_ID,
@@ -110,7 +110,7 @@ from tests.support.memory.operation_plan_dependencies import (
     _activation,
     _build_dependency_fixture,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.inference_provider import grant_scoped_model_infer
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
@@ -748,7 +748,7 @@ def _delegation_times(lifetime_seconds: int = 300) -> tuple[str, str, str, str]:
 
 
 def _copy_contract_stewards(source_root: Path) -> None:
-    repository = Path(__file__).resolve().parents[3]
+    repository = Path(__file__).resolve().parents[4]
     for source_name, destination_name in (
         ("core.agent_runtime", "core_agent_runtime"),
         ("core.computer_resources", "core_computer_resources"),

@@ -59,7 +59,7 @@ from tests.integration.agents.sessions.test_agent_sessions import (
     _BlockingSuccessfulAgentRunCommand,
     configured_service,
 )
-from tests.support.agents.session_run_facts import (
+from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
 )

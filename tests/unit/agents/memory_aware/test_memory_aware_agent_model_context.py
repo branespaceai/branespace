@@ -20,7 +20,7 @@ from branespace.app.services.agent_runs.memory_aware.context import (
 from branespace.app.services.agent_runs.memory_aware.dtos import (
     _AgentRunMemoryRecallHostResult,
 )
-from tests.support.agents.memory_aware_context import (
+from tests.support.agents.memory_aware.context import (
     UNAVAILABLE_REASON,
     build_context,
     child_event,

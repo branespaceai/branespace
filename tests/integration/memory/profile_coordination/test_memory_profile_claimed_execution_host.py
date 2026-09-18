@@ -15,7 +15,7 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _MemoryProfileCoordinationUnavailable,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )

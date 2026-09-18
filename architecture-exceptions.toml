@@ -97,14 +97,6 @@ reason = "Keep sequential-composition presets, federated relevance queries, and 
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "tests/support/agents"
-ceiling = 17
-owner = "ADR-138"
-reason = "Keep the durable-session history Run-fact fixture isolated from generic, Memory-aware, and sequential Agent Run fixtures so tests cannot silently reuse incompatible execution-profile semantics."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/onboarding/OnboardingWizard.interaction.test.tsx"
 ceiling = 1724

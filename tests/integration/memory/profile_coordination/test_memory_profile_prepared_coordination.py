@@ -39,13 +39,13 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_plan_admission import (
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_plan_admission import (
     _admit_pin_recall,
     _build_profile_pin_fixture,
     _profile_recall_selections,
 )
+from tests.support.memory.providers import plugin as pin_fixtures
 
 _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
@@ -68,7 +68,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-        from tests.support.memory.operation_plans import _total_calls
+        from tests.support.memory.operations.operation_plans import _total_calls
 
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = profile_fixtures._build_fixture(Path(tmpdir))

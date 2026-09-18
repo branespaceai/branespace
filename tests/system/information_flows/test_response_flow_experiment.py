@@ -44,7 +44,7 @@ from tests.integration.agents.runs.sequential.http.test_routes import (
 from tests.integration.agents.runs.sequential.http.test_routes import (
     _Verifier as _HttpVerifier,
 )
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 from tests.support.http.fakes import StaticStatusService
 from tests.system.information_flows.response_disclosure_experiment import (
     PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,

@@ -13,14 +13,14 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from tests.support.agents.memory_aware_execution import (
+from tests.support.agents.memory_aware.execution import (
     _grant_final_model_authority,
     _prepare,
     _request,
 )
-from tests.support.memory import profile_fanout as fanout_fixtures
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles import profile_fanout as fanout_fixtures
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
 )

@@ -61,12 +61,12 @@ from tests.integration.memory.profile_data.operation_facets.memory_profile_opera
     _release_and_stop,
     _set_exact_authority,
 )
-from tests.support.memory.operation_database import (
+from tests.support.memory.operations.operation_database import (
     _build_database_fixture,
     _observe_participant,
 )
-from tests.support.memory.profile_coordination import _build_join_fixture
-from tests.support.memory_revectorization.start import (
+from tests.support.memory.profiles.profile_coordination import _build_join_fixture
+from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     _cli_start,
@@ -74,7 +74,7 @@ from tests.support.memory_revectorization.start import (
     _install_handler,
     _patched_target,
 )
-from tests.support.memory_revectorization.start import (
+from tests.support.memory.revectorization.start import (
     _build_fixture as _build_revectorization_fixture,
 )
 from tests.support.substrate.cli import install_lifecycle_record, write_manifest

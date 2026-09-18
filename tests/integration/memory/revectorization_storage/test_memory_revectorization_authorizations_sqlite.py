@@ -41,7 +41,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MemoryRevectorizationValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.memory_revectorization.authorization import NOW, _digest, _parts
+from tests.support.memory.revectorization.authorization import NOW, _digest, _parts
 
 LATER = "2026-07-18T08:00:01Z"
 LATEST = "2026-07-18T08:00:02Z"

@@ -39,7 +39,7 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.plugin import (
+from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
     write_memory_settings_fixture,

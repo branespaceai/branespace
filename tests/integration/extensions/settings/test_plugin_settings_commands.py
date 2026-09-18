@@ -45,7 +45,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from tests.support.memory.plugin import (
+from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
     memory_settings_schema,

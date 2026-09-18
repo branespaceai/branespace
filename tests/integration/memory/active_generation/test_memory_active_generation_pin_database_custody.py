@@ -24,7 +24,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MemoryProviderDatabaseMode,
 )
-from tests.support.memory.provider_database import (
+from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
 )

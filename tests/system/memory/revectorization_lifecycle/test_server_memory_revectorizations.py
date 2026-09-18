@@ -20,7 +20,7 @@ from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationStartProjection,
     MemoryRevectorizationStatusProjection,
 )
-from tests.support.memory_revectorization.http import (
+from tests.support.memory.revectorization.http import (
     JOB_ID,
     _cancel_projection,
     _start_projection,

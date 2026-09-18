@@ -45,14 +45,14 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_PROVIDER_FAILED_REASON,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
     _retention_dependency,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.inference_provider import grant_scoped_model_infer
 
 

@@ -18,8 +18,8 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionSnapshot,
 )
 from branespace.kernel.domain.memory.memory_operations import MemoryProviderDatabaseMode
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_database import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_database import (
     _build_database_fixture,
     _observe_participant,
     _recall_participant,

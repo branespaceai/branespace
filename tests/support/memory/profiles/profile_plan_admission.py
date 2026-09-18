@@ -55,13 +55,13 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_PROVIDER_PLUGIN_ID,
     _write_model_provider,
 )
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.providers import plugin as pin_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"

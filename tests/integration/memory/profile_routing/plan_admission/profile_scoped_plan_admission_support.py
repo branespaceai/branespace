@@ -106,17 +106,16 @@ from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory import plugin as pin_fixtures
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
     _dependent_selections,
 )
-from tests.support.memory.profile_plan_admission import (
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_plan_admission import (
     _BOUNDED_LIMITS_ID,
     _NO_PERSISTENCE_POLICY_ID,
     _PERSISTENCE_ADMITTED_POLICY_ID,
@@ -127,6 +126,7 @@ from tests.support.memory.profile_plan_admission import (
     _profile_recall_selections,
     _ProfilePinFixture,
 )
+from tests.support.memory.providers import plugin as pin_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 _GENERIC_SOURCE_HASHES = {

@@ -47,7 +47,7 @@ from branespace.kernel.ports.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.support.memory_revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
 LATER = "2026-07-18T09:30:00Z"

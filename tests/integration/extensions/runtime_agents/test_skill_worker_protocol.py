@@ -15,7 +15,7 @@ from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_pr
     RecordingHostCallbacks,
     _semantic_input,
 )
-from tests.support.agents.sequential_worker import stage_sequential_worker_recipe
+from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
 from tests.unit.app.runtime.test_skill_worker_context import CATALOG, RESOURCE
 
 SOURCE = """def handle(request, context):

@@ -31,7 +31,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
 )
 

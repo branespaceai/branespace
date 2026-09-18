@@ -32,7 +32,7 @@ from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )

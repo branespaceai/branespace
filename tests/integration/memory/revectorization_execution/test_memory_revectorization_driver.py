@@ -56,7 +56,7 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
-from tests.support.memory_revectorization.authorization import (
+from tests.support.memory.revectorization.authorization import (
     NOW,
     _AuthorizationParts,
     _digest,

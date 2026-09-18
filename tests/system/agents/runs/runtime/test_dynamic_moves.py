@@ -26,7 +26,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentDynamicMovesTests(unittest.TestCase):

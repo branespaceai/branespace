@@ -103,7 +103,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         production_bridge = {
             "branespace/app/services/agent_runs/sequential/execution/coordinator/production_preparation.py"
         }
-        fixture_adapter = {"tests/support/agents/sequential_execution_preparation.py"}
+        fixture_adapter = {"tests/support/agents/sequential/execution_preparation.py"}
         preparation_owner = {
             "branespace/app/services/agent_runs/sequential/execution/coordinator/preparation.py"
         }

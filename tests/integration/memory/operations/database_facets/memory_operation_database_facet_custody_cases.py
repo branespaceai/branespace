@@ -23,8 +23,8 @@ from branespace.app.services.plugin_runtime import (
 from branespace.kernel.domain.memory.memory_operations import (
     seal_memory_provider_database_binding,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_database import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_database import (
     _build_database_fixture,
     _grant_exact_authority,
     _install_fixture_plugins,

@@ -31,7 +31,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_SUCCEEDED_REASON,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.system.agents.runs.response_construction.test_cli_runtime import (
     _BinaryStdout,
     _build_bound_response_cli_fixture,

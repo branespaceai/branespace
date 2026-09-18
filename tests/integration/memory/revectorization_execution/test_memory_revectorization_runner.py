@@ -44,7 +44,7 @@ from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
-from tests.support.memory_revectorization.start import (
+from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,

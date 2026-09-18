@@ -59,7 +59,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CONTRACT_ID,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_PROVIDER_ID,
@@ -67,11 +67,11 @@ from tests.support.memory.operation_plan_dependencies import (
     RETENTION_MODEL_ID,
     _retention_dependency,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     PROVIDER_ONE_PLUGIN_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _Fixture as PlanFixture,
 )
 from tests.support.models.embedding_provider import (

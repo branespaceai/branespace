@@ -41,7 +41,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.support.memory_revectorization.acquisition import NOW, _digest, _Parts, _parts
+from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
 
 MISSING_JOB_ID = "123e4567-e89b-42d3-a456-426614174000"
 

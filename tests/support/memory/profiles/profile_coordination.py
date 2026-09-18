@@ -42,8 +42,8 @@ from branespace.kernel.domain.agents.memory_aware_authority import (
 from branespace.kernel.domain.agents.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_plan_admission import _profile_recall_selections
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_plan_admission import _profile_recall_selections
 
 _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
 _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"

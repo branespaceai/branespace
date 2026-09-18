@@ -23,7 +23,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
 )
-from tests.support.memory import plugin as pin_fixtures
+from tests.support.memory.providers import plugin as pin_fixtures
 
 _PROMPT_SENTINEL = "private semantic generation prompt 3e8c"
 _RECALLED_SENTINEL = "private semantic generation recall 3e8c"

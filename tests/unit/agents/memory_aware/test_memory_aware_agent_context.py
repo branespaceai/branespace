@@ -31,7 +31,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_ITEM_COUNT,
     MEMORY_RECALL_MAX_ITEM_TEXT_CHARACTERS,
 )
-from tests.support.agents.memory_aware_context import (
+from tests.support.agents.memory_aware.context import (
     BINDING_DIGEST,
     build_context,
     empty_recall_result,

@@ -76,7 +76,7 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
     _proof,
     _web_presenter,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     sequential_runtime_fixture,
 )
 from tests.support.http.fakes import StaticStatusService

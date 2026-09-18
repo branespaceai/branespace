@@ -37,7 +37,7 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )
-from tests.support.memory import operation_plans as plan_fixtures
+from tests.support.memory.operations import operation_plans as plan_fixtures
 
 _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"

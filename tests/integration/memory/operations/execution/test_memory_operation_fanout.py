@@ -62,8 +62,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MemoryObserveResponse,
     MemoryRecallResponse,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_fanout import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_fanout import (
     _FANOUT_INVOCATION_MODULES,
     _PRIVATE_INVOCATION_MODULES,
     _build_fixture,

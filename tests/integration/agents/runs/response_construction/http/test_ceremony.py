@@ -44,12 +44,12 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
     _proof,
     _web_presenter,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )

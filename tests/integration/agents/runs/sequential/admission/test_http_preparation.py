@@ -67,16 +67,16 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _HANDLER_SOURCE = (

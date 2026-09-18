@@ -79,7 +79,7 @@ from tests.integration.agents.function_tools.execution.test_session_authority im
 )
 from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
-from tests.support.agents.sequential_runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
+from tests.support.agents.sequential.runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -129,7 +129,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         if native:
             FunctionToolProfilePreparationTests.install_native(self, harness)
         if construction:
-            from tests.support.agents.sequential_runtime import (
+            from tests.support.agents.sequential.runtime import (
                 RESPONSE_CONSTRUCTION_PLUGIN_ID,
                 _copy_response_construction_provider,
             )

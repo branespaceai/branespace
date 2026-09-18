@@ -44,7 +44,7 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.agents.run_bindings import (
+from tests.support.agents.runs.bindings import (
     AGENT_AUTHORITY_SCOPE_DIGEST,
     AGENT_MANIFEST_DIGEST,
     AGENT_PLUGIN_ID,

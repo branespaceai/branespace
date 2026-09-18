@@ -86,7 +86,7 @@ from branespace.kernel.ports.computer_executions import (
     ComputerChallengePreparationState,
     ComputerExecutionPersistenceError,
 )
-from tests.support.agents.sequential_operation_inspection import (
+from tests.support.agents.sequential.operation_inspection import (
     assert_private_operation_inspection,
 )
 from tests.support.computer.persistence.sqlite import (

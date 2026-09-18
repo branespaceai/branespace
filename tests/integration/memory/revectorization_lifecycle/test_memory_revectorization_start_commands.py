@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory_revectorization.start import (
+from tests.support.memory.revectorization.start import (
     GENERATION_PIN,
     MEMORY_PLUGIN_ID,
     MEMORY_PROVIDER_ID,

@@ -50,8 +50,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 
 _PRIVATE_INPUT = "bound-memory-private-input-2af35f61"
 _RECALLED_CONTEXT = "recalled-context-sentinel-e043b72a"

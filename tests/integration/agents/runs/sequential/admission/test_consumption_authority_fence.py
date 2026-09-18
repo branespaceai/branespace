@@ -83,7 +83,7 @@ from tests.integration.agents.runs.sequential.admission.test_initial_live_custod
     _lifecycle_counts,
     _present,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_VERSION,
     COMPUTER_PLUGIN_ID,
@@ -92,13 +92,13 @@ from tests.support.computer.persistence.sqlite import (
     _PROVENANCE_BY_CHALLENGE_ID,
     _prepared_challenge,
 )
-from tests.support.memory import operation_plans as memory_plan_fixtures
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations import operation_plans as memory_plan_fixtures
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_PROVIDER_PLUGIN_ID,
     _build_dependency_fixture,
     _dependent_selections,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.embedding_provider import (
     FIXTURE_PROVIDER_PLUGIN_ID as MODEL_EMBED_PROVIDER_PLUGIN_ID,
 )

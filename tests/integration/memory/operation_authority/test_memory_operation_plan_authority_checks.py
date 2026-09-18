@@ -30,8 +30,8 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _dependent_selections,
 )

@@ -25,7 +25,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_ITEM_TEXT_CHARACTERS,
     MEMORY_RECALL_MAX_OUTPUT_UTF8_BYTES,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _build_fixture,
     _observe_selection,
     _prepare_observe_participant,

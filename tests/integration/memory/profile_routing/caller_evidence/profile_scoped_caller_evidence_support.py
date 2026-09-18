@@ -57,10 +57,10 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _write_json,
 )
-from tests.support.memory.profile_scoped_callers import (
+from tests.support.memory.profiles.profile_scoped_callers import (
     _AGENT_PLUGIN_ID,
     _AGENT_PROVIDER_ID,
     _admit_observe,

@@ -62,8 +62,8 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
     _marker,

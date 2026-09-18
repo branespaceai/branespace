@@ -81,7 +81,7 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.services.agent_runs.facts import (
     MEMORY_SELECTION_PROVENANCE_INVALID_REASON,
 )
-from tests.support.agents.run_bindings import _profile, prepared_binding
+from tests.support.agents.runs.bindings import _profile, prepared_binding
 from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
     grant_fixture_authority,

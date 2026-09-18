@@ -63,7 +63,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_DETERMINISTIC_TEST,
     ModelInferenceAuthorityScope,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _base_manifest,
     _observe_selection,
     _prepare_observe_plan,
@@ -71,10 +71,10 @@ from tests.support.memory.operation_plans import (
     _recall_selection,
     _write_json,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _build_fixture as _build_memory_plan_fixture,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     _Fixture as _MemoryPlanFixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin

@@ -19,8 +19,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_PROVIDER_DATABASE_FACET_ID,
     MemoryProviderDatabaseMode,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_database import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_database import (
     _grant_exact_authority,
     _migration_path_from_source_root,
 )

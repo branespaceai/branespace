@@ -20,9 +20,9 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _MemoryProfileCoordinationPairCurrentnessSeal,
     _seal_memory_profile_coordination_pair_currentness,
 )
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
 )

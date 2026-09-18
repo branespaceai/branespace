@@ -96,13 +96,13 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_SCOPE_TYPE,
 )
-from tests.support.agents.sequential_memory_runtime import (
+from tests.support.agents.sequential.memory_runtime import (
     SequentialBoundMemoryAdmission,
     SequentialBoundMemoryCoordination,
     finalize_sequential_bound_memory_coordination,
     prepare_sequential_bound_memory_admission,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     AGENT_VERSION,

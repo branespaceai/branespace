@@ -29,8 +29,8 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _JoinFixture,
     _prepare_arguments,

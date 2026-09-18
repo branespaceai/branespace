@@ -18,7 +18,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.extensions.runtime import MoveState
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentCrossRoleCallbackSystemTests(unittest.TestCase):

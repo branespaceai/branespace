@@ -60,7 +60,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from tests.support.memory.provider_database import (
+from tests.support.memory.providers.provider_database import (
     OPERATION_BINDING_DIGEST,
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,

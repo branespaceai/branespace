@@ -86,7 +86,7 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
     _web_presenter,
     _WebPresenter,
 )
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,

@@ -40,7 +40,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_ITEM_COUNT,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.run_bindings import _profile
+from tests.support.agents.runs.bindings import _profile
 
 
 class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):

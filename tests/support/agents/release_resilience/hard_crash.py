@@ -37,13 +37,13 @@ def run_owner(
 
     from unittest.mock import patch
 
-    import tests.support.agents.sequential_runtime as runtime_fixtures
+    import tests.support.agents.sequential.runtime as runtime_fixtures
     from branespace.app.runtime.computer.host import ComputerHostFacts
     from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
         SequentialAgentRunCoordinator,
     )
     from branespace.app.services.plugin_runtime.computer import computer_mount_state
-    from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+    from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
     exact_computer_writer = runtime_fixtures._write_computer_plugin
 
@@ -234,7 +234,7 @@ def inspect_after_restart(
             for reader in (run_reader, operation_reader)
             for name in effect_port_names
         ),
-        "owner_runtime_fixture_loaded": ("tests.support.agents.sequential_runtime" in sys.modules),
+        "owner_runtime_fixture_loaded": ("tests.support.agents.sequential.runtime" in sys.modules),
     }
 
 

@@ -9,8 +9,8 @@ from pathlib import Path
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
 )
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
 )

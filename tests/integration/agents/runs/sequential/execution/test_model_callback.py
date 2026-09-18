@@ -69,14 +69,14 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
     _retention_dependency,
 )
-from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_ONE_PLUGIN_ID
 from tests.support.models.inference_provider import grant_scoped_model_infer
 
 _INVOCATION_ID = "11111111-1111-4111-8111-111111111111"

@@ -102,7 +102,7 @@ from branespace.kernel.services.agent_runs.facts import (
     AGENT_RUN_COMPLETED_REASON,
     validate_agent_run_facts,
 )
-from tests.support.agents.run_bindings import _profile
+from tests.support.agents.runs.bindings import _profile
 
 _CALLER_PLUGIN_ID = "ai.example.caller"
 _CREATED_AT = "2026-07-22T00:00:00Z"

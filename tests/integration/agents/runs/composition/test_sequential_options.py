@@ -44,16 +44,16 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     PROVIDER_ONE_PLUGIN_ID,
     PROVIDER_TWO_PLUGIN_ID,
     _provider_id,

@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     read_scoped_permission_grant_snapshot,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_EMBED_PROVIDER_ID,
     MODEL_ID,
     MODEL_INFER_PROVIDER_ID,
@@ -21,7 +21,7 @@ from tests.support.memory.operation_plan_dependencies import (
     RETENTION_MODEL_ID,
     _build_dependency_fixture,
 )
-from tests.support.memory.operation_plans import _provider_id
+from tests.support.memory.operations.operation_plans import _provider_id
 
 
 class SequentialMemoryChildAuthorityTests(unittest.TestCase):

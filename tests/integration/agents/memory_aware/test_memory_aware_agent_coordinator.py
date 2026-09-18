@@ -22,18 +22,18 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
-from tests.support.agents.memory_aware_coordination import (
+from tests.support.agents.memory_aware.coordination import (
     _MODEL_OUTPUT_SENTINEL,
     _ORIGINAL_PROMPT,
     _build_profile_fixture_with_model,
     _coordinate_with_observe_probe,
     _prepared_execution,
 )
-from tests.support.agents.memory_aware_execution import (
+from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.profile_fanout import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _marker,
     _memory_events,

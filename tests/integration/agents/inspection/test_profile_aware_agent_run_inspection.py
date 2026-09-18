@@ -60,7 +60,7 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _initialize,
     _initialized_home,
 )
-from tests.support.agents.run_bindings import _profile as _memory_aware_profile
+from tests.support.agents.runs.bindings import _profile as _memory_aware_profile
 from tests.support.plugins.lifecycle import initialized_home
 from tests.system.agents.runs.runtime.test_inspection import (
     _invoke as _invoke_legacy,

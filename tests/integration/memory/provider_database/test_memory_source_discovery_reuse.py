@@ -39,19 +39,19 @@ from branespace.data_layer.sqlite.plugins.migrations import (
 from branespace.data_layer.sqlite.plugins.provider_database import MemoryProviderDatabaseUnavailable
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import seal_memory_provider_database_binding
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _dependent_selections,
     _model_call_count,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     PROVIDER_ONE_PLUGIN_ID,
     _activation,
     _total_calls,
 )
-from tests.support.memory.profile_routes import _profile_route_and_provider
-from tests.support.memory.provider_database import (
+from tests.support.memory.profiles.profile_routes import _profile_route_and_provider
+from tests.support.memory.providers.provider_database import (
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
     _exact_route,

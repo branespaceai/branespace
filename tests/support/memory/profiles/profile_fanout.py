@@ -17,10 +17,10 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
 )
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import _build_join_fixture
-from tests.support.memory.provider_database import _grant_exact_authority
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import _build_join_fixture
+from tests.support.memory.providers.provider_database import _grant_exact_authority
 
 _ORIGINAL_RUNTIME_SOURCE = plan_fixtures._runtime_source
 _ORIGINAL_OUTER_PLUGIN_WRITER = profile_fixtures._write_outer_plugins

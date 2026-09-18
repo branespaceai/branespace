@@ -61,16 +61,16 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tests.support.agents.memory_aware_execution import (
+from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
     _grant_final_model_authority,
     _prepare,
     _request,
 )
-from tests.support.agents.memory_aware_outer import _grant_scope, _revoke_scope
-from tests.support.memory import profile_scoped_callers as profile_fixtures
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.profile_fanout import (
+from tests.support.agents.memory_aware.outer import _grant_scope, _revoke_scope
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
     _grant_plan_authorities,
 )

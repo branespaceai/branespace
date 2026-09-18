@@ -40,7 +40,7 @@ from branespace.kernel.services.agent_runs.facts import (
     agent_run_memory_selection_prefix_matches,
     classify_agent_run_terminal_eligibility,
 )
-from tests.support.agents.memory_aware_facts import (
+from tests.support.agents.memory_aware.facts import (
     _CREATED_AT,
     _append_observe_facts,
     _Fixture,

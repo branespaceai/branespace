@@ -44,7 +44,7 @@ from branespace.kernel.ports.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from tests.support.memory import operation_plans as plan_fixtures
+from tests.support.memory.operations import operation_plans as plan_fixtures
 
 _PARENT_OPERATION_ID = "218447b1-d832-4ad3-b46e-23b912f44275"
 _OPERATION_IDS = (

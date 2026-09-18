@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.plugins import provider_database
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
 )
-from tests.support.memory.provider_database import (
+from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
     _exact_route,

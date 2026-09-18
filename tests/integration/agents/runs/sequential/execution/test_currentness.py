@@ -123,7 +123,7 @@ from tests.support.computer.resources.mounts import (
     _loading_result,
     _valid_resolver,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _retention_dependency,
 )

@@ -31,8 +31,8 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunRequest,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.agents import memory_aware_outer as fixtures
-from tests.support.agents.memory_aware_outer import _zero_lane_authority_scope
+from tests.support.agents.memory_aware import outer as fixtures
+from tests.support.agents.memory_aware.outer import _zero_lane_authority_scope
 
 
 class MemoryAwareAgentOuterInvocationCustodyTests(unittest.TestCase):

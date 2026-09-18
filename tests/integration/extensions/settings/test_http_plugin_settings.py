@@ -48,7 +48,7 @@ from branespace.surfaces.http.features.plugin_management.settings_schemas import
     PluginSettingsResponse,
 )
 from tests.support.http.fakes import StaticStatusService
-from tests.support.memory.plugin import (
+from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
     write_memory_settings_fixture,

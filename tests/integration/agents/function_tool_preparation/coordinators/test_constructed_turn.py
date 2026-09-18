@@ -26,7 +26,7 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
     test_initial_authority as initial,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profiles
-from tests.support.agents.sequential_runtime import RESPONSE_CONSTRUCTION_PROVIDER_ID
+from tests.support.agents.sequential.runtime import RESPONSE_CONSTRUCTION_PROVIDER_ID
 
 
 class ConstructedFunctionToolTurnTests(unittest.TestCase):

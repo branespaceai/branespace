@@ -26,7 +26,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.secrets import SecretValue
-from tests.support.agents.run_contracts import (
+from tests.support.agents.runs.contracts import (
     closed_contract_cases,
     golden_agent_authority_scope_payload,
     golden_binding_payload,

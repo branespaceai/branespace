@@ -27,8 +27,8 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.operation_database import (
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.operations.operation_database import (
     _MIGRATION_SQL,
     _build_database_fixture,
     _observe_participant,

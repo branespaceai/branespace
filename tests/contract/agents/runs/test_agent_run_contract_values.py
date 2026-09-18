@@ -58,7 +58,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from tests.support.agents.run_contracts import (
+from tests.support.agents.runs.contracts import (
     AGENT_AUTHORITY_SCOPE_DIGEST,
     BINDING_DIGEST,
     MODEL_AUTHORITY_SCOPE_DIGEST,

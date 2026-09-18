@@ -26,7 +26,7 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )

@@ -8,7 +8,7 @@ from pathlib import Path
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
 )
-from tests.support.memory.profile_scoped_callers import _begin_recall, _build_fixture
+from tests.support.memory.profiles.profile_scoped_callers import _begin_recall, _build_fixture
 
 
 class MemoryProfileCallerClaimAliasingTests(unittest.TestCase):

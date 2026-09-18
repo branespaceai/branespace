@@ -26,7 +26,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from tests.support.agents.run_contracts import (
+from tests.support.agents.runs.contracts import (
     valid_relation_participants,
 )
 

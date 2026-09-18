@@ -41,7 +41,7 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
-from tests.support.memory import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 
 _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"

@@ -72,8 +72,8 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     computer_resource_physical_lock_id,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.support.agent_release_resilience import http_contention as c
-from tests.support.agents.sequential_runtime import (
+from tests.support.agents.release_resilience import http_contention as c
+from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     sequential_runtime_fixture,
 )

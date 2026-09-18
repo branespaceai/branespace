@@ -51,7 +51,7 @@ from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     _build_fixture,
     _observe_selection,

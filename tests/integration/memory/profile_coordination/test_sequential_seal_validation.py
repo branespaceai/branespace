@@ -45,9 +45,9 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
     _MemoryRecallContextController,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
-from tests.support.memory import operation_plans as plan_fixtures
-from tests.support.memory.profile_fanout import _memory_events_at
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+from tests.support.memory.operations import operation_plans as plan_fixtures
+from tests.support.memory.profiles.profile_fanout import _memory_events_at
 
 _OWNER = "_PreparedMemoryProfileCoordination"
 _SEAL = "_FinalizedProfileCallerSeal"

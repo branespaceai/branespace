@@ -12,8 +12,8 @@ from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )
-from tests.support.memory.profile_coordination import _prepare_joined
-from tests.support.memory.provider_database import _grant_exact_authority
+from tests.support.memory.profiles.profile_coordination import _prepare_joined
+from tests.support.memory.providers.provider_database import _grant_exact_authority
 
 
 class _FatalProbe(BaseException):

@@ -17,14 +17,14 @@ from branespace.app.services.memory.provider_databases.queries import (
     MemoryProviderDatabaseFacetUnavailable,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     _activation,
     _provider_id,
     _recall_selection,
     _total_calls,
 )
-from tests.support.memory.profile_routes import (
+from tests.support.memory.profiles.profile_routes import (
     _build_model_only_caller_fixture,
     _profile_route_and_provider,
     _recall_contract_identity,

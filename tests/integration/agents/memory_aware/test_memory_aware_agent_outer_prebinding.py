@@ -43,7 +43,7 @@ from branespace.kernel.services.capabilities.registry import (
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tests.support.agents.memory_aware_outer import (
+from tests.support.agents.memory_aware.outer import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     MODEL_PLUGIN_ID,

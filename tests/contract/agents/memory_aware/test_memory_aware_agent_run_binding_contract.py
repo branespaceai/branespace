@@ -41,7 +41,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
     PROVIDER_CLASS_COMPOSITE_MODEL,
 )
-from tests.support.agents.run_bindings import (
+from tests.support.agents.runs.bindings import (
     _all_keys,
     _authority,
     _binding,

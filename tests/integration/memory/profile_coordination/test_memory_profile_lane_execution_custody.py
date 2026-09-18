@@ -27,11 +27,11 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _MemoryProfileCoordinationUnavailable,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.support.memory.profile_coordination import (
+from tests.support.memory.profiles.profile_coordination import (
     _build_join_fixture,
     _prepare_joined,
 )
-from tests.support.memory.profile_scoped_callers import _total_memory_provider_calls
+from tests.support.memory.profiles.profile_scoped_callers import _total_memory_provider_calls
 
 
 class _FatalProbe(BaseException):

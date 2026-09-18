@@ -21,7 +21,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )
 from branespace.data_layer.sqlite.plugins import active_generation_fences
-from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):

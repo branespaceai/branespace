@@ -35,8 +35,8 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
-from tests.support.memory.profile_coordination import _build_join_fixture
-from tests.support.memory.profile_scoped_callers import _total_memory_provider_calls
+from tests.support.memory.profiles.profile_coordination import _build_join_fixture
+from tests.support.memory.profiles.profile_scoped_callers import _total_memory_provider_calls
 
 from .memory_profile_provider_database_admission_support import (
     _claim_one_recall_lane,

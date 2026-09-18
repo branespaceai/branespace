@@ -28,7 +28,7 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
     MODEL_INFER_STRUCTURED_CONTRACT_ID,
 )
-from tests.support.memory.profile_routes import _profile_route_and_provider
+from tests.support.memory.profiles.profile_routes import _profile_route_and_provider
 
 from . import memory_observe_invocation_runtime as runtime_fixture
 from .memory_observe_invocation_facts import (

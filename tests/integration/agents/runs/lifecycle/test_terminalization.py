@@ -43,7 +43,7 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.ports.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
-from tests.support.agents.run_bindings import prepared_binding
+from tests.support.agents.runs.bindings import prepared_binding
 from tests.support.plugins import lifecycle as support_plugin_lifecycle
 from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,

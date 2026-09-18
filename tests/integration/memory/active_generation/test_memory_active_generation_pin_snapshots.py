@@ -21,7 +21,7 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryRecipientProfile,
     MemoryScopeProfile,
 )
-from tests.support.memory.operation_bindings import _retention_inference_dependency
+from tests.support.memory.operations.operation_bindings import _retention_inference_dependency
 
 
 class MemoryActiveGenerationPinSnapshotTests(unittest.TestCase):

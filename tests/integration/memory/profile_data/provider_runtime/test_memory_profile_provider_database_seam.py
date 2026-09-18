@@ -31,7 +31,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_ID,
     seal_memory_provider_database_binding,
 )
-from tests.support.memory.provider_database import (
+from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,

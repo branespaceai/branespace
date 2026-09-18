@@ -50,7 +50,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
-from tests.support.memory.plugin import _base_manifest, model_selector_schema
+from tests.support.memory.providers.plugin import _base_manifest, model_selector_schema
 from tests.support.models import embedding_provider as embedding_fixtures
 from tests.support.models.embedding_provider import (
     FIXTURE_MODEL_ID,

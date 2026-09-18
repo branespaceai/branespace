@@ -17,7 +17,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from tests.support.memory import operation_plans as plan_fixtures
+from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 

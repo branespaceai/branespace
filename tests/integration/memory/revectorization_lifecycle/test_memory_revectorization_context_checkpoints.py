@@ -40,7 +40,7 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
-from tests.support.memory_revectorization.start import (
+from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
     MEMORY_SCOPE_ID,
     SOURCE_PROVIDER_ID,

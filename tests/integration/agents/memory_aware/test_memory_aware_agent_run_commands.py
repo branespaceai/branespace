@@ -56,23 +56,23 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
-from tests.support.agents.memory_aware_coordination import (
+from tests.support.agents.memory_aware.coordination import (
     _MODEL_OUTPUT_SENTINEL,
     _build_profile_fixture_with_model,
 )
-from tests.support.agents.memory_aware_execution import (
+from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
     _grant_final_model_authority,
     _request,
 )
-from tests.support.memory.operation_plan_dependencies import (
+from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
     _model_infer_contract_reference,
     _write_model_provider,
 )
-from tests.support.memory.operation_plans import (
+from tests.support.memory.operations.operation_plans import (
     CALLER_PLUGIN_ID,
     CORE_MEMORY_MANIFEST,
     PROVIDER_ONE_PLUGIN_ID,
@@ -82,7 +82,7 @@ from tests.support.memory.operation_plans import (
     _write_caller,
     _write_provider,
 )
-from tests.support.memory.plugin import model_selector_schema
+from tests.support.memory.providers.plugin import model_selector_schema
 from tests.support.models.embedding_provider import _copy_contract_steward
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home

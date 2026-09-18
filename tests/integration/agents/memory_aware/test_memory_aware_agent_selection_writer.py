@@ -68,7 +68,7 @@ from branespace.kernel.services.agent_runs import (
     agent_run_memory_selection_prefix_matches,
     validate_agent_run_running_prefix,
 )
-from tests.support.agents.run_bindings import _profile
+from tests.support.agents.runs.bindings import _profile
 
 _CALLER_PLUGIN_ID = "ai.example.caller"
 _PRIVATE_SENTINELS = (
