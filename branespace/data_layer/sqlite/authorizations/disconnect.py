@@ -4,11 +4,11 @@ from dataclasses import dataclass, replace
 from uuid import UUID, uuid5
 
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     BINDING_SCHEMA_ID,
     POINTER_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
@@ -18,7 +18,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_staged_event,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     identity,
     record,

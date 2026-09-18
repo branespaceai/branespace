@@ -1,6 +1,6 @@
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { Disposable } from "../../../composition/contracts";
-import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agentic";
+import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import {
   SpatialRelevanceIndexingPending,
   SpatialRelevanceQueryError,
@@ -9,7 +9,7 @@ import {
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticNeighborhoodV2,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import type { BoundedRequest } from "../lifecycle/requests";
 import type { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "./candidates";
 

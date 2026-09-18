@@ -1,4 +1,4 @@
-import type { FeedbackAssessment, FeedbackOperations, FeedbackReference, FeedbackSubject } from "../../contracts/feedback";
+import type { FeedbackAssessment, FeedbackOperations, FeedbackReference, FeedbackSubject } from "../../contracts/feedback/feedback";
 import { requireExactRecord, requireRecord, requireString } from "../agents/agenticProjectionValidation";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 

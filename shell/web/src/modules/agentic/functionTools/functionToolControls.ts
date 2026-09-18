@@ -1,10 +1,10 @@
-import type { AgentSessionView } from "../../../contracts/agentic";
+import type { AgentSessionView } from "../../../contracts/agents/agentic";
 import type {
   FunctionToolConsentReview,
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
   FunctionToolRetirementState,
-} from "../../../contracts/functionToolRuns";
+} from "../../../contracts/functionTools/functionToolRuns";
 import type { WorkspaceElements } from "../workspace/view";
 
 /** Disposable rendering and observation; only Core can settle a turn or effect. */

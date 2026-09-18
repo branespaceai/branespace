@@ -10,6 +10,10 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
     _AdmittedMemoryObservePlan,
     _AdmittedMemoryRecallPlan,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_invocations.fanout_types import (
     _is_canonical_uuid,
     _MemoryObserveFanoutLaneResult,
@@ -39,10 +43,6 @@ from branespace.app.services.memory.operation_invocations.fanout_validation impo
 from branespace.app.services.memory.operation_invocations.observe_execution import (
     _invoke_memory_observe_participant,
     _invoke_memory_observe_profile_participant,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.memory.operation_invocations.recall_execution import (
     _invoke_memory_recall_participant,

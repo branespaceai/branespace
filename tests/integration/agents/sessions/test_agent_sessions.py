@@ -109,7 +109,7 @@ from branespace.kernel.ports.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from branespace.surfaces.http.features.agent_runs.contracts import AgentRunCommandProjection
+from branespace.surfaces.http.features.agent_runs.model_profiles import contracts
 from tests.support.agents.session_run_facts import (
     CanonicalAgentRunResult,
     begin_canonical_agent_run,
@@ -3978,7 +3978,7 @@ class _SuccessfulAgentRunCommand:
     def move_id(self) -> str:
         return self.latest_result.lifecycle.move_id
 
-    def invoke(self, **kwargs) -> AgentRunCommandProjection:
+    def invoke(self, **kwargs) -> contracts.AgentRunCommandProjection:
         request_type = (
             AgentRunContextualRequest
             if agent_run_execution_profile_is_contextual(kwargs["execution_profile"])
@@ -4017,7 +4017,7 @@ class _SuccessfulAgentRunCommand:
         *,
         history,
         result: CanonicalAgentRunResult,
-    ) -> AgentRunCommandProjection:
+    ) -> contracts.AgentRunCommandProjection:
         lifecycle = result.lifecycle
         response_payload = (
             {
@@ -4030,7 +4030,7 @@ class _SuccessfulAgentRunCommand:
             if self.result_state == "completed"
             else None
         )
-        return AgentRunCommandProjection(
+        return contracts.AgentRunCommandProjection(
             command_name="kernel.agent_runs.invoke",
             command_origin="local.http",
             initiator_kind="local_operator",

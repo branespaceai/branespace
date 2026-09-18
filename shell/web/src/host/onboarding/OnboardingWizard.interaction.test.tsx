@@ -6,17 +6,17 @@ import type {
   AgenticHostOperations,
   AgenticViewOperations,
   ModelProviderAccountCatalog,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import type {
   PluginRegistryList,
   PluginRegistryOperations,
-} from "../../contracts/pluginRegistry";
+} from "../../contracts/plugins/pluginRegistry";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
   OnboardingProviderPreparationResult,
   OnboardingSnapshot,
-} from "../../contracts/onboarding";
+} from "../../contracts/onboarding/onboarding";
 import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { OnboardingWizard } from "./OnboardingWizard";
 

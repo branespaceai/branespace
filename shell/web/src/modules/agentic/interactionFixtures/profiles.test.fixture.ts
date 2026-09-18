@@ -1,7 +1,7 @@
-import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 import { vi } from "vitest";
-import type { ModelOnlyCompositionPresetCatalog, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, AgentSessionExecutionProfile, ModelOptionCatalog } from "../../../contracts/agentic";
-import type { SequentialCompositionPresetList, SequentialCompositionPresetV5, SequentialCompositionPresetV4 } from "../../../contracts/onboarding";
+import type { ModelOnlyCompositionPresetCatalog, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, AgentSessionExecutionProfile, ModelOptionCatalog } from "../../../contracts/agents/agentic";
+import type { SequentialCompositionPresetList, SequentialCompositionPresetV5, SequentialCompositionPresetV4 } from "../../../contracts/onboarding/onboarding";
 
 
 export const AGENT_PROVIDER = "ai.branespace.core.agentic_engine.agent_run";

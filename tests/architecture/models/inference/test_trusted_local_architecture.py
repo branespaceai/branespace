@@ -617,9 +617,9 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         self.assertEqual(
             observed_routes,
             [
-                "branespace/surfaces/http/features/agent_runs/model_only_routes.py "
+                "branespace/surfaces/http/features/agent_runs/model_profiles/model_only_routes.py "
                 "registers delete /api/v1/agent-runs/model-authority",
-                "branespace/surfaces/http/features/agent_runs/model_only_routes.py "
+                "branespace/surfaces/http/features/agent_runs/model_profiles/model_only_routes.py "
                 "registers put /api/v1/agent-runs/model-authority",
             ],
         )
@@ -630,9 +630,9 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 "shell/web/src/bridge/agents/agenticProfileProjections.ts",
             ],
         )
-        request_schema = (HTTP_SURFACE_ROOT / "features" / "agent_runs" / "schemas.py").read_text(
-            encoding="utf-8"
-        )
+        request_schema = (
+            HTTP_SURFACE_ROOT / "features" / "agent_runs" / "model_profiles" / "schemas.py"
+        ).read_text(encoding="utf-8")
         request_start = request_schema.index("class AgentRunModelAuthorityRequest")
         request_end = request_schema.index(
             "class AgentRunModelAuthorityGrantResponse",

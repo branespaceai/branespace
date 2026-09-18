@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_plans
-import branespace.app.services.memory.operation_invocations.profile_coordination as profile_coordination
+import branespace.app.services.memory.operation_coordination.profiles.coordination as profile_coordination
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
 )
@@ -23,7 +23,7 @@ from branespace.app.services.memory.operation_coordination.active_generation imp
     participant_materialization,
     profile_validation,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
     _prepare_memory_profile_plan_coordinations,
     _PreparedMemoryObserveProfileCoordination,

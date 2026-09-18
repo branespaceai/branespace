@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { bindSkillMentions, skillToken } from "./skillMentions";
-import type { SkillDescriptor } from "../../../contracts/skills";
+import type { SkillDescriptor } from "../../../contracts/agents/skills";
 
 const skill = (plugin: string): SkillDescriptor => ({
   id: `${plugin}:review`, plugin_id: plugin, plugin_version: "0.1.0", name: "review",

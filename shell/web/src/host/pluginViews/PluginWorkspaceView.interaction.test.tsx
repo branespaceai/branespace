@@ -1,7 +1,7 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { PluginViewTypeDescriptor } from "../../contracts/pluginViews";
+import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { PluginWorkspaceViewPane } from "./PluginWorkspaceView";
 
 const activeDisposers: Array<() => void> = [];

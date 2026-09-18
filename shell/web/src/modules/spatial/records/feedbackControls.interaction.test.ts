@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback";
+import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
 import { feedbackControls } from "./feedbackControls";
 
 const subject: FeedbackSubject = { kind: "context_usefulness",

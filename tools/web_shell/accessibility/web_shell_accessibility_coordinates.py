@@ -10,6 +10,7 @@ from tools.release_support.identity import (
     QUALIFIED_MACOS_BUILD,
     QUALIFIED_MACOS_VERSION,
 )
+from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_probe_sources import (
     accessibility_probe_source_sha256,
@@ -18,7 +19,6 @@ from tools.web_shell.artifact.web_shell_artifact import (
     WebShellArtifactError,
     validate_manifest_bytes,
 )
-from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 

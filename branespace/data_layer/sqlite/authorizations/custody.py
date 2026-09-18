@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid5
 
 from branespace.kernel.domain.external_authorizations.effects import ExternalCustodyState
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     digest,
     identity,

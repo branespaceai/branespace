@@ -7,16 +7,16 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.artifact.web_shell_artifact import (
     WebShellArtifactError,
     validate_manifest_bytes,
 )
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.http import (
+from tools.web_shell.runtime_harness.http import (
     HttpObservation,
     SecretText,
     create_agent_session,
@@ -24,7 +24,7 @@ from tools.web_shell_acceptance_phases.http import (
     redeem_command_handoff,
     request,
 )
-from tools.web_shell_acceptance_phases.runtime import TrustedLaunch, installed_web_shell
+from tools.web_shell.runtime_harness.runtime import TrustedLaunch, installed_web_shell
 
 _HASHED_ASSET = re.compile(r"(?:^|/)[^/]+-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+\Z")
 _SECURITY_HEADERS = {

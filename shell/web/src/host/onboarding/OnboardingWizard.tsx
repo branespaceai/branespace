@@ -10,14 +10,14 @@ import type {
   AgenticHostOperations,
   EmbeddingModelOption,
   ModelOption,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
   OnboardingProviderStatus,
   OnboardingSnapshot,
-} from "../../contracts/onboarding";
-import type { PluginRegistryOperations } from "../../contracts/pluginRegistry";
+} from "../../contracts/onboarding/onboarding";
+import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {
   OnboardingWizardView,

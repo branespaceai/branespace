@@ -22,7 +22,7 @@ from branespace.plugin_api.runtime.connection_authorization_v1.token import (
     encode_token_form,
     parse_token_response,
 )
-from tests.contract.authorization.test_oauth_contracts import request
+from tests.contract.authorization.protocol.test_oauth_contracts import request
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 
@@ -76,13 +76,22 @@ class OAuthTokenCustodyTests(unittest.TestCase):
                 )
                 self.assertEqual(observed["access_token"], value)
         for value in (
-            "", "has space", "\ttoken", "token\r\nX-Injected: yes", "token\x00", "token\x7f", "tökén", "x" * 8193,
+            "",
+            "has space",
+            "\ttoken",
+            "token\r\nX-Injected: yes",
+            "token\x00",
+            "token\x7f",
+            "tökén",
+            "x" * 8193,
         ):
             with (
                 self.subTest(value=value),
                 self.assertRaisesRegex(ValueError, "^oauth_private_token_response_invalid$"),
             ):
-                parse_token_response(status=200, body=token_body(access_token=value), requested_scopes=[])
+                parse_token_response(
+                    status=200, body=token_body(access_token=value), requested_scopes=[]
+                )
 
     def setUp(self):
         self.sent = OAuthCodeExchangeRequest(

@@ -2,7 +2,7 @@ import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import {
   TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
-} from "../../../../contracts/functionTools";
+} from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { FunctionToolCatalogPicker, type SelectedFunctionCatalog } from "../functionTools/FunctionToolCatalogPicker";
 import { FunctionToolSelectionFields, reconcileFunctionToolSelection, type SelectedFunctionTool } from "../functionTools/FunctionToolSelectionFields";

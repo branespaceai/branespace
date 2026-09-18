@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantReview } from "../../../contracts/functionToolGrants";
-import type { AgenticRunDefaults } from "../../../contracts/agenticRunDefaults";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantReview } from "../../../contracts/functionTools/functionToolGrants";
+import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
 import {
   CONVERSATION_TOOL_PROFILE,
   functionToolOperations,

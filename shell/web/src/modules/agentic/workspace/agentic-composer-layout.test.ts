@@ -10,11 +10,11 @@ const AGENTIC = readFileSync(
   "utf8",
 );
 const PRODUCT_SHELL = readFileSync(
-  resolve(process.cwd(), "src/styles/product-shell.css"),
+  resolve(process.cwd(), "src/styles/chrome/product-shell.css"),
   "utf8",
 );
 const PRODUCT_SURFACE = readFileSync(
-  resolve(process.cwd(), "src/styles/product-surface.css"),
+  resolve(process.cwd(), "src/styles/chrome/product-surface.css"),
   "utf8",
 );
 

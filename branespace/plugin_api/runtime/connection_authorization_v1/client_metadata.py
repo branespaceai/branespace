@@ -3,10 +3,10 @@
 from collections.abc import Mapping, Sequence
 from urllib.parse import urlsplit
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._endpoints import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.endpoints import (
     canonical_oauth_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     parse_protocol_json,
     text,
@@ -53,10 +53,7 @@ def validate_client_metadata(*, uri, callback_uri, status, body):
         )
 
     matches_callback = [matches(value) for value in redirects]
-    if (
-        not any(matches_callback)
-        or raw.get("token_endpoint_auth_method", "none") != "none"
-    ):
+    if not any(matches_callback) or raw.get("token_endpoint_auth_method", "none") != "none":
         raise ValueError("oauth_client_metadata_callback_or_auth_mismatch")
     for field, required in (("grant_types", "authorization_code"), ("response_types", "code")):
         values = raw.get(field, [required])

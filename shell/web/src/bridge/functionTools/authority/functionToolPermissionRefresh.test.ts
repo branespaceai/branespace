@@ -3,8 +3,8 @@ import { GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
 import {
   CONNECTION, DIGEST, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS, UUID, fixtureProfile, wire,
 } from "../../../../test-support/functionTools";
-import type { FunctionToolGrantRequirement } from "../../../contracts/functionToolGrants";
-import type { FunctionToolProfile } from "../../../contracts/functionTools";
+import type { FunctionToolGrantRequirement } from "../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import { createFunctionToolConversationHost, type FunctionToolRunAuthority } from "../execution/functionToolRunClient";
 import type { TrustedRouteClient, TrustedRoutePostOptions } from "../../transport/trustedRouteClient";

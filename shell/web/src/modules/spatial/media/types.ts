@@ -1,4 +1,4 @@
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 
 export interface SpatialMediaTarget {
   readonly target: SpatialSemanticNavigationTarget;

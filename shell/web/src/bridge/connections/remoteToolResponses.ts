@@ -4,7 +4,7 @@ import type {
   RemoteClientSelectionMutation, RemoteSource, RemoteSourceMutation,
   RemoteSourcePage, RemoteTarget,
   StaticMcpRecipientReview,
-} from "../../contracts/remoteTools";
+} from "../../contracts/connections/remoteTools";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CONNECTION = /^conn_[0-9a-f]{32}$/;

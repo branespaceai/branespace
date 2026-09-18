@@ -1,11 +1,11 @@
 import { createSignal } from "solid-js";
 
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
-import type { DomainRecordOperations } from "../../contracts/domainRecords";
+import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
 import type {
   PluginViewOperations,
   PluginViewTypeDescriptor,
-} from "../../contracts/pluginViews";
+} from "../../contracts/plugins/pluginViews";
 import { DomainRecordPresentationHost } from "../../modules/spatial/records/domainRecordPresentationHost";
 import type { PluginWorkspaceViewInstance } from "./PluginWorkspaceView";
 import {

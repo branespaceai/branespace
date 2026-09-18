@@ -23,8 +23,8 @@ from branespace.app.runtime.web_shell_release_custody import (
     materialize_verified_web_shell,
     verify_web_shell_release,
 )
-from tests.unit.release.four_role_fixtures import lock_fixture
-from tests.unit.release.web_shell_fixtures import WebShellArtifactFixture
+from tests.unit.release.four_role.four_role_fixtures import lock_fixture
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.artifact.web_shell_artifact import build_artifact, validate_manifest_bytes
 from tools.web_shell.distribution.web_shell_compatibility import (

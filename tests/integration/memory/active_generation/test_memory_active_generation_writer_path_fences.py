@@ -50,12 +50,12 @@ from branespace.data_layer.sqlite.plugins.active_generation_fences import (
 from branespace.data_layer.sqlite.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.integration.memory.operations.memory_operation_database_facet_support import (
+from tests.integration.memory.operations.database_facets.memory_operation_database_facet_support import (
     _mount,
     _prepare_observe_facet,
     _revoke_exact_observe_authority,
 )
-from tests.integration.memory.profile_data.memory_profile_operation_database_facet_support import (
+from tests.integration.memory.profile_data.operation_facets.memory_profile_operation_database_facet_support import (
     _claim_observe_lane,
     _read_memory_item_keys,
     _release_and_stop,

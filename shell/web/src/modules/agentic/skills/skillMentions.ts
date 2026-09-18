@@ -1,4 +1,4 @@
-import type { SkillDescriptor, SkillOperations } from "../../../contracts/skills";
+import type { SkillDescriptor, SkillOperations } from "../../../contracts/agents/skills";
 
 export interface SkillToken { start: number; end: number; marker: "$" | "/"; query: string }
 

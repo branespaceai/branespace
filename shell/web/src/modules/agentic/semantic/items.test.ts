@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type {
   AgentSessionTurn,
   AgentSessionView,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import { collectSpatialItems } from "./items";
 import { renderAgentSession } from "../sessions/presentation";
 import { buildWorkspace } from "../workspace/view";

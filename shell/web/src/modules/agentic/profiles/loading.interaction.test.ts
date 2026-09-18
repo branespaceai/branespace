@@ -1,7 +1,7 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { deferred, waitForElement, waitFor, queryButton } from "../interactionFixtures/browser.test.fixture";
-import type { AgentSessionView, ModelOnlyCompositionPresetCatalog, ModelOnlyRunAuthority, AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgentSessionView, ModelOnlyCompositionPresetCatalog, ModelOnlyRunAuthority, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { emptySession } from "../interactionFixtures/sessions.test.fixture";
 import { defaultCatalog, authority, sequentialPresetV5, QWEN_SEQUENTIAL_PRESET_ID, QWEN_SEQUENTIAL_PRESET_REVISION, OLLAMA_MODEL_PROVIDER, OLLAMA_MODEL_PLUGIN, QWEN_MODEL_ID, PRESET_ID } from "../interactionFixtures/profiles.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";

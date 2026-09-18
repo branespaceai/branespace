@@ -51,7 +51,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 from branespace.app.services.memory.operation_coordination.plans.retention_dependencies import (
     _resolve_memory_retention_dependency_from_settings,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _prepare_memory_profile_plan_coordinations,
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,

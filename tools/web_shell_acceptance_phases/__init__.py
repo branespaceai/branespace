@@ -1,6 +1,6 @@
 """Fixed repository-owned Web Shell acceptance phase catalog."""
 
-from tools.web_shell_acceptance_phases.contracts import (
+from tools.web_shell.acceptance.phase_contracts import (
     AcceptanceContext,
     PhaseExecutor,
     PhaseImplementation,

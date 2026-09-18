@@ -70,6 +70,9 @@ from tools.web_shell.accessibility.web_shell_accessibility_coordinates import ( 
 from tools.web_shell.accessibility.web_shell_accessibility_review import (  # noqa: E402
     validate_signed_accessibility_owner_review_bytes,
 )
+from tools.web_shell.artifact.artifact_workspace import (  # noqa: E402
+    web_shell_artifact_workspace,
+)
 from tools.web_shell.distribution.web_shell_release_target import (  # noqa: E402
     EXPECTED_SAFARI_BUILD,
     EXPECTED_SAFARI_BUNDLE_ID,
@@ -83,9 +86,6 @@ from tools.web_shell_acceptance_phases import (  # noqa: E402
     PhaseExecutor,
     QualificationOutcome,
     WebShellAcceptanceSpec,
-)
-from tools.web_shell_acceptance_phases.artifact_workspace import (  # noqa: E402
-    web_shell_artifact_workspace,
 )
 from tools.web_shell_browser_support.web_shell_browser import (  # noqa: E402
     SafariRuntimeCoordinates,

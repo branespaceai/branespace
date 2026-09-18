@@ -1,7 +1,7 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { deferred, waitForElement, waitFor, mockObjectUrls, queryButton, waitForAbort, queryArtifactContextButton } from "../interactionFixtures/browser.test.fixture";
-import type { LocalArtifactImportOutcome, AgenticViewOperations, AgentSessionTurn, AgentSessionView, ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { LocalArtifactImportOutcome, AgenticViewOperations, AgentSessionTurn, AgentSessionView, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { completedArtifactImport, completedSubmission, SESSION_ID, completedSessionTurn, sessionWithTurn, emptySession } from "../interactionFixtures/sessions.test.fixture";
 import { PRESET_ID, SEQUENTIAL_PRESET_ID, SEQUENTIAL_PRESET_REVISION, MODEL_ID, authority } from "../interactionFixtures/profiles.test.fixture";
 describe("Agentic workspace interaction boundary", () => {

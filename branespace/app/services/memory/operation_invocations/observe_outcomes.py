@@ -37,6 +37,9 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+)
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryObserveDatabaseEvidenceState,
     _MemoryOperationDatabaseFacetOperation,
@@ -53,9 +56,6 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
     _MemoryObserveContextSnapshot,
     _MemoryObserveParticipantInvocationResult,
     _same_prepared_observe_participant,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
 )
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild

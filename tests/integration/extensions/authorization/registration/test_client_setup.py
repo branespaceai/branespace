@@ -1,0 +1,522 @@
+"""Real activated registration flow, with only the external HTTPS wire substituted."""
+
+import base64
+import hmac
+import json
+import time
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
+
+from branespace.app.runtime.oauth_client_setup_http import (
+    OAuthClientRegistrationTransport,
+)
+from branespace.app.runtime.oauth_discovery_http import _ProbeTransport
+from branespace.app.runtime.oauth_metadata_http import OAuthMetadataHttpTransport
+from branespace.app.services.authorizations import (
+    callback_attempt,
+    discovery_attempt,
+    token_attempt,
+)
+from branespace.app.services.authorizations.client_registrations import (
+    inspect_oauth_client_registration,
+)
+from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+from branespace.app.services.authorizations.private_custody import OAuthPrivateVault
+from branespace.app.services.local_access.web_shell_presenter import (
+    WebShellPresenterProofRejectedError,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+    SETUP_PROOF,
+)
+from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
+    OAuthDiscoveryScenario,
+    PendingVault,
+)
+from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
+from tests.support.connections.fixtures import last_event_sequence
+from tests.support.connections.sqlite_contention import held_read_snapshot
+from tests.support.http.fakes import FakeAuthorityVerifier
+
+from . import test_web_setup as web_fixture
+
+
+class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
+    web = web_fixture.OAuthWebSetupTests.web
+
+    def setUp(self):
+        super().setUp()
+
+        def probe(transport):
+            transport._require_dispatch()
+            return 401, b"", None
+
+        self.enterContext(patch.object(_ProbeTransport, "probe_once", probe))
+
+    def test_saved_setup_inspection_does_not_acquire_a_writer_lock(self):
+        view = self.prepare()
+        with (
+            held_read_snapshot(self.home),
+            patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 50),
+        ):
+            saved = self.setup._client_setup.inspect(self.connection.connection_id)
+            self.assertEqual(saved.payload["id"], view["request_id"])
+            self.assertEqual(saved.payload["state"], "metadata_review")
+
+    def configure_dynamic(self, view, *, method="dynamic", client_id=None):
+        self.assertEqual(view["client_setup"]["state"], "client_configuration", view)
+        return self.setup.select(
+            **self.target,
+            request_id=view["request_id"],
+            option_id=view["request_id"],
+            allow_refresh=False,
+            client_setup_input={
+                "method": method,
+                "client_id": client_id,
+                "metadata_uri": "https://branespace.ai/oauth/client-metadata.json",
+                "scopes": [],
+            },
+        )
+
+    def prepare(self):
+        source = self.commands.create(**self.body).source
+        with patch.object(self, "selected", return_value=(source,)):
+            result = self.web(prepare_only=True)
+        self.assertEqual(result["step"], "client_setup")
+        self.assertEqual(result["client_setup"]["state"], "metadata_review")
+        return result
+
+    def proof(self, view, decision="approve"):
+        v = view["client_setup"]
+        unsigned = {
+            k: v[k]
+            for k in (
+                "operation_id",
+                "record_digest",
+                "rendering_digest",
+                "presenter_session_id",
+                "host_generation_id",
+                "nonce",
+                "expires_at_epoch_ms",
+            )
+        }
+        unsigned |= {
+            "schema_id": SETUP_PROOF,
+            "decision": decision,
+            "shell_origin": self.origin,
+            "issued_at_epoch_ms": time.time_ns() // 1_000_000,
+        }
+        key = base64.urlsafe_b64decode(self.session.presenter_session_key + "=")
+        return unsigned | {
+            "mac": "hmac-sha256:"
+            + hmac.digest(
+                key, (SETUP_PROOF + "\0").encode() + canonical_json_bytes(unsigned), "sha256"
+            ).hex()
+        }
+
+    def decide(self, view, decision="approve"):
+        return self.setup.decide(
+            connection_id=self.connection.connection_id,
+            request_id=view["request_id"],
+            proof=self.proof(view, decision),
+            shell_origin=self.origin,
+        )
+
+    @staticmethod
+    def metadata(transport):
+        if "oauth-protected-resource" in transport._uri:
+            value = {
+                "resource": "https://mcp.example/mcp",
+                "authorization_servers": ["https://issuer.example"],
+            }
+        else:
+            value = {
+                "issuer": "https://issuer.example",
+                "authorization_endpoint": "https://issuer.example/authorize",
+                "token_endpoint": "https://issuer.example/token",
+                "registration_endpoint": "https://issuer.example/register",
+                "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"],
+                "authorization_response_iss_parameter_supported": True,
+            }
+        transport._require_dispatch()
+        return 200, json.dumps(value).encode()
+
+    def test_two_reviews_register_once_and_publish_existing_registration_contract(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+        self.assertEqual(review["client_setup"]["state"], "registration_review", review)
+        calls = []
+
+        def post(transport, body):
+            transport._require_dispatch()
+            sent = json.loads(body)
+            calls.append(sent)
+            self.assertEqual(sent["redirect_uris"], ["http://127.0.0.1:8765/api/v1/oauth/callback"])
+            self.assertEqual(sent["token_endpoint_auth_method"], "none")
+            self.assertNotIn("scope", sent)
+            return 201, json.dumps({**sent, "client_id": "disposable-public-client"}).encode()
+
+        with patch.object(OAuthClientRegistrationTransport, "post_once", post):
+            ready = self.decide(review)
+            again = self.decide(review)
+        self.assertEqual(ready["client_setup"]["state"], "ready", ready)
+        self.assertEqual(again, ready)
+        self.assertEqual(len(calls), 1)
+        current = self.setup._client_setup.inspect(self.connection.connection_id)
+        registered = inspect_oauth_client_registration(
+            home=self.home, registration_id=current.payload["registration_id"]
+        )
+        self.assertEqual(registered.payload["client_id"], "disposable-public-client")
+        self.assertEqual(tuple(registered.payload["default_scopes"]), ())
+        self.assertEqual(
+            registered.payload["origin"]["command_operation_id"], current.payload["id"]
+        )
+        next_step = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=False,
+        )
+        self.assertEqual(next_step["step"], "registration")
+        self.assertIsNone(self.inspect())
+        self.complete_sign_in(next_step)
+
+    def test_metadata_document_oidc_discovery_and_optional_issuer_reach_ready(self):
+        initial = self.prepare()
+        client_id = "https://branespace.ai/oauth/client-metadata.json"
+        resource, server = self.documents()
+        resource["authorization_servers"] = [server["issuer"]]
+        server.pop("authorization_response_iss_parameter_supported")
+        server["client_id_metadata_document_supported"] = True
+        reads = []
+
+        def metadata(transport):
+            transport._require_dispatch()
+            reads.append(transport._uri)
+            if transport._uri == client_id:
+                document = {
+                    "client_id": client_id,
+                    "client_name": "Branespace",
+                    "application_type": "native",
+                    "token_endpoint_auth_method": "none",
+                    "redirect_uris": ["http://127.0.0.1:8774/api/v1/oauth/callback"],
+                }
+            elif "oauth-protected-resource" in transport._uri:
+                document = resource
+            elif "oauth-authorization-server" in transport._uri:
+                return 404, b""
+            else:
+                document = server
+            return 200, json.dumps(document).encode()
+
+        with (
+            patch.object(OAuthMetadataHttpTransport, "get_once", metadata),
+            patch.object(
+                OAuthClientRegistrationTransport, "post_once", side_effect=AssertionError("no DCR")
+            ),
+        ):
+            configured = self.decide(initial)
+            self.assertEqual(
+                configured["client_setup"]["configuration"]["methods"],
+                ["metadata_document", "manual"],
+            )
+            ready = self.decide(self.configure_dynamic(configured, method="metadata_document"))
+        self.assertEqual(ready["client_setup"]["state"], "ready", ready)
+        self.assertIn("https://issuer.example/.well-known/openid-configuration", reads)
+        self.assertIn(client_id, reads)
+        next_step = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=False,
+        )
+        self.complete_sign_in(
+            next_step,
+            client_id=client_id,
+            documents=(resource, server),
+            include_issuer=False,
+            oidc_only=True,
+        )
+
+    def test_multiple_issuers_require_selection_and_manual_client_never_posts(self):
+        initial = self.prepare()
+        resource, server = self.documents()
+
+        def metadata(transport):
+            transport._require_dispatch()
+            return 200, json.dumps(
+                resource if "oauth-protected-resource" in transport._uri else server
+            ).encode()
+
+        with patch.object(OAuthMetadataHttpTransport, "get_once", metadata):
+            choose = self.decide(initial)
+            self.assertEqual(choose["client_setup"]["state"], "issuer_selection")
+            configured = self.setup.select(
+                **self.target,
+                request_id=choose["request_id"],
+                option_id=choose["request_id"],
+                allow_refresh=False,
+                client_setup_input={"issuer": server["issuer"]},
+            )
+        review = self.configure_dynamic(configured, method="manual", client_id="manual-client")
+        with patch("socket.getaddrinfo", side_effect=AssertionError("manual setup used network")):
+            ready = self.decide(review)
+        self.assertEqual(ready["client_setup"]["state"], "ready", ready)
+        original = self.setup._client_setup.inspect(self.connection.connection_id)
+        replacement = self.setup.prepare(
+            **self.target,
+            source_id=self.source.source_brane_id,
+            expected_source_revision=self.source.revision,
+            replace_existing=False,
+            configure_client=True,
+        )
+        server["issuer"] = "https://other.example"
+        resource["authorization_servers"] = [server["issuer"]]
+        for key in ("authorization_endpoint", "token_endpoint"):
+            server[key] = server[key].replace("issuer.example", "other.example")
+        with patch.object(OAuthMetadataHttpTransport, "get_once", metadata):
+            configured = self.decide(replacement)
+        review = self.configure_dynamic(
+            configured, method="manual", client_id="other-issuer-client"
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("manual setup used network")):
+            self.decide(review)
+        current = self.setup._client_setup.inspect(self.connection.connection_id)
+        self.assertGreater(
+            current.payload["parents"]["registration_slot_revision"],
+            original.payload["parents"]["registration_slot_revision"],
+        )
+        registered = inspect_oauth_client_registration(
+            home=self.home, registration_id=current.payload["registration_id"]
+        )
+        self.assertEqual(registered.payload["issuer"], "https://other.example")
+        self.assertEqual(registered.payload["client_id"], "other-issuer-client")
+
+    def complete_sign_in(
+        self,
+        next_step,
+        *,
+        client_id="disposable-public-client",
+        documents=None,
+        include_issuer=True,
+        oidc_only=False,
+    ):
+        options = self.setup.select(
+            **self.target,
+            request_id=next_step["request_id"],
+            option_id=next_step["registrations"]["items"][0]["option_id"],
+            allow_refresh=False,
+        )
+        review = self.setup.select(
+            **self.target,
+            request_id=next_step["request_id"],
+            option_id=options["options"]["items"][0]["option_id"],
+            allow_refresh=True,
+        )
+
+        def submit(view):
+            proof = web_fixture.OAuthWebSetupTests.proof(self, view["review"])
+            return self.setup.decide(
+                connection_id=self.connection.connection_id,
+                request_id=next_step["request_id"],
+                proof=proof,
+                shell_origin=self.origin,
+            )
+
+        vault, urls = PendingVault(), []
+        with (
+            self.network(
+                (
+                    *(self.documents() if documents is None else documents),
+                    {
+                        "access_token": "synthetic-registered-access",
+                        "refresh_token": "synthetic-registered-refresh",
+                        "token_type": "Bearer",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
+            patch.object(
+                discovery_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+            ),
+            patch.object(
+                callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+            ),
+            patch.object(
+                token_attempt,
+                "OAuthCredentialVault",
+                side_effect=lambda: OAuthCredentialVault(vault),
+            ),
+            patch.object(
+                discovery_attempt.webbrowser,
+                "open",
+                side_effect=lambda url, **_: urls.append(url) or True,
+            ),
+        ):
+            original_read = OAuthMetadataHttpTransport.get_once
+
+            def oidc(transport):
+                if oidc_only and "oauth-authorization-server" in transport._uri:
+                    transport._require_dispatch()
+                    return 404, b""
+                return original_read(transport)
+
+            with patch.object(OAuthMetadataHttpTransport, "get_once", oidc):
+                ceremony = submit(review)
+            self.assertEqual(ceremony["review"]["phase"], "browser_ceremony")
+            submit(ceremony)
+            self.assertEqual(len(urls), 1)
+            parameters = parse_qs(urlsplit(urls[0]).query, keep_blank_values=True)
+            self.assertEqual(parameters["client_id"], [client_id])
+            self.assertEqual(parameters["scope"], [""])
+            self.assertEqual(parameters["code_challenge_method"], ["S256"])
+            query = urlencode(
+                {
+                    **({"iss": "https://issuer.example"} if include_issuer else {}),
+                    "state": parameters["state"][0],
+                    "code": "synthetic-registered-code",
+                    "session_state": "ignored-provider-extension",
+                }
+            )
+            response = callback_client(self.endpoint, FakeAuthorityVerifier()).get(
+                "/api/v1/oauth/callback?" + query
+            )
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.inspect().lifecycle.state, "ready")
+        self.assertEqual(len(self.sockets), 3)
+
+    def test_deny_and_forged_proof_cannot_dispatch(self):
+        initial = self.prepare()
+        before = last_event_sequence(self.home)
+        forged = self.proof(initial) | {"mac": "hmac-sha256:" + "0" * 64}
+        with patch("socket.getaddrinfo", side_effect=AssertionError("no network allowed")):
+            with self.assertRaises(WebShellPresenterProofRejectedError):
+                self.setup.decide(
+                    connection_id=self.connection.connection_id,
+                    request_id=initial["request_id"],
+                    proof=forged,
+                    shell_origin=self.origin,
+                )
+            self.assertEqual(last_event_sequence(self.home), before)
+            denied = self.decide(initial, "deny")
+        self.assertEqual(denied["client_setup"]["state"], "declined")
+
+    def test_lost_registration_response_remains_uncertain_and_never_replays(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+
+        def lost(transport, body):
+            transport._require_dispatch()
+            raise OSError("synthetic lost response")
+
+        with patch.object(OAuthClientRegistrationTransport, "post_once", lost):
+            result = self.decide(review)
+            self.assertEqual(result["client_setup"]["state"], "outcome_unknown")
+            again = self.decide(review)
+            self.assertEqual(result, again)
+        current = self.setup._client_setup.inspect(self.connection.connection_id)
+        self.assertIsNone(current.payload["registration_id"])
+        self.assertEqual(
+            len([e for e in current.payload["effects"] if e["role"] == "registration"]), 1
+        )
+
+    def test_interrupted_registration_recovers_from_events_without_replaying_post(self):
+        from branespace.app.services.authorizations.client_setup import OAuthClientSetupCommands
+
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+        with (
+            patch.object(
+                OAuthClientRegistrationTransport, "post_once", side_effect=KeyboardInterrupt
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.decide(review)
+        # Discard the command owner as a stopped process would. A fresh owner
+        # reconstructs the dispatched operation exclusively from durable events.
+        recovered = OAuthClientSetupCommands(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
+            core_port=8765,
+            presenter_registry=self.registry,
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("recovery used network")):
+            recovered.recover(self.connection.connection_id)
+            current = recovered.inspect(self.connection.connection_id)
+            self.assertEqual(current.payload["state"], "outcome_unknown")
+            self.assertIsNone(current.payload["registration_id"])
+            self.assertEqual(current.payload["effects"][-1]["state"], "dispatched")
+
+    def test_revoked_presenter_stops_before_the_second_metadata_request(self):
+        initial, calls = self.prepare(), []
+
+        def revoke(transport):
+            calls.append(transport._uri)
+            response = self.metadata(transport)
+            self.registry.close()
+            return response
+
+        with patch.object(OAuthMetadataHttpTransport, "get_once", revoke):
+            result = self.decide(initial)
+        self.assertEqual(result["client_setup"]["state"], "failed_no_effect")
+        self.assertEqual(len(calls), 1)
+
+    def test_source_change_invalidates_registration_review_without_posting(self):
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            review = self.configure_dynamic(self.decide(initial))
+        self.commands.update(
+            **(
+                self.body
+                | {
+                    "source_brane_id": self.source.source_brane_id,
+                    "expected_revision": self.source.revision,
+                    "public_name": "Changed while reviewing",
+                    "idempotency_key": str(uuid4()),
+                }
+            )
+        )
+        before = last_event_sequence(self.home)
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError("stale approval used network")),
+            self.assertRaises(ValueError),
+        ):
+            self.decide(review)
+        self.assertEqual(last_event_sequence(self.home), before)
+
+        recovered = self.setup.inspect(**self.target)
+        self.assertEqual(recovered["client_setup"]["state"], "failed_no_effect")
+        self.assertEqual(recovered["client_setup"]["reason"], "source_changed")
+
+    def test_replayed_journal_cannot_erase_dispatch_or_replace_public_metadata(self):
+        from branespace.kernel.domain.substrate.json_values import to_json_compatible
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+            OAuthClientSetup,
+        )
+
+        initial = self.prepare()
+        with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):
+            self.decide(initial)
+        current = self.setup._client_setup.inspect(self.connection.connection_id)
+        payload = to_json_compatible(current.payload)
+        for changes in (
+            {"effects": []},
+            {"metadata": dict(payload["metadata"], token_endpoint="https://other.example/token")},
+            {
+                "effects": [
+                    dict(payload["effects"][0], public_result={"secret": "cannot persist"}),
+                    payload["effects"][1],
+                ]
+            },
+        ):
+            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
+                OAuthClientSetup(payload | changes)

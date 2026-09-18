@@ -9,7 +9,9 @@ from branespace.app.services.authorizations.credential_custody import OAuthCrede
 from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.runtime.connection_authorization_v1._private import _PrivateValue
 
 

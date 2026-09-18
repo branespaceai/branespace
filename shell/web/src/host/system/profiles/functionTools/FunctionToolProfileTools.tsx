@@ -1,5 +1,5 @@
 import { For, Show, createSignal, createUniqueId } from "solid-js";
-import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools";
+import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
 import { toolDefinitionLabel, toolEffectLabel } from "./FunctionToolSelectionFields";
 

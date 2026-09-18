@@ -9,7 +9,7 @@ import type {
 import type {
   MemoryManagerPage,
   MemoryManagerViewOperations,
-} from "../../contracts/memoryManager";
+} from "../../contracts/memory/memoryManager";
 import { MEMORY_MANAGER_CONTRIBUTION_ID } from "./descriptor";
 import { createMemoryModule } from "./module";
 

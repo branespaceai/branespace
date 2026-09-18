@@ -1,7 +1,7 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { deferred, waitForElement, waitFor, waitForAbort, queryButton } from "../interactionFixtures/browser.test.fixture";
-import type { AgentSessionView, AgenticViewOperations, AgentSessionSummary, AgentSessionTurn, AgenticHostOperations } from "../../../contracts/agentic";
+import type { AgentSessionView, AgenticViewOperations, AgentSessionSummary, AgentSessionTurn, AgenticHostOperations } from "../../../contracts/agents/agentic";
 import { emptySession, SESSION_ID, completedSessionTurn, completedSubmission, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 import { defaultCatalog, defaultSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";

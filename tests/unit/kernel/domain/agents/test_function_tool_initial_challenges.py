@@ -38,7 +38,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.contract.tools.test_binding_authority import (
+from tests.contract.tools.agent.test_binding_authority import (
     remote_binding_payload,
     typed_binding_payload,
 )

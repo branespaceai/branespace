@@ -7,16 +7,16 @@ from typing import Protocol
 from branespace.surfaces.http.features.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetEndpoint,
 )
-from branespace.surfaces.http.features.agent_runs.contracts import (
+from branespace.surfaces.http.features.agent_runs.defaults.contracts import AgentRunDefaultsEndpoint
+from branespace.surfaces.http.features.agent_runs.function_tools.contracts import (
+    FunctionToolInspectionEndpoint,
+)
+from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
     AgentRunCommand,
     AgentRunModelAuthorityEndpoint,
     MemoryAwareAgentRunCommand,
 )
-from branespace.surfaces.http.features.agent_runs.defaults_contracts import AgentRunDefaultsEndpoint
-from branespace.surfaces.http.features.agent_runs.function_tool_contracts import (
-    FunctionToolInspectionEndpoint,
-)
-from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     SequentialAgentRunsHttpEndpoint,
 )
 from branespace.surfaces.http.features.agent_sessions.contracts import AgentSessionEndpoint

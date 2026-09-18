@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from tools.web_shell_acceptance_phases.browser import safari_phase
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.onboarding_system_fixture import (
+from tools.web_shell.acceptance.onboarding_system_fixture import (
     ControlledRegistry,
 )
-from tools.web_shell_acceptance_phases.onboarding_system_ui import (
+from tools.web_shell.acceptance.onboarding_system_ui import (
     ProductUi,
     configure_local_onboarding,
     exercise_registry_probe,
 )
-from tools.web_shell_acceptance_phases.runtime import installed_web_shell_workspace
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
+from tools.web_shell.runtime_harness.browser import safari_phase
+from tools.web_shell.runtime_harness.runtime import installed_web_shell_workspace
 
 
 def run(context: AcceptanceContext) -> Mapping[str, object]:

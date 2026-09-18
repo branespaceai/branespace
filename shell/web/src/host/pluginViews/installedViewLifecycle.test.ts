@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { DomainRecordOperations } from "../../contracts/domainRecords";
+import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
 import type {
   PluginViewOperations,
   PluginViewTypeCatalog,
   PluginViewTypeDescriptor,
-} from "../../contracts/pluginViews";
+} from "../../contracts/plugins/pluginViews";
 import { createInstalledViewLifecycle } from "./installedViewLifecycle";
 import { SandboxedPluginViewController } from "./sandboxedPluginView";
 

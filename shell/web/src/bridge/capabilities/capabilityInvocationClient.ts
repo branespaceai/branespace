@@ -4,7 +4,7 @@ import {
   type CapabilityInvocationResponse,
   parseCapabilityInvocationPreflightResponse,
   parseCapabilityInvocationResponse,
-} from "../../contracts/capabilityInvocation";
+} from "../../contracts/capabilities/capabilityInvocation";
 
 const SYSTEM_CALLER_PROBE_PLUGIN_ID = "ai.branespace.system.caller_probe";
 const SYSTEM_PROVIDER_PROBE_CAPABILITY = "system.provider_probe.observe";

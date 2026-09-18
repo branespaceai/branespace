@@ -6,7 +6,7 @@ import {
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticRecordNeighborhood,
   type SpatialSemanticRecordNode
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 
 export interface DomainRecordSpatialTarget {
   readonly id: string;

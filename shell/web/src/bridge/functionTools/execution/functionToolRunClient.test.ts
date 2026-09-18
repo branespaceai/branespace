@@ -1,6 +1,6 @@
 import { createHash, createHmac, webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools";
+import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { canonicalJsonV1Bytes } from "../../../presenter/canonicalJson";
 import {
   TOOL_KEY_PROTOCOL,
@@ -10,7 +10,7 @@ import {
 import { createTrustedShellSession } from "../../authority/trustedShellSession";
 import { receiptPageResponse } from "../../../../test-support/functionToolReceipts";
 import { ApiClientError } from "../../transport/apiClient";
-import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionToolGrants";
+import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import { createFunctionToolConversationHost } from "./functionToolRunClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 

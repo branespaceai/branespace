@@ -26,7 +26,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )

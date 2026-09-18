@@ -4,7 +4,7 @@ import type {
   FrontendContributionModule,
   FrontendModuleRuntime,
 } from "../../../composition/contracts";
-import type { FeedbackSubject } from "../../../contracts/feedback";
+import type { FeedbackSubject } from "../../../contracts/feedback/feedback";
 import {
   AGENTIC_SPATIAL_EXTENSION_TARGET,
   SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
@@ -13,7 +13,7 @@ import {
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaTarget } from "../media/types";
 import { feedbackControls } from "../records/feedbackControls";
@@ -647,7 +647,7 @@ class SpatialFallbackController implements Disposable {
       ? { authorityId, braneId: message.braneId, versionId: message.braneId }
       : record && "relevance" in record
         ? {
-          authorityId: (record as import("../../../contracts/spatial").SpatialRelevanceRecordNode).relevance.authorityId,
+          authorityId: (record as import("../../../contracts/relevance/spatial").SpatialRelevanceRecordNode).relevance.authorityId,
           braneId: record.recordId,
           versionId: record.versionBraneId
         }

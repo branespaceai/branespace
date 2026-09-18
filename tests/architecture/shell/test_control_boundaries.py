@@ -76,7 +76,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         spatial_contract_source = shell_web_required_source(
             sources,
-            "contracts/spatial.ts",
+            "contracts/relevance/spatial.ts",
         )
         descriptor_source = shell_web_required_source(
             sources,
@@ -89,7 +89,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             target_files,
-            ("contracts/spatial.ts",),
+            ("contracts/relevance/spatial.ts",),
         )
         self.assertRegex(
             workspace_source,
@@ -214,7 +214,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "Permissions needing approval",
                 ):
                     source = source.replace(exact_control, "")
-            if relative_path == "contracts/permissionGrantAudit.ts":
+            if relative_path == "contracts/permissions/permissionGrantAudit.ts":
                 for diagnostic in allowed_permission_grant_audit_diagnostics:
                     source = re.sub(
                         re.escape(diagnostic),
@@ -335,7 +335,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/memoryManager.ts",
+            "contracts/memory/memoryManager.ts",
         )
         module_source = shell_web_required_source(
             sources,
@@ -446,7 +446,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/braveSearchManager.ts",
+            "contracts/connections/braveSearchManager.ts",
         )
         descriptor_source = shell_web_required_source(
             sources,
@@ -824,7 +824,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/permissions/PermissionPromptabilityPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
+        style_source = shell_web_required_source(sources, "styles/chrome/diagnostics.css")
         product_shell_source, developer_console_source = shell_root_source.split(
             "function DeveloperConsole", maxsplit=1
         )
@@ -853,7 +853,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             panel_source,
         )
         self.assertIn(
-            'import type { PermissionRecoveryResponse } from "../../contracts/permissionRecovery";',
+            'import type { PermissionRecoveryResponse } from "../../contracts/permissions/permissionRecovery";',
             panel_source,
         )
         recovery_available_match = re.search(

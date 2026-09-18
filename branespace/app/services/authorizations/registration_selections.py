@@ -39,10 +39,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
     registration_selection_slot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     identity,
     value_digest,

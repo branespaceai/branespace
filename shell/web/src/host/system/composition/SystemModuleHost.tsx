@@ -33,7 +33,7 @@ import { FrontendViewManager } from "../../../composition/viewManager";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import { UiAlert, UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface SystemModuleHostProps {

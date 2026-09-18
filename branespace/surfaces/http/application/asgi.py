@@ -16,19 +16,19 @@ from branespace.surfaces.http.application.services import (
 from branespace.surfaces.http.features.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
-from branespace.surfaces.http.features.agent_runs.defaults_routes import (
+from branespace.surfaces.http.features.agent_runs.defaults.routes import (
     router as agent_run_defaults_router,
 )
-from branespace.surfaces.http.features.agent_runs.function_tool_routes import (
+from branespace.surfaces.http.features.agent_runs.function_tools.routes import (
     router as function_tool_inspection_router,
 )
-from branespace.surfaces.http.features.agent_runs.memory_aware_routes import (
+from branespace.surfaces.http.features.agent_runs.model_profiles.memory_aware_routes import (
     router as memory_aware_agent_runs_router,
 )
-from branespace.surfaces.http.features.agent_runs.model_only_routes import (
+from branespace.surfaces.http.features.agent_runs.model_profiles.model_only_routes import (
     router as agent_runs_router,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_routes import (
+from branespace.surfaces.http.features.agent_runs.sequential.routes import (
     router as sequential_agent_runs_router,
 )
 from branespace.surfaces.http.features.agent_sessions.function_tool_routes import (

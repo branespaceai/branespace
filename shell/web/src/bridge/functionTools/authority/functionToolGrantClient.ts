@@ -3,7 +3,7 @@ import {
   FunctionToolProfileToolsChangedError,
   type FunctionToolGrantOperations,
   type FunctionToolGrantReview,
-} from "../../../contracts/functionToolGrants";
+} from "../../../contracts/functionTools/functionToolGrants";
 import { ApiClientError } from "../../transport/apiClient";
 import { isProfileToolsChangedHttp, PROFILE_TOOLS_CHANGED_HTTP } from "../profiles/functionToolProfileErrors";
 import { createRememberedToolConsentOperations } from "./rememberedToolConsentClient";

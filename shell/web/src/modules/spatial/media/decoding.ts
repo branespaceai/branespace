@@ -1,7 +1,7 @@
 import {
   MAX_SPATIAL_MESSAGE_MEDIA_ITEM_BYTES,
   type SpatialSemanticMedia,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import type { SpatialMediaPreview, SpatialMediaPreviewBatch } from "./types";
 
 const MAX_SPATIAL_MEDIA_EDGE_PX = 8_192;

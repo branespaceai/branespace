@@ -12,7 +12,7 @@ import {
   UUID,
   fixtureProfile,
 } from "../../../../../test-support/functionTools";
-import type { ConnectionOperations } from "../../../../contracts/connections";
+import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
@@ -20,8 +20,8 @@ import {
   FunctionToolProfileMutationError,
   type FunctionToolProfile,
   type FunctionToolProfileOperations,
-} from "../../../../contracts/functionTools";
-import type { RemoteToolOperations } from "../../../../contracts/remoteTools";
+} from "../../../../contracts/functionTools/functionTools";
+import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
 import { AgentToolsFields } from "../configuration/AgentToolsFields";
 import { SystemRunProfileEditor } from "../runs/SystemRunProfileEditor";

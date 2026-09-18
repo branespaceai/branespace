@@ -40,9 +40,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory/provider_databases/queries.py"),
             Path("app/services/memory/operation_databases/database_facets.py"),
             # Finalized profile coordination is sealed to one mounted host.
-            Path("app/services/memory/operation_invocations/profile_coordination.py"),
+            Path("app/services/memory/operation_coordination/profiles/coordination.py"),
             # The nominal Recall/Observe pair seal owns one exact mounted host.
-            Path("app/services/memory/operation_invocations/profile_pair_currentness.py"),
+            Path("app/services/memory/operation_coordination/profiles/pair_currentness.py"),
             # Transient options are inspected from one exact mounted generation.
             Path("app") / "services" / "models" / "provider_options" / "queries.py",
             # ADR-131 binds one secret-capable account catalog read to that host.

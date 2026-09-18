@@ -4,8 +4,8 @@ import type {
   PluginRegistryCatalogItem,
   PluginRegistryOperations,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
-import type { PluginLifecycleProjection } from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginRegistry";
+import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import {
   checkInstalledPluginRegistryReleases,
   compareRegistryRelease,

@@ -21,7 +21,7 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
     AgentToolRemoteEndpointProjection,
 )
-from tests.contract.tools.test_mcp_contracts import request
+from tests.contract.tools.remote.test_mcp_contracts import request
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tools.repository.repository_paths import REPOSITORY_ROOT
 

@@ -1,7 +1,7 @@
 import type {
   FunctionToolGrantRequirement,
   FunctionToolGrantReview,
-} from "../src/contracts/functionToolGrants";
+} from "../src/contracts/functionTools/functionToolGrants";
 import {
   DIGEST,
   DRAFT,

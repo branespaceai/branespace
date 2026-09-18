@@ -22,6 +22,17 @@ from tools.compatibility.compatibility_primitives import canonical_json_bytes  #
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.process import run_captured_process_result  # noqa: E402
 from tools.release_foundation.publication import publish_file_no_replace  # noqa: E402
+from tools.web_shell.acceptance.accessibility_fixture import (  # noqa: E402
+    ACCESSIBILITY_FIXTURE_SCENARIOS,
+    prepare_accessibility_semantic_fixture,
+)
+from tools.web_shell.acceptance.agentic_ui import AgenticUi  # noqa: E402
+from tools.web_shell.acceptance.live_activity_ollama import (  # noqa: E402
+    ScriptedOllama,
+    scripted_ollama,
+)
+from tools.web_shell.acceptance.onboarding_system_ui import ProductUi  # noqa: E402
+from tools.web_shell.acceptance.phase_contracts import AcceptanceContext  # noqa: E402
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
     WebShellAcceptanceError,
 )
@@ -32,19 +43,8 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (  # no
     require_accessibility_review_coordinates,
     validate_probe_evidence_bytes,
 )
-from tools.web_shell_acceptance_phases.accessibility_fixture import (  # noqa: E402
-    ACCESSIBILITY_FIXTURE_SCENARIOS,
-    prepare_accessibility_semantic_fixture,
-)
-from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi  # noqa: E402
-from tools.web_shell_acceptance_phases.browser import safari_phase  # noqa: E402
-from tools.web_shell_acceptance_phases.contracts import AcceptanceContext  # noqa: E402
-from tools.web_shell_acceptance_phases.live_activity_ollama import (  # noqa: E402
-    ScriptedOllama,
-    scripted_ollama,
-)
-from tools.web_shell_acceptance_phases.onboarding_system_ui import ProductUi  # noqa: E402
-from tools.web_shell_acceptance_phases.runtime import (  # noqa: E402
+from tools.web_shell.runtime_harness.browser import safari_phase  # noqa: E402
+from tools.web_shell.runtime_harness.runtime import (  # noqa: E402
     InstalledWebShellWorkspace,
     installed_web_shell_workspace,
 )

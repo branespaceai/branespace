@@ -5,20 +5,20 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.browser import (
+from tools.web_shell.runtime_harness.browser import (
     BROWSER_COMMAND_SECONDS,
     BrowserPhase,
     require_authority_state,
     require_scrubbed_url,
     safari_phase,
 )
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.http import redeem_command_handoff, request
-from tools.web_shell_acceptance_phases.privacy_probe import (
+from tools.web_shell.runtime_harness.http import redeem_command_handoff, request
+from tools.web_shell.runtime_harness.privacy_probe import (
     CATEGORY_IDS,
     MarkerCustody,
     artifact_payloads,
@@ -29,7 +29,7 @@ from tools.web_shell_acceptance_phases.privacy_probe import (
     scan_payloads,
     scan_tree,
 )
-from tools.web_shell_acceptance_phases.runtime import (
+from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShellWorkspace,
     installed_web_shell_workspace,
 )

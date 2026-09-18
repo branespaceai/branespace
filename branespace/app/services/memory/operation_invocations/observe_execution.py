@@ -27,6 +27,9 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+)
 from branespace.app.services.memory.operation_databases.database_facets import (
     _classify_memory_observe_database_snapshot,
     _MemoryObserveDatabaseEvidenceState,
@@ -67,9 +70,6 @@ from branespace.app.services.memory.operation_invocations.observe_outcomes impor
     _revoke_admitted_observe_no_raise,
     _validate_structural_inputs,
     _validated_response,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTURED_CONTRACT_ID

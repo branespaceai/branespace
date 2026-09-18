@@ -12,7 +12,7 @@ import {
   type RelevanceAuthorizationRoute,
   type RelevanceAuthorizationRouteKind,
   type RelevanceAuthorizationRouteState,
-} from "../../contracts/relevanceAuthorizations";
+} from "../../contracts/relevance/relevanceAuthorizations";
 
 const MAX_RESPONSE_BYTES = 524_288;
 const MAX_ROUTES = 64;

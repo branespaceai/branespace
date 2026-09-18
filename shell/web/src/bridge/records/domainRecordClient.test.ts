@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import { DomainRecordMutationOutcomeUnknownError } from "../../contracts/domainRecords";
+import { DomainRecordMutationOutcomeUnknownError } from "../../contracts/records/domainRecords";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createDomainRecordOperations } from "./domainRecordClient";
 

@@ -1,5 +1,5 @@
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
-import type { AgentSessionSummary } from "../../../contracts/agentic";
+import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import { AGENTIC_FRONTEND_MODULE_ID } from "../../../modules/agentic/workspace/descriptor";
 
 interface AgenticViewState {

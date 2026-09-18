@@ -1,6 +1,6 @@
 /** Bounded values admitted by the plugin inventory and contract projections. */
 
-import type { JsonValue } from "../../contracts/pluginSettings";
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 
 const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;

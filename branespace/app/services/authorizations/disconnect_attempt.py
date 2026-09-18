@@ -32,10 +32,12 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 
 
 class OAuthDisconnectUnavailable(RuntimeError):

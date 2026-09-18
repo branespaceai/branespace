@@ -1,7 +1,7 @@
 import { render } from "solid-js/web";
 
 import type { FrontendContributionModule } from "../../../composition/contracts";
-import type { AgenticRunDefaultsOperations } from "../../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaultsOperations } from "../../../contracts/agents/agenticRunDefaults";
 import { AGENTIC_SETTINGS_CONTRIBUTION_ID } from "./settingsDescriptor";
 import { AgenticSettingsView } from "./settingsView";
 import "./settings.css";

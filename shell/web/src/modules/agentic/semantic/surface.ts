@@ -1,8 +1,8 @@
-import type { AgentSessionView } from "../../../contracts/agentic";
+import type { AgentSessionView } from "../../../contracts/agents/agentic";
 import type {
   AgenticSpatialSurfaceV3,
   SpatialSemanticNavigationTarget,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import type { SpatialNeighborhoodController } from "./neighborhood";
 
 interface SpatialSurfaceOptions {

@@ -6,12 +6,12 @@ import {
   type FunctionToolGrantOperations,
   type FunctionToolGrantRequirement,
   type FunctionToolGrantReview,
-} from "../../contracts/functionToolGrants";
+} from "../../contracts/functionTools/functionToolGrants";
 import type {
   AgenticRunDefaultsSnapshot,
   AgenticRunDefaultsSource,
-} from "../../contracts/agenticRunDefaults";
-import type { FunctionToolProfile } from "../../contracts/functionTools";
+} from "../../contracts/agents/agenticRunDefaults";
+import type { FunctionToolProfile } from "../../contracts/functionTools/functionTools";
 import { functionToolGrantReviewMatchesProfile } from "../../presenter/functionToolGrantReview";
 
 const UNKNOWN =

@@ -1,6 +1,6 @@
 import { For, Show } from "solid-js";
 
-import type { PluginLifecycleProjection } from "../../../contracts/pluginSystem";
+import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 import { UiAlert } from "../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 import type {

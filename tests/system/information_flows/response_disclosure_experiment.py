@@ -22,7 +22,7 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     serialize_agent_run_sequential_command_result,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.surfaces.http.features.agent_runs.sequential_execution_schemas import (
+from branespace.surfaces.http.features.agent_runs.sequential.execution_schemas import (
     SequentialRunStartResultResponse,
 )
 from tests.system.information_flows.response_flow_experiment import (

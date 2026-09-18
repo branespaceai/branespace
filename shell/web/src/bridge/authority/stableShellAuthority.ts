@@ -15,8 +15,8 @@ import type {
   PluginLifecycleMutationOptions,
   PluginLifecycleMutationResult,
   PluginLifecycleOperation,
-} from "../../contracts/pluginLifecycle";
-import type { PluginInventoryOperations } from "../../contracts/pluginSystem";
+} from "../../contracts/plugins/pluginLifecycle";
+import type { PluginInventoryOperations } from "../../contracts/plugins/pluginSystem";
 import { ApiClientError } from "../transport/apiClient";
 import {
   ShellAuthorityRecoveryError,

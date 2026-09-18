@@ -2,8 +2,8 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { keepThumbnailsOutsideViewport } from "../interactionFixtures/thumbnailVisibility.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, completedTurnForSession, SESSION_ID, sessionWithTurn, emptySession } from "../interactionFixtures/sessions.test.fixture";
-import type { AgentSessionTurn, AgenticViewOperations, ImportedLocalArtifact } from "../../../contracts/agentic";
-import type { SpatialSemanticNeighborhood } from "../../../contracts/spatial";
+import type { AgentSessionTurn, AgenticViewOperations, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
+import type { SpatialSemanticNeighborhood } from "../../../contracts/relevance/spatial";
 import { semanticNeighborhood } from "../interactionFixtures/semantics.test.fixture";
 import { waitFor } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {

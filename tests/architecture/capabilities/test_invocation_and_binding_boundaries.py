@@ -87,12 +87,12 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
             observed,
             {
                 (
-                    "surfaces/http/features/agent_runs/model_only_routes.py",
+                    "surfaces/http/features/agent_runs/model_profiles/model_only_routes.py",
                     "/api/v1/agent-runs/model-authority",
                     "delete",
                 ),
                 (
-                    "surfaces/http/features/agent_runs/model_only_routes.py",
+                    "surfaces/http/features/agent_runs/model_profiles/model_only_routes.py",
                     "/api/v1/agent-runs/model-authority",
                     "put",
                 ),

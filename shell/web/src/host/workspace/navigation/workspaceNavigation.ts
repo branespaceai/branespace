@@ -1,8 +1,8 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
 import type { FrontendViewManager } from "../../../composition/viewManager";
-import type { AgentSessionSummary } from "../../../contracts/agentic";
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import type { PluginWorkspaceViewInstance } from "../../pluginViews/PluginWorkspaceView";
 import type { SemanticNavigationTargetBroker } from "./semanticNavigationTargetBroker";
 import {

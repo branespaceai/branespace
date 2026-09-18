@@ -11,7 +11,7 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.operation_coordination.active_generation.admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime

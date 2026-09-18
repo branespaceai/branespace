@@ -41,11 +41,13 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.transactions import TransactionError, TransactionScopeError
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as profiles
 from tests.integration.agents.function_tools import test_remote_execution as execution
 from tests.integration.agents.function_tools.test_tool_options import QUERY
-from tests.integration.extensions.authorization import test_oauth_mcp as oauth
+from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
 from tools.repository.repository_paths import REPOSITORY_ROOT

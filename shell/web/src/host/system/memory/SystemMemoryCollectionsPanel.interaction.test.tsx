@@ -7,11 +7,11 @@ import {
 import type {
   MemoryRebuildOperations,
   MemoryRebuildPreview,
-} from "../../../contracts/memoryRebuild";
+} from "../../../contracts/memory/memoryRebuild";
 import type {
   PluginSettingsOperations,
   PluginSettingsSnapshot,
-} from "../../../contracts/pluginSettings";
+} from "../../../contracts/plugins/pluginSettings";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {

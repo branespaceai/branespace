@@ -11,19 +11,19 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationLease,
     ExternalAuthorizationState,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+    OAuthMetadataDiscoveryApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     OAuthMetadataEffectSnapshot,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OAuthCallbackAdmission,
     OAuthOperationSnapshot,
 )

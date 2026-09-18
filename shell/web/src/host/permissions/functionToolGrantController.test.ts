@@ -6,13 +6,13 @@ import { parseFunctionToolGrantReview } from "../../bridge/functionTools/authori
 import type {
   AgenticRunDefaultsSnapshot,
   AgenticRunDefaultsSource,
-} from "../../contracts/agenticRunDefaults";
+} from "../../contracts/agents/agenticRunDefaults";
 import {
   FunctionToolCatalogReadinessError,
   FunctionToolGrantMutationError,
   type FunctionToolGrantOperations,
   type FunctionToolGrantReview,
-} from "../../contracts/functionToolGrants";
+} from "../../contracts/functionTools/functionToolGrants";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
 
 const disposers: (() => void)[] = [];

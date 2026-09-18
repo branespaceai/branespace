@@ -12,7 +12,7 @@ import {
   type RelevanceMaintenanceAuthorizationRoute,
   type RelevanceAuthorizationOperations,
   type RelevanceAuthorizationRoute,
-} from "../../contracts/relevanceAuthorizations";
+} from "../../contracts/relevance/relevanceAuthorizations";
 import { UiAlert, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
 
 const QUERY_DEADLINE_MS = 8_000;

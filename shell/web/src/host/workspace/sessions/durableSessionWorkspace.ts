@@ -4,8 +4,8 @@ import { withDeadline } from "../../../composition/lifecycle";
 import type {
   AgenticHostOperations,
   AgentSessionSummary,
-} from "../../../contracts/agentic";
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+} from "../../../contracts/agents/agentic";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import type { createSessionCorpusObserver } from "../runtime/sessionCorpusObserver";
 import {
   CANONICAL_SESSION_ID,

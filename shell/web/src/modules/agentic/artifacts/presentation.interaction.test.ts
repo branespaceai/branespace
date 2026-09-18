@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { AgenticViewOperations, ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { AgenticViewOperations, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { buildWorkspace } from "../workspace/view";
 import type { ConversationArtifactPreviewSource } from "./artifactPreview";
 import type { LocalPdfPreviewDocument } from "./pdfPreview";

@@ -2,7 +2,7 @@ import {
   type AgenticSpatialSurfaceV3,
   type SpatialSemanticFilePreview,
   type SpatialSemanticNeighborhoodNode
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialMediaPreview } from "../media/types";
 import type { SpatialRendererFile, SpatialRendererMedia, SpatialRendererPrimary, SpatialRendererProjection, SpatialRendererRelation, SpatialRendererSatellite } from "../scene/renderer/contracts";

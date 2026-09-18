@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import { SemanticNavigationTargetBroker } from "./semanticNavigationTargetBroker";
 
 const TARGET: SpatialSemanticNavigationTarget = {

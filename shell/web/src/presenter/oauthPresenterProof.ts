@@ -1,5 +1,5 @@
-import type { OAuthClientSetupView, OAuthReview } from "../contracts/oauthConnections";
-import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import type { OAuthClientSetupView, OAuthReview } from "../contracts/connections/oauthConnections";
+import type { WebShellPresenterSessionMetadata } from "../contracts/authority/shellAuthority";
 import { canonicalJsonV1Bytes } from "./canonicalJson";
 
 const SCHEMA = "connection.authorization.oauth.web_shell_presenter_proof.v1";

@@ -2,7 +2,7 @@ import type {
   ImportedLocalArtifact,
   LocalArtifactImportInput,
   LocalArtifactImportOutcome,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   requireBoundedText,
   requireExactRecord,

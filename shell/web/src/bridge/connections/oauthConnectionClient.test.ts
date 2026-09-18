@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from "vitest";
 import { createOAuthConnectionOperations, parseOAuthAuthorization } from "./oauthConnectionClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
 import { parseOAuthSetup } from "./oauthSetupResponses";
 
 const CONNECTION = `conn_${"a".repeat(32)}`;

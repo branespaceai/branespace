@@ -10,8 +10,8 @@ import type { BundledSystemModuleRegistration, SystemModuleOpenRequest } from ".
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
-import type { MemoryManagerOperations } from "../../../contracts/memoryManager";
+} from "../../../contracts/plugins/pluginSystem";
+import type { MemoryManagerOperations } from "../../../contracts/memory/memoryManager";
 import { SystemModuleHost } from "./SystemModuleHost";
 
 const activeDisposers: Array<() => void> = [];

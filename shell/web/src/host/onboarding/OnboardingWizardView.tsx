@@ -1,11 +1,11 @@
 import { For, Show, type Accessor, type JSX } from "solid-js";
 
-import type { ModelOption } from "../../contracts/agentic";
+import type { ModelOption } from "../../contracts/agents/agentic";
 import type {
   OnboardingProviderStatus,
   OnboardingSnapshot,
-} from "../../contracts/onboarding";
-import type { PluginRegistryOperations } from "../../contracts/pluginRegistry";
+} from "../../contracts/onboarding/onboarding";
+import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import { SetupStatus } from "./OnboardingStatus";
 import { RegistryManager } from "../system/plugins/RegistryManager";
 import { UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";

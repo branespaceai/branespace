@@ -1,4 +1,4 @@
-import type { EmbeddingModelOptionCatalog } from "../../contracts/agentic";
+import type { EmbeddingModelOptionCatalog } from "../../contracts/agents/agentic";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const IDENTITY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;

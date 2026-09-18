@@ -5,7 +5,7 @@ import {
   type AgenticRunDefaults,
   type AgenticRunDefaultsOperations,
   type AgenticRunDefaultsSnapshot,
-} from "../../../contracts/agenticRunDefaults";
+} from "../../../contracts/agents/agenticRunDefaults";
 import { UiAlert, UiLoadingIndicator } from "../../../host/ui/UiPrimitives";
 
 interface AgenticSettingsViewProps {

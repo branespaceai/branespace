@@ -3,7 +3,7 @@ import type {
   BrowserBindingStore,
   ManagedRuntimeRecoveryNoticeRecord,
 } from "../../bootstrap/browserBindingStore";
-import type { FullRestartRecoveryNotice } from "../../contracts/pluginLifecycle";
+import type { FullRestartRecoveryNotice } from "../../contracts/plugins/pluginLifecycle";
 import type { ManagedRuntimeVerificationSubject } from "./managedRuntimeVerification";
 import {
   BrowserBindingClientError,

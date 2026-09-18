@@ -1,4 +1,4 @@
-import type { SpatialSemanticNeighborhood, SpatialSemanticNeighborhoodV2 } from "../../../contracts/spatial";
+import type { SpatialSemanticNeighborhood, SpatialSemanticNeighborhoodV2 } from "../../../contracts/relevance/spatial";
 
 
 export function semanticNeighborhood(

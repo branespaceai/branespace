@@ -54,7 +54,9 @@ from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as fixture
 from tests.integration.agents.function_tools.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.test_tool_options import QUERY
-from tests.integration.extensions.mcp_gateway import test_recipient_review as recipient_fixture
+from tests.integration.extensions.mcp_gateway.commands import (
+    test_recipient_review as recipient_fixture,
+)
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,
     fault_server,

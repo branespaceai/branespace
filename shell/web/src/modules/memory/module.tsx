@@ -6,7 +6,7 @@ import type {
   FrontendModuleRuntime,
   FrontendViewController,
 } from "../../composition/contracts";
-import type { MemoryManagerViewOperations } from "../../contracts/memoryManager";
+import type { MemoryManagerViewOperations } from "../../contracts/memory/memoryManager";
 import {
   MEMORY_MANAGER_CONTRIBUTION_ID,
 } from "./descriptor";

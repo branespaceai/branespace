@@ -1,8 +1,8 @@
-import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agentic";
-import type { AgenticRunDefaults } from "../../../contracts/agenticRunDefaults";
-import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
-import type { SequentialCompositionPreset } from "../../../contracts/onboarding";
-import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools";
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
+import type { SequentialCompositionPreset } from "../../../contracts/onboarding/onboarding";
+import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { clearSelect, setLoadingIndicator, type WorkspaceElements } from "../workspace/view";

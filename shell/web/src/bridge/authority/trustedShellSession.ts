@@ -30,8 +30,8 @@ import { createPluginRegistryOperations } from "../plugins/pluginRegistryClient"
 import { createOnboardingOperations } from "../onboarding/onboardingClient";
 import { createAgenticHostOperations } from "../agents/agenticClient";
 import { createAgenticRunDefaultsOperations } from "../agents/agenticRunDefaultsClient";
-import type { AgenticRunDefaultsOperations } from "../../contracts/agenticRunDefaults";
-import type { MemoryRebuildOperations } from "../../contracts/memoryRebuild";
+import type { AgenticRunDefaultsOperations } from "../../contracts/agents/agenticRunDefaults";
+import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
 import { createMemoryRebuildOperations } from "../memory/memoryRebuildClient";
 import { createMemoryManagerOperations } from "../memory/memoryManagerClient";
 import { createDomainRecordOperations } from "../records/domainRecordClient";
@@ -55,30 +55,30 @@ import { createDomainRecordAuthorityOperations } from "../records/domainRecordAu
 import { createFeedbackOperations } from "../feedback/feedbackClient";
 import { createOperationalFailureOperations } from "../operational/client";
 import type { OperationalFailureOperations } from "../operational/types";
-import type { FeedbackOperations } from "../../contracts/feedback";
+import type { FeedbackOperations } from "../../contracts/feedback/feedback";
 import { createRelevanceAuthorizationOperations } from "../relevance/relevanceAuthorizationClient";
 import {
   signWebShellPresenterProof,
   type UnsignedWebShellPresenterProof,
   type WebShellPresenterProof,
 } from "../../presenter/presenterProof";
-import type { AgenticHostOperations } from "../../contracts/agentic";
-import type { OnboardingOperations } from "../../contracts/onboarding";
-import type { MemoryManagerOperations } from "../../contracts/memoryManager";
-import type { DefaultConnectionCredentialOperations } from "../../contracts/defaultConnectionCredential";
-import type { ConnectionOperations } from "../../contracts/connections";
-import type { RemoteToolOperations } from "../../contracts/remoteTools";
-import type { FunctionToolProfileOperations } from "../../contracts/functionTools";
-import type { FunctionToolGrantOperations } from "../../contracts/functionToolGrants";
-import type { DomainRecordAuthorityOperations } from "../../contracts/domainRecordAuthorities";
-import type { RelevanceAuthorizationOperations } from "../../contracts/relevanceAuthorizations";
-import type { DomainRecordOperations } from "../../contracts/domainRecords";
-import type { SpatialSemanticRecordOperations } from "../../contracts/spatial";
-import type { PluginViewOperations } from "../../contracts/pluginViews";
-import type { PluginSettingsOperations } from "../../contracts/pluginSettings";
-import type { PluginLifecycleOperations } from "../../contracts/pluginLifecycle";
-import type { PluginRegistryOperations } from "../../contracts/pluginRegistry";
-import type { PluginInventoryOperations } from "../../contracts/pluginSystem";
+import type { AgenticHostOperations } from "../../contracts/agents/agentic";
+import type { OnboardingOperations } from "../../contracts/onboarding/onboarding";
+import type { MemoryManagerOperations } from "../../contracts/memory/memoryManager";
+import type { DefaultConnectionCredentialOperations } from "../../contracts/connections/defaultConnectionCredential";
+import type { ConnectionOperations } from "../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../contracts/connections/remoteTools";
+import type { FunctionToolProfileOperations } from "../../contracts/functionTools/functionTools";
+import type { FunctionToolGrantOperations } from "../../contracts/functionTools/functionToolGrants";
+import type { DomainRecordAuthorityOperations } from "../../contracts/records/domainRecordAuthorities";
+import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
+import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
+import type { SpatialSemanticRecordOperations } from "../../contracts/relevance/spatial";
+import type { PluginViewOperations } from "../../contracts/plugins/pluginViews";
+import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSettings";
+import type { PluginLifecycleOperations } from "../../contracts/plugins/pluginLifecycle";
+import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { PluginInventoryOperations } from "../../contracts/plugins/pluginSystem";
 import { createPluginInventoryOperations } from "../plugins/pluginSystemClient";
 import type {
   TrustedRouteBinaryPostOptions,
@@ -87,7 +87,7 @@ import type {
   TrustedRouteRequestOptions,
   TrustedRouteStreamOptions,
 } from "../transport/trustedRouteClient";
-import type { WebShellPresenterSessionMetadata } from "../../contracts/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../../contracts/authority/shellAuthority";
 import type {
   BrowserBindingOperations,
   BrowserBindingRevocationReason,

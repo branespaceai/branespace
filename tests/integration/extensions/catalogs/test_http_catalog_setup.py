@@ -19,7 +19,9 @@ from tests.integration.agents.function_tools import (
 from tests.integration.agents.function_tools import (
     test_remote_catalog_options as fixture,
 )
-from tests.integration.extensions.mcp_gateway import test_http_client_selection as client_http
+from tests.integration.extensions.mcp_gateway.commands import (
+    test_http_client_selection as client_http,
+)
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 

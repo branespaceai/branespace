@@ -516,10 +516,10 @@ class RemoteFunctionToolExecutor:
         from branespace.app.services.authorizations.refresh_attempt import (
             refresh_oauth_authorization,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
             POINTER_SCHEMA_ID,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
             value_digest,
         )
 

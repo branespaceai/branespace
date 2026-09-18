@@ -1,6 +1,6 @@
 import { For, Show, type Accessor } from "solid-js";
 import type { ResolvedFrontendViewDescriptor } from "../../../composition/contracts";
-import type { PluginViewTypeDescriptor } from "../../../contracts/pluginViews";
+import type { PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
 import { AGENTIC_FRONTEND_MODULE_ID } from "../../../modules/agentic/workspace/descriptor";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 

@@ -16,6 +16,10 @@ from tests.unit.web_shell_acceptance.test_accessibility_review import (
     _coordinates,
     _probe,
 )
+from tools.web_shell.acceptance.accessibility_fixture import (
+    ACCESSIBILITY_FIXTURE_SCENARIOS,
+)
+from tools.web_shell.acceptance.phase_contracts import AcceptanceContext
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_preparation import (
     COORDINATES_FILENAME,
@@ -32,11 +36,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs im
     _run_fixed_probe_child,
     _run_review_probes,
 )
-from tools.web_shell_acceptance_phases.accessibility_fixture import (
-    ACCESSIBILITY_FIXTURE_SCENARIOS,
-)
-from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
-from tools.web_shell_acceptance_phases.runtime_launcher import TrustedLaunch
+from tools.web_shell.runtime_harness.runtime_launcher import TrustedLaunch
 
 
 class AccessibilityPreparationTests(unittest.TestCase):
@@ -328,7 +328,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
                 return_value=ui,
             ),
             patch(
-                "tools.web_shell_acceptance_phases.accessibility_fixture.happy_scenario",
+                "tools.web_shell.acceptance.accessibility_fixture.happy_scenario",
                 side_effect=lambda **values: values["name"],
             ),
         ):

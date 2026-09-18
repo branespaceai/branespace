@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../test-support/functionToolGrants";
-import type { FunctionToolGrantRequirement } from "../contracts/functionToolGrants";
+import type { FunctionToolGrantRequirement } from "../contracts/functionTools/functionToolGrants";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolProfile,
-} from "../contracts/functionTools";
+} from "../contracts/functionTools/functionTools";
 import { functionToolGrantReviewMatchesProfile as matches } from "./functionToolGrantReview";
 
 describe("Profile permission readiness", () => {

@@ -116,10 +116,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         tool_views = "".join(
             shell_web_required_source(sources, name)
             for name in (
-                "contracts/functionToolRuns.ts",
+                "contracts/functionTools/functionToolRuns.ts",
                 "modules/agentic/functionTools/functionToolControls.ts",
                 "modules/agentic/functionTools/functionToolProfiles.ts",
-                "contracts/functionToolReceipts.ts",
+                "contracts/functionTools/functionToolReceipts.ts",
                 "modules/agentic/functionTools/functionToolReceipts.ts",
             )
         )
@@ -220,7 +220,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         capability_contract_source = shell_web_required_source(
             sources,
-            "contracts/capabilityInvocation.ts",
+            "contracts/capabilities/capabilityInvocation.ts",
         )
         response_interface_match = re.search(
             r"export interface CapabilityInvocationResponse \{(?P<body>.*?)\n\}",
@@ -369,7 +369,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         contract_source = shell_web_required_source(
             sources,
-            "contracts/capabilityInvocation.ts",
+            "contracts/capabilities/capabilityInvocation.ts",
         )
 
         preflight_route_files = shell_web_files_containing(
@@ -475,10 +475,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
         permission_audit_client_path = "bridge/permissions/permissionGrantAuditClient.ts"
-        permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
+        permission_audit_contract_path = "contracts/permissions/permissionGrantAudit.ts"
         permission_audit_panel_path = "host/permissions/PermissionGrantAuditPanel.tsx"
         permission_decision_client_path = "bridge/permissions/permissionDecisionClient.ts"
-        permission_decision_contract_path = "contracts/permissionDecision.ts"
+        permission_decision_contract_path = "contracts/permissions/permissionDecision.ts"
         permission_decision_panel_path = "host/permissions/PermissionDecisionPanel.tsx"
         shell_root_path = "host/app/ShellRoot.tsx"
         forbidden_exact_symbols = (

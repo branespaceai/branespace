@@ -27,8 +27,13 @@ from branespace.kernel.domain.agent_tools.remembered_approvals import (
     RememberedToolApproval,
     remembered_tool_identity,
 )
-from tests.contract.tools.test_binding_authority import model_scope, remote_binding_payload
-from tests.contract.tools.test_run_approvals import DIGEST, NOW, agent_release, approval_payload
+from tests.contract.tools.agent.test_binding_authority import model_scope, remote_binding_payload
+from tests.contract.tools.agent.test_run_approvals import (
+    DIGEST,
+    NOW,
+    agent_release,
+    approval_payload,
+)
 from tests.integration.agents.function_tools import test_operation_approval_store as fixture
 
 PROFILE = "preset_" + "a" * 32

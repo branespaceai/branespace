@@ -2,7 +2,7 @@ import { withDeadline } from "../../../composition/lifecycle";
 import type {
   AgenticHostOperations,
   AgentSessionSummary,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import type { SpatialCandidateCorpusMonitor } from "./spatialCandidateCorpus";
 
 type SessionWorkspace = Pick<

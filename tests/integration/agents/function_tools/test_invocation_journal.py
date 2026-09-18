@@ -49,12 +49,12 @@ from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerR
 from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from tests.contract.tools.test_binding_authority import (
+from tests.contract.tools.agent.test_binding_authority import (
     model_scope,
     tool_scope,
     typed_binding_payload,
 )
-from tests.contract.tools.test_run_approvals import (
+from tests.contract.tools.agent.test_run_approvals import (
     DEADLINE,
     ISSUED,
     NOW,

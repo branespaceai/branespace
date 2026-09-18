@@ -18,24 +18,24 @@ from branespace.data_layer.sqlite.authorizations.publications import (
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     POINTER_SCHEMA_ID,
     OAuthCredentialValidation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
-    effect_event,
-    trace_record,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
-    OPERATION_SETTLED_EVENT,
-    operation_settled_event,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
     OAuthRefreshValidation,
     maintenance_scope,
     refresh_grant_key,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+    effect_event,
+    trace_record,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+    OPERATION_SETTLED_EVENT,
+    operation_settled_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,
 )
 

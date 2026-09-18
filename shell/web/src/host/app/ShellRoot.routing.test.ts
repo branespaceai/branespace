@@ -9,7 +9,7 @@ import type {
   ManagedRuntimeReconciler,
   PluginLifecycleMutationOptions,
   PluginLifecycleMutationResult,
-} from "../../contracts/pluginLifecycle";
+} from "../../contracts/plugins/pluginLifecycle";
 
 vi.mock("../../bridge/operational/statusClient", () => ({
   fetchKernelStatus: vi.fn(async () => ({ healthy: true, checks: [] })),

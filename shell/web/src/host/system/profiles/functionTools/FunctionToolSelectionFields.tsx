@@ -2,7 +2,7 @@ import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
 import type {
   FunctionToolOption,
   FunctionToolOptions,
-} from "../../../../contracts/functionTools";
+} from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolConnectionLabel, SelectedFunctionCatalog } from "./FunctionToolCatalogPicker";
 import { ProfileFieldLabel } from "../configuration/ProfileWizard";
 

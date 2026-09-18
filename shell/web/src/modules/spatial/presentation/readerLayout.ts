@@ -1,4 +1,4 @@
-import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/spatial";
+import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
 import {
   placeReaderSemanticArtifact,
   readerArtifactClusterTransform,

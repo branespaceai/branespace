@@ -12,7 +12,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataRequest,
     OAuthPublicMetadataResult,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import bounded_value
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    bounded_value,
+)
 
 from ._private import _PrivateValue
 from .client_setup import (
@@ -117,7 +119,7 @@ class OAuthPrivateBrowserParameters(_PrivateValue):
     __slots__ = ("_request", "_parameters", "_lock")
 
     def __init__(self, request: OAuthBrowserLaunchRequest, *, parameters):
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
             bounded_value,
             record,
         )

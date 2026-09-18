@@ -3,8 +3,8 @@ import { createSignal } from "solid-js";
 import { afterEach, expect, test, vi } from "vitest";
 import { SystemSkillsPanel } from "./SystemSkillsPanel";
 import { decodeSkillText, encodeSkillBytes } from "../../../bridge/agents/skillsClient";
-import type { SkillDescriptor } from "../../../contracts/skills";
-import type { PluginInventory } from "../../../contracts/pluginSystem";
+import type { SkillDescriptor } from "../../../contracts/agents/skills";
+import type { PluginInventory } from "../../../contracts/plugins/pluginSystem";
 
 let dispose: (() => void) | undefined;
 afterEach(() => { dispose?.(); document.body.replaceChildren(); });

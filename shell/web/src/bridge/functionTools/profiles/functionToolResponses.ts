@@ -10,7 +10,7 @@ import {
   type FunctionToolProfile,
   type FunctionToolProfileMutation,
   type FunctionToolProfilePage,
-} from "../../../contracts/functionTools";
+} from "../../../contracts/functionTools/functionTools";
 import {
   requireArray,
   requireBoolean,

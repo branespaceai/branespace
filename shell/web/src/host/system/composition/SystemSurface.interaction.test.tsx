@@ -11,27 +11,27 @@ import {
 import type {
   AgenticHostOperations,
   ModelOptionCatalog,
-} from "../../../contracts/agentic";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+} from "../../../contracts/agents/agentic";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 import type {
   ManagedRuntimeReconciler,
   PluginLifecycleOperations,
-} from "../../../contracts/pluginLifecycle";
+} from "../../../contracts/plugins/pluginLifecycle";
 import type {
   DomainRecordAuthority,
   DomainRecordAuthorityOperations,
-} from "../../../contracts/domainRecordAuthorities";
+} from "../../../contracts/records/domainRecordAuthorities";
 import type {
   PluginSettingsList,
   PluginSettingsOperations,
   PluginSettingsSnapshot,
-} from "../../../contracts/pluginSettings";
-import type { OnboardingOperations } from "../../../contracts/onboarding";
-import type { PluginInventory } from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSettings";
+import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
+import type { PluginInventory } from "../../../contracts/plugins/pluginSystem";
 import { SystemSurface } from "./SystemSurface";
 import type { SystemSectionRequest } from "./SystemSurface";
-import type { FunctionToolProfileOperations } from "../../../contracts/functionTools";
-import type { FunctionToolGrantOperations } from "../../../contracts/functionToolGrants";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
 
 const PLUGIN_ID = "ai.branespace.example";

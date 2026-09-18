@@ -25,10 +25,10 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_use import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
     recipient_acceptance,
     resource_commitments,
     resource_use_fences,

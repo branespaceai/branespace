@@ -8,7 +8,7 @@ import {
   type DomainRecordAuthorityList,
   type DomainRecordAuthorityMode,
   type DomainRecordAuthorityOperations,
-} from "../../contracts/domainRecordAuthorities";
+} from "../../contracts/records/domainRecordAuthorities";
 
 const MAX_RESPONSE_BYTES = 524_288;
 const MAX_AUTHORITIES = 128;

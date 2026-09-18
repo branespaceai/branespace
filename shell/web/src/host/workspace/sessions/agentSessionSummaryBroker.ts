@@ -1,5 +1,5 @@
 import type { Disposable } from "../../../composition/contracts";
-import type { AgentSessionSummary } from "../../../contracts/agentic";
+import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 
 export type AgentSessionSummaryListener = (
   summary: AgentSessionSummary | undefined,

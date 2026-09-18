@@ -16,7 +16,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataDocument,
     canonical_oauth_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     OAuthMetadataHttpResponse,
     OAuthPrivateMetadataResult,

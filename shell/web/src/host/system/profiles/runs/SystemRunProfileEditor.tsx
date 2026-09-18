@@ -8,8 +8,8 @@ import {
 } from "../catalog/SystemProfilePresentation";
 import type { RunFamily } from "./SystemRunProfilesPanel";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
-import type { SequentialCompositionPreset } from "../../../../contracts/onboarding";
-import type { AgentToolSelection } from "../../../../contracts/functionTools";
+import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import type { AgentToolSelection } from "../../../../contracts/functionTools/functionTools";
 import { AgentToolsFields, type AgentToolsDraft } from "../configuration/AgentToolsFields";
 import { UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import {

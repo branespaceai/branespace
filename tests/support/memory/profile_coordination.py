@@ -31,7 +31,7 @@ from branespace.app.services.memory.operation_coordination.active_generation.pla
     _admit_memory_observe_profile_plan,
     _admit_memory_recall_profile_plan,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _prepare_memory_profile_plan_coordinations,
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,

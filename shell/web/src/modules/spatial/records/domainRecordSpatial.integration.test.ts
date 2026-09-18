@@ -42,12 +42,12 @@ import type {
   ExtensionContribution,
   FrontendModuleContext,
 } from "../../../composition/contracts";
-import type { DomainRecordOperations } from "../../../contracts/domainRecords";
+import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
 import type {
   AgenticSpatialSurfaceV3,
   SpatialSemanticRecordOperations,
-} from "../../../contracts/spatial";
-import { SpatialRelevanceQueryError } from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
+import { SpatialRelevanceQueryError } from "../../../contracts/relevance/spatial";
 import { createSpatialModule } from "../workspace/module";
 
 const disposables: Disposable[] = [];

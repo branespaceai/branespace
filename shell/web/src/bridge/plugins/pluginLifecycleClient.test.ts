@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { PluginLifecycleProjection } from "../../contracts/pluginSystem";
+import type { PluginLifecycleProjection } from "../../contracts/plugins/pluginSystem";
 import { createPluginLifecycleOperations } from "./pluginLifecycleClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 

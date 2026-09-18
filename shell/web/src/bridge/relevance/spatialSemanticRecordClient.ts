@@ -11,7 +11,7 @@ import {
   type SpatialSemanticRecordOperations,
   type SpatialSemanticRecordPagedQueryOptions,
   type SpatialSemanticRecordQueryOptions,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 262_144;

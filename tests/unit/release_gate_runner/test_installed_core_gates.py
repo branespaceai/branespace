@@ -10,7 +10,7 @@ from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from tests.unit.release.test_direct_gate_runner import (
+from tests.unit.release_gate_runner.test_direct_gate_runner import (
     OTHER_PINS,
     PIN,
     _evidence_contents,
@@ -20,9 +20,9 @@ from tests.unit.release.test_direct_gate_runner import (
 from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import InputSnapshot, digest
+from tools.release_gate_runner.gates import run_direct_acceptance_gate
 from tools.release_gate_runner.publication import pending_name_for, target_name_for
 from tools.release_support import external_tests
-from tools.release_support.gates import run_direct_acceptance_gate
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 GATE_ID = "cli_sigint"
@@ -135,7 +135,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                     run_process=run,
                 ),
                 patch(
-                    "tools.release_support.gates.qualified_dev_environment",
+                    "tools.release_gate_runner.gates.qualified_dev_environment",
                     authority_context,
                 ),
             ):
@@ -192,25 +192,25 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.sanitized_environment",
+                    "tools.release_gate_runner.gates.sanitized_environment",
                     return_value=base_environment,
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.require_repositories_current",
+                    "tools.release_gate_runner.gates.require_repositories_current",
                     repository_current,
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.require_repository_pin",
+                    "tools.release_gate_runner.gates.require_repository_pin",
                     checkout_current,
                 )
             )
             materialize = patches.enter_context(
                 patch(
-                    "tools.release_support.gates.materialize_pinned_checkout",
+                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
                     side_effect=lambda _source, *, role, **_kwargs: materialized[role],
                 )
             )
@@ -338,7 +338,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             materialize_mock = patches.enter_context(
                 patch(
-                    "tools.release_support.gates.materialize_pinned_checkout",
+                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
                     side_effect=materialize,
                 )
             )
@@ -395,13 +395,13 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.materialize_pinned_checkout",
+                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
                     side_effect=lambda _source, *, role, **_kwargs: materialized[role],
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.require_repository_pin",
+                    "tools.release_gate_runner.gates.require_repository_pin",
                     side_effect=require_checkout_current,
                 )
             )
@@ -437,40 +437,40 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
             patches = _patched_runner(fixture.snapshot, run_process=run)
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.sanitized_environment",
+                    "tools.release_gate_runner.gates.sanitized_environment",
                     return_value=base_environment,
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.require_repositories_current",
+                    "tools.release_gate_runner.gates.require_repositories_current",
                     repository_current,
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.require_repository_pin",
+                    "tools.release_gate_runner.gates.require_repository_pin",
                     checkout_current,
                 )
             )
             materialize = patches.enter_context(
                 patch(
-                    "tools.release_support.gates.materialize_pinned_checkout",
+                    "tools.release_gate_runner.gates.materialize_pinned_checkout",
                     side_effect=lambda _source, *, role, **_kwargs: materialized[role],
                 )
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.inspect_core_artifacts",
+                    "tools.release_gate_runner.gates.inspect_core_artifacts",
                     return_value=Mock(),
                 )
             )
             patches.enter_context(
-                patch("tools.release_support.gates.validate_core_artifacts_current")
+                patch("tools.release_gate_runner.gates.validate_core_artifacts_current")
             )
             patches.enter_context(
                 patch(
-                    "tools.release_support.gates.request_loopback_json",
+                    "tools.release_gate_runner.gates.request_loopback_json",
                     return_value=Mock(value={"models": []}),
                 )
             )
@@ -795,20 +795,20 @@ def _installed_runner_patches(
     stack = _patched_runner(fixture.snapshot, run_process=run_process)
     stack.enter_context(
         patch(
-            "tools.release_support.gates.inspect_core_artifacts",
+            "tools.release_gate_runner.gates.inspect_core_artifacts",
             return_value=Mock(),
         )
     )
-    stack.enter_context(patch("tools.release_support.gates.validate_core_artifacts_current"))
+    stack.enter_context(patch("tools.release_gate_runner.gates.validate_core_artifacts_current"))
     stack.enter_context(
         patch(
-            "tools.release_support.gates.qualified_dev_environment",
+            "tools.release_gate_runner.gates.qualified_dev_environment",
             return_value=_yield_once(authority),
         )
     )
     stack.enter_context(
         patch(
-            "tools.release_support.gates.qualified_artifact_dev_environment",
+            "tools.release_gate_runner.gates.qualified_artifact_dev_environment",
             side_effect=installed_context,
         )
     )

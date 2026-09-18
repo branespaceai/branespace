@@ -1,5 +1,5 @@
-import type { AgentRunAuthorityGrantKind, AgentSessionExecutionProfile, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput, ModelOption, ProviderAccountModel } from "../../../contracts/agentic";
-import type { SequentialCompositionPreset, SequentialCompositionPresetV2, SequentialCompositionPresetV3, SequentialCompositionPresetV4, SequentialCompositionPresetV5 } from "../../../contracts/onboarding";
+import type { AgentRunAuthorityGrantKind, AgentSessionExecutionProfile, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput, ModelOption, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { SequentialCompositionPreset, SequentialCompositionPresetV2, SequentialCompositionPresetV3, SequentialCompositionPresetV4, SequentialCompositionPresetV5 } from "../../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { clearNode, element } from "../workspace/view";

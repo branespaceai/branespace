@@ -7,12 +7,12 @@ import {
 } from "./relevanceSemanticRecordClient";
 import { parseFederation } from "./relevanceSemanticRecordProtocol";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { DomainRecordOperations } from "../../contracts/domainRecords";
+import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
 import type {
   DomainRecordAuthorityKind,
   DomainRecordAuthorityOperations,
-} from "../../contracts/domainRecordAuthorities";
-import { SpatialRelevanceQueryError } from "../../contracts/spatial";
+} from "../../contracts/records/domainRecordAuthorities";
+import { SpatialRelevanceQueryError } from "../../contracts/relevance/spatial";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const TURN_ID = "22222222-2222-4222-8222-222222222222";

@@ -1,5 +1,5 @@
 import { ApiClientError } from "../../../bridge/transport/apiClient";
-import type { JsonValue } from "../../../contracts/pluginSettings";
+import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 
 const MAX_DRAFT_BYTES = 65_536;
 

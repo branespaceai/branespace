@@ -1,6 +1,13 @@
 """Pure fixed OAuth contracts; import grants no effect or credential authority."""
 
-from ._adapters import (
+from ._authorization.client_setup import (
+    OAUTH_CLIENT_SETUP,
+    OAuthClientSetup,
+    OAuthClientSetupProof,
+    OAuthClientSetupRequest,
+    OAuthClientSetupResponse,
+)
+from ._discovery.adapters import (
     OAUTH_PUBLIC_METADATA_ADAPTER_SCHEMA_ID,
     OAUTH_PUBLIC_METADATA_MEMBRANE,
     OAUTH_PUBLIC_METADATA_MEMBRANE_DIGEST,
@@ -14,15 +21,22 @@ from ._adapters import (
     OAuthPublicMetadataAdapter,
     oauth_metadata_runtime_contribution_digest,
 )
-from ._approvals import OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID, OAuthMetadataDiscoveryApproval
-from ._client_setup import (
-    OAUTH_CLIENT_SETUP,
-    OAuthClientSetup,
-    OAuthClientSetupProof,
-    OAuthClientSetupRequest,
-    OAuthClientSetupResponse,
+from ._discovery.approvals import (
+    OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID,
+    OAuthMetadataDiscoveryApproval,
 )
-from ._effects import (
+from ._discovery.metadata import (
+    OAuthPublicMetadataDocument,
+    OAuthPublicMetadataRequest,
+    OAuthPublicMetadataResult,
+    oauth_metadata_candidate_uri,
+    validate_oauth_metadata_result,
+)
+from ._operation_records.operations import (
+    OAUTH_OPERATION_RECORD_SCHEMA_ID,
+    OAuthAuthorizationOperation,
+)
+from ._protocol.effects import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,
     OAUTH_CODE_EXCHANGE,
@@ -39,21 +53,13 @@ from ._effects import (
     OAuthTokenRefreshRequest,
     OAuthTokenRefreshResponse,
 )
-from ._endpoints import (
+from ._protocol.endpoints import (
     canonical_oauth_endpoint,
     canonical_oauth_issuer,
     oauth_resource_matches_endpoint,
 )
-from ._metadata import (
-    OAuthPublicMetadataDocument,
-    OAuthPublicMetadataRequest,
-    OAuthPublicMetadataResult,
-    oauth_metadata_candidate_uri,
-    validate_oauth_metadata_result,
-)
-from ._operations import OAUTH_OPERATION_RECORD_SCHEMA_ID, OAuthAuthorizationOperation
-from ._profile import STANDARD_OAUTH_AUTHORIZATION_PROFILE, OAuthAuthorizationProfile
-from ._protected_resource import (
+from ._protocol.profile import STANDARD_OAUTH_AUTHORIZATION_PROFILE, OAuthAuthorizationProfile
+from ._protocol.protected_resource import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL,
     OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST,
@@ -65,21 +71,21 @@ from ._protected_resource import (
     protected_resource_request_commitment,
     require_protected_resource_target,
 )
-from ._registration import (
+from ._protocol.registration import (
     OAUTH_CLIENT_REGISTRATION_DECLARATION_SCHEMA_ID,
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
     OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
     OAuthClientRegistration,
     OAuthClientRegistrationDeclaration,
 )
-from ._resource_bindings import OAuthEndpointProjection
-from ._selections import (
+from ._protocol.resource_bindings import OAuthEndpointProjection
+from ._protocol.selections import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
     OAuthClientRegistrationSelection,
 )
-from ._values import OAuthContractValidationError
-from ._web_proof import OAUTH_WEB_PROOF_SCHEMA_ID, OAuthWebPresenterProof
+from ._protocol.values import OAuthContractValidationError
+from ._protocol.web_proof import OAUTH_WEB_PROOF_SCHEMA_ID, OAuthWebPresenterProof
 
 __all__ = (
     "OAUTH_CLIENT_SETUP",

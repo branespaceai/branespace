@@ -1,4 +1,4 @@
-import type { AgentSessionView } from "../../../contracts/agentic";
+import type { AgentSessionView } from "../../../contracts/agents/agentic";
 import { setMessageActionState, writeClipboardText } from "../artifacts/browserActions";
 interface MessageActionsOptions {
   readonly viewId: string;

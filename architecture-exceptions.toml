@@ -26,22 +26,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "tests/integration/extensions/authorization"
-ceiling = 19
-owner = "ADR-160"
-reason = "Keep actual direct OAuth invocation journal and resource-use scenarios separate from registration, callback, refresh, publication and disconnect tests."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/plugin_api/contracts/connection_authorization_oauth_v1"
-ceiling = 26
-owner = "ADR-160"
-reason = "Keep exact direct-resource invocation commitments separate from the existing registration, refresh, credential and dispatch records. All declarations are pure and expose no credential or invocation authority."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "tests/integration/agents/function_tools"
 ceiling = 19
 owner = "ADR-159/ADR-160"
@@ -54,14 +38,6 @@ path = "branespace/app/services/connections"
 ceiling = 19
 owner = "ADR-074/ADR-159/ADR-160"
 reason = "Keep exact static catalog and tool credential release, and their distinct reflection transaction semantics, separate from one-call provider contexts, discovery, recipient review, and ordinary connection management. The two concrete host network policies share only the unchanged pure public-IP classifier; their admission, DNS and transports remain separate. Catalog reflection permits rejection; a dispatched tool remains uncertain. These are host-only custody compositions, with no shared vault or plugin-facing resolver."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/integration/extensions/mcp_gateway"
-ceiling = 18
-owner = "ADR-159/ADR-160"
-reason = "Keep real controlling-terminal client/catalog setup coverage separate from signed recipient, reflection and gateway transport tests."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -118,14 +94,6 @@ path = "branespace/app/runtime"
 ceiling = 36
 owner = "ADR-126/ADR-129/ADR-160/ADR-162"
 reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration terminal review, separate one-use public-metadata and typed-resource HTTPS adapters with shared pinned TLS, and cooperative host writer lock, and ADR-162's installed-runtime control protocol separate. OAuth DNS/TLS/HTTP and owner liveness grant no effect authority."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tools/web_shell_acceptance_phases"
-ceiling = 32
-owner = "ADR-126/ADR-134/ADR-140"
-reason = "Keep the 13 exact Web Shell acceptance rows and their bounded runtime, accessibility, privacy, Agentic, Spatial, lifecycle, and evidence helpers as one auditable leaf package while preserving stable phase identities and digest-bound source paths."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -265,24 +233,16 @@ reason = "Keep independently runnable ADR-123 worker proofs alongside focused AD
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "tests/unit/release"
-ceiling = 50
-owner = "ADR-125/ADR-126/ADR-140"
-reason = "Keep Core release qualification, Web Shell acceptance, artifact, legal, browser-custody, privacy, and exact direct-gate conformance as one cohesive leaf test package without renaming established test identities during release convergence."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release/four_role_fixtures.py"
-ceiling = 1033
+path = "tests/unit/release/four_role/four_role_fixtures.py"
+ceiling = 1032
 owner = "ADR-140"
 reason = "Keep the eight independently pinned Core and plugin fixture coordinates, including the non-live OpenAI and spatial lexical providers, with their shared release materialization and terminal-custody proof while repository extraction stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release/test_direct_gate_runner.py"
+path = "tests/unit/release_gate_runner/test_direct_gate_runner.py"
 ceiling = 1180
 owner = "ADR-125"
 reason = "Keep direct-gate coordinate, installed-Core custody, repository-verifier environment suppression, process supervision, and transactional publication adversarial proofs together while the 48-gate release registry stabilizes."
@@ -290,7 +250,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release/test_four_role_acceptance.py"
+path = "tests/unit/release/four_role/test_four_role_acceptance.py"
 ceiling = 1039
 owner = "ADR-136/ADR-140"
 reason = "Keep the existing runtime-role acceptance and exact provider-snapshot proof together while its selected live topology spans the independently pinned Core, Ollama, public-text-filter, Agentic Engine, Memory, and macOS-computer repositories."
@@ -298,7 +258,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release/test_lock_creation.py"
+path = "tests/unit/release/compatibility/test_lock_creation.py"
 ceiling = 1115
 owner = "ADR-140"
 reason = "Keep the exact eight-repository lock capture, provider-snapshot provenance correlation, clean-pin enforcement, source-coordinate propagation, and catalog derivation adversarial matrix together during repository extraction."
@@ -306,7 +266,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release/test_release_tool.py"
+path = "tests/unit/release/core/test_release_tool.py"
 ceiling = 1029
 owner = "ADR-140"
 reason = "Keep the release CLI coordinate-propagation proof together while carrying the independently pinned Ollama, non-live OpenAI, public-text-filter, and spatial lexical provider sources through every release command."
@@ -466,7 +426,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/styles/onboarding.css"
+path = "shell/web/src/styles/setup/onboarding.css"
 ceiling = 1037
 owner = "ADR-133/ADR-146"
 reason = "Keep the first-run workflow, standard Agentic foundation, provider configuration, model and tool selection, progress, recovery, and responsive onboarding cascade together until its stabilized visual states can be split without changing precedence."
@@ -474,7 +434,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/styles/registry.css"
+path = "shell/web/src/styles/setup/registry.css"
 ceiling = 1048
 owner = "ADR-129"
 reason = "Keep registry source inventory, recommendation, add and remove, confirmation, status, error, and responsive rules together until the first registry-management cascade can be split without changing precedence."
@@ -482,7 +442,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/styles/system-profiles.css"
+path = "shell/web/src/styles/system/system-profiles.css"
 ceiling = 1206
 owner = "ADR-135"
 reason = "Keep the model, embedding, and sequential preset inventory, builder, editor, capability, default, delete, and responsive rules together until the stabilized cascade can be split without changing precedence."
@@ -651,7 +611,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/styles/workspace.css"
+path = "shell/web/src/styles/workspace/workspace.css"
 ceiling = 1141
 owner = "ADR-126/ADR-134/ADR-140/ADR-153/ADR-162"
 reason = "Keep trusted Shell workspace, tab overflow, conversation and semantic split layout, installed-view framing, transient authority locking, responsive behavior, and theme rules together until the workspace cascade stabilizes."
@@ -738,14 +698,6 @@ reason = "Keep onboarding generation, standard Agentic foundation including the 
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "tests/architecture/repository"
-ceiling = 20
-owner = "ADR-163/ADR-165/ADR-166/ADR-167"
-reason = "Keep the accepted restart-stable computer-selection ADR's structural proof beside the repository's existing decision-spine and architecture-policy checks without merging independently governed assertions. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners. Shared feedback ownership has an independent reciprocal ADR check. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/plugin_runtime/computer_mount_state.py"
 ceiling = 1054
@@ -799,14 +751,6 @@ path = "branespace/kernel/domain/agent_tools"
 ceiling = 20
 owner = "ADR-159"
 reason = "Keep deterministic consent, invocation and response-construction identity contracts separate. The new closed host roles enforce initial approval and source/sink identity without moving operator or transport behavior into the kernel."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/contract/tools"
-ceiling = 17
-owner = "ADR-159/ADR-160"
-reason = "Keep exact typed-read authority and finite/remembered approval contract tests separate from model exchanges, bindings and dynamic argument schemas."
 review_by = 2026-10-31
 
 [[exceptions]]

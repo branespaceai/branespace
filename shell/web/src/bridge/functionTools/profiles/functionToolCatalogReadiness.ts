@@ -1,12 +1,12 @@
 import {
   FunctionToolCatalogReadinessError,
   type FunctionToolGrantOperations,
-} from "../../../contracts/functionToolGrants";
+} from "../../../contracts/functionTools/functionToolGrants";
 import {
   RemoteToolMutationError,
   type RemoteCatalogOperation,
   type RemoteTarget,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
 import {
   functionToolOpaqueId,

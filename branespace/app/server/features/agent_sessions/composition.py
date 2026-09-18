@@ -51,7 +51,7 @@ from branespace.kernel.domain.agents.session_turns import (
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_none,
 )
-from branespace.surfaces.http.features.agent_runs.contracts import (
+from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
     AgentRunCommand,
     AgentRunCommandProjection,
 )

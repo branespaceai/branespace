@@ -1,9 +1,9 @@
 import type {
   AgentSessionTurn,
   AgentSessionView,
-} from "../src/contracts/agentic";
-import type { FunctionToolReceiptPage } from "../src/contracts/functionToolReceipts";
-import { TEXT_FUNCTION_TOOLS } from "../src/contracts/functionTools";
+} from "../src/contracts/agents/agentic";
+import type { FunctionToolReceiptPage } from "../src/contracts/functionTools/functionToolReceipts";
+import { TEXT_FUNCTION_TOOLS } from "../src/contracts/functionTools/functionTools";
 
 export const receiptId = (n: number) =>
   `${String(n).padStart(8, "0")}-0000-4000-8000-000000000001`;

@@ -10,11 +10,16 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
+    OAuthRefreshEffect,
+    maintenance_scope,
+    refresh_grant_key,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
     effect_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
     OPERATION_STAGED_EVENT,
@@ -22,11 +27,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_settled_event,
     operation_staged_event,
     replay_operation_event,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
-    OAuthRefreshEffect,
-    maintenance_scope,
-    refresh_grant_key,
 )
 
 from .ceremony_records import _LIFECYCLE, AuthorizationCeremonyConflict, operation_authority

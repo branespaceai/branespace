@@ -1,12 +1,12 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { type ConnectionRecord } from "../../../contracts/connections";
-import type { OAuthAuthorizationStatus } from "../../../contracts/oauthConnections";
+import { type ConnectionRecord } from "../../../contracts/connections/connections";
+import type { OAuthAuthorizationStatus } from "../../../contracts/connections/oauthConnections";
 import {
   RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogLatest, type RemoteCatalogOperation,
   type RemoteClientSelection, type RemoteSource, type RemoteTarget, type RemoteToolOperations,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import { RemoteToolSetup } from "./RemoteToolSetup";
 
 const CONNECTION = `conn_${"a".repeat(32)}`;

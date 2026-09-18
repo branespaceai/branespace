@@ -7,7 +7,7 @@ import type {
   PluginViewRecordOperation,
   PluginViewTypeCatalog,
   PluginViewTypeDescriptor,
-} from "../../contracts/pluginViews";
+} from "../../contracts/plugins/pluginViews";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 8 * 1_024 * 1_024;

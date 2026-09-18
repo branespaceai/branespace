@@ -22,7 +22,7 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
 )
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from tests.contract.tools.test_run_approvals import DEADLINE, ISSUED, NOW, OTHER_IDENTITY
+from tests.contract.tools.agent.test_run_approvals import DEADLINE, ISSUED, NOW, OTHER_IDENTITY
 from tests.integration.agents.function_tools import test_operation_approval_store as store_fixture
 
 KEY = b"k" * 32

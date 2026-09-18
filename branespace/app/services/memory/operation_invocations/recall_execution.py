@@ -31,6 +31,9 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_databases.database_facets import (
     _classify_memory_recall_database_snapshot,
     _open_memory_operation_database_facet,
@@ -39,9 +42,6 @@ from branespace.app.services.memory.operation_databases.database_facets import (
 from branespace.app.services.memory.operation_databases.profile_database_facets import (
     _open_memory_profile_operation_database_facet,
     _prepare_memory_recall_profile_database_facet,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _close_escaped_callable_result,

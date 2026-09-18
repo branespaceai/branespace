@@ -15,7 +15,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/permissionGrantAudit.ts",
+            "contracts/permissions/permissionGrantAudit.ts",
         )
         response_interface_match = re.search(
             r"export interface PermissionGrantAuditResponse \{(?P<body>.*?)\n\}",
@@ -185,7 +185,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/permissionRecovery.ts",
+            "contracts/permissions/permissionRecovery.ts",
         )
         response_interface_match = re.search(
             r"export interface PermissionRecoveryResponse \{(?P<body>.*?)\n\}",
@@ -312,7 +312,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/permissionPromptability.ts",
+            "contracts/permissions/permissionPromptability.ts",
         )
         response_interface_match = re.search(
             r"export interface PermissionPromptabilityResponse \{(?P<body>.*?)\n\}",
@@ -515,7 +515,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         contract_source = shell_web_required_source(
             sources,
-            "contracts/permissionDecision.ts",
+            "contracts/permissions/permissionDecision.ts",
         )
         response_interface_match = re.search(
             r"export interface PermissionDecisionResponse \{(?P<body>.*?)\n\}",

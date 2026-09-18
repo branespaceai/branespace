@@ -1,6 +1,6 @@
 import { For, Show, type Accessor, type Component } from "solid-js";
 import type { FrontendViewSnapshot } from "../../../composition/contracts";
-import type { AgentSessionSummary } from "../../../contracts/agentic";
+import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import {
   PluginViewInfo,
   type PluginWorkspaceViewInstance,

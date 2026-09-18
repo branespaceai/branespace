@@ -1,9 +1,9 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, expect, vi } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, SESSION_ID, completedTurnForSession } from "../interactionFixtures/sessions.test.fixture";
-import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agentic";
+import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import { waitForAbort, waitFor, waitForElement } from "../interactionFixtures/browser.test.fixture";
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import type { AgenticModuleBindings } from "../workspace/module";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();

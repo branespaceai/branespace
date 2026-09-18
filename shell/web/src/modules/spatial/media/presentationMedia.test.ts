@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type {
   AgenticSpatialSurfaceV3,
   SpatialSemanticMessagePresentation,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "./presentationMedia";
 import type { SpatialMediaTarget } from "./types";
 

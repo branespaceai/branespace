@@ -18,7 +18,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataRequest,
     validate_oauth_metadata_result,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    digest,
+)
 
 
 def _invalid():

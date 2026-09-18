@@ -21,15 +21,15 @@ from branespace.app.services.memory.operation_contracts.observations import (
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+)
 from branespace.app.services.memory.operation_invocations.fanout_validation import (
     _validate_profile_structural_inputs,
     _validated_observe_invocation_result,
 )
 from branespace.app.services.memory.operation_invocations.observe_execution import (
     _invoke_memory_observe_profile_participant,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore

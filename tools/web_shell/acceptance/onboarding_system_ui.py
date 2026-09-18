@@ -1,0 +1,675 @@
+"""Typed product-UI driver used only by the Onboarding and System rows."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from tools.web_shell.acceptance.onboarding_system_fixture import ControlledRegistry
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness.browser import (
+    BrowserPhase,
+    require_scrubbed_url,
+)
+from tools.web_shell.runtime_harness.runtime import TrustedLaunch
+from tools.web_shell_browser_support.web_shell_browser import (
+    WebDriverElement,
+    WebDriverProtocolError,
+)
+
+UI_WAIT_SECONDS = 18.0
+_POLL_SECONDS = 0.05
+_PLUGIN_ID = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+_REVISION = re.compile(r"(?:rev_[0-9a-f]{32}|[A-Za-z0-9._:-]{1,255})")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_VISIBLE_PANEL = ".onboarding__panel:not([hidden])"
+
+_VISIBLE_ELEMENT_SCRIPT = "".join(
+    (
+        "const matches=Array.from(document.querySelectorAll(arguments[0]));",
+        "return matches.find(item=>!item.hidden&&!item.closest('[hidden]')",
+        "&&getComputedStyle(item).display!=='none'",
+        "&&getComputedStyle(item).visibility!=='hidden')??null;",
+    )
+)
+_TEXT_BUTTON_SCRIPT = "".join(
+    (
+        "const root=document.querySelector(arguments[0]);if(!root)return null;",
+        "const normalize=value=>(value??'').replace(/\\s+/gu,' ').trim();",
+        "return Array.from(root.querySelectorAll('button')).find(item=>",
+        "!item.disabled&&!item.hidden&&!item.closest('[hidden]')",
+        "&&normalize(item.textContent)===arguments[1])??null;",
+    )
+)
+_TEXT_PREFIX_BUTTON_SCRIPT = "".join(
+    (
+        "const root=document.querySelector(arguments[0]);if(!root)return null;",
+        "const normalize=value=>(value??'').replace(/\\s+/gu,' ').trim();",
+        "return Array.from(root.querySelectorAll('button')).find(item=>",
+        "!item.disabled&&!item.hidden&&!item.closest('[hidden]')",
+        "&&normalize(item.textContent).startsWith(arguments[1]))??null;",
+    )
+)
+_SET_VALUE_SCRIPT = "".join(
+    (
+        "const item=arguments[0],value=arguments[1];",
+        "if(!(item instanceof HTMLInputElement||item instanceof HTMLTextAreaElement))return false;",
+        "const prototype=item instanceof HTMLTextAreaElement",
+        "?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;",
+        "const setter=Object.getOwnPropertyDescriptor(prototype,'value')?.set;",
+        "if(!setter)return false;setter.call(item,value);",
+        "item.dispatchEvent(new InputEvent('input',{bubbles:true,data:value}));",
+        "return item.value===value;",
+    )
+)
+_SET_SELECT_SCRIPT = "".join(
+    (
+        "const item=arguments[0],value=arguments[1];",
+        "if(!(item instanceof HTMLSelectElement)||",
+        "!Array.from(item.options).some(option=>option.value===value))return false;",
+        "item.value=value;item.dispatchEvent(new Event('change',{bubbles:true}));",
+        "return item.value===value;",
+    )
+)
+_SECRET_ABSENT_SCRIPT = "".join(
+    (
+        "const marker=arguments[0];",
+        "const values=[document.documentElement.textContent??'',document.cookie,",
+        "...Array.from(document.querySelectorAll('input,textarea'),item=>item.value),",
+        "...Object.keys(localStorage),...Object.values(localStorage),",
+        "...Object.keys(sessionStorage),...Object.values(sessionStorage),",
+        "...performance.getEntriesByType('resource').map(item=>item.name)];",
+        "return values.every(value=>typeof value==='string'&&!value.includes(marker));",
+    )
+)
+_FETCH_OBSERVER_SCRIPT = "".join(
+    (
+        "const method=arguments[0],path=arguments[1],ambiguous=arguments[2];",
+        "const previous=window.__branespaceAcceptanceFetch;",
+        "const original=previous?.original??window.fetch.bind(window);",
+        "const state={original,method,path,count:0,ambiguous,triggered:false};",
+        "window.__branespaceAcceptanceFetch=state;",
+        "window.fetch=async function(input,init){",
+        "const request=input instanceof Request?input:null;",
+        "const target=new URL(request?.url??String(input),location.href);",
+        "const actual=String(init?.method??request?.method??'GET').toUpperCase();",
+        "const matched=actual===state.method&&target.pathname===state.path;",
+        "if(matched)state.count+=1;",
+        "const response=await original(input,init);",
+        "if(matched&&state.ambiguous&&!state.triggered){",
+        "state.triggered=true;throw new TypeError('transport outcome is ambiguous');}",
+        "return response;};return true;",
+    )
+)
+_FETCH_COUNT_SCRIPT = "".join(
+    (
+        "const state=window.__branespaceAcceptanceFetch;",
+        "if(!state||state.method!==arguments[0]||state.path!==arguments[1])return -1;",
+        "return state.count;",
+    )
+)
+_CARD_BUTTON_SCRIPT = "".join(
+    (
+        "for(const card of document.querySelectorAll('article.plugin-card')){",
+        "const code=card.querySelector('code');if(code?.textContent?.trim()===arguments[0])",
+        "return card.querySelector('button.plugin-card__open');}return null;",
+    )
+)
+_REGISTRY_FIELD_SCRIPT = "".join(
+    (
+        "const root=document.querySelector('.registry-subdialog');if(!root)return null;",
+        "for(const term of root.querySelectorAll('dt')){",
+        "if(term.textContent?.trim()===arguments[0])",
+        "return term.parentElement?.querySelector('dd')?.textContent?.trim()??null;}",
+        "return null;",
+    )
+)
+_DEFINITION_FIELD_SCRIPT = "".join(
+    (
+        "const root=document.querySelector(arguments[0]);if(!root)return null;",
+        "for(const term of root.querySelectorAll('dt')){",
+        "if(term.textContent?.trim()===arguments[1])",
+        "return term.parentElement?.querySelector('dd')?.textContent?.trim()??null;}",
+        "return null;",
+    )
+)
+_SETTINGS_PLUGIN_ID_SCRIPT = "".join(
+    (
+        "const item=document.querySelector('.settings-plugin-list__item--active');",
+        "const described=item?.getAttribute('aria-describedby');",
+        "return described?document.getElementById(described)?.textContent?.trim()??null:null;",
+    )
+)
+_VISIBLE_BUTTON_FRAGMENT_COUNT_SCRIPT = "".join(
+    (
+        "const root=document.querySelector(arguments[0]);if(!root)return -1;",
+        "const fragment=arguments[1].toLocaleLowerCase();",
+        "return Array.from(root.querySelectorAll('button')).filter(item=>",
+        "!item.hidden&&!item.closest('[hidden]')",
+        "&&(item.textContent??'').toLocaleLowerCase().includes(fragment)).length;",
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OnboardingSelection:
+    inference_model_present: bool
+    embedding_model_present: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LifecycleMetrics:
+    discovered: int
+    installed: int
+    activated: int
+    runtime_loaded: int
+
+
+class ProductUi:
+    """One genuine installed-product projection controlled through W3C Safari."""
+
+    def __init__(self, browser: BrowserPhase) -> None:
+        self.browser = browser
+        self.driver = browser.driver
+
+    def __repr__(self) -> str:
+        return "ProductUi(browser=<private>)"
+
+    def open(self, launch: TrustedLaunch) -> None:
+        self.browser.preflight_origin(launch.origin)
+        self.driver.navigate(launch.url())
+        self.wait_element("[data-shell-surface-host]")
+        require_scrubbed_url(self.browser, origin=launch.origin, path="/")
+
+    def finish_session(self) -> Mapping[str, object]:
+        self.browser.require_storage_postcondition(record_required=True)
+        self.browser.clear_origin_storage()
+        return self.browser.evidence()
+
+    def wait_element(self, selector: str) -> WebDriverElement:
+        return self._wait(
+            lambda: self._visible_element(selector),
+            label="installed product element",
+        )
+
+    def element(self, selector: str) -> WebDriverElement:
+        found = self._visible_element(selector)
+        if found is None:
+            raise WebShellAcceptanceError("installed product element was unavailable")
+        return found
+
+    def click(self, selector: str) -> None:
+        element = self._wait(
+            lambda: self._enabled_element(selector),
+            label="installed product control",
+        )
+        self.driver.click(element)
+
+    def click_text(self, label: str, *, root: str = "body") -> None:
+        button = self._wait(
+            lambda: self._text_button(root, label),
+            label="installed product action",
+        )
+        self.driver.click(button)
+
+    def click_text_prefix(self, label: str, *, root: str = "body") -> None:
+        button = self._wait(
+            lambda: self._text_prefix_button(root, label),
+            label="installed product action",
+        )
+        self.driver.click(button)
+
+    def set_value(self, selector: str, value: str) -> None:
+        if type(value) is not str or len(value.encode("utf-8")) > 65_536:
+            raise WebShellAcceptanceError("installed product input was invalid")
+        element = self.wait_element(selector)
+        changed = self.driver.execute_script(
+            _SET_VALUE_SCRIPT,
+            arguments=(element, value),
+        )
+        if changed is not True or self.value(selector) != value:
+            raise WebShellAcceptanceError("installed product input did not update")
+
+    def set_select(self, selector: str, value: str) -> None:
+        element = self.wait_element(selector)
+        changed = self.driver.execute_script(
+            _SET_SELECT_SCRIPT,
+            arguments=(element, value),
+        )
+        if changed is not True:
+            raise WebShellAcceptanceError("installed product selection did not update")
+
+    def value(self, selector: str) -> str:
+        value = self.driver.element_property(self.wait_element(selector), "value")
+        if type(value) is not str:
+            raise WebShellAcceptanceError("installed product value was invalid")
+        return value
+
+    def text(self, selector: str) -> str:
+        value = self.driver.element_text(self.wait_element(selector))
+        if type(value) is not str:
+            raise WebShellAcceptanceError("installed product text was invalid")
+        return value
+
+    def count(self, selector: str) -> int:
+        value = len(self.driver.find_css_all(selector))
+        if value < 0:
+            raise WebShellAcceptanceError("installed product count was invalid")
+        return value
+
+    def wait_count_at_least(self, selector: str, minimum: int) -> int:
+        if type(minimum) is not int or minimum < 0:
+            raise WebShellAcceptanceError("installed product count bound was invalid")
+        return self._wait(
+            lambda: value if (value := self.count(selector)) >= minimum else None,
+            label="installed product count",
+        )
+
+    def wait_text(self, selector: str, expected: str) -> str:
+        return self._wait(
+            lambda: value if expected in (value := self._optional_text(selector)) else None,
+            label="installed product projection",
+        )
+
+    def wait_value(self, selector: str) -> str:
+        return self._wait(
+            lambda: value if (value := self._optional_value(selector)) else None,
+            label="installed product selection",
+        )
+
+    def wait_hidden(self, selector: str) -> None:
+        self._wait(
+            lambda: True if self._visible_element(selector) is None else None,
+            label="installed product dialog closure",
+        )
+
+    def wait_attribute(
+        self,
+        selector: str,
+        name: str,
+        accepted: frozenset[str],
+    ) -> str:
+        return self._wait(
+            lambda: (
+                value if (value := self._optional_attribute(selector, name)) in accepted else None
+            ),
+            label="installed product state",
+        )
+
+    def require_disabled(self, selector: str, *, disabled: bool) -> None:
+        value = self.driver.element_property(self.wait_element(selector), "disabled")
+        if value is not disabled:
+            raise WebShellAcceptanceError("installed product provider admission changed")
+
+    def configure_fetch_observer(
+        self,
+        *,
+        method: str,
+        path: str,
+        ambiguous_after_response: bool,
+    ) -> None:
+        if (
+            method not in {"GET", "POST", "PUT", "DELETE"}
+            or not path.startswith("/api/")
+            or "?" in path
+            or "#" in path
+        ):
+            raise WebShellAcceptanceError("installed product request observer was invalid")
+        installed = self.driver.execute_script(
+            _FETCH_OBSERVER_SCRIPT,
+            arguments=(method, path, ambiguous_after_response),
+        )
+        if installed is not True:
+            raise WebShellAcceptanceError("installed product request observer failed")
+
+    def request_count(self, *, method: str, path: str) -> int:
+        value = self.driver.execute_script(
+            _FETCH_COUNT_SCRIPT,
+            arguments=(method, path),
+        )
+        if type(value) is not int or value < 0:
+            raise WebShellAcceptanceError("installed product request count was invalid")
+        return value
+
+    def require_secret_absent(self, marker: str) -> None:
+        if type(marker) is not str or not 16 <= len(marker) <= 256:
+            raise WebShellAcceptanceError("secret marker was invalid")
+        result = self.driver.execute_script(_SECRET_ABSENT_SCRIPT, arguments=(marker,))
+        if result is not True:
+            raise WebShellAcceptanceError("onboarding secret remained in the browser view")
+
+    def registry_field(self, label: str) -> str:
+        value = self.driver.execute_script(_REGISTRY_FIELD_SCRIPT, arguments=(label,))
+        if type(value) is not str or not value:
+            raise WebShellAcceptanceError("registry source field was unavailable")
+        return value
+
+    def definition_field(self, root: str, label: str) -> str:
+        value = self._wait(
+            lambda: self._optional_definition_field(root, label),
+            label="installed product definition field",
+        )
+        if type(value) is not str or not value:
+            raise WebShellAcceptanceError("installed product definition field was unavailable")
+        return value
+
+    def wait_definition_field(self, root: str, label: str, expected: str) -> str:
+        return self._wait(
+            lambda: (
+                value
+                if (value := self._optional_definition_field(root, label)) == expected
+                else None
+            ),
+            label="installed product definition field",
+        )
+
+    def selected_settings_plugin_id(self) -> str:
+        value = self.driver.execute_script(_SETTINGS_PLUGIN_ID_SCRIPT)
+        if type(value) is not str or _PLUGIN_ID.fullmatch(value) is None:
+            raise WebShellAcceptanceError("settings plugin identity was unavailable")
+        return value
+
+    def registry_source_id(self) -> str:
+        rows = self.driver.find_css_all(".registry-inventory tbody tr")
+        values = tuple(
+            self.driver.element_attribute(row, "data-registry-source-id") for row in rows
+        )
+        if (
+            len(values) != 1
+            or type(values[0]) is not str
+            or re.fullmatch(r"registry_source_[0-9a-f]{32}", values[0]) is None
+        ):
+            raise WebShellAcceptanceError("registry source identity was unavailable")
+        return values[0]
+
+    def visible_button_fragment_count(self, root: str, fragment: str) -> int:
+        value = self.driver.execute_script(
+            _VISIBLE_BUTTON_FRAGMENT_COUNT_SCRIPT,
+            arguments=(root, fragment),
+        )
+        if type(value) is not int or value < 0:
+            raise WebShellAcceptanceError("installed product action count was invalid")
+        return value
+
+    def open_plugin(self, plugin_id: str) -> None:
+        if _PLUGIN_ID.fullmatch(plugin_id) is None:
+            raise WebShellAcceptanceError("plugin identity was invalid")
+        element = self._wait(
+            lambda: self._card_button(plugin_id),
+            label="plugin lifecycle card",
+        )
+        self.driver.click(element)
+        self.wait_text(".plugin-detail-dialog", plugin_id)
+
+    def registry_revision(self) -> str:
+        value = self.registry_field("Revision")
+        if _REVISION.fullmatch(value) is None:
+            raise WebShellAcceptanceError("registry revision was invalid")
+        return value
+
+    def require_identity_digest(self, selector: str) -> None:
+        if _DIGEST.search(self.text(selector)) is None:
+            raise WebShellAcceptanceError("registry identity digest was unavailable")
+
+    def lifecycle_metrics(self) -> LifecycleMetrics:
+        matches: list[tuple[str, int]] = []
+        for element in self.driver.find_css_all(".system-metric"):
+            text = self.driver.element_text(element)
+            match = re.fullmatch(r"(\d+)\s+(Discovered|Installed|Activated|Runtime loaded)", text)
+            if match is not None:
+                matches.append((match.group(2), int(match.group(1))))
+        values = dict(matches)
+        expected = {"Discovered", "Installed", "Activated", "Runtime loaded"}
+        if (
+            len(matches) != len(expected)
+            or set(values) != expected
+            or any(value < 1 for value in values.values())
+        ):
+            raise WebShellAcceptanceError("System lifecycle metrics were incomplete")
+        return LifecycleMetrics(
+            discovered=values["Discovered"],
+            installed=values["Installed"],
+            activated=values["Activated"],
+            runtime_loaded=values["Runtime loaded"],
+        )
+
+    def active_settings_revision(self) -> str | None:
+        value = self.text(".settings-revision").strip()
+        if value == "new document":
+            return None
+        if _REVISION.fullmatch(value) is None:
+            raise WebShellAcceptanceError("settings revision was invalid")
+        return value
+
+    def _visible_element(self, selector: str) -> WebDriverElement | None:
+        try:
+            value = self.driver.execute_script(
+                _VISIBLE_ELEMENT_SCRIPT,
+                arguments=(selector,),
+            )
+        except WebDriverProtocolError as exc:
+            raise WebShellAcceptanceError("installed product selector failed") from exc
+        if value is None:
+            return None
+        if not isinstance(value, WebDriverElement):
+            raise WebShellAcceptanceError("installed product element result was invalid")
+        return value
+
+    def _text_button(self, root: str, label: str) -> WebDriverElement | None:
+        value = self.driver.execute_script(
+            _TEXT_BUTTON_SCRIPT,
+            arguments=(root, label),
+        )
+        if value is None:
+            return None
+        if not isinstance(value, WebDriverElement):
+            raise WebShellAcceptanceError("installed product action result was invalid")
+        return value
+
+    def _text_prefix_button(self, root: str, label: str) -> WebDriverElement | None:
+        value = self.driver.execute_script(
+            _TEXT_PREFIX_BUTTON_SCRIPT,
+            arguments=(root, label),
+        )
+        if value is None:
+            return None
+        if not isinstance(value, WebDriverElement):
+            raise WebShellAcceptanceError("installed product action result was invalid")
+        return value
+
+    def _card_button(self, plugin_id: str) -> WebDriverElement | None:
+        value = self.driver.execute_script(_CARD_BUTTON_SCRIPT, arguments=(plugin_id,))
+        if value is None:
+            return None
+        if not isinstance(value, WebDriverElement):
+            raise WebShellAcceptanceError("plugin lifecycle action was invalid")
+        return value
+
+    def _optional_definition_field(self, root: str, label: str) -> str | None:
+        value = self.driver.execute_script(
+            _DEFINITION_FIELD_SCRIPT,
+            arguments=(root, label),
+        )
+        if value is None:
+            return None
+        if type(value) is not str or not value:
+            raise WebShellAcceptanceError("installed product definition field was invalid")
+        return value
+
+    def _optional_text(self, selector: str) -> str:
+        element = self._visible_element(selector)
+        return "" if element is None else self.driver.element_text(element)
+
+    def _optional_value(self, selector: str) -> str:
+        element = self._visible_element(selector)
+        if element is None:
+            return ""
+        value = self.driver.element_property(element, "value")
+        if type(value) is not str:
+            raise WebShellAcceptanceError("installed product value was invalid")
+        return value
+
+    def _enabled_element(self, selector: str) -> WebDriverElement | None:
+        element = self._visible_element(selector)
+        if element is None:
+            return None
+        return None if self.driver.element_property(element, "disabled") is True else element
+
+    def _optional_attribute(self, selector: str, name: str) -> str | None:
+        element = self._visible_element(selector)
+        return None if element is None else self.driver.element_attribute(element, name)
+
+    @staticmethod
+    def _wait(factory, *, label: str):
+        deadline = time.monotonic() + UI_WAIT_SECONDS
+        while True:
+            try:
+                value = factory()
+            except WebDriverProtocolError as exc:
+                if exc.error_code not in {"no such element", "stale element reference"}:
+                    raise WebShellAcceptanceError(f"{label} failed") from exc
+                value = None
+            if value is not None:
+                return value
+            if time.monotonic() >= deadline:
+                raise WebShellAcceptanceError(f"{label} timed out")
+            time.sleep(_POLL_SECONDS)
+
+
+def open_system(ui: ProductUi, *, menu_item: str = "All settings") -> None:
+    ui.click('summary[aria-label="Open System menu"]')
+    ui.click(".system-menu__settings > summary")
+    ui.click_text(menu_item, root=".system-menu__popover")
+    ui.wait_element("dialog.system-modal[open]")
+    ui.wait_text(".system-surface", "Branespace Settings")
+
+
+def open_onboarding(ui: ProductUi) -> None:
+    ui.click('summary[aria-label="Open System menu"]')
+    ui.click_text("Onboarding Wizard", root=".system-menu__popover")
+    ui.wait_element("dialog.onboarding[open]")
+
+
+def exercise_registry_probe(ui: ProductUi, registry: ControlledRegistry) -> None:
+    """Prove mount is local and one explicit probe reaches only controlled Core I/O."""
+
+    ui.wait_element("dialog.onboarding[open]")
+    ui.wait_text(".registry-manager--onboarding", "No registry is contacted")
+    registry.require_counts(discovery=0, catalog=0)
+    ui.click('input[name="registry-kind-onboarding"][value="custom"]')
+    ui.set_value(
+        '.registry-manager--onboarding input[type="url"]',
+        registry.origin,
+    )
+    ui.click('.registry-manager--onboarding input[type="checkbox"]')
+    registry.require_counts(discovery=0, catalog=0)
+    ui.click_text("Check registry", root=".registry-manager--onboarding")
+    proof = ui.wait_text(".registry-proof", registry.registry_id)
+    if "Anonymous catalog" not in proof or "yes" not in proof:
+        raise WebShellAcceptanceError("registry anonymous identity proof was incomplete")
+    ui.require_identity_digest(".registry-proof")
+    registry.require_counts(discovery=1, catalog=0)
+    ui.click_text("Close", root="dialog.onboarding")
+    ui.wait_hidden("dialog.onboarding[open]")
+
+
+def configure_local_onboarding(
+    ui: ProductUi,
+    registry: ControlledRegistry,
+    *,
+    exercise_secret_redisplay: bool,
+) -> OnboardingSelection:
+    """Compile independent local inference/embedding defaults through the real UI."""
+
+    ui.wait_element("dialog.onboarding[open]")
+    ui.wait_text(".registry-manager--onboarding", "No registry is contacted")
+    registry.require_counts(discovery=0, catalog=0)
+    ui.click_text(
+        "Continue with local plugin sources only",
+        root=".registry-manager--onboarding",
+    )
+    registry.require_counts(discovery=0, catalog=0)
+    ui.click_text("Next: Inference", root="dialog.onboarding")
+
+    ui.require_disabled('input[name="provider"][value="openai"]', disabled=False)
+    ui.require_disabled('input[name="provider"][value="ollama"]', disabled=False)
+    ui.require_disabled('input[name="provider"][value="anthropic"]', disabled=True)
+    ui.require_disabled('input[name="provider"][value="google"]', disabled=True)
+    ui.click('input[name="provider"][value="ollama"]')
+    ui.click(f"{_VISIBLE_PANEL} button.onboarding__discovery")
+    inference_model = ui.wait_value(f"{_VISIBLE_PANEL} select")
+
+    ui.click_text("Next: Embeddings", root="dialog.onboarding")
+    ui.require_disabled(
+        'input[name="embedding-provider"][value="ollama"]',
+        disabled=False,
+    )
+    ui.require_disabled(
+        'input[name="embedding-provider"][value="anthropic"]',
+        disabled=True,
+    )
+    ui.click('input[name="embedding-provider"][value="ollama"]')
+    embedding_model = ui.wait_value(f"{_VISIBLE_PANEL} select")
+    if not inference_model.strip() or not embedding_model.strip():
+        raise WebShellAcceptanceError("independent onboarding model selection was empty")
+
+    ui.click_text("Next: Review", root="dialog.onboarding")
+    review = ui.wait_text(".onboarding__review-grid", "Inference")
+    if "Embeddings" not in review:
+        raise WebShellAcceptanceError("onboarding role review was conflated")
+    ui.click_text("Finish setup", root="dialog.onboarding")
+    ui.wait_hidden("dialog.onboarding[open]")
+    registry.require_counts(discovery=0, catalog=0)
+
+    if exercise_secret_redisplay:
+        _exercise_secret_redisplay(ui, registry)
+    return OnboardingSelection(
+        inference_model_present=True,
+        embedding_model_present=True,
+    )
+
+
+def _exercise_secret_redisplay(ui: ProductUi, registry: ControlledRegistry) -> None:
+    marker = secrets.token_urlsafe(24)
+    open_onboarding(ui)
+    ui.wait_element("dialog.onboarding.onboarding--configured[open]")
+    ui.click_text(
+        "Continue with local plugin sources only",
+        root=".registry-manager--onboarding",
+    )
+    ui.click_text("Next: Inference", root="dialog.onboarding")
+    ui.click('input[name="provider"][value="openai"]')
+    password = f'{_VISIBLE_PANEL} input[type="password"]'
+    ui.set_value(password, marker)
+    if ui.value(password) != marker:
+        raise WebShellAcceptanceError("onboarding secret entry was unavailable")
+    ui.click_text("Close", root="dialog.onboarding")
+    ui.wait_hidden("dialog.onboarding[open]")
+
+    open_onboarding(ui)
+    ui.click_text(
+        "Continue with local plugin sources only",
+        root=".registry-manager--onboarding",
+    )
+    ui.click_text("Next: Inference", root="dialog.onboarding")
+    ui.click('input[name="provider"][value="openai"]')
+    if ui.value(password) != "":
+        raise WebShellAcceptanceError("onboarding redisplayed a secret draft")
+    ui.require_secret_absent(marker)
+    ui.click_text("Close", root="dialog.onboarding")
+    ui.wait_hidden("dialog.onboarding[open]")
+    registry.require_counts(discovery=0, catalog=0)
+
+
+__all__ = (
+    "LifecycleMetrics",
+    "OnboardingSelection",
+    "ProductUi",
+    "configure_local_onboarding",
+    "exercise_registry_probe",
+    "open_onboarding",
+    "open_system",
+)

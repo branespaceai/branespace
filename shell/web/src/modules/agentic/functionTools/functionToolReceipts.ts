@@ -1,13 +1,13 @@
 import type {
   AgentSessionTurn,
   AgentSessionView,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import {
   isFunctionToolSessionTurn,
   type FunctionToolReceipt,
   type FunctionToolReceiptOperations,
   type FunctionToolReceiptPage,
-} from "../../../contracts/functionToolReceipts";
+} from "../../../contracts/functionTools/functionToolReceipts";
 
 interface Entry {
   turn: AgentSessionTurn;

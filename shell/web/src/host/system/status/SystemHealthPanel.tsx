@@ -1,7 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 
 import { fetchKernelStatus } from "../../../bridge/operational/statusClient";
-import type { KernelStatus, StatusState } from "../../../contracts/status";
+import type { KernelStatus, StatusState } from "../../../contracts/operational/status";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 const HEALTH_QUERY_DEADLINE_MS = 5_000;

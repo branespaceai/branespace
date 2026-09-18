@@ -2,8 +2,8 @@ import type {
   PluginRegistryCatalogItem,
   PluginRegistryOperations,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
-import type { PluginLifecycleProjection } from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginRegistry";
+import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
 
 const MAX_INSTALLED_PLUGIN_CHECKS = 128;
 const MAX_TOTAL_CATALOG_QUERIES = 256;

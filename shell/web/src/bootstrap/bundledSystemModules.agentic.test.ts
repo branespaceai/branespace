@@ -2,8 +2,8 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { AgenticRunDefaultsOperations } from "../contracts/agenticRunDefaults";
-import type { PluginInventory } from "../contracts/pluginSystem";
+import type { AgenticRunDefaultsOperations } from "../contracts/agents/agenticRunDefaults";
+import type { PluginInventory } from "../contracts/plugins/pluginSystem";
 import { SystemModuleHost } from "../host/system/composition/SystemModuleHost";
 import { AGENTIC_SETTINGS_FRONTEND_MODULE_ID } from "../modules/agentic/settings/settingsDescriptor";
 import { createBundledSystemModules } from "./bundledSystemModules";

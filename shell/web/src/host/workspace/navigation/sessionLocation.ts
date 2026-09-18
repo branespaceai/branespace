@@ -1,4 +1,4 @@
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import { CANONICAL_SESSION_ID } from "../sessions/sessionViewIdentity";
 
 const SEMANTIC_TARGET_TURN_QUERY_PARAMETER = "turn";

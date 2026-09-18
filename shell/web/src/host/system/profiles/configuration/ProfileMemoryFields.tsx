@@ -1,9 +1,9 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
-import type { AgenticProviderCatalog } from "../../../../contracts/agentic";
-import type { MemoryRebuildOperations } from "../../../../contracts/memoryRebuild";
-import type { PluginSettingsOperations } from "../../../../contracts/pluginSettings";
-import type { ActivatedSettingsCatalog } from "../../../../contracts/pluginSystem";
-import type { EmbeddingTargetPreset } from "../../../../contracts/onboarding";
+import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
+import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
+import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
+import type { ActivatedSettingsCatalog } from "../../../../contracts/plugins/pluginSystem";
+import type { EmbeddingTargetPreset } from "../../../../contracts/onboarding/onboarding";
 import {
   SystemMemoryCollectionsPanel,
   type MemoryCollectionChoice,

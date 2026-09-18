@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority } from "../../../contracts/agentic";
-import type { SequentialCompositionPresetV5 } from "../../../contracts/onboarding";
+import type { AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority } from "../../../contracts/agents/agentic";
+import type { SequentialCompositionPresetV5 } from "../../../contracts/onboarding/onboarding";
 import { RequestScope } from "../lifecycle/requests";
 import { buildWorkspace } from "../workspace/view";
 import { ProfileSelectionController } from "./selection";

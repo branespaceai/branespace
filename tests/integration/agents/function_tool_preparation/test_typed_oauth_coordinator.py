@@ -27,7 +27,7 @@ from tests.integration.agents.function_tool_preparation import (
     test_typed_coordinator as typed_fixture,
 )
 from tests.integration.agents.function_tools.test_tool_options import QUERY
-from tests.integration.extensions.authorization import test_typed_source as oauth
+from tests.integration.extensions.authorization.discovery import test_typed_source as oauth
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as contributions,
 )

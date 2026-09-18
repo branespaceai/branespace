@@ -1,8 +1,8 @@
 import { For, Show, createEffect, createSignal, on, onMount } from "solid-js";
-import type { SkillDescriptor, SkillOperations, SkillPackage } from "../../../contracts/skills";
-import type { PluginInventory } from "../../../contracts/pluginSystem";
+import type { SkillDescriptor, SkillOperations, SkillPackage } from "../../../contracts/agents/skills";
+import type { PluginInventory } from "../../../contracts/plugins/pluginSystem";
 import { decodeSkillText, encodeSkillBytes } from "../../../bridge/agents/skillsClient";
-import "../../../styles/system-skills.css";
+import "../../../styles/system/system-skills.css";
 
 const template = "---\nname: my-skill\ndescription: Describe when the Agent should use this skill.\n---\n\nWrite the workflow instructions here.\n";
 

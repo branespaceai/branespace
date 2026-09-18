@@ -8,7 +8,7 @@ import type {
   DomainRecordType,
   DomainRecordTypeCatalog,
   DomainRecordTypeReference,
-} from "../../../contracts/domainRecords";
+} from "../../../contracts/records/domainRecords";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import {
   documentFromForm,

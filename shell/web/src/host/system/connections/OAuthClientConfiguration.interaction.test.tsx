@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
-import type { OAuthClientSetupView } from "../../../contracts/oauthConnections";
+import type { OAuthClientSetupView } from "../../../contracts/connections/oauthConnections";
 import { OAuthClientConfiguration } from "./OAuthClientConfiguration";
 
 let dispose: (() => void) | undefined;

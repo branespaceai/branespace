@@ -3,7 +3,7 @@ import { pdfPreviewMocks } from "../interactionFixtures/pdfPreviewMock.test.fixt
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, SESSION_ID, sessionWithTurn, emptySession } from "../interactionFixtures/sessions.test.fixture";
 import { mockObjectUrls, queryButton, waitFor, waitForElement, restoreProperty, deferred } from "../interactionFixtures/browser.test.fixture";
-import type { AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 

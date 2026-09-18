@@ -26,10 +26,6 @@ from tests.system.memory.acceptance.memory_gate_a_database_validation import (
 from tests.system.memory.acceptance.memory_gate_a_lifecycle_proof import (
     create_migration_only_provider_source,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
-    FIXTURE_GENERATION,
-    FIXTURE_STORE_ID,
-)
 from tests.system.memory.acceptance.memory_gate_a_proof import (
     MemoryGateAProofKnownFailure,
     seal_memory_gate_a_provider_artifact,
@@ -38,6 +34,10 @@ from tests.system.memory.acceptance.memory_gate_a_test_environment import (
     _INVENTORY_SQL,
     _MemoryGateAEnvironment,
     _provider_migration_sql,
+)
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
+    FIXTURE_GENERATION,
+    FIXTURE_STORE_ID,
 )
 
 

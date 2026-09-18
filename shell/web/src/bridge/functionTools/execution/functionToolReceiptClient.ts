@@ -2,12 +2,12 @@ import type {
   FunctionToolReceipt,
   FunctionToolReceiptOperations,
   FunctionToolReceiptPage,
-} from "../../../contracts/functionToolReceipts";
+} from "../../../contracts/functionTools/functionToolReceipts";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
-} from "../../../contracts/functionTools";
+} from "../../../contracts/functionTools/functionTools";
 import {
   requireBoolean,
   requireExactRecord,

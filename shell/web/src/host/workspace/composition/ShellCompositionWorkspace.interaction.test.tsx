@@ -24,13 +24,13 @@ import type {
   AgentSessionTurn,
   AgentSessionWorkspaceOperations,
   AgentSessionView,
-} from "../../../contracts/agentic";
-import type { DomainRecordOperations } from "../../../contracts/domainRecords";
+} from "../../../contracts/agents/agentic";
+import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
 import type {
   PluginViewOperations,
   PluginViewTypeDescriptor,
-} from "../../../contracts/pluginViews";
-import type { SpatialSemanticNeighborhood } from "../../../contracts/spatial";
+} from "../../../contracts/plugins/pluginViews";
+import type { SpatialSemanticNeighborhood } from "../../../contracts/relevance/spatial";
 import {
   ShellCompositionWorkspace,
   WorkspaceViewPane,

@@ -13,6 +13,10 @@ from tools.compatibility.compatibility_primitives import (
     parse_json_object,
     sha256_bytes,
 )
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
     accessibility_review_coordinates,
@@ -24,10 +28,6 @@ from tools.web_shell.distribution.web_shell_rollback_selection import (
     WebShellRollbackSelectionError,
     recovery_runbook_sha256,
     validate_web_shell_rollback_selection_bytes,
-)
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
 )
 
 _INSTALLED_RELEASE_PROBE = "".join(

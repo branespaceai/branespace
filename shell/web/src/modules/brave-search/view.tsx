@@ -1,6 +1,6 @@
 import { Show, createSignal, onCleanup, onMount } from "solid-js";
 
-import type { BraveSearchManagerViewOperations } from "../../contracts/braveSearchManager";
+import type { BraveSearchManagerViewOperations } from "../../contracts/connections/braveSearchManager";
 import { UiAlert, UiLoadingIndicator } from "../../host/ui/UiPrimitives";
 
 interface BraveSearchManagerViewProps {

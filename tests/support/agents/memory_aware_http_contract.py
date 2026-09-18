@@ -27,7 +27,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
 )
-from branespace.surfaces.http.features.agent_runs.contracts import (
+from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
     MemoryAwareAgentRunSelection,

@@ -1,4 +1,4 @@
-import type { OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../../contracts/oauthConnections";
+import type { OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../../contracts/connections/oauthConnections";
 import {
   invalidRemoteResponse, remoteConnectionIdentity, remoteIdentity, remoteInteger,
   remoteOneOf, remoteRecord, remoteString,

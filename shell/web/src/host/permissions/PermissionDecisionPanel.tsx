@@ -2,7 +2,7 @@ import { Show, createSignal, onMount } from "solid-js";
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
 import { fetchPermissionDecision } from "../../bridge/permissions/permissionDecisionClient";
-import type { PermissionDecisionResponse } from "../../contracts/permissionDecision";
+import type { PermissionDecisionResponse } from "../../contracts/permissions/permissionDecision";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 
 export function PermissionDecisionPanel() {

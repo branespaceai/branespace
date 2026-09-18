@@ -597,7 +597,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 for path in (memory_root / "operation_coordination").iterdir()
                 if path.is_dir() and path.name != "__pycache__"
             },
-            {"active_generation", "plans"},
+            {"active_generation", "plans", "profiles"},
         )
         expected_memory_modules = {
             Path("operation_contracts"): {
@@ -648,6 +648,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "retention_dependencies.py",
                 "runtime_evidence.py",
             },
+            Path("operation_coordination/profiles"): {
+                "__init__.py",
+                "coordination.py",
+                "failures.py",
+                "routes.py",
+                "pair_currentness.py",
+            },
             Path("operation_databases"): {
                 "__init__.py",
                 "database_facets.py",
@@ -663,10 +670,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "observe_context_values.py",
                 "observe_execution.py",
                 "observe_outcomes.py",
-                "profile_coordination.py",
-                "profile_coordination_failures.py",
-                "profile_coordination_routes.py",
-                "profile_pair_currentness.py",
                 "recall_context.py",
                 "recall_execution.py",
                 "recall_outcomes.py",

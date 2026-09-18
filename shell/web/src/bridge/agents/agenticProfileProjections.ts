@@ -6,7 +6,7 @@ import type {
   ModelOnlyRunAuthority,
   ModelOnlyRunAuthorityGrant,
   ModelOnlyRunAuthorityInput,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   requireArray,
   requireBoolean,

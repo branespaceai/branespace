@@ -77,8 +77,8 @@ class AccessibilityProbeSourceBundleTests(unittest.TestCase):
         self.assertEqual(
             ACCESSIBILITY_PROBE_SOURCE_PATHS,
             (
-                "tools/web_shell_acceptance_phases/spatial_semantics_inventory.py",
-                "tools/web_shell_acceptance_phases/spatial_semantics_observer.py",
+                "tools/web_shell/spatial_probe/spatial_semantics_inventory.py",
+                "tools/web_shell/spatial_probe/spatial_semantics_observer.py",
                 "tools/web_shell/accessibility/web_shell_accessibility_probe.py",
                 "tools/web_shell/accessibility/web_shell_accessibility_probe_cli.py",
                 "tools/web_shell/accessibility/web_shell_accessibility_probe_sources.py",

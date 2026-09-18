@@ -8,7 +8,7 @@ import {
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticRecordNeighborhood
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 import { semanticProviderLabel } from "../presentation/dom";
 import type {

@@ -1,5 +1,5 @@
-import type { ImportedLocalArtifact } from "../../../contracts/agentic";
-import type { SpatialSemanticItem, SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { ImportedLocalArtifact } from "../../../contracts/agents/agentic";
+import type { SpatialSemanticItem, SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import type { WorkspaceElements } from "../workspace/view";
 import { supportsSafeRasterPreview } from "../artifacts/attachments";
 

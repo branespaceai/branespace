@@ -31,15 +31,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthEndpointProjection,
     protected_resource_request_commitment,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_bindings import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
     oauth_endpoint_digest,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     send_protected_resource_request,
 )
-from tests.contract.tools.test_binding_authority import DIGEST, typed_binding_payload
-from tests.contract.tools.test_invocation_records import reservation_payload
-from tests.contract.tools.test_run_approvals import NOW
+from tests.contract.tools.agent.test_binding_authority import DIGEST, typed_binding_payload
+from tests.contract.tools.agent.test_invocation_records import reservation_payload
+from tests.contract.tools.agent.test_run_approvals import NOW
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 

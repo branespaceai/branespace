@@ -1,4 +1,4 @@
-import type { AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionOutputArtifact, AgentSessionTurn, ProviderFailureCode, ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionOutputArtifact, AgentSessionTurn, ProviderFailureCode, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
 import { element } from "../workspace/view";

@@ -2,8 +2,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { OnboardingOperations, OnboardingSnapshot } from "../../contracts/onboarding";
-import type { PluginRegistryOperations } from "../../contracts/pluginRegistry";
+import type { OnboardingOperations, OnboardingSnapshot } from "../../contracts/onboarding/onboarding";
+import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import { OnboardingWizard } from "./OnboardingWizard";
 
 const SECRET = "qualification-secret-canary";

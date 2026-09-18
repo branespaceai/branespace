@@ -16,18 +16,18 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy, OneShotEffectRule
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     ceremony_operation_seal,
     ceremony_scope,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effects import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+    INVOCATION_SCHEMA_ID,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.effects import (
     OAUTH_BROWSER_LAUNCH,
     OAUTH_CODE_EXCHANGE,
     OAUTH_STEWARD_PLUGIN_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
-    INVOCATION_SCHEMA_ID,
 )
 
 _COMMAND = "connection.authorization.oauth.connect"

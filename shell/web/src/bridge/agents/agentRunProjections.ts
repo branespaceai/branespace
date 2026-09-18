@@ -5,7 +5,7 @@ import type {
   ModelOnlyAgentRunIntent,
   ModelOnlyAgentRunResult,
   ModelOptionCatalog,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   MAX_IDENTITY_LENGTH,
   requireArray,

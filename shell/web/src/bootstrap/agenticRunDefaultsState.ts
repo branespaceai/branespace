@@ -2,8 +2,8 @@ import type {
   AgenticRunDefaultsOperations,
   AgenticRunDefaultsSnapshot,
   AgenticRunDefaultsSource,
-} from "../contracts/agenticRunDefaults";
-import { AgenticRunDefaultsMutationError } from "../contracts/agenticRunDefaults";
+} from "../contracts/agents/agenticRunDefaults";
+import { AgenticRunDefaultsMutationError } from "../contracts/agents/agenticRunDefaults";
 
 /** A disposable projection of Core settings; never permission or durable truth. */
 export function createAgenticRunDefaultsState() {

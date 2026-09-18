@@ -29,7 +29,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_challenge_packet,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.contract.tools.test_binding_authority import typed_binding_payload
+from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as tools
 from tests.unit.kernel.domain.agents import test_sequential_run_challenges as ordinary
 

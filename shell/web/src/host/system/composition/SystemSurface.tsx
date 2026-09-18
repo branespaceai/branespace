@@ -1,4 +1,4 @@
-import type { MemoryRebuildOperations } from "../../../contracts/memoryRebuild";
+import type { MemoryRebuildOperations } from "../../../contracts/memory/memoryRebuild";
 import {
   For,
   Show,
@@ -27,35 +27,35 @@ import type {
   PluginInventory,
   PluginInventoryOperations,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import type {
   JsonValue,
   PluginSettingsList,
   PluginSettingsOperations,
   PluginSettingsSnapshot,
-} from "../../../contracts/pluginSettings";
+} from "../../../contracts/plugins/pluginSettings";
 import type {
   ManagedRuntimeReconciler,
   PluginLifecycleMutationResult,
   PluginLifecycleOperation,
   PluginLifecycleOperations,
-} from "../../../contracts/pluginLifecycle";
-import type { OnboardingOperations } from "../../../contracts/onboarding";
-import type { AgenticHostOperations } from "../../../contracts/agentic";
-import type { PluginRegistryOperations } from "../../../contracts/pluginRegistry";
-import type { ConnectionOperations } from "../../../contracts/connections";
-import type { RemoteToolOperations } from "../../../contracts/remoteTools";
-import type { FunctionToolProfileOperations } from "../../../contracts/functionTools";
-import type { FunctionToolGrantOperations } from "../../../contracts/functionToolGrants";
-import type { FunctionToolProfileDetailsRequest } from "../../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+} from "../../../contracts/plugins/pluginLifecycle";
+import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
+import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
+import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
+import type { ConnectionOperations } from "../../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../../contracts/connections/remoteTools";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolProfileDetailsRequest } from "../../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 import { parseSettingsDraft, formatSettings, systemErrorMessage } from "../settings/systemSettingsDraft";
 import type { BrowserBindingOperations } from "../../../bridge/authority/browserBindingClient";
-import type { DomainRecordAuthorityOperations } from "../../../contracts/domainRecordAuthorities";
+import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type {
   RelevanceAuthorizationFocus,
   RelevanceAuthorizationOperations,
-} from "../../../contracts/relevanceAuthorizations";
+} from "../../../contracts/relevance/relevanceAuthorizations";
 import { RegistryManager } from "../plugins/RegistryManager";
 import { SystemBrowsersPanel } from "../browsers/SystemBrowsersPanel";
 import { SystemConnectionsPanel } from "../connections/SystemConnectionsPanel";

@@ -6,7 +6,7 @@ import type {
   MemoryManagerOperations,
   MemoryManagerPage,
   MemoryManagerQueryOptions,
-} from "../../contracts/memoryManager";
+} from "../../contracts/memory/memoryManager";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 1_048_576;

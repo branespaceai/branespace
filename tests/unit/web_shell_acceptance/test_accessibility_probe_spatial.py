@@ -5,15 +5,15 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell.accessibility.web_shell_accessibility_probe import FixedAccessibilityProbe
-from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
-from tools.web_shell_acceptance_phases.accessibility_fixture import (
+from tools.web_shell.acceptance.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
 )
-from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_probe import FixedAccessibilityProbe
+from tools.web_shell.spatial_probe.spatial_semantics_inventory import (
     SpatialTargetInventory,
 )
+from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
 
 _DIGEST = "sha256:" + ("a" * 64)
 

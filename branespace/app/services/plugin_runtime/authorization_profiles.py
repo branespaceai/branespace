@@ -17,7 +17,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_TOKEN_REFRESH,
     OAuthAuthorizationProfile,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    digest,
+)
 
 from .authorization_metadata import AuthorizationMetadataRuntimeRegistration
 

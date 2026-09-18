@@ -2,7 +2,7 @@ import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   type PermissionRecoveryResponse,
   parsePermissionRecoveryResponse,
-} from "../../contracts/permissionRecovery";
+} from "../../contracts/permissions/permissionRecovery";
 
 const SYSTEM_GATE_RECOVERY_PATH = "/api/v1/permission-recovery/system-gate";
 

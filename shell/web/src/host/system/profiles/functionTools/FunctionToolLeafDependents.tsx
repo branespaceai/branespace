@@ -4,7 +4,7 @@ import type {
   FunctionToolOption,
   FunctionToolProfile,
   FunctionToolProfileOperations,
-} from "../../../../contracts/functionTools";
+} from "../../../../contracts/functionTools/functionTools";
 import { UiAlert } from "../../../ui/UiPrimitives";
 
 export function FunctionToolLeafDependents(props: {

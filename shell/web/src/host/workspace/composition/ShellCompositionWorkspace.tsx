@@ -1,6 +1,6 @@
-import type { FeedbackOperations } from "../../../contracts/feedback";
-import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 import {
   For,
   Show,
@@ -28,15 +28,15 @@ import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegis
 import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
 import { PresentationRegistry } from "../../../composition/presentationRegistry";
 import { FrontendViewManager } from "../../../composition/viewManager";
-import type { AgenticHostOperations } from "../../../contracts/agentic";
+import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type {
   SpatialSemanticRecordOperations,
-} from "../../../contracts/spatial";
-import type { DomainRecordOperations } from "../../../contracts/domainRecords";
+} from "../../../contracts/relevance/spatial";
+import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
 import type {
   PluginViewOperations,
   PluginViewTypeDescriptor,
-} from "../../../contracts/pluginViews";
+} from "../../../contracts/plugins/pluginViews";
 import {
   AGENTIC_FRONTEND_MODULE_ID,
   AGENTIC_WORKSPACE_CONTRIBUTION_ID,

@@ -6,8 +6,8 @@ import { createBundledSystemModules } from "../../../bootstrap/bundledSystemModu
 import {
   DefaultConnectionCredentialMutationError,
   type DefaultConnectionCredentialOperations,
-} from "../../../contracts/defaultConnectionCredential";
-import type { PluginInventory } from "../../../contracts/pluginSystem";
+} from "../../../contracts/connections/defaultConnectionCredential";
+import type { PluginInventory } from "../../../contracts/plugins/pluginSystem";
 import { SystemModuleHost } from "./SystemModuleHost";
 
 const CONNECTION_TYPE_ID = "ai.branespace.search.brave.connection.account";

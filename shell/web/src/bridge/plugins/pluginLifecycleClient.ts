@@ -4,7 +4,7 @@ import type {
   PluginLifecycleOperation,
   PluginLifecycleOperations,
   RuntimeReconciliation,
-} from "../../contracts/pluginLifecycle";
+} from "../../contracts/plugins/pluginLifecycle";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createSkillOperations } from "../agents/skillsClient";
 

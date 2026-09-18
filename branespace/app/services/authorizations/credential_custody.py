@@ -7,10 +7,10 @@ import secrets
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     parse_protocol_json,
     record,
     value_digest,

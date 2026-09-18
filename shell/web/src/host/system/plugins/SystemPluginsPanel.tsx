@@ -11,16 +11,16 @@ import {
 
 import type {
   PluginLifecycleOperation,
-} from "../../../contracts/pluginLifecycle";
+} from "../../../contracts/plugins/pluginLifecycle";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import type {
   PluginRegistryCatalogItem,
   PluginRegistryOperations,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
+} from "../../../contracts/plugins/pluginRegistry";
 import {
   UiAlert,
   UiLoadingIndicator,

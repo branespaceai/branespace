@@ -3,7 +3,7 @@ import { ApiClientError } from "../transport/apiClient";
 import {
   SpatialRelevanceIndexingPending,
   SpatialRelevanceQueryError,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 import {
   requireArray,
   requireBoolean,
@@ -25,7 +25,7 @@ import {
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticNeighborhoodV2,
   type SpatialSemanticRole,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 
 const QUERY_PATH = "/api/v1/spatial-semantic-neighborhoods/query";
 const PAGED_QUERY_PATH =

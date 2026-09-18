@@ -62,9 +62,13 @@ from branespace.kernel.services.capabilities.registry import (
 )
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from tests.contract.tools.test_binding_authority import DIGEST, model_scope, typed_binding_payload
-from tests.contract.tools.test_run_approvals import DEADLINE, ISSUED, NOW, approval_payload
-from tests.contract.tools.test_worker_session_v2 import function_session_binding
+from tests.contract.tools.agent.test_binding_authority import (
+    DIGEST,
+    model_scope,
+    typed_binding_payload,
+)
+from tests.contract.tools.agent.test_run_approvals import DEADLINE, ISSUED, NOW, approval_payload
+from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools import test_operation_approval_store as store_fixture
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as contributions,

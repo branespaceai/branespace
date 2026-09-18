@@ -4,9 +4,9 @@ import type { CapturedLaunchFragment } from "./launchFragment";
 import { bootstrapShellSession } from "./trustedShellBootstrap";
 import { App } from "../host/app/App";
 import { UiLoadingIndicator } from "../host/ui/UiPrimitives";
-import "../styles/tokens.css";
-import "../styles/layout.css";
-import "../styles/registry.css";
+import "../styles/foundation/tokens.css";
+import "../styles/chrome/layout.css";
+import "../styles/setup/registry.css";
 
 export async function startShell(launch: CapturedLaunchFragment): Promise<void> {
   const root = document.getElementById("root");

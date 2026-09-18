@@ -7,7 +7,7 @@ import {
   onCleanup,
   untrack,
 } from "solid-js";
-import type { AgenticProviderCatalog } from "../../../../contracts/agentic";
+import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
@@ -18,7 +18,7 @@ import {
   type FunctionToolOptions,
   type FunctionToolProfile,
   type FunctionToolProfileWrite,
-} from "../../../../contracts/functionTools";
+} from "../../../../contracts/functionTools/functionTools";
 import {
   FunctionToolCatalogPicker,
   type FunctionToolConnectionLabel,

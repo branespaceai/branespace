@@ -3,7 +3,7 @@ import {
   type AgenticRunDefaults,
   type AgenticRunDefaultsOperations,
   type AgenticRunDefaultsSnapshot,
-} from "../../contracts/agenticRunDefaults";
+} from "../../contracts/agents/agenticRunDefaults";
 import { ApiClientError } from "../transport/apiClient";
 import { requireExactRecord } from "./agenticProjectionValidation";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

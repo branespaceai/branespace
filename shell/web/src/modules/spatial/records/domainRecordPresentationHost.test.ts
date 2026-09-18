@@ -8,7 +8,7 @@ import {
   type DomainRecordOperations,
   type DomainRecordType,
   type DomainRecordTypeCatalog,
-} from "../../../contracts/domainRecords";
+} from "../../../contracts/records/domainRecords";
 import { DomainRecordPresentationHost } from "./domainRecordPresentationHost";
 
 const ACTION_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

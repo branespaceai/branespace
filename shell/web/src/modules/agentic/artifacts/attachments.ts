@@ -1,4 +1,4 @@
-import type { ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { clearNode, element, type WorkspaceElements } from "../workspace/view";
 

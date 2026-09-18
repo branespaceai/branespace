@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import re
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._endpoints import (
-    canonical_oauth_endpoint,
-    canonical_oauth_issuer,
-    oauth_resource_matches_endpoint,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
     OAuthPublicMetadataDocument,
     oauth_metadata_candidate_uri,
     oauth_metadata_candidate_uris,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import bounded_value
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.endpoints import (
+    canonical_oauth_endpoint,
+    canonical_oauth_issuer,
+    oauth_resource_matches_endpoint,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    bounded_value,
+)
 
 from .token import canonical_scopes
 

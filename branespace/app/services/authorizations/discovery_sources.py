@@ -25,7 +25,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
     OAuthClientRegistrationSelection,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
     registration_selection_slot,
 )
 

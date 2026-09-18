@@ -1,10 +1,12 @@
 """The bounded OAuth wire with a fixed public-client JSON POST policy."""
 
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     OAuthClientSetupRequest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 
 from .oauth_metadata_http import PUBLIC_METADATA_POLICY, OAuthMetadataHttpTransport
 

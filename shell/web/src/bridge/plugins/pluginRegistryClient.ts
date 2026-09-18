@@ -10,7 +10,7 @@ import type {
   PluginRegistryTrustedKey,
   PluginRegistryTrustMode,
   PluginRegistryVerification,
-} from "../../contracts/pluginRegistry";
+} from "../../contracts/plugins/pluginRegistry";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 1_048_576;

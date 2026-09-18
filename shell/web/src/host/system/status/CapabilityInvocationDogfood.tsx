@@ -5,7 +5,7 @@ import type { TrustedCommandOperations } from "../../../bridge/authority/trusted
 import type {
   CapabilityInvocationPreflightResponse,
   CapabilityInvocationResponse,
-} from "../../../contracts/capabilityInvocation";
+} from "../../../contracts/capabilities/capabilityInvocation";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 type ProbeState = "idle" | "running" | "succeeded" | "failed";

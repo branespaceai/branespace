@@ -26,7 +26,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_runs.sequential_execution_schemas import (
+from branespace.surfaces.http.features.agent_runs.sequential.execution_schemas import (
     SequentialRunStartResultResponse,
 )
 from tests.integration.agents.runs.test_sequential_http_routes import (

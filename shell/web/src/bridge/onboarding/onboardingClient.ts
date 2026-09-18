@@ -5,7 +5,7 @@ import type {
   PresetCreateInput,
   SequentialCompositionPresetCreateInput,
   SequentialCompositionPresetList,
-} from "../../contracts/onboarding";
+} from "../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../transport/apiClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";

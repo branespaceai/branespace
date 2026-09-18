@@ -4,7 +4,7 @@ import type {
   DomainRecordPresentation,
   DomainRecordPresentationField,
   DomainRecordType,
-} from "../../../contracts/domainRecords";
+} from "../../../contracts/records/domainRecords";
 
 export interface DomainRecordReferenceOption {
   readonly value: string;

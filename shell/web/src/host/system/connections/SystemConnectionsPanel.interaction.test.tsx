@@ -6,13 +6,13 @@ import {
   type ConnectionList,
   type ConnectionOperations,
   type ConnectionRecord,
-} from "../../../contracts/connections";
-import type { ActivatedSettingsCatalog } from "../../../contracts/pluginSystem";
+} from "../../../contracts/connections/connections";
+import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
 import {
   RemoteToolMutationError,
   type RemoteSource,
   type RemoteToolOperations,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import { SystemConnectionsPanel } from "./SystemConnectionsPanel";
 
 const TYPE_ID = "ai.branespace.example.connection.account";

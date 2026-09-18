@@ -15,8 +15,8 @@ import type {
   SequentialCompositionMemoryMode,
   SequentialCompositionPreset,
   SequentialCompositionPresetList,
-} from "../../contracts/onboarding";
-import type { JsonValue } from "../../contracts/pluginSettings";
+} from "../../contracts/onboarding/onboarding";
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 
 const PRESET_ID = /^preset_[0-9a-f]{32}$/;
 const REVISION = /^rev_[0-9a-f]{32}$/;

@@ -5,31 +5,31 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.browser import (
+from tools.web_shell.runtime_harness.browser import (
     BrowserPhase,
     require_authority_state,
     require_scrubbed_url,
     safari_phase,
 )
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.http import (
+from tools.web_shell.runtime_harness.http import (
     HttpObservation,
     ReattachmentProof,
     ResponseSecretCustody,
     post_reattachment_proof,
     require_reattachment_result,
 )
-from tools.web_shell_acceptance_phases.runtime import (
+from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShell,
     TrustedLaunch,
     installed_web_shell,
     installed_web_shell_workspace,
 )
-from tools.web_shell_acceptance_phases.source_conformance import (
+from tools.web_shell.runtime_harness.source_conformance import (
     require_same_origin_generation_conformance,
     require_webcrypto_unavailable_conformance,
 )

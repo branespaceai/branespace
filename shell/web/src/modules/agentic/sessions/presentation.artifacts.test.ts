@@ -5,7 +5,7 @@ import type {
   AgentSessionOutputArtifact,
   AgentSessionTurn,
   AgentSessionView,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import { renderAgentSession } from "./presentation";
 import { buildWorkspace } from "../workspace/view";
 

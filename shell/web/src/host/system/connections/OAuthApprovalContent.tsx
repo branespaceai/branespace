@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import type { OAuthReview } from "../../../contracts/oauthConnections";
+import type { OAuthReview } from "../../../contracts/connections/oauthConnections";
 
 /** A readable projection of the exact signed review; full evidence stays available. */
 export function OAuthApprovalContent(props: { review: OAuthReview }) {

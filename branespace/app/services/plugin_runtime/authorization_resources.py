@@ -14,7 +14,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAuthProtectedResourceCompatibility,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     digest,
     value_digest,
 )

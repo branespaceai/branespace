@@ -10,7 +10,7 @@ import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
   SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 
 const SESSION_ID = "74c2fe12-9b37-44c3-adb5-d0aae6c3c648";
 const FOCUS_BRANE_ID = `brane_${"a".repeat(32)}`;

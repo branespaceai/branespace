@@ -24,7 +24,7 @@ from branespace.data_layer.sqlite.authorizations.custody import (
 from branespace.data_layer.sqlite.authorizations.refresh import cancel_refresh
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
 

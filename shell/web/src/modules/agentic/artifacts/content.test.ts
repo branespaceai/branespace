@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type {
   AgenticViewOperations,
   ImportedLocalArtifact,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import { ArtifactContentCache, type CachedArtifactContent } from "./content";
 
 type ReadContent = NonNullable<

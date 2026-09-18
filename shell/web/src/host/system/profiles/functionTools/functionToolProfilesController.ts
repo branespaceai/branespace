@@ -3,10 +3,10 @@ import {
   FunctionToolProfileMutationError,
   type FunctionToolProfile,
   type FunctionToolProfileOperations,
-} from "../../../../contracts/functionTools";
-import type { ConnectionOperations } from "../../../../contracts/connections";
-import type { RemoteToolOperations } from "../../../../contracts/remoteTools";
-import type { FunctionToolGrantOperations } from "../../../../contracts/functionToolGrants";
+} from "../../../../contracts/functionTools/functionTools";
+import type { ConnectionOperations } from "../../../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
+import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 
 export interface FunctionToolProfileServices {
   readonly profiles: FunctionToolProfileOperations | undefined;

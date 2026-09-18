@@ -1074,3 +1074,237 @@ findings; these categories overlap. No global limit changed. This follow-up
 batch remains uncommitted. No exhaustive Python/Shell suite, live provider,
 release qualification, repin, canonical artifact or push was performed, and
 no live home was changed.
+
+## Directory-width remediation, first wave
+
+The completed mixed-layout work was committed as `5cd6a44b`. This R&D wave
+resolves 12 of the 57 directories over 15 owned immediate entries. It follows
+existing feature, contract and execution owners; it introduces no new domain
+owner, authority, durable identity, public API or state-machine rule.
+
+| Directory | Before | After | Organization |
+| --- | ---: | ---: | --- |
+| `shell/web/src/contracts` | 33 | 13 | Leaves mirror the existing bridge owners. |
+| `shell/web/src/styles` | 33 | 5 | Foundation, chrome, workspace, system and setup; the central cascade remains ordered. |
+| `tests/architecture/repository` | 21 | 15 | Six feature ADR tests join their existing feature test owners. |
+| `tests/contract/authorization` | 16 | 5 | Protocol, registration, ceremony and runtime contracts. |
+| `tests/contract/extensions/catalogs` | 16 | 4 | Manifest declarations, inert discovery and skills. |
+| `tests/contract/tools` | 19 | 3 | Agent and remote-tool contracts. |
+| `tests/integration/extensions/authorization` | 29 | 5 | Discovery, registration, lifecycle and catalog workflows. |
+| `tests/integration/extensions/mcp_gateway` | 26 | 5 | Catalog, clients, commands and transport. |
+| `tests/unit/release` | 52 | 11 | Ten release owners; the direct-gate test joins the existing gate-runner tests. |
+| `tools/release_support` | 16 | 15 | Direct-gate execution joins its existing gate-runner owner. |
+| `tools/web_shell_acceptance_phases` | 33 | 14 | Retains the 13 executable rows; helpers join acceptance, artifact, runtime harness and spatial probe owners. |
+| `branespace/app/services/memory/operation_invocations` | 16 | 12 | Prepared-profile coordination joins the existing operation-coordination owner. |
+
+The explicit map contains 248 file moves and 28 inert Python package markers.
+Destination leaves stay within 15 entries; no new mixed or overfull directory
+is introduced. There are no forwarding files or new structural allowances.
+The tools root remains at 15 entries. All public plugin-author API paths, SQL
+migration resources, production plugin catalog paths and ADR identities remain
+unchanged.
+
+### Behavior and identity checks
+
+Shell comparison preserves 545 resolved dependency targets and 319 source
+bodies. Styles retain their declaration bytes apart from exact import paths;
+all 19 layout imports and the bootstrap tokens/layout/registry order are
+unchanged. Forty stylesheet test inputs and seven README links resolve at their
+new locations. Styles remain centrally composed rather than moving into lazy
+components and changing when global rules load.
+
+The direct-gate implementation is byte-identical. Its existing public lazy
+export still returns the canonical implementation. The acceptance catalog
+retains its 13 row identities and order, shared Context identity, three repository
+roots and exact five probe-source members. New source paths affect prospective
+digests as intended; historical evidence, signatures and pins were not rewritten.
+Independent review found one stale relative import after relocation; it was
+corrected, exercised, and followed by resolved-relative-target comparisons
+across the affected tools.
+
+Memory's four moved files retain their bodies and 1,000/41/400/356-line sizes.
+Thirty-six cold imports and 80 exact imported-object identity checks confirm
+that consumers share the same canonical classes and guards. Both architecture
+allowlists were retargeted one for one. Prepared-pair admission, revocation,
+currentness and fanout behavior retain their existing owner and semantics.
+
+The global inventory remains exactly 9,998 tests in 1,077 modules. An explicit
+map accounts for 154 moved test modules and 1,442 changed module-prefixed test
+IDs; the complete resulting ID multiset matches that map. Every lane count,
+category, support rule and live exclusion is unchanged. Recursive discovery
+also independently verifies the 920 authorization/catalog/tool/MCP tests.
+
+| Focused verification | Result |
+| --- | --- |
+| Six relocated feature ADR modules | 18 pass, 0.013 s |
+| Shell interactions and source-boundary checks | 190 interaction tests and 39 architecture tests pass; typecheck and disposable build pass |
+| Final-layout acceptance helper consumers | 187 pass, 11.575 s |
+| Final direct-gate tests | 21 pass, 2.747 s |
+| Release relocation root/path/process checks | 29 pass; one baseline host-envelope mismatch |
+| Authorization, ceremony, MCP and saved-choice scenarios | 11 pass before/after; final run 47.431 s |
+| Memory coordination, pair currentness and real fanout scenarios | 7 pass before/after, 128.140/126.291 s; 2 strict architecture checks pass |
+| Global inventory policy | 2 pass, 4.177 s; inventory validation passes |
+| Final changed Python files | Ruff lint and format checks pass for 310 files |
+
+Rows overlap. The initial five-module Memory baseline was stopped after fixture
+cost showed it was too broad for this refactor; it is not a completed passing
+suite. The seven bounded scenarios above replaced it. Process-inspection checks
+initially blocked by the sandbox were rerun with the required local permission.
+
+Existing failures remain explicit. The selected catalog run has the same three
+failures before and after relocation: semantic-only activation expectation,
+conversation contract inventory and model contract count. Four installed-gate
+fixture errors reproduce against exact `5cd6a44b` definitions: three patch a
+nonexistent symbol, and one omits a mocked checkout parent directory. One
+release-custody fixture pins Python 3.14.5/macOS 26.5.2 and fails the current
+host-envelope check; exact pre-move definitions reproduce it. An unmoved native
+tool ADR test also fails its pre-existing 300-line assertion against a 305-line
+document. None of these expectations or production rules was weakened to make
+the refactor pass. The earlier 23-versus-62 migration release-profile failure
+was not rerun or changed.
+
+Independent challenge examined resolved import targets, class/guard identity,
+CSS order, all 152 authorization/release test and fixture moves, root-depth
+adjustments and exact architecture scopes. No supported regression remains.
+Exact maps, commands, logs and baseline evidence are indexed in
+`/tmp/branespace-directory-width-verification.json`.
+
+### Current debt and next boundaries
+
+Overfull directories decrease from 57 to 45; mixed-directory findings remain
+zero. The 81 oversized sources remain separate debt. Six resolved package
+budgets are removed, reducing the legacy ledger from 106 entries to 100. Nine
+source-size records follow their moved files, and the shared four-role fixture
+ceiling decreases from 1,033 to 1,032 lines. Other ceilings, owners and expiry
+dates remain unchanged, including pre-existing stale CSS ceilings.
+
+The final guard checks 729 owned directories and still reports 45 width,
+31 exception-ledger, 13 legacy package-width and 25 unexcepted source-size
+errors. These categories overlap; the repository is not globally compliant.
+
+The remaining widths require further bounded work. The 17-entry Agent-run HTTP
+leaf has coherent model-profile, sequential, function-tool and defaults groups;
+its next refactor should compare registered routes and OpenAPI identities.
+The 28-entry OAuth contract package can regroup private modules while retaining
+its exact public facade and digest vectors. Migration resources need coordinated
+loader and wheel-package-data changes preserving all versions, names and
+checksums. Production plugin nesting changes Accepted one-level discovery and
+durable source identity. Root metadata and the ADR corpus likewise need explicit
+consumer and governance review. These are recorded findings, not exceptions.
+
+This width-remediation wave remains uncommitted. No exhaustive Python/Shell
+suite, live provider, release qualification, repin, canonical artifact or push
+was performed, and no live home was changed.
+
+## Directory-width remediation, second wave
+
+This R&D wave resolves another eight overfull directories, reducing the current
+count from 45 to 37. Its baseline is the existing dirty first-wave tree, not
+`5cd6a44b`; previous uncommitted work is preserved. No public protocol, durable
+owner, permission rule, migration, plugin catalog identity or state-machine
+semantics change.
+
+| Directory | Before | After | Organization |
+| --- | ---: | ---: | --- |
+| `branespace/surfaces/http/features/agent_runs` | 17 | 5 | Model profiles, sequential runs, function tools and defaults. |
+| `branespace/plugin_api/contracts/connection_authorization_oauth_v1` | 28 | 6 | Private protocol, operation records, discovery, authorization and journal leaves; the public facade stays in place. |
+| `tests/integration/memory/operations` | 17 | 4 | Planning, database facets and execution; existing drivers stay with their cases and support. |
+| `tests/integration/memory/profile_data` | 16 | 4 | Operation facets, provider admission and provider runtime. |
+| `tests/integration/memory/profile_routing` | 17 | 4 | Caller evidence, plan admission and fanout. |
+| `tests/unit/agents/runs` | 17 | 15 | Two application binding/context tests join the application-service owner. |
+| `tests/integration/substrate/local_access` | 17 | 15 | Two CLI suites join the existing capability-invocation and connection owners. |
+| `tests/system/memory/acceptance` | 17 | 15 | Two sealed provider fixtures move to a sibling fixture leaf. |
+
+The exact map contains 96 file moves and 20 empty or docstring-only package
+markers. All destination leaves fit within 15 immediate entries. Comparison
+against the 4,124 pre-wave owned-file hashes identifies only those moves,
+127 import/path consumers and the intended manifest, ledger and report edits.
+No unexpected addition, deletion or modification is present.
+
+### Compatibility and discovery evidence
+
+The complete HTTP route inventory and OpenAPI output are byte-identical under
+the same fixed Python hash seed: 219 registered routes, 168 OpenAPI paths and
+307 schemas. Existing duplicate operation-ID warnings for browser-binding
+catch-all routes are unchanged and outside this refactor. The actual route,
+contract and schema discovery sets retain 42, 38 and 36 files respectively,
+modulo the exact path map. Strict architecture allowlists follow the same
+routes one for one. Existing 1,472-line composition and 4,285-line session-test
+consumers do not grow; the latter now qualifies three classes through their
+canonical contracts module, with exact object identity checked.
+
+OAuth keeps its public import facade and 68 exports. Private Python module
+coordinates change; repository inspection found no durable serialization or
+wire-identity consumer of those coordinates. Definitions move once, and all
+private importers target their canonical new owner. No compatibility stubs,
+`__module__` overrides, suppressions or new dependencies are introduced.
+The before/after comparison preserves all exported signatures and public
+members, 33 frozen values, 18 normative companion JSON blocks and five
+capability-package digests. Three cold entry orders retain 45 class definitions
+and 141 canonical imported bindings without duplicate class identities.
+
+Memory's 47 test/case/support modules retain their existing families. Recursive
+discovery preserves all 280 test IDs modulo module prefixes and all 27 driver
+class MROs. The two sealed acceptance fixtures retain their exact bytes and
+SHA-256 values. The host and fresh child process resolve the same new module,
+source path and digest; the embedded script is compared independently. Its
+1,000-line proof module is byte-identical, and the 54 stationary acceptance
+test IDs remain unchanged.
+
+The global inventory retains exactly 9,998 tests in 1,077 modules. There are
+27 moved test modules and 332 changed module-prefixed test IDs, all accounted
+for by the explicit map. Every lane count, category, support rule and live
+exclusion remains unchanged. Collection evidence does not imply execution of
+the complete suite.
+
+### Focused verification
+
+| Check | Result |
+| --- | --- |
+| HTTP real scenarios | 24 pass before/after, 22.933/23.016 s |
+| HTTP strict architecture and exception-graph cases | 8 + 2 pass, 4.361 + 0.053 s |
+| OAuth contract tests | 100 pass before/after, 0.401/0.430 s |
+| OAuth authorization scenarios and focused architecture | 8 pass before/after, 74.872/76.789 s; 3 architecture checks pass, 0.020 s |
+| Memory integration scenarios | 7 pass before/after, 96.250/98.288 s |
+| Relocated unit/CLI suites | 45 pass and the same 7 baseline failures before/after, 108.178/109.540 s |
+| Memory acceptance fixture scenarios | 5 pass, 46.510 s |
+| Global inventory policy | 2 pass, 3.806 s; exact mapped inventory preserved |
+| All 243 Python files touched in this wave | Ruff lint and format checks pass |
+
+Rows may overlap. These are focused conformance checks, not release
+qualification.
+
+The relocated unit/CLI slice has the same seven failures before and after:
+four capability-invocation cases lack the legacy `permission_gate_probe` or
+`provider_probe` source plugins, and three connection cases lack the `openai`
+source plugin. Exact mapped failure IDs and messages match. These are existing
+fixture debts; no production rule, assertion or test selection was weakened.
+Previously recorded unrelated failures remain unresolved and were not rerun.
+
+Independent challenge verifies all 96 moved-source hashes against the dirty
+baseline and compares all 96 source bodies/import sets plus all 127 consumer
+bodies/import sets after the documented exact path and lookup adaptations.
+All 20 new markers are inert. It also checks HTTP API bytes, OAuth public and
+frozen values, Memory discovery/MRO/fresh-child evidence and the unchanged
+fixture failures. No actionable finding remains. An owned non-Python reference
+scan finds no stale exact old paths or module names.
+
+Exact commands, maps, snapshots and logs are indexed in
+`/tmp/branespace-width-wave2/verification.json`. The global inventory policy
+checks are the two `RepositoryArchitecturePolicyTests` methods
+`test_test_tier_manifest_covers_current_inventory` and
+`test_test_tier_partition_rejects_inventory_drift`. The structural comparison
+uses `tools.repository.architecture_guard.check_repository(Path.cwd(),
+today=date(2026, 9, 18))` against the first-wave findings after explicit path
+mapping.
+
+The resolved OAuth package budget is removed, reducing the exception ledger
+from 100 entries to 99. No ceiling, owner or review date is widened. All 81
+oversized sources remain separate debt. The final guard checks 749 owned
+directories and reports 37 width, 30 exception-ledger, 12 legacy package-width
+and 25 unexcepted source-size errors; these categories overlap. Mixed-directory
+findings remain zero, and the exact comparison introduces no new finding.
+
+Both width waves remain uncommitted. No exhaustive Python/Shell suite, live
+provider workflow, release qualification, repin, canonical artifact rebuild or
+push was performed, and no live home was changed.

@@ -6,7 +6,7 @@ import type {
   InvalidPermissionGrantAuditEntry,
   PermissionGrantAuditEntry,
   PermissionGrantAuditResponse,
-} from "../../contracts/permissionGrantAudit";
+} from "../../contracts/permissions/permissionGrantAudit";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 
 export function PermissionGrantAuditPanel() {

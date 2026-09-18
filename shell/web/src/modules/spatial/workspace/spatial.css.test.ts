@@ -8,7 +8,7 @@ const CSS = readFileSync(
   "utf8",
 );
 const THEME_CSS = readFileSync(
-  resolve(process.cwd(), "src/styles/themes.css"),
+  resolve(process.cwd(), "src/styles/foundation/themes.css"),
   "utf8",
 );
 

@@ -25,11 +25,6 @@ from tests.system.memory.acceptance.memory_gate_a_database_validation import (
     MEMORY_GATE_A_WRITE_MODE,
     MemoryGateADatabaseUnavailable,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
-    FIXTURE_GENERATION,
-    FIXTURE_STORE_ID,
-    MemoryGateAProjectionProviderFixture,
-)
 from tests.system.memory.acceptance.memory_gate_a_proof import (
     MEMORY_GATE_A_RECEIPT_EVENT_TYPE,
     MemoryGateAProofKnownFailure,
@@ -48,6 +43,11 @@ from tests.system.memory.acceptance.memory_gate_a_test_environment import (
     _projection_request,
     _read_sqlite_scalar,
     _sha256_label,
+)
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
+    FIXTURE_GENERATION,
+    FIXTURE_STORE_ID,
+    MemoryGateAProjectionProviderFixture,
 )
 
 

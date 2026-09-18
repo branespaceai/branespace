@@ -14,12 +14,12 @@ from branespace.kernel.domain.agent_tools.primitives import require_correlation_
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_runs.sequential_routes import (
+from branespace.surfaces.http.features.agent_runs.sequential.routes import (
     NO_STORE_HEADERS,
     raise_http_error,
     require_authority,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import StrictSchema
+from branespace.surfaces.http.features.agent_runs.sequential.schema_primitives import StrictSchema
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body
 from branespace.surfaces.http.transport.trusted_shell_headers import (
     require_exact_presenter_session_id,

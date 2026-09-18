@@ -2,13 +2,13 @@ import type {
   FunctionToolInitialObservation,
   FunctionToolOperationObservation,
   FunctionToolRunSelection,
-} from "../../../contracts/functionToolRuns";
+} from "../../../contracts/functionTools/functionToolRuns";
 import {
   TEXT_FUNCTION_TOOLS,
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
-} from "../../../contracts/functionTools";
-import type { WebShellPresenterSessionMetadata } from "../../../contracts/shellAuthority";
+} from "../../../contracts/functionTools/functionTools";
+import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
 import {
   canonicalJsonV1Bytes,
   type CanonicalJsonValue,

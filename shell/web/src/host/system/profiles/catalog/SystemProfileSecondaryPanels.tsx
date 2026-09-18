@@ -1,8 +1,8 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { Portal } from "solid-js/web";
 
-import type { EmbeddingTargetPreset } from "../../../../contracts/onboarding";
-import type { ContractProfile } from "../../../../contracts/pluginSystem";
+import type { EmbeddingTargetPreset } from "../../../../contracts/onboarding/onboarding";
+import type { ContractProfile } from "../../../../contracts/plugins/pluginSystem";
 
 import type {
   SystemProfilesController,

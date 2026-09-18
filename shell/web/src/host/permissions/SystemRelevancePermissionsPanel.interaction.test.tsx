@@ -6,7 +6,7 @@ import {
   type RelevanceAuthorizationInspection,
   type RelevanceMaintenanceAuthorizationInspection,
   type RelevanceAuthorizationOperations,
-} from "../../contracts/relevanceAuthorizations";
+} from "../../contracts/relevance/relevanceAuthorizations";
 import { SystemRelevancePermissionsPanel } from "./SystemRelevancePermissionsPanel";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";

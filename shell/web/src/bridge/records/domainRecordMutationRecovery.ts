@@ -4,7 +4,7 @@ import {
   type DomainRecordMutationResult,
   type DomainRecordMutationResultState,
   type DomainRecordType,
-} from "../../contracts/domainRecords";
+} from "../../contracts/records/domainRecords";
 import {
   requireActionId,
   requireEnum,

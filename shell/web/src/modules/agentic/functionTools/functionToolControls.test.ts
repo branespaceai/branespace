@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type {
   FunctionToolInitialObservation,
   FunctionToolDecisionState,
-} from "../../../contracts/functionToolRuns";
+} from "../../../contracts/functionTools/functionToolRuns";
 import {
   functionToolOperations,
   toolReview,

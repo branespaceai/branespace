@@ -3,7 +3,7 @@
 import hmac
 import time
 
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     SETUP_PROOF,
     OAuthClientSetupProof,
 )

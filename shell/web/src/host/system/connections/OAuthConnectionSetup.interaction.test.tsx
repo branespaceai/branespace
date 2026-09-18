@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../../../contracts/oauthConnections";
+import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthReview, OAuthSetupView } from "../../../contracts/connections/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
 import { OAuthApprovalContent } from "./OAuthApprovalContent";
 

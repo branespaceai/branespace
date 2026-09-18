@@ -7,7 +7,7 @@ import {
   type SpatialSemanticRecordNeighborhood,
   type SpatialSemanticRecordNeighborhoodV2,
   type SpatialSemanticRecordNode
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { compareOpaqueSpatialIds } from "../scene/geometry/spatialIdentityOrder";
 
 export function domainRecordTargetIdentity(

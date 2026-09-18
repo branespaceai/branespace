@@ -21,7 +21,7 @@ import {
   type TrustedShellSession,
 } from "../bridge/authority/trustedShellSession";
 import { managedRuntimeSubjectVerified } from "../bridge/authority/managedRuntimeVerification";
-import type { FullRestartRecoveryNotice } from "../contracts/pluginLifecycle";
+import type { FullRestartRecoveryNotice } from "../contracts/plugins/pluginLifecycle";
 import type { CapturedLaunchFragment } from "./launchFragment";
 import {
   createBrowserBindingStore,

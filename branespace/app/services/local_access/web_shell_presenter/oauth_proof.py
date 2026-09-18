@@ -9,13 +9,13 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_WEB_PROOF_SCHEMA_ID,
     OAuthWebPresenterProof,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._web_proof import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+    OAuthMetadataDiscoveryApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.web_proof import (
     _PARENT_FIELDS,
 )
 

@@ -52,7 +52,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
-            ("features/agent_runs/defaults_routes.py", "", "put"): 1,
+            ("features/agent_runs/defaults/routes.py", "", "put"): 1,
             ("features/feedback/routes.py", "/inspect", "post"): 1,
             ("features/feedback/routes.py", "/assessments", "post"): 1,
             ("features/memory/routes.py", "/preview", "post"): 1,
@@ -147,31 +147,35 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/default",
                 "delete",
             ): 1,
-            ("features/agent_runs/model_only_routes.py", "/agent-runs", "post"): 1,
-            ("features/agent_runs/memory_aware_routes.py", "/memory-aware", "post"): 1,
+            ("features/agent_runs/model_profiles/model_only_routes.py", "/agent-runs", "post"): 1,
             (
-                "features/agent_runs/sequential_routes.py",
+                "features/agent_runs/model_profiles/memory_aware_routes.py",
+                "/memory-aware",
+                "post",
+            ): 1,
+            (
+                "features/agent_runs/sequential/routes.py",
                 "/sequential/challenges",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential_routes.py",
+                "features/agent_runs/sequential/routes.py",
                 "/sequential/challenges/{challenge_id}/approval-decisions",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential_routes.py",
+                "features/agent_runs/sequential/routes.py",
                 "/sequential",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential_routes.py",
+                "features/agent_runs/sequential/routes.py",
                 "/sequential/challenges/{challenge_id}/computer-operation-approvals/"
                 "{approval_id}/decisions",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential_routes.py",
+                "features/agent_runs/sequential/routes.py",
                 "/sequential/{job_id}/cancellations",
                 "post",
             ): 1,
@@ -265,12 +269,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "delete",
             ): 1,
             (
-                "features/agent_runs/model_only_routes.py",
+                "features/agent_runs/model_profiles/model_only_routes.py",
                 "/agent-runs/model-authority",
                 "put",
             ): 1,
             (
-                "features/agent_runs/model_only_routes.py",
+                "features/agent_runs/model_profiles/model_only_routes.py",
                 "/agent-runs/model-authority",
                 "delete",
             ): 1,

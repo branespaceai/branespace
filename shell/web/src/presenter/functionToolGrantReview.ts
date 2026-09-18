@@ -1,10 +1,10 @@
-import type { FunctionToolGrantReview } from "../contracts/functionToolGrants";
+import type { FunctionToolGrantReview } from "../contracts/functionTools/functionToolGrants";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolProfile,
-} from "../contracts/functionTools";
+} from "../contracts/functionTools/functionTools";
 
 /** Match a read-only review to the exact saved selection before displaying readiness. */
 export function functionToolGrantReviewMatchesProfile(

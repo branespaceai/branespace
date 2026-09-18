@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { LocalArtifactImportOutcome } from "../../../contracts/agentic";
+import type { LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
 import { buildWorkspace, type WorkspaceElements } from "../workspace/view";
 import { ArtifactCompositionController } from "./composition";
 

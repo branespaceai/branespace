@@ -1,8 +1,8 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
-import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools";
-import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agentic";
+import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
+import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, pendingComputerOperationApproval, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import { waitForElement, queryButton, waitFor, deferred, waitForAbort, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";

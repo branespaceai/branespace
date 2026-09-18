@@ -2,7 +2,7 @@ import { fetchJson } from "../transport/apiClient";
 import {
   type PermissionGrantAuditResponse,
   parsePermissionGrantAuditResponse,
-} from "../../contracts/permissionGrantAudit";
+} from "../../contracts/permissions/permissionGrantAudit";
 
 export async function fetchPermissionGrantAudit(options: {
   apiBase?: string;

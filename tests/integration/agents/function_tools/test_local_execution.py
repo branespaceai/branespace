@@ -31,8 +31,8 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import 
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.agent_tools.worker_values import ToolResultHandle
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from tests.contract.tools.test_policy_and_projections import package_payload
-from tests.contract.tools.test_run_approvals import DEADLINE, NOW
+from tests.contract.tools.agent.test_policy_and_projections import package_payload
+from tests.contract.tools.agent.test_run_approvals import DEADLINE, NOW
 from tests.integration.agents.function_tools import test_invocation_journal as journal_fixture
 from tests.integration.agents.function_tools import test_operation_approval_store as store_fixture
 from tests.integration.agents.function_tools import test_run_admission as admission_fixture

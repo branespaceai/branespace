@@ -56,15 +56,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     canonical_oauth_endpoint,
     oauth_resource_matches_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_bindings import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
     ENDPOINT_SCHEMA_ID,
     OAuthEndpointProjection,
     oauth_endpoint_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selections import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.selections import (
     consumer_binding_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     value_digest,
 )

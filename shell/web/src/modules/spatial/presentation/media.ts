@@ -1,7 +1,7 @@
 import type {
   SpatialSemanticItem,
   SpatialSemanticNeighborhoodNode
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialViewProjection } from "./projection";
 

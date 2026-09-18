@@ -1,4 +1,4 @@
-import type { SkillDescriptor, SkillOperations } from "../../contracts/skills";
+import type { SkillDescriptor, SkillOperations } from "../../contracts/agents/skills";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const fields = ["id", "plugin_id", "plugin_version", "name", "description", "manifest_digest", "runtime_artifact_revision"];

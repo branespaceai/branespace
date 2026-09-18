@@ -7,14 +7,14 @@ import {
 } from "solid-js";
 
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
-import { FunctionToolProfileMutationError, type AgentToolSelection, type FunctionToolProfileOperations } from "../../../../contracts/functionTools";
+import { FunctionToolProfileMutationError, type AgentToolSelection, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import type {
   AgenticHostOperations,
   AgenticProviderCatalog,
   EmbeddingModelOption,
   ModelOption,
-} from "../../../../contracts/agentic";
+} from "../../../../contracts/agents/agentic";
 import type {
   CompositionPresetList,
   EmbeddingTargetPresetList,
@@ -22,8 +22,8 @@ import type {
   SequentialCompositionOptions,
   SequentialCompositionPreset,
   SequentialCompositionPresetList,
-} from "../../../../contracts/onboarding";
-import type { ContractProfileCatalog } from "../../../../contracts/pluginSystem";
+} from "../../../../contracts/onboarding/onboarding";
+import type { ContractProfileCatalog } from "../../../../contracts/plugins/pluginSystem";
 import { profileErrorMessage } from "./SystemProfilePresentation";
 
 const QUERY_DEADLINE_MS = 8_000;

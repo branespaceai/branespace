@@ -38,12 +38,6 @@ from tests.system.memory.acceptance.memory_gate_a_lifecycle_proof import (
     create_migration_only_provider_source,
     initialize_and_activate_migration_only_provider,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
-    FIXTURE_GENERATION,
-    FIXTURE_STORE_ID,
-    MIGRATION_SQL,
-    MemoryGateAProjectionProviderFixture,
-)
 from tests.system.memory.acceptance.memory_gate_a_proof import (
     MEMORY_GATE_A_RECEIPT_EVENT_TYPE,
     MEMORY_GATE_A_SEMANTIC_PLUGIN_ID,
@@ -64,11 +58,21 @@ from tests.system.memory.acceptance.memory_gate_a_semantic_host_proof import (
     seal_memory_gate_a_semantic_artifact,
     validate_memory_gate_a_projection_result,
 )
-
-_SEMANTIC_FIXTURE_SOURCE = Path(__file__).with_name("memory_gate_a_semantic_fixture.py").resolve()
-_PROVIDER_FIXTURE_SOURCE = (
-    Path(__file__).with_name("memory_gate_a_projection_provider_fixture.py").resolve()
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
+    FIXTURE_GENERATION,
+    FIXTURE_STORE_ID,
+    MIGRATION_SQL,
+    MemoryGateAProjectionProviderFixture,
 )
+
+_SEMANTIC_FIXTURE_SOURCE = (
+    Path(__file__).parent.parent / "acceptance_fixtures" / "memory_gate_a_semantic_fixture.py"
+).resolve()
+_PROVIDER_FIXTURE_SOURCE = (
+    Path(__file__).parent.parent
+    / "acceptance_fixtures"
+    / "memory_gate_a_projection_provider_fixture.py"
+).resolve()
 _DECLINE_REQUEST_LITERAL = "[fixture:decline]"
 
 _INVENTORY_SQL = """
@@ -106,7 +110,7 @@ from tests.system.memory.acceptance.memory_gate_a_graph_proof import (
     default_memory_gate_a_proposal_profile,
     memory_gate_a_proposal_profile_digest,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
     MemoryGateAProjectionProviderFixture,
 )
 from tests.system.memory.acceptance.memory_gate_a_proof import (

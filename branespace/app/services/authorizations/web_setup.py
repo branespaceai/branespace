@@ -12,7 +12,7 @@ from branespace.app.services.local_access.web_shell_presenter.oauth_proof import
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.connections import validate_connection_id
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     SETUP_PROOF,
 )
 

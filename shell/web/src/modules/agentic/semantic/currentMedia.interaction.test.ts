@@ -2,7 +2,7 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { keepThumbnailsOutsideViewport } from "../interactionFixtures/thumbnailVisibility.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, SESSION_ID, sessionWithTurn, emptySession } from "../interactionFixtures/sessions.test.fixture";
-import type { ImportedLocalArtifact, AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agentic";
+import type { ImportedLocalArtifact, AgentSessionTurn, AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import { waitForAbort, waitFor } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();

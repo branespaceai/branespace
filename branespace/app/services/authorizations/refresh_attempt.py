@@ -60,21 +60,12 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_TOKEN_REFRESH,
     OAuthTokenRefreshResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     BUNDLE_METADATA_SCHEMA_ID,
     POINTER_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
-    trace_record,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
-    INVOCATION_SCHEMA_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
-    OAuthAuthorizationOperation,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
     MAINTENANCE_SCOPE_SCHEMA_ID,
     REFRESH_SEAL_SCHEMA_ID,
     OAuthRefreshEffect,
@@ -83,7 +74,18 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh 
     refresh_intent,
     refresh_operation_seal,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+    INVOCATION_SCHEMA_ID,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+    trace_record,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
+    OAuthAuthorizationOperation,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.runtime.connection_authorization_v1 import OAuthPrivateTokenParameters
 
 

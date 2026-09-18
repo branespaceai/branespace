@@ -1,4 +1,4 @@
-import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback";
+import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
 
 /** Local contextual votes. A failed mutation is reconciled before another vote. */
 export function feedbackControls(options: {

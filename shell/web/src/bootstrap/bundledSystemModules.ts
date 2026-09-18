@@ -1,16 +1,16 @@
 import type {
   MemoryManagerOperations,
   MemoryManagerViewOperations,
-} from "../contracts/memoryManager";
-import type { BraveSearchManagerViewOperations } from "../contracts/braveSearchManager";
+} from "../contracts/memory/memoryManager";
+import type { BraveSearchManagerViewOperations } from "../contracts/connections/braveSearchManager";
 import {
   DefaultConnectionCredentialMutationError,
   type DefaultConnectionCredentialOperations,
-} from "../contracts/defaultConnectionCredential";
+} from "../contracts/connections/defaultConnectionCredential";
 import type { BundledSystemModuleRegistration } from "../composition/systemModules";
 import { braveSearchModuleDescriptor } from "../modules/brave-search/descriptor";
 import { memoryModuleDescriptor } from "../modules/memory/descriptor";
-import { AgenticRunDefaultsMutationError, type AgenticRunDefaultsOperations } from "../contracts/agenticRunDefaults";
+import { AgenticRunDefaultsMutationError, type AgenticRunDefaultsOperations } from "../contracts/agents/agenticRunDefaults";
 import { agenticSettingsModuleDescriptor } from "../modules/agentic/settings/settingsDescriptor";
 
 interface BundledSystemModuleBindings {

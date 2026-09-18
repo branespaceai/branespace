@@ -28,18 +28,18 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (  # no
     probe_evidence_bytes,
     require_accessibility_review_coordinates,
 )
-from tools.web_shell_acceptance_phases.browser import (  # noqa: E402
+from tools.web_shell.runtime_harness.browser import (  # noqa: E402
     BROWSER_CLEANUP_SECONDS,
     BROWSER_COMMAND_SECONDS,
     BROWSER_STARTUP_SECONDS,
     BrowserPhase,
 )
-from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (  # noqa: E402
+from tools.web_shell.spatial_probe.spatial_semantics_inventory import (  # noqa: E402
     SpatialTargetInventory,
     complete_related_identity_observation,
     sha256_digest,
 )
-from tools.web_shell_acceptance_phases.spatial_semantics_observer import (  # noqa: E402
+from tools.web_shell.spatial_probe.spatial_semantics_observer import (  # noqa: E402
     SpatialResponseObserver,
 )
 from tools.web_shell_browser_support.web_shell_browser import (  # noqa: E402

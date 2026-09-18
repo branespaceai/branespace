@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js";
 
-import type { ActivatedSettingsCatalog } from "../../../contracts/pluginSystem";
-import type { PluginSettingsSnapshot } from "../../../contracts/pluginSettings";
+import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
+import type { PluginSettingsSnapshot } from "../../../contracts/plugins/pluginSettings";
 import { PluginIcon } from "../plugins/SystemPluginsPanel";
 import { UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 

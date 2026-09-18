@@ -37,7 +37,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.contract.tools.test_worker_session_v2 import function_session_binding
+from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools import test_run_admission as fixture
 from tests.integration.agents.runs.test_sequential_agent_session_initialization import (
     _initialize,

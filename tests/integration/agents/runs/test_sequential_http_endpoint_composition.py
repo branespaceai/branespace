@@ -65,7 +65,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_challenge_packet,
     parse_sequential_run_prepare_request,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     SequentialComputerOperationApprovalDecisionState,
     SequentialComputerOperationApprovalQueryState,

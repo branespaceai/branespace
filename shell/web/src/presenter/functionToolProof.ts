@@ -1,4 +1,4 @@
-import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import type { WebShellPresenterSessionMetadata } from "../contracts/authority/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "./canonicalJson";
 import { presenterTimestampForComparison } from "./presenterTimestamp";
 

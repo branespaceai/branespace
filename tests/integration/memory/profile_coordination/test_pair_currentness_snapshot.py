@@ -24,15 +24,17 @@ from branespace.app.services.memory.operation_authority import authority_checks
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
 )
-from branespace.app.services.memory.operation_invocations import profile_pair_currentness
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles import (
+    pair_currentness as profile_pair_currentness,
+)
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _PreparedMemoryProfileCoordination,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination_failures import (
+from branespace.app.services.memory.operation_coordination.profiles.failures import (
     _MemoryProfileCoordinationUnavailable,
     _revoke_on_profile_coordination_failure,
 )
-from branespace.app.services.memory.operation_invocations.profile_pair_currentness import (
+from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
     _MemoryProfileCoordinationCurrentnessPhase,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin

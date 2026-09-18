@@ -1,11 +1,11 @@
-import type { AgenticViewAttribution } from "../../../contracts/agentic";
-import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../contracts/functionToolGrants";
+import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
+import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolConversationOperations,
   FunctionToolDecisionState,
   FunctionToolRunSelection,
-} from "../../../contracts/functionToolRuns";
-import type { WebShellPresenterSessionMetadata } from "../../../contracts/shellAuthority";
+} from "../../../contracts/functionTools/functionToolRuns";
+import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "../../../presenter/canonicalJson";
 import {
   parseToolPresenterDescriptor,

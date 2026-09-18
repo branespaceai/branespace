@@ -1,7 +1,7 @@
 import type { Disposable } from "../../../composition/contracts";
-import type { DomainRecordOperations } from "../../../contracts/domainRecords";
-import type { FeedbackOperations } from "../../../contracts/feedback";
-import { type SpatialSemanticRecordOperations } from "../../../contracts/spatial";
+import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
+import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
+import { type SpatialSemanticRecordOperations } from "../../../contracts/relevance/spatial";
 
 export interface SpatialModuleOptions {
   readonly domainRecords?: () => DomainRecordOperations | undefined;

@@ -2,10 +2,10 @@ import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { OnboardingApplyResult } from "../../contracts/onboarding";
-import type { PluginInventory } from "../../contracts/pluginSystem";
+import type { OnboardingApplyResult } from "../../contracts/onboarding/onboarding";
+import type { PluginInventory } from "../../contracts/plugins/pluginSystem";
 import type { BundledSystemModuleRegistration } from "../../composition/systemModules";
-import type { FunctionToolProfileDetailsRequest, OpenFunctionToolProfileDetails } from "../../contracts/profileNavigation";
+import type { FunctionToolProfileDetailsRequest, OpenFunctionToolProfileDetails } from "../../contracts/functionTools/profileNavigation";
 import { NATIVE_DOM_HOST_ID } from "../../composition/hostRegistry";
 
 const captured = vi.hoisted(() => ({

@@ -15,7 +15,7 @@ from branespace.kernel.domain.substrate.connections import validate_connection_i
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._refresh import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.refresh import (
     maintenance_scope,
 )
 
@@ -122,7 +122,7 @@ def inspect_oauth_authorization(*, home, connection_id):
                 require_refresh_grant(
                     db, authority=maintenance_scope(binding=snapshot.binding, approval=approval)
                 )
-            except (StopIteration, ValueError, AuthorizationCeremonyConflict):
+            except StopIteration, ValueError, AuthorizationCeremonyConflict:
                 pass
             else:
                 refresh_authorized = True

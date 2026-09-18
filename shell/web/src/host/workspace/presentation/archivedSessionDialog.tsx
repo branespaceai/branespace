@@ -1,5 +1,5 @@
 import { For, Show, createSignal, type Accessor } from "solid-js";
-import type { AgentSessionSummary } from "../../../contracts/agentic";
+import type { AgentSessionSummary } from "../../../contracts/agents/agentic";
 import { UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface ArchivedSessionDialogOptions {

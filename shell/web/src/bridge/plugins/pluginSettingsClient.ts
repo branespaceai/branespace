@@ -1,9 +1,9 @@
-import type { PluginSettingsOperations } from "../../contracts/pluginSettings";
+import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSettings";
 import type {
   JsonValue,
   PluginSettingsList,
   PluginSettingsSnapshot,
-} from "../../contracts/pluginSettings";
+} from "../../contracts/plugins/pluginSettings";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;

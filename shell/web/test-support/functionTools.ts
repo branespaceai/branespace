@@ -7,7 +7,7 @@ import {
   type FunctionToolOptions,
   type FunctionToolProfile,
   type FunctionToolProfileWrite,
-} from "../src/contracts/functionTools";
+} from "../src/contracts/functionTools/functionTools";
 
 export const UUID = (digit: string) =>
   `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;

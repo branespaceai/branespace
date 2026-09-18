@@ -33,7 +33,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     SequentialRunCompositionOptionsProjection,
     SequentialRunComputerOptionProjection,
     SequentialRunMemoryBoundOptionProjection,

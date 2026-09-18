@@ -1,6 +1,6 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
-import type { AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { completedSubmission } from "../interactionFixtures/sessions.test.fixture";
 import { authority, MODEL_ID, SEQUENTIAL_AGENT_PROVIDER, AGENT_PLUGIN, MODEL_PROVIDER, MODEL_PLUGIN, AGENT_PROVIDER, defaultCatalog, sequentialPresetV5 } from "../interactionFixtures/profiles.test.fixture";
 import { waitForElement, waitFor, queryButton, deferred } from "../interactionFixtures/browser.test.fixture";

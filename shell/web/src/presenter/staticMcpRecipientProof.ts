@@ -1,5 +1,5 @@
-import type { StaticMcpRecipientReview } from "../contracts/remoteTools";
-import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import type { StaticMcpRecipientReview } from "../contracts/connections/remoteTools";
+import type { WebShellPresenterSessionMetadata } from "../contracts/authority/shellAuthority";
 import { canonicalJsonV1Bytes, type CanonicalJsonValue } from "./canonicalJson";
 
 const SCHEMA = "agent.tool.web_shell_static_mcp_recipient_proof.v1";

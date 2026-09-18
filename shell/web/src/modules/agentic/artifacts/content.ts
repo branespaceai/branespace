@@ -1,7 +1,7 @@
 import type {
   AgenticViewOperations,
   ImportedLocalArtifact,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 
 const ARTIFACT_CONTENT_DEADLINE_MS = 60_000;
 const MAX_ARTIFACT_PREVIEW_CACHE_ITEMS = 24;

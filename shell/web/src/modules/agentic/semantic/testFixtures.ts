@@ -3,8 +3,8 @@ import type {
   AgentSessionTurn,
   AgentSessionView,
   ImportedLocalArtifact,
-} from "../../../contracts/agentic";
-import type { SpatialSemanticNeighborhoodV2 } from "../../../contracts/spatial";
+} from "../../../contracts/agents/agentic";
+import type { SpatialSemanticNeighborhoodV2 } from "../../../contracts/relevance/spatial";
 
 export function turnFixture(
   values: Partial<AgentSessionTurn> = {},

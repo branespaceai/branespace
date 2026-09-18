@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { JsonValue } from "../../../contracts/pluginSettings";
+import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 import { ProfileFieldLabel } from "../profiles/configuration/ProfileWizard";
 
 export function jsonObject(

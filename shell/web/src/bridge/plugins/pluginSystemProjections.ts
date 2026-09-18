@@ -7,7 +7,7 @@ import type {
   ContractProfileCatalog,
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../contracts/pluginSystem";
+} from "../../contracts/plugins/pluginSystem";
 import { parsePluginRuntime } from "./pluginRuntimeInventoryParser";
 import {
   MAX_COLLECTION,

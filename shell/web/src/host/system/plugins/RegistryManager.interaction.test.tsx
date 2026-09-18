@@ -8,7 +8,7 @@ import type {
   PluginRegistryOperations,
   PluginRegistryProbe,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
+} from "../../../contracts/plugins/pluginRegistry";
 import { RegistryManager } from "./RegistryManager";
 
 const IDENTITY = `sha256:${"a".repeat(64)}`;

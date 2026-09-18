@@ -41,7 +41,7 @@ _LAZY_EXPORTS = {
         "install_server_environment",
     ),
     "run_direct_acceptance_gate": (
-        "tools.release_support.gates",
+        "tools.release_gate_runner.gates",
         "run_direct_acceptance_gate",
     ),
     "run_agentic_engine_test_suite": (

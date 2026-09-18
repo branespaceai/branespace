@@ -5,10 +5,10 @@ from branespace.app.runtime.oauth_client_setup_http import (
     OAuthClientRegistrationTransport,
 )
 from branespace.app.runtime.oauth_discovery_http import OAuthMetadataDiscoveryTransport
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     OAuthClientSetupResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     value_digest,
 )

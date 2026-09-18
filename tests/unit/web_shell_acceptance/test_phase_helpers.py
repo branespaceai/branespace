@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence
-from tools.web_shell_acceptance_phases import browser, http, source_conformance
+from tools.web_shell.runtime_harness import browser, http, source_conformance
 
 _DIGEST = "sha256:" + "a" * 64
 _ORIGIN = "http://127.0.0.1:8766"

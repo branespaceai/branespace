@@ -7,14 +7,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi, LiveActivityUi
-from tools.web_shell_acceptance_phases.browser import BrowserPhase, safari_phase
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.live_activity_ollama import (
+from tools.web_shell.acceptance.agentic_ui import AgenticUi, LiveActivityUi
+from tools.web_shell.acceptance.live_activity_ollama import (
     ScriptedOllama,
     eviction_scenario,
     happy_scenario,
@@ -23,7 +17,13 @@ from tools.web_shell_acceptance_phases.live_activity_ollama import (
     scripted_ollama,
     truncated_scenario,
 )
-from tools.web_shell_acceptance_phases.runtime import (
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness.browser import BrowserPhase, safari_phase
+from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShell,
     LifecycleObservation,
     installed_web_shell_workspace,

@@ -31,25 +31,25 @@ from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationLease,
     ExternalAuthorizationState,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
+    OAuthCeremonyEffect,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
+    POINTER_SCHEMA_ID,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
+    EFFECT_OPERATION_RELATION,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
     APPROVAL_TRANSITIONED_EVENT,
     replay_approval_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
-    OAuthCeremonyEffect,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
-    POINTER_SCHEMA_ID,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     EFFECT_DISPATCHED_EVENT,
     EFFECT_EVENT_FIELDS,
     EFFECT_RESERVED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
-    EFFECT_OPERATION_RELATION,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_EVENTS,
     OPERATION_RESERVED_EVENT,
@@ -57,11 +57,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     OAuthCallbackAdmission,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
     OAUTH_AUTHORIZATION_RELATION,
     OAUTH_OPERATION_RELATION,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
     value_digest,
 )

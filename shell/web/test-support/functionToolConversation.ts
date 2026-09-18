@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import type {
   FunctionToolConversationOperations,
   FunctionToolConsentReview,
-} from "../src/contracts/functionToolRuns";
+} from "../src/contracts/functionTools/functionToolRuns";
 import { ACTIVE_GRANT_REVIEW, GRANT_PROFILE } from "./functionToolGrants";
 
 export const CONVERSATION_TOOL_PROFILE = {

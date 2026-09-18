@@ -3,7 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 
 const captured = vi.hoisted(() => ({ profiles: undefined as Record<string, unknown> | undefined }));
 vi.mock("../profiles/catalog/SystemProfilesPanel", () => ({ SystemProfilesPanel: (props: Record<string, unknown>) => {

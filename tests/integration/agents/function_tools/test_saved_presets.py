@@ -57,7 +57,7 @@ from branespace.kernel.services.composition_presets.sequential_agent_run import 
     SequentialAgentRunCompositionPresetRevisionConflict,
     SequentialAgentRunCompositionPresetService,
 )
-from tests.contract.tools.test_binding_authority import typed_binding_payload
+from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
 from tests.integration.agents.runs.test_sequential_agent_run_composition_preset_v5_store import (
     _document_v5,
 )

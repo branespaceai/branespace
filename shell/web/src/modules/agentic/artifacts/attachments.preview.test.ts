@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import {
   artifactPreviewKind,
   hasRecognizablePdfHeader,

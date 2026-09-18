@@ -27,12 +27,12 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_databases.database_facets import (
     _MemoryOperationDatabaseFacetOperation,
     _MemoryRecallDatabaseEvidenceState,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _COMMAND_ORIGINS,

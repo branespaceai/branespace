@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
 
-import type { PluginLifecycleMutationResult } from "../../../contracts/pluginLifecycle";
+import type { PluginLifecycleMutationResult } from "../../../contracts/plugins/pluginLifecycle";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import {
   pluginRuntimeInventoryMatchesCandidate,
   pluginRuntimeReconciliationVerified,

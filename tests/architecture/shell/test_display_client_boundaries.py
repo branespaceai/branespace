@@ -21,16 +21,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         decision_allowed_files = (
             "bridge/permissions/permissionDecisionClient.ts",
-            "contracts/permissionDecision.ts",
+            "contracts/permissions/permissionDecision.ts",
             "host/permissions/PermissionDecisionPanel.tsx",
             "host/app/ShellRoot.tsx",
-            "styles/diagnostics.css",
+            "styles/chrome/diagnostics.css",
         )
         decision_guarded_files = (
             "bridge/permissions/permissionDecisionClient.ts",
-            "contracts/permissionDecision.ts",
+            "contracts/permissions/permissionDecision.ts",
             "host/permissions/PermissionDecisionPanel.tsx",
-            "styles/diagnostics.css",
+            "styles/chrome/diagnostics.css",
         )
         decision_route_files = shell_web_files_containing(
             sources,
@@ -38,7 +38,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         decision_phrase_allowed_files = {
             "Permission decision": frozenset(decision_allowed_files),
-            "permission decision response": frozenset({"contracts/permissionDecision.ts"}),
+            "permission decision response": frozenset(
+                {"contracts/permissions/permissionDecision.ts"}
+            ),
         }
         route_offenders = tuple(
             relative_path
@@ -179,16 +181,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         audit_allowed_files = (
             "bridge/permissions/permissionGrantAuditClient.ts",
-            "contracts/permissionGrantAudit.ts",
+            "contracts/permissions/permissionGrantAudit.ts",
             "host/permissions/PermissionGrantAuditPanel.tsx",
             "host/app/ShellRoot.tsx",
-            "styles/diagnostics.css",
+            "styles/chrome/diagnostics.css",
         )
         audit_guarded_files = (
             "bridge/permissions/permissionGrantAuditClient.ts",
-            "contracts/permissionGrantAudit.ts",
+            "contracts/permissions/permissionGrantAudit.ts",
             "host/permissions/PermissionGrantAuditPanel.tsx",
-            "styles/diagnostics.css",
+            "styles/chrome/diagnostics.css",
         )
         audit_route_files = shell_web_files_containing(
             sources,
@@ -196,9 +198,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         audit_phrase_allowed_files = {
             "Permission audit": frozenset(audit_allowed_files),
-            "permission grant audit": frozenset({"contracts/permissionGrantAudit.ts"}),
-            "grant audit": frozenset({"contracts/permissionGrantAudit.ts"}),
-            "revoke audit": frozenset({"contracts/permissionGrantAudit.ts"}),
+            "permission grant audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
+            "grant audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
+            "revoke audit": frozenset({"contracts/permissions/permissionGrantAudit.ts"}),
         }
         route_offenders = tuple(
             relative_path
@@ -576,10 +578,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/permissions/PermissionGrantAuditPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
+        style_source = shell_web_required_source(sources, "styles/chrome/diagnostics.css")
         audit_sources = (
             shell_web_required_source(sources, "bridge/permissions/permissionGrantAuditClient.ts")
-            + shell_web_required_source(sources, "contracts/permissionGrantAudit.ts")
+            + shell_web_required_source(sources, "contracts/permissions/permissionGrantAudit.ts")
             + panel_source
         )
 
@@ -633,10 +635,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "host/permissions/PermissionDecisionPanel.tsx",
         )
-        style_source = shell_web_required_source(sources, "styles/diagnostics.css")
+        style_source = shell_web_required_source(sources, "styles/chrome/diagnostics.css")
         decision_sources = (
             shell_web_required_source(sources, "bridge/permissions/permissionDecisionClient.ts")
-            + shell_web_required_source(sources, "contracts/permissionDecision.ts")
+            + shell_web_required_source(sources, "contracts/permissions/permissionDecision.ts")
             + panel_source
         )
 

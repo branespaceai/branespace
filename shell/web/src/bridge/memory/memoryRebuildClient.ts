@@ -2,7 +2,7 @@ import type {
   MemoryRebuildOperations,
   MemoryRebuildPreview,
   MemoryRebuildRequest,
-} from "../../contracts/memoryRebuild";
+} from "../../contracts/memory/memoryRebuild";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const ROOT = "/api/v1/memory-revectorizations";

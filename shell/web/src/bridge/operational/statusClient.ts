@@ -1,5 +1,5 @@
 import { fetchJson } from "../transport/apiClient";
-import type { KernelStatus, StatusCheck, StatusState } from "../../contracts/status";
+import type { KernelStatus, StatusCheck, StatusState } from "../../contracts/operational/status";
 
 const MAX_STATUS_CHECKS = 64;
 const MAX_STATUS_NAME_BYTES = 128;

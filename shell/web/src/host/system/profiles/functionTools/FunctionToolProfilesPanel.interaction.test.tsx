@@ -19,10 +19,10 @@ import {
   type FunctionToolProfileOperations,
   type FunctionToolProfilePage,
   type FunctionToolLeafDependents as DependencyPage,
-} from "../../../../contracts/functionTools";
-import type { OnboardingOperations, SequentialCompositionPresetV5 } from "../../../../contracts/onboarding";
-import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/profileNavigation";
-import { FunctionToolProfileToolsChangedError } from "../../../../contracts/functionToolGrants";
+} from "../../../../contracts/functionTools/functionTools";
+import type { OnboardingOperations, SequentialCompositionPresetV5 } from "../../../../contracts/onboarding/onboarding";
+import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
+import { FunctionToolProfileToolsChangedError } from "../../../../contracts/functionTools/functionToolGrants";
 import { SystemProfilesPanel } from "../catalog/SystemProfilesPanel";
 import { createFunctionToolProfilesController } from "./functionToolProfilesController";
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";

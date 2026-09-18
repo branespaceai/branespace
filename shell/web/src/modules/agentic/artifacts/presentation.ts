@@ -1,7 +1,7 @@
 import type {
   AgenticViewOperations,
   ImportedLocalArtifact,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import type { Disposable } from "../../../composition/contracts";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { WorkspaceElements } from "../workspace/view";

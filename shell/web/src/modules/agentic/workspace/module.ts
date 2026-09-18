@@ -1,9 +1,9 @@
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
-import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { Disposable, FrontendContributionModule, FrontendModuleRuntime, FrontendViewContext, FrontendViewController } from "../../../composition/contracts";
-import type { AgenticHostOperations, AgenticRuntimeOperations, AgenticViewOperations, AgentSessionSummary, AgentSessionView } from "../../../contracts/agentic";
-import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools";
-import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { AgenticHostOperations, AgenticRuntimeOperations, AgenticViewOperations, AgentSessionSummary, AgentSessionView } from "../../../contracts/agents/agentic";
+import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
+import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import { bindUiTooltips, setUiTooltip, type UiTooltipBinding } from "../../../host/ui/tooltipOverlay";
 import { AGENTIC_FRONTEND_MODULE_ID, AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "./descriptor";
 import { buildWorkspace, clearNode, type WorkspaceElements } from "./view";

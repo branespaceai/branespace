@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { ProfileMemoryFields } from "./ProfileMemoryFields";
-import type { AgenticProviderCatalog } from "../../../../contracts/agentic";
+import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {

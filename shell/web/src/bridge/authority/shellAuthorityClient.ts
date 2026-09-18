@@ -5,7 +5,7 @@ import type {
   ShellSessionReattachmentResultResponse,
   ShellAuthorityHandoffResponse,
   WebShellPresenterSessionResponse,
-} from "../../contracts/shellAuthority";
+} from "../../contracts/authority/shellAuthority";
 
 const NO_STORE_DIRECTIVE = /(?:^|,)\s*no-store\s*(?:,|$)/i;
 const CANONICAL_UUID =

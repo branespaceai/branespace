@@ -6,7 +6,7 @@ import type {
   FrontendModuleRuntime,
   FrontendViewController,
 } from "../../composition/contracts";
-import type { BraveSearchManagerViewOperations } from "../../contracts/braveSearchManager";
+import type { BraveSearchManagerViewOperations } from "../../contracts/connections/braveSearchManager";
 import { BRAVE_SEARCH_MANAGER_CONTRIBUTION_ID } from "./descriptor";
 import { BraveSearchManagerView } from "./view";
 import "./brave-search.css";

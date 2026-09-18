@@ -64,6 +64,10 @@ from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
     _SealedMemoryObserveEnvelope,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_invocations.fanout_execution import (
     _invoke_memory_observe_profile_plan,
     _invoke_memory_recall_profile_plan,
@@ -72,10 +76,6 @@ from branespace.app.services.memory.operation_invocations.fanout_types import (
     _MemoryRecallAttributedItem,
     _MemoryRecallFanoutLaneResult,
     _MemoryRecallFanoutResult,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.models.inference.commands import (
     prepare_model_inference_provider_invocation,

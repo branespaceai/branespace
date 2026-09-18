@@ -27,7 +27,7 @@ from branespace.kernel.domain.agent_tools.approvals import (
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.ports.transactions import TransactionScopeError
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.contract.tools.test_run_approvals import (
+from tests.contract.tools.agent.test_run_approvals import (
     DEADLINE,
     DIGEST,
     NOW,

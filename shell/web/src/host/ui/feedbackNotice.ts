@@ -1,4 +1,4 @@
-import "../../styles/feedback-notice.css";
+import "../../styles/foundation/feedback-notice.css";
 
 /** The conversation and its supporting panels share the same feedback UI. */
 export function feedbackNotice(

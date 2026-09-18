@@ -11,7 +11,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthCodeExchangeRequest,
     OAuthTokenRefreshRequest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     MAX_SCOPE_COUNT,
     bounded_value,
     parse_protocol_json,

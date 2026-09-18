@@ -1,6 +1,6 @@
 import type {
   AgentSessionComputerOperationDecisionOutcome,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   requireArray,
   requireExactRecord,

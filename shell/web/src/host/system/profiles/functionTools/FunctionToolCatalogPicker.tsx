@@ -8,11 +8,11 @@ import {
   onCleanup,
   untrack,
 } from "solid-js";
-import type { ConnectionRecord } from "../../../../contracts/connections";
+import type { ConnectionRecord } from "../../../../contracts/connections/connections";
 import type {
   RemoteCatalogOperation,
   RemoteSource,
-} from "../../../../contracts/remoteTools";
+} from "../../../../contracts/connections/remoteTools";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import { RemoteToolSetup } from "../../connections/RemoteToolSetup";
 import { UiAlert, UiAsyncButton } from "../../../ui/UiPrimitives";

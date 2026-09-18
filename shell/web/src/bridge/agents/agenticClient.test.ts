@@ -17,7 +17,7 @@ import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
 import type {
   AgentSessionExecutionProfile,
   ModelOnlyRunAuthorityInput,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 
 const AGENT_PROVIDER = "ai.branespace.agent.default";
 const MODEL_PROVIDER = "ai.branespace.model.default";
@@ -371,7 +371,7 @@ describe("Agentic Core HTTP adapter", () => {
     await expect(operations.submitAgentSessionTurn!({ sessionId: SESSION_ID, presetId: PRESET_ID,
       presetRevision: PRESET_REVISION, sequentialPresetId: SEQUENTIAL_PRESET_ID,
       sequentialPresetRevision: SEQUENTIAL_PRESET_REVISION, goalTextBlocks: ["Do not dispatch."],
-      runDefaults: runDefaults as unknown as import("../../contracts/agenticRunDefaults").AgenticRunDefaults,
+      runDefaults: runDefaults as unknown as import("../../contracts/agents/agenticRunDefaults").AgenticRunDefaults,
     })).rejects.toMatchObject({ kind: "invalid_request" });
     expect(post).not.toHaveBeenCalled(); host.clear();
   });

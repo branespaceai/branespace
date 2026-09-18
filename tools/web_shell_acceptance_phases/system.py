@@ -5,26 +5,26 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.browser import safari_phase
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.onboarding_system_cli import (
+from tools.web_shell.acceptance.onboarding_system_cli import (
     advance_registry_revision,
     advance_settings_revision,
 )
-from tools.web_shell_acceptance_phases.onboarding_system_fixture import (
+from tools.web_shell.acceptance.onboarding_system_fixture import (
     ControlledRegistry,
 )
-from tools.web_shell_acceptance_phases.onboarding_system_ui import (
+from tools.web_shell.acceptance.onboarding_system_ui import (
     LifecycleMetrics,
     ProductUi,
     configure_local_onboarding,
     open_system,
 )
-from tools.web_shell_acceptance_phases.runtime import (
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.runtime_harness.browser import safari_phase
+from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShellWorkspace,
     installed_web_shell_workspace,
 )

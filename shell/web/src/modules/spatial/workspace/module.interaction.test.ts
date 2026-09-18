@@ -142,7 +142,7 @@ import {
   type SpatialSemanticMessagePresentation,
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { createSpatialModule } from "./module";
 
 const disposables: Disposable[] = [];

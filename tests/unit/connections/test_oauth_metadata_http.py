@@ -16,7 +16,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataReadRequest,
 )
-from tests.contract.authorization.test_oauth_contracts import frozen, request
+from tests.contract.authorization.protocol.test_oauth_contracts import frozen, request
 from tests.support.extensions.mcp_gateway import public_dns
 
 SOURCE = "https://mcp.example/.well-known/oauth-protected-resource/mcp"

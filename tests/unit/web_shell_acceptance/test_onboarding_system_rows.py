@@ -12,17 +12,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases import onboarding, onboarding_system_cli, system
-from tools.web_shell_acceptance_phases.onboarding_system_fixture import (
+from tools.web_shell.acceptance import onboarding_system_cli
+from tools.web_shell.acceptance.onboarding_system_fixture import (
     ControlledRegistry,
     RegistryCounts,
 )
-from tools.web_shell_acceptance_phases.onboarding_system_ui import (
+from tools.web_shell.acceptance.onboarding_system_ui import (
     LifecycleMetrics,
     OnboardingSelection,
     ProductUi,
 )
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell_acceptance_phases import onboarding, system
 from tools.web_shell_acceptance_phases.system import (
     InitialSystemObservation,
     RestartedSystemObservation,

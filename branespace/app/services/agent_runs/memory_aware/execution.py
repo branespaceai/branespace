@@ -30,7 +30,7 @@ from branespace.app.services.agent_runs.memory_aware.context import (
 from branespace.app.services.memory.operation_authority.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )

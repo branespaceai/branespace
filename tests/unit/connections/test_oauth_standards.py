@@ -5,10 +5,10 @@ import unittest
 from types import SimpleNamespace
 
 from branespace.app.services.authorizations.private_custody import validate_response_issuer
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     ceremony_requested_scopes,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
     OAuthPublicMetadataDocument,
 )
 from branespace.plugin_api.runtime.connection_authorization_v1.client_metadata import (
@@ -187,7 +187,7 @@ class OAuthStandardsTests(unittest.TestCase):
             MCP_DISCOVERY_BODY,
             parse_bearer_challenge,
         )
-        from tests.contract.authorization.test_oauth_contracts import request
+        from tests.contract.authorization.protocol.test_oauth_contracts import request
         from tests.support.extensions.mcp_gateway import public_dns
         from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 

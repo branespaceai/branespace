@@ -1,7 +1,7 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { sessionWithTurn, emptySessionFor, SESSION_ID, completedTurnForSession, emptySession, completedSessionTurn, completedSubmission } from "../interactionFixtures/sessions.test.fixture";
-import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agentic";
+import type { AgentSessionTurn, AgenticViewOperations, AgentSessionView, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agents/agentic";
 import { semanticNeighborhood, pagedSemanticNeighborhood } from "../interactionFixtures/semantics.test.fixture";
 import { waitForAbort, waitFor, deferred } from "../interactionFixtures/browser.test.fixture";
 import { testSessionOperations, testHostOperations, moduleContext, viewContext } from "../interactionFixtures/workspace.test.fixture";
@@ -9,8 +9,8 @@ import { createAgenticModule } from "../workspace/module";
 import { AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "../workspace/descriptor";
 import { defaultCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
-import type { SpatialSemanticNeighborhood, AgenticSpatialSurfaceV3 } from "../../../contracts/spatial";
-import { SpatialRelevanceQueryError, SpatialRelevanceIndexingPending } from "../../../contracts/spatial";
+import type { SpatialSemanticNeighborhood, AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
+import { SpatialRelevanceQueryError, SpatialRelevanceIndexingPending } from "../../../contracts/relevance/spatial";
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 

@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.sequential_response_construction_command_re
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_schemas import (
+from branespace.surfaces.http.features.agent_runs.sequential.schemas import (
     SequentialRunPublicResponseDisclosureResponse,
     SequentialRunResponseConstructionStartResultHttpMapping,
     SequentialRunResponseConstructionStartResultResponse,

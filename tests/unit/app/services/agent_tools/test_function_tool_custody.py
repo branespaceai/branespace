@@ -35,7 +35,7 @@ from branespace.kernel.domain.agent_tools.worker_values import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.contract.tools.test_binding_authority import (
+from tests.contract.tools.agent.test_binding_authority import (
     DIGEST,
     OTHER_DIGEST,
     model_scope,

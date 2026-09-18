@@ -17,12 +17,12 @@ from branespace.app.services.memory.operation_authority.invocation_events import
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_invocations.fanout_validation import (
     _validate_profile_structural_inputs,
     _validated_recall_invocation_result,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.memory.operation_invocations.recall_execution import (
     _invoke_memory_recall_profile_participant,

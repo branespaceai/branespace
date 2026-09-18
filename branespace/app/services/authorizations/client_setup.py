@@ -41,17 +41,19 @@ from branespace.kernel.services.permissions.one_shot import OneShotEffectPolicy,
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._client_setup import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     OAUTH_CLIENT_SETUP,
     SETUP_SCHEMA,
     SETUP_SCOPE,
     OAuthClientSetup,
     OAuthClientSetupRequest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
     oauth_metadata_candidate_uri,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.runtime.connection_authorization_v1.client_metadata import (
     DEFAULT_CLIENT_METADATA_URI,
 )

@@ -1,4 +1,4 @@
-import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agentic";
+import type { AgenticViewOperations, AgentSessionView } from "../../../contracts/agents/agentic";
 import type { BoundedRequest } from "../lifecycle/requests";
 import type { WorkspaceElements } from "../workspace/view";
 import { commandError, renderNotice } from "../workspace/feedback";

@@ -219,7 +219,7 @@ class _SequentialResponseConstructionPrebindingAdmissionMixin:
         recall_owner: object,
         observe_owner: object,
     ) -> tuple[object, object]:
-        from branespace.app.services.memory.operation_invocations.profile_coordination import (
+        from branespace.app.services.memory.operation_coordination.profiles.coordination import (
             _PreparedMemoryObserveProfileCoordination,
             _PreparedMemoryRecallProfileCoordination,
         )

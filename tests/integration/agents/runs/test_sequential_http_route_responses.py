@@ -14,7 +14,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_approval_decision_result,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
+from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
     SequentialComputerOperationApprovalDecisionProjection,
@@ -22,7 +22,7 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialComputerOperationApprovalQueryState,
     SequentialRunChallengePreparationState,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_routes import (
+from branespace.surfaces.http.features.agent_runs.sequential.routes import (
     approval_decision_status_code,
     no_store_json,
     operation_decision_status_code,
@@ -30,7 +30,7 @@ from branespace.surfaces.http.features.agent_runs.sequential_routes import (
     preparation_status_code,
     sequential_command_status_code,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
+from branespace.surfaces.http.features.agent_runs.sequential.schema_primitives import (
     MAX_HTTP_RESPONSE_BYTES,
 )
 from tests.integration.agents.runs import test_sequential_http_routes as route_tests

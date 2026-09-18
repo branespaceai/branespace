@@ -1,7 +1,7 @@
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import { requireExactRecord, requireArray, requireBoundedText } from "../../agents/agenticProjectionValidation";
 import { functionToolProfileId, functionToolOpaqueId, functionToolInteger } from "../profiles/functionToolResponses";
-import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../../contracts/functionToolGrants";
+import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../../contracts/functionTools/functionToolGrants";
 const ROOT = "/api/v1/agent-tools/remembered-approvals";
 export function createRememberedToolConsentOperations(client: TrustedRouteClient, currentPresenterId: () => string): RememberedToolConsentOperations {
   const headers = () => ({

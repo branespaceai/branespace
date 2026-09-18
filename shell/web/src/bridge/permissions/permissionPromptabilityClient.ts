@@ -2,7 +2,7 @@ import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   type PermissionPromptabilityResponse,
   parsePermissionPromptabilityResponse,
-} from "../../contracts/permissionPromptability";
+} from "../../contracts/permissions/permissionPromptability";
 
 export interface PermissionPromptabilityOperations {
   fetchPermissionPromptability(options?: {

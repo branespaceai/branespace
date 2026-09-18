@@ -13,7 +13,7 @@ import type {
   AgentSessionTurnSubmissionOutcome,
   AgentSessionView,
   ProviderFailureCode,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   requireArray,
   requireBoolean,

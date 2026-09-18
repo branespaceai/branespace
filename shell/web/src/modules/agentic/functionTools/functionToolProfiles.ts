@@ -1,12 +1,12 @@
 import type {
   FunctionToolConversationOperations,
   FunctionToolRunSelection,
-} from "../../../contracts/functionToolRuns";
-import type { FunctionToolProfile } from "../../../contracts/functionTools";
-import type { AgenticRunDefaults } from "../../../contracts/agenticRunDefaults";
-import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
+} from "../../../contracts/functionTools/functionToolRuns";
+import type { FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
+import type { AgenticRunDefaults } from "../../../contracts/agents/agenticRunDefaults";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import { functionToolGrantReviewMatchesProfile } from "../../../presenter/functionToolGrantReview";
-import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../../contracts/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import type { WorkspaceElements } from "../workspace/view";
 import { FunctionToolReadRequestControls } from "./functionToolReadRequests";
 

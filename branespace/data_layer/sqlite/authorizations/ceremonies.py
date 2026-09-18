@@ -30,28 +30,28 @@ from branespace.kernel.ports.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval_events import (
-    APPROVAL_TRANSITIONED_EVENT,
-    approval_event,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
-    OAuthMetadataDiscoveryApproval,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
     OAuthCeremonyEffect,
     OAuthPendingAttempt,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     BINDING_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+    OAuthMetadataDiscoveryApproval,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+    APPROVAL_TRANSITIONED_EVENT,
+    approval_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     EFFECT_RESERVED_EVENT,
     effect_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
     OPERATION_SETTLED_EVENT,
@@ -63,10 +63,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
     operation_staged_event,
     replay_operation_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operations import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
     OAuthAuthorizationOperation,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     digest,
     identity,

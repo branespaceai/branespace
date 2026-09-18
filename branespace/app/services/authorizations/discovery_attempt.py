@@ -70,15 +70,15 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthPublicMetadataRequest,
     canonical_oauth_issuer,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
-    trace_record,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
     OAuthAuthorizationServerCandidates,
     OAuthIssuerSelectionProof,
     require_resource_header_method,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
+    trace_record,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     OAuthOperationSnapshot,
 )
 

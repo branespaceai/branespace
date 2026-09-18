@@ -6,12 +6,12 @@ import type {
   DomainRecordType,
   DomainRecordTypeCatalog,
   DomainRecordTypeReference,
-} from "../../contracts/domainRecords";
+} from "../../contracts/records/domainRecords";
 import type {
   PluginViewOperations,
   PluginViewRecordOperation,
   PluginViewTypeDescriptor,
-} from "../../contracts/pluginViews";
+} from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
 import type { DomainRecordPresentationOutcome } from "../../modules/spatial/records/domainRecordPresentationHost";
 import {

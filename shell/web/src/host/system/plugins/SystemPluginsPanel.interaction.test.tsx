@@ -5,11 +5,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import type {
   PluginRegistryOperations,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
+} from "../../../contracts/plugins/pluginRegistry";
 import { SystemPluginsPanel } from "./SystemPluginsPanel";
 
 const disposers: Array<() => void> = [];

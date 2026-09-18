@@ -1,11 +1,11 @@
 import type {
   PluginLifecycleMutationResult,
   PluginLifecycleOperation,
-} from "../../contracts/pluginLifecycle";
+} from "../../contracts/plugins/pluginLifecycle";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../contracts/pluginSystem";
+} from "../../contracts/plugins/pluginSystem";
 
 export interface ManagedRuntimeVerificationSubject {
   readonly operation: PluginLifecycleOperation;

@@ -23,7 +23,7 @@ from branespace.app.services.memory.operation_coordination.active_generation.cus
     _MemoryObserveProfileLaneExecutionCustody,
     _MemoryRecallProfileLaneExecutionCustody,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

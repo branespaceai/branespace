@@ -1,7 +1,7 @@
-import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionToolGrants";
-import type { AgenticRunDefaults, AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
-import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agentic";
-import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools";
+import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
+import type { AgenticRunDefaults, AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
+import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agents/agentic";
+import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
 import type { ArtifactCompositionController } from "../artifacts/composition";
 import type { ProfileSelectionController } from "../profiles/selection";
 import { profileSupportsSequentialRun, type SelectableSequentialProfile } from "../profiles/catalog";

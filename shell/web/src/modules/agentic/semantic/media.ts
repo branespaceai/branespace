@@ -3,7 +3,7 @@ import type {
   AgentSessionTurn,
   AgentSessionView,
   ImportedLocalArtifact,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import {
   MAX_SPATIAL_MESSAGE_FILE_ITEMS,
   MAX_SPATIAL_MESSAGE_MEDIA_BYTES,
@@ -17,7 +17,7 @@ import {
   type SpatialSemanticNeighborhood,
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import type { BoundedRequest } from "../lifecycle/requests";
 
 const QUERY_DEADLINE_MS = 8_000;

@@ -4,7 +4,7 @@ import type {
   ActivatedSettingsCatalog,
   ContractProfileCatalog,
   PluginInventory,
-} from "../../../contracts/pluginSystem";
+} from "../../../contracts/plugins/pluginSystem";
 import { UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 
 interface SystemOverviewPanelProps {

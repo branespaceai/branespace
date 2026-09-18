@@ -31,15 +31,15 @@ from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeP
 from branespace.app.services.memory.operation_contracts.observations import (
     _seal_memory_observe_envelope,
 )
+from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
+    _MemoryProfileCoordinationCurrentnessPhase,
+)
 from branespace.app.services.memory.operation_invocations.fanout_execution import (
     _invoke_memory_observe_profile_plan,
     _invoke_memory_recall_profile_plan,
 )
 from branespace.app.services.memory.operation_invocations.observe_context import (
     _MemoryObserveContextController,
-)
-from branespace.app.services.memory.operation_invocations.profile_pair_currentness import (
-    _MemoryProfileCoordinationCurrentnessPhase,
 )
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallContextController,

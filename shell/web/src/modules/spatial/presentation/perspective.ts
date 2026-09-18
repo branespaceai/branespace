@@ -1,4 +1,4 @@
-import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/spatial";
+import { type AgenticSpatialSurfaceV3, type SpatialSemanticItem } from "../../../contracts/relevance/spatial";
 import { mountThreeSpatialRenderer } from "../scene/renderer/threeRenderer";
 import type { SpatialRendererInteraction, SpatialRendererProjection, ThreeSpatialRenderer } from "../scene/renderer/contracts";
 import { SpatialChrome } from "./chrome";

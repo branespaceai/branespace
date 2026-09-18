@@ -2,7 +2,7 @@ import type {
   FunctionToolGrantMutation,
   FunctionToolGrantRequirement,
   FunctionToolGrantReview,
-} from "../../../contracts/functionToolGrants";
+} from "../../../contracts/functionTools/functionToolGrants";
 import {
   requireBoolean,
   requireExactRecord,

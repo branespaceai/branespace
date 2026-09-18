@@ -37,6 +37,10 @@ from tools.release_support.identity import (  # noqa: E402
     QUALIFIED_MACOS_VERSION,
 )
 from tools.release_support.inputs import validate_qualified_host  # noqa: E402
+from tools.web_shell.acceptance.phase_contracts import (  # noqa: E402
+    AcceptanceContext,
+    WebShellAcceptanceSpec,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (  # noqa: E402
     WebShellAcceptanceError,
     source_pins_from_lock,
@@ -55,6 +59,9 @@ from tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs im
     _require_published_review_identity,
     prepare_accessibility_review_inputs,
 )
+from tools.web_shell.artifact.artifact_workspace import (  # noqa: E402
+    web_shell_artifact_workspace,
+)
 from tools.web_shell.distribution.web_shell_compatibility import (  # noqa: E402
     WebShellCompatibilityError,
     validate_web_shell_compatibility_record_bytes,
@@ -65,13 +72,6 @@ from tools.web_shell.distribution.web_shell_release_target import (  # noqa: E40
     EXPECTED_SAFARI_VERSION,
 )
 from tools.web_shell.legal.web_shell_legal import _ProjectLegalPolicy  # noqa: E402
-from tools.web_shell_acceptance_phases.artifact_workspace import (  # noqa: E402
-    web_shell_artifact_workspace,
-)
-from tools.web_shell_acceptance_phases.contracts import (  # noqa: E402
-    AcceptanceContext,
-    WebShellAcceptanceSpec,
-)
 from tools.web_shell_browser_support.web_shell_browser import (  # noqa: E402
     SafariRuntimeCoordinates,
     WebShellBrowserError,
@@ -79,7 +79,7 @@ from tools.web_shell_browser_support.web_shell_browser import (  # noqa: E402
 )
 
 if TYPE_CHECKING:
-    from tools.web_shell_acceptance_phases.artifact_workspace import (
+    from tools.web_shell.artifact.artifact_workspace import (
         WebShellArtifactQualificationWorkspace,
     )
 

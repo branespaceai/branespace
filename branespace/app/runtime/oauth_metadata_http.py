@@ -28,7 +28,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthTokenRefreshRequest,
     canonical_oauth_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 
 PUBLIC_METADATA_POLICY_ID = "oauth_public_strict.v1"
 PUBLIC_METADATA_POLICY = freeze_json_like(

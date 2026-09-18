@@ -4,15 +4,15 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._endpoints import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata import (
+    OAuthPublicMetadataDocument,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.endpoints import (
     canonical_oauth_endpoint,
     canonical_oauth_issuer,
     oauth_resource_matches_endpoint,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata import (
-    OAuthPublicMetadataDocument,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     parse_protocol_json,
     text,

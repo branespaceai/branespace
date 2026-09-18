@@ -10,7 +10,7 @@ import {
 import type {
   AgentSessionCatalog,
   AgentSessionCorpusRevisionObservation,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import { createSessionCorpusObserver } from "./sessionCorpusObserver";
 import { SpatialCandidateCorpusMonitor } from "./spatialCandidateCorpus";
 

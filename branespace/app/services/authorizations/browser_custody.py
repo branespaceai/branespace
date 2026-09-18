@@ -11,7 +11,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthBrowserLaunchRequest,
     OAuthBrowserLaunchResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 from branespace.plugin_api.runtime.connection_authorization_v1 import (
     OAuthPrivateBrowserParameters,
     OAuthPrivateBrowserResult,

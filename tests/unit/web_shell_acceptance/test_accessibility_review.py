@@ -15,6 +15,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.accessibility_fixture import (
+    ACCESSIBILITY_FIXTURE_SCENARIOS,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell.accessibility import (
     web_shell_accessibility_coordinates as accessibility_coordinates,
@@ -37,9 +40,6 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (
     validate_signed_accessibility_owner_review_bytes,
 )
 from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
-from tools.web_shell_acceptance_phases.accessibility_fixture import (
-    ACCESSIBILITY_FIXTURE_SCENARIOS,
-)
 
 _SSH_KEYGEN = Path("/usr/bin/ssh-keygen")
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[3]

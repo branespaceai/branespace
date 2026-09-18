@@ -1,4 +1,4 @@
-import type { AgenticViewOperations, AgentSessionSummary, AgentSessionTurn, AgentSessionView } from "../../../contracts/agentic";
+import type { AgenticViewOperations, AgentSessionSummary, AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 const MAX_SESSION_PAGES = 20;
 
 

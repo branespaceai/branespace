@@ -1,7 +1,7 @@
 import {
   RELEVANCE_FEDERATION_PROVIDER_ID,
   type SpatialRelevanceFederationState,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 
 export const MAX_RESULTS = 256;
 const MAX_ROUTES = 64;

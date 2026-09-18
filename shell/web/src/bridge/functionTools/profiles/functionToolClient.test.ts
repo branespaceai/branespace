@@ -16,7 +16,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
-} from "../../../contracts/functionTools";
+} from "../../../contracts/functionTools/functionTools";
 import { ApiClientError } from "../../transport/apiClient";
 import { createFunctionToolProfileOperations } from "./functionToolClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";

@@ -1,6 +1,6 @@
 import hljs from "highlight.js/lib/common";
 
-import type { ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 
 export const MAX_SOURCE_HIGHLIGHT_CHARACTERS = 100_000;
 

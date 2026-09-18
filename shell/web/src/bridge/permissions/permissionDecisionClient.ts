@@ -2,7 +2,7 @@ import { fetchJson } from "../transport/apiClient";
 import {
   type PermissionDecisionResponse,
   parsePermissionDecisionResponse,
-} from "../../contracts/permissionDecision";
+} from "../../contracts/permissions/permissionDecision";
 
 const PERMISSION_GATE_CALLER_PLUGIN_ID = [
   "ai.branespace.system",

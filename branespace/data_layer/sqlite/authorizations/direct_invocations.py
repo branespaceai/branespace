@@ -10,7 +10,7 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE as EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._direct_invocations import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
     DIRECT_TRACE_FIELD,
     direct_resource_dispatch,
     direct_resource_reservation,

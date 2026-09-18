@@ -13,9 +13,9 @@ import {
   FunctionToolProfileToolsChangedError,
   type FunctionToolGrantOperations,
   type FunctionToolGrantReview,
-} from "../../contracts/functionToolGrants";
+} from "../../contracts/functionTools/functionToolGrants";
 import { FunctionToolGrantPanel } from "./FunctionToolGrantPanel";
-import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaults, AgenticRunDefaultsSnapshot, AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
 
 const disposers: (() => void)[] = [];
 afterEach(() => {

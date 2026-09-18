@@ -3,9 +3,9 @@
 import type {
   AgenticViewAttribution,
   AgenticViewOperations,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import type { TrustedCommandOperations } from "./trustedShellSession";
-import type { PluginLifecycleOperation } from "../../contracts/pluginLifecycle";
+import type { PluginLifecycleOperation } from "../../contracts/plugins/pluginLifecycle";
 
 export interface ResolvedOperations<T extends object> {
   readonly generation: number;

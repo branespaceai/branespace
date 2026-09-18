@@ -1,6 +1,6 @@
-import type { AgentRunAuthorityGrantKind, ModelOnlyCompositionPreset, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agentic";
-import type { SequentialCompositionPreset, SequentialCompositionPresetList } from "../../../contracts/onboarding";
-import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools";
+import type { AgentRunAuthorityGrantKind, ModelOnlyCompositionPreset, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agents/agentic";
+import type { SequentialCompositionPreset, SequentialCompositionPresetList } from "../../../contracts/onboarding/onboarding";
+import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { clearNode, option, type WorkspaceElements } from "../workspace/view";
 import { appendTechnicalFact } from "../workspace/feedback";
 import { renderAuthorityDormant, renderProfileUnavailable } from "./presentation";

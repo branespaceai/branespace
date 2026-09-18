@@ -23,11 +23,11 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallPlan,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )
-from branespace.app.services.memory.operation_invocations.profile_pair_currentness import (
+from branespace.app.services.memory.operation_coordination.profiles.pair_currentness import (
     _MemoryProfileCoordinationCurrentnessPhase,
     _MemoryProfileCoordinationPairCurrentnessSeal,
     _seal_memory_profile_coordination_pair_currentness,

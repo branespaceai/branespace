@@ -1,4 +1,4 @@
-import type { AgentSessionLiveActivity, AgentSessionTurn, AgentSessionView, DurableModelOnlyAgentRunCatalog, ModelOnlyAgentRunSubmission, ImportedLocalArtifact } from "../../../contracts/agentic";
+import type { AgentSessionLiveActivity, AgentSessionTurn, AgentSessionView, DurableModelOnlyAgentRunCatalog, ModelOnlyAgentRunSubmission, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { clearNode, element } from "../workspace/view";
 import type { WorkspaceElements } from "../workspace/view";
 import { renderSessionMessage, sessionRunFacts } from "./messages";

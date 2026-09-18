@@ -85,8 +85,8 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.runtime.service import RuntimeService
-from tests.contract.tools.test_run_approvals import DIGEST, approval_payload
-from tests.contract.tools.test_worker_session_v2 import function_session_binding
+from tests.contract.tools.agent.test_run_approvals import DIGEST, approval_payload
+from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools import test_tool_options as fixture
 from tests.integration.agents.function_tools.test_saved_presets import document
 from tests.support.extensions.contract_sidecars import base_manifest_data

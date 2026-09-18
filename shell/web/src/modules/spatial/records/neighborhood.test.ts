@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { DomainRecordOperations, DomainRecordTypeCatalog } from "../../../contracts/domainRecords";
+import type { DomainRecordOperations, DomainRecordTypeCatalog } from "../../../contracts/records/domainRecords";
 import {
   SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
   SPATIAL_LOCAL_LEXICAL_RECORD_V2_PROVIDER_ID,
@@ -8,7 +8,7 @@ import {
   type SpatialSemanticRecordNeighborhoodV2,
   type SpatialSemanticRecordOperations,
   type SpatialSemanticRecordPagedQueryOptions,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialRecordNeighborhood } from "./neighborhood";
 
 function deferred<T>() {

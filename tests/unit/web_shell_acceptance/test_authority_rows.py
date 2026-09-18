@@ -7,18 +7,18 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases import (
-    initial_authority,
-    reattachment,
-    static_server_and_proxy,
-)
-from tools.web_shell_acceptance_phases.http import (
+from tools.web_shell.runtime_harness.http import (
     HttpObservation,
     ReattachmentProof,
     ResponseSecretCustody,
     SecretText,
 )
-from tools.web_shell_acceptance_phases.runtime import TrustedLaunch
+from tools.web_shell.runtime_harness.runtime import TrustedLaunch
+from tools.web_shell_acceptance_phases import (
+    initial_authority,
+    reattachment,
+    static_server_and_proxy,
+)
 
 _DIGEST = "sha256:" + "a" * 64
 _ORIGIN = "http://127.0.0.1:8766"

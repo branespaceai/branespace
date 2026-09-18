@@ -17,14 +17,14 @@ from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthCodeExchangeResponse,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     ceremony_allows_granted_scopes,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     BUNDLE_METADATA_SCHEMA_ID,
     OAuthCredentialBundleMetadata,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._effect_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     trace_record,
 )
 

@@ -3,7 +3,7 @@ import { describe, test, vi, expect } from "vitest";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn, functionToolSessionTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
-import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agentic";
+import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { queryButton, waitForAbort, deferred } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();

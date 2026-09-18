@@ -27,12 +27,12 @@ from branespace.kernel.domain.remote_tools.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
     RECIPIENT_ACCEPTANCE_EVENTS,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_use import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
     recipient_rejection_receipt,
     resource_commitments,
     resource_use_fences,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     value_digest,
 )

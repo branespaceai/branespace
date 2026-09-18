@@ -1,4 +1,4 @@
-import { type AgenticSpatialSurfaceV3 } from "../../../contracts/spatial";
+import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { button, element, loadingIndicator, particleSkeletons } from "./dom";

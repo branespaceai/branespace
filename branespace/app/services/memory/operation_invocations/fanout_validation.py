@@ -23,6 +23,10 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
+from branespace.app.services.memory.operation_coordination.profiles.coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory.operation_invocations.fanout_types import (
     _COMMAND_ORIGINS,
     _OBSERVE_FANOUT_REASONS,
@@ -36,10 +40,6 @@ from branespace.app.services.memory.operation_invocations.fanout_types import (
 )
 from branespace.app.services.memory.operation_invocations.observe_context_values import (
     _MemoryObserveParticipantInvocationResult,
-)
-from branespace.app.services.memory.operation_invocations.profile_coordination import (
-    _PreparedMemoryObserveProfileCoordination,
-    _PreparedMemoryRecallProfileCoordination,
 )
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallParticipantInvocationResult,

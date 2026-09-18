@@ -1,5 +1,5 @@
-import type { MemoryRebuildOperations } from "../../contracts/memoryRebuild";
-import type { FeedbackOperations } from "../../contracts/feedback";
+import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
+import type { FeedbackOperations } from "../../contracts/feedback/feedback";
 import {
   Show,
   createEffect,
@@ -10,32 +10,32 @@ import {
   type JSX,
 } from "solid-js";
 
-import type { AgenticHostOperations } from "../../contracts/agentic";
+import type { AgenticHostOperations } from "../../contracts/agents/agentic";
 import type { BrowserBindingOperations } from "../../bridge/authority/browserBindingClient";
 import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
-import type { DomainRecordOperations } from "../../contracts/domainRecords";
-import type { SpatialSemanticRecordOperations } from "../../contracts/spatial";
+import type { DomainRecordOperations } from "../../contracts/records/domainRecords";
+import type { SpatialSemanticRecordOperations } from "../../contracts/relevance/spatial";
 import type { BundledSystemModuleRegistration } from "../../composition/systemModules";
-import type { PluginSettingsOperations } from "../../contracts/pluginSettings";
+import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSettings";
 import type {
   ManagedRuntimeReconciler,
   PluginLifecycleOperations,
-} from "../../contracts/pluginLifecycle";
-import type { PluginRegistryOperations } from "../../contracts/pluginRegistry";
-import type { PluginViewOperations } from "../../contracts/pluginViews";
-import type { ConnectionOperations } from "../../contracts/connections";
-import type { RemoteToolOperations } from "../../contracts/remoteTools";
-import type { FunctionToolProfileOperations } from "../../contracts/functionTools";
-import type { FunctionToolGrantOperations } from "../../contracts/functionToolGrants";
-import type { OpenFunctionToolProfileDetails } from "../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../contracts/agenticRunDefaults";
+} from "../../contracts/plugins/pluginLifecycle";
+import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { PluginViewOperations } from "../../contracts/plugins/pluginViews";
+import type { ConnectionOperations } from "../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../contracts/connections/remoteTools";
+import type { FunctionToolProfileOperations } from "../../contracts/functionTools/functionTools";
+import type { FunctionToolGrantOperations } from "../../contracts/functionTools/functionToolGrants";
+import type { OpenFunctionToolProfileDetails } from "../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
 import type { SystemModuleOpenRequest } from "../../composition/systemModules";
-import type { DomainRecordAuthorityOperations } from "../../contracts/domainRecordAuthorities";
-import type { RelevanceAuthorizationOperations } from "../../contracts/relevanceAuthorizations";
+import type { DomainRecordAuthorityOperations } from "../../contracts/records/domainRecordAuthorities";
+import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type {
   OnboardingApplyResult,
   OnboardingOperations,
-} from "../../contracts/onboarding";
+} from "../../contracts/onboarding/onboarding";
 import {
   ShellCompositionWorkspace,
   type WorkspaceCommand,

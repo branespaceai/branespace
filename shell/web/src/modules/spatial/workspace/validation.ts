@@ -10,7 +10,7 @@ import {
   type SpatialSemanticNeighborhoodFreshness,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticRecordNeighborhood
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { compareOpaqueSpatialIds } from "../scene/geometry/spatialIdentityOrder";
 const MAX_SPATIAL_ITEMS = 64;
 const MAX_IDENTITY_LENGTH = 255;

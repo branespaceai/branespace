@@ -1,4 +1,4 @@
-import type { FunctionToolReadRequests } from "../../../contracts/functionToolRuns";
+import type { FunctionToolReadRequests } from "../../../contracts/functionTools/functionToolRuns";
 import {
   canonicalJsonV1Bytes,
   type CanonicalJsonValue,

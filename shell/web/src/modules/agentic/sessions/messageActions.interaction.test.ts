@@ -3,7 +3,7 @@ import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 import { waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
-import type { AgentSessionTurn } from "../../../contracts/agentic";
+import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 

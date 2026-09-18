@@ -1,5 +1,5 @@
-import type { AgenticViewOperations, AgentSessionActivity, AgentSessionSummary, AgentSessionTurn, AgentSessionView } from "../../../contracts/agentic";
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { AgenticViewOperations, AgentSessionActivity, AgentSessionSummary, AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
 import { queryError } from "../workspace/feedback";

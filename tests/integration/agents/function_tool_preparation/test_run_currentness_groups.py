@@ -50,7 +50,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import Sequenti
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.contract.tools.test_worker_session_v2 import function_session_binding
+from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tool_preparation import (
     test_remote_preparation as remote_fixture,
 )

@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    QualificationOutcome,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
 )
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import browser_session_summary
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    QualificationOutcome,
-)
 
 _BUILD_FIELDS = (
     "package_json_sha256",

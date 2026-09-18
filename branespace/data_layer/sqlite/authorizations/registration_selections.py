@@ -41,18 +41,18 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_RELATION,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._registration_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
     REGISTRATION_EVENTS,
     REGISTRATION_PUBLISHED_EVENT,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._selection_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.selection_events import (
     SELECTION_EVENT_SOURCE,
     SELECTION_EVENTS,
     SELECTION_PUBLISHED_EVENT,
     replay_selection_event,
     selection_event,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     identity,
     parse_protocol_json,
 )

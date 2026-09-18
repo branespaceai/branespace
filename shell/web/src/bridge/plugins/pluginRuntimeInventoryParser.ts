@@ -1,4 +1,4 @@
-import type { ActivatedPluginRuntimeIdentity } from "../../contracts/pluginSystem";
+import type { ActivatedPluginRuntimeIdentity } from "../../contracts/plugins/pluginSystem";
 
 const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;

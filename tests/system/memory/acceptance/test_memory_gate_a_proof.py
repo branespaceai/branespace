@@ -33,9 +33,6 @@ from tests.system.memory.acceptance.memory_gate_a_graph_proof import (
     default_memory_gate_a_proposal_profile,
     validate_memory_fact_result,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
-    MemoryGateAProjectionProviderFixture,
-)
 from tests.system.memory.acceptance.memory_gate_a_proof import (
     MemoryGateAProofKnownFailure,
     MemoryGateAProofOutcomeUnknown,
@@ -53,6 +50,9 @@ from tests.system.memory.acceptance.memory_gate_a_test_environment import (
     _FRESH_PHASE_ONE_SCRIPT,
     _MemoryGateAEnvironment,
     _sha256_label,
+)
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
+    MemoryGateAProjectionProviderFixture,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT as _REPOSITORY_ROOT
 

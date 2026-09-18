@@ -3,16 +3,16 @@ import {
   ConnectionMutationError,
   type ConnectionOperations,
   type ConnectionRecord,
-} from "../../../contracts/connections";
-import type { ActivatedPluginConnectionType } from "../../../contracts/pluginSystem";
-import type { JsonValue } from "../../../contracts/pluginSettings";
+} from "../../../contracts/connections/connections";
+import type { ActivatedPluginConnectionType } from "../../../contracts/plugins/pluginSystem";
+import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 import {
   RemoteToolMutationError,
   type RemoteAuthenticationClass,
   type RemoteSource,
   type RemoteSourceCreate,
   type RemoteToolOperations,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import {
   ConnectionSettingsFields,
   connectionDefaults,

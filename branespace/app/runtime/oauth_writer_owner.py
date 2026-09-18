@@ -5,7 +5,9 @@ import stat
 import time
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import identity
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    identity,
+)
 
 
 class OAuthWriterBusy(RuntimeError):
@@ -193,7 +195,7 @@ class _StoppedToolOwnerWitness:
         import json
         from threading import get_ident
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
             identity,
         )
 

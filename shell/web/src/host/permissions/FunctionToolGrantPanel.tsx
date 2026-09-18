@@ -2,9 +2,9 @@ import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type {
   FunctionToolGrantOperations,
   FunctionToolGrantRequirement,
-} from "../../contracts/functionToolGrants";
-import type { FunctionToolProfile } from "../../contracts/functionTools";
-import type { AgenticRunDefaultsSource } from "../../contracts/agenticRunDefaults";
+} from "../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolProfile } from "../../contracts/functionTools/functionTools";
+import type { AgenticRunDefaultsSource } from "../../contracts/agents/agenticRunDefaults";
 import { createFunctionToolGrantController } from "./functionToolGrantController";
 import { UiAlert } from "../ui/UiPrimitives";
 import { RememberedToolConsents } from "./RememberedToolConsents";

@@ -11,12 +11,12 @@ import type {
   ConnectionList,
   ConnectionOperations,
   ConnectionRecord,
-} from "../../../contracts/connections";
-import type { ActivatedSettingsCatalog } from "../../../contracts/pluginSystem";
+} from "../../../contracts/connections/connections";
+import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
 import type {
   RemoteSource,
   RemoteToolOperations,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import { ConnectionEditor, authenticationLabel } from "./ConnectionEditor";
 import { RemoteToolSetup } from "./RemoteToolSetup";
 import { SystemAgendaDialog } from "../../ui/SystemAgendaDialog";

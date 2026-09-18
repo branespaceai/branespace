@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import {
   SpatialRelevanceIndexingPending,
   type SpatialSemanticNeighborhood,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "./candidates";
 import { SpatialNeighborhoodController } from "./neighborhood";
 import {

@@ -13,7 +13,7 @@ const ATTACHMENTS = readFileSync(
 );
 
 const FEEDBACK = readFileSync(
-  resolve(process.cwd(), "src/styles/feedback-notice.css"),
+  resolve(process.cwd(), "src/styles/foundation/feedback-notice.css"),
   "utf8",
 );
 

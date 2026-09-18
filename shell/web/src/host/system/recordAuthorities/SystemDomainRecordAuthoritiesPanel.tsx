@@ -13,7 +13,7 @@ import {
   type DomainRecordAuthorityDisclosureCode,
   type DomainRecordAuthorityMode,
   type DomainRecordAuthorityOperations,
-} from "../../../contracts/domainRecordAuthorities";
+} from "../../../contracts/records/domainRecordAuthorities";
 import { SystemAgendaDialog } from "../../ui/SystemAgendaDialog";
 import { UiAlert, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 

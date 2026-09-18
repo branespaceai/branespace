@@ -3,12 +3,12 @@ import type {
   AgenticViewOperations,
   AgentSessionTurn,
   AgentSessionView,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import type {
   SpatialSemanticMediaQuery,
   SpatialSemanticNeighborhood,
   SpatialSemanticNeighborhoodFreshness,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { SpatialMessagePresentationReader } from "./media";
 import {
   artifactFixture,

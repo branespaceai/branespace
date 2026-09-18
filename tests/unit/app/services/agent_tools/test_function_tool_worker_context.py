@@ -32,7 +32,7 @@ from branespace.kernel.domain.agent_tools.worker_values import (
     ValidatedToolProposal,
 )
 from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
-from tests.contract.tools.test_binding_authority import DIGEST, typed_binding_payload
+from tests.contract.tools.agent.test_binding_authority import DIGEST, typed_binding_payload
 from tests.unit.app.runtime.test_agent_run_worker_context import (
     _computer_plan,
     _Exchange,

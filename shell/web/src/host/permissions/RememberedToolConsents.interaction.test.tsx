@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { RememberedToolConsents } from "./RememberedToolConsents";
-import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../contracts/functionToolGrants";
+import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../contracts/functionTools/functionToolGrants";
 const disposers: (() => void)[] = [];
 afterEach(() => {
   disposers.splice(0).forEach(dispose => dispose());

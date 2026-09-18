@@ -14,7 +14,7 @@ from branespace.app.services.connections.remote_sources import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.remote_tools.sources import REMOTE_SOURCE_EVENTS
-from tests.integration.extensions.mcp_gateway import test_custom_sources as fixture
+from tests.integration.extensions.mcp_gateway.clients import test_custom_sources as fixture
 from tests.support.connections.fixtures import last_event_sequence
 
 

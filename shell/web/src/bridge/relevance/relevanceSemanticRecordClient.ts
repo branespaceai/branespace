@@ -20,12 +20,12 @@ import type {
   DomainRecordOperations,
   DomainRecordType,
   DomainRecordTypeCatalog,
-} from "../../contracts/domainRecords";
+} from "../../contracts/records/domainRecords";
 import type {
   DomainRecordAuthority,
   DomainRecordAuthorityList,
   DomainRecordAuthorityOperations,
-} from "../../contracts/domainRecordAuthorities";
+} from "../../contracts/records/domainRecordAuthorities";
 import {
   RELEVANCE_FEDERATION_PROVIDER_ID,
   RELEVANCE_FEDERATION_PROVIDER_PLUGIN_ID,
@@ -37,7 +37,7 @@ import {
   type SpatialRelevanceRecordNeighborhoodV1,
   type SpatialSemanticRecordOperations,
   type SpatialSemanticRecordPagedQueryOptions,
-} from "../../contracts/spatial";
+} from "../../contracts/relevance/spatial";
 
 const MAX_RESPONSE_BYTES = 4_194_304;
 const MAX_CANONICAL_READ_CONCURRENCY = 8;

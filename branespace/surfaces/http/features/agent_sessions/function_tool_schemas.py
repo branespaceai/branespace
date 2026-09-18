@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
+from branespace.surfaces.http.features.agent_runs.sequential.schema_primitives import (
     AuthorityScope,
     CanonicalFingerprint,
     CanonicalHmac,

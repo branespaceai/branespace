@@ -1,13 +1,13 @@
 import { pdfPreviewMocks } from "./pdfPreviewMock.test.fixture";
-import type { AgenticViewOperations, ModelOnlyCompositionPresetCatalog, AgentSessionView, ImportedLocalArtifact, AgenticHostOperations, AgenticRuntimeOperations, AgentSessionSummary } from "../../../contracts/agentic";
-import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { AgenticViewOperations, ModelOnlyCompositionPresetCatalog, AgentSessionView, ImportedLocalArtifact, AgenticHostOperations, AgenticRuntimeOperations, AgentSessionSummary } from "../../../contracts/agents/agentic";
+import type { AgenticRunDefaultsSource } from "../../../contracts/agents/agenticRunDefaults";
 import type { AgenticModuleBindings } from "../workspace/module";
-import type { SequentialCompositionPresetList } from "../../../contracts/onboarding";
+import type { SequentialCompositionPresetList } from "../../../contracts/onboarding/onboarding";
 import { emptySession, completedSubmission, completedArtifactImport, emptyHistory, completedSessionTurn, sessionWithTurn, SESSION_ID } from "./sessions.test.fixture";
 import { vi, afterEach } from "vitest";
 import { defaultCatalog, defaultSequentialCatalog, authority, historyRevokedAuthority, defaultModelOptions, AGENT_PROVIDER, MODEL_PROVIDER, MODEL_ID } from "./profiles.test.fixture";
 import { createAgenticModule } from "../workspace/module";
-import type { AgenticSpatialSurfaceV3 } from "../../../contracts/spatial";
+import type { AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { AGENTIC_WORKSPACE_CONTRIBUTION_ID, AGENTIC_FRONTEND_MODULE_ID } from "../workspace/descriptor";
 import { waitFor } from "./browser.test.fixture";
 import type { FrontendModuleContext, FrontendViewContext, Disposable } from "../../../composition/contracts";

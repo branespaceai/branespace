@@ -6,8 +6,8 @@ import {
   type ConnectionOperations,
   type ConnectionRecord,
   type ConnectionStatus,
-} from "../../contracts/connections";
-import type { JsonValue } from "../../contracts/pluginSettings";
+} from "../../contracts/connections/connections";
+import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 

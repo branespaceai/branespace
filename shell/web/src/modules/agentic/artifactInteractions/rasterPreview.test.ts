@@ -1,7 +1,7 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, SESSION_ID, sessionWithTurn, emptySession } from "../interactionFixtures/sessions.test.fixture";
-import type { AgentSessionTurn, AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgentSessionTurn, AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { mockObjectUrls, waitFor, queryButton, waitForElement } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();

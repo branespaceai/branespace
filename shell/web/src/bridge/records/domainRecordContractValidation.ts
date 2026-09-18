@@ -3,7 +3,7 @@ import type {
   DomainRecordJsonValue,
   DomainRecordType,
   DomainRecordTypeField,
-} from "../../contracts/domainRecords";
+} from "../../contracts/records/domainRecords";
 
 const MAX_ID_LENGTH = 255;
 export const MAX_VALUE_LENGTH = 32_768;

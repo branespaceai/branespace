@@ -1,5 +1,5 @@
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
-import type { AgenticRunDefaults } from "../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaults } from "../../contracts/agents/agenticRunDefaults";
 import { ApiClientError } from "../transport/apiClient";
 import type {
   AgentSessionActivity,
@@ -13,7 +13,7 @@ import type {
   AgentSessionTurnSubmissionOutcome,
   AgentSessionView,
   ImportedLocalArtifact,
-} from "../../contracts/agentic";
+} from "../../contracts/agents/agentic";
 import {
   requireArray,
   requireBoolean,

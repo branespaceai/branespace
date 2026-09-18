@@ -3,10 +3,10 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
 import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, fixtureProfile } from "../../../../../test-support/functionTools";
-import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionToolGrants";
-import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools";
-import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agenticRunDefaults";
+import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
 import { FunctionToolProfileDetailsNavigation } from "./FunctionToolProfileDetailsNavigation";
 
 const REQUEST: FunctionToolProfileDetailsNavigationRequest = {

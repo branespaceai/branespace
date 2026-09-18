@@ -1,8 +1,8 @@
-import type { MemoryRebuildOperations } from "../../../../contracts/memoryRebuild";
-import type { PluginSettingsOperations } from "../../../../contracts/pluginSettings";
-import type { ActivatedSettingsCatalog } from "../../../../contracts/pluginSystem";
-import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agenticRunDefaults";
+import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
+import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
+import type { ActivatedSettingsCatalog } from "../../../../contracts/plugins/pluginSystem";
+import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
 import { FunctionToolProfileDetailsNavigation } from "../functionTools/FunctionToolProfileDetailsNavigation";
 import {
   SystemMemoryCollectionsPanel,

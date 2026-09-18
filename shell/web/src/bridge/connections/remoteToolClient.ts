@@ -3,7 +3,7 @@ import {
   type RemoteCatalogCommand, type RemoteCatalogAuthorization, type RemoteCatalogAccess,
   type StaticMcpRecipientReview, type RemoteSourceCreate, type RemoteSourceTransition,
   type RemoteTargetRequest, type RemoteToolOperations,
-} from "../../contracts/remoteTools";
+} from "../../contracts/connections/remoteTools";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {

@@ -1,6 +1,6 @@
 import { For, Show, onCleanup } from "solid-js";
 
-import type { PluginViewTypeDescriptor } from "../../contracts/pluginViews";
+import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 
 export type PluginWorkspaceViewState =

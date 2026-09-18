@@ -6,18 +6,18 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
+from tools.web_shell.acceptance.phase_contracts import (
+    AcceptanceContext,
+    phase_evidence,
+)
 from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.browser import (
+from tools.web_shell.runtime_harness.browser import (
     BrowserPhase,
     require_authority_state,
     require_scrubbed_url,
     safari_phase,
 )
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
-)
-from tools.web_shell_acceptance_phases.http import (
+from tools.web_shell.runtime_harness.http import (
     HttpObservation,
     ResponseSecretCustody,
     post_command_handoff,
@@ -25,7 +25,7 @@ from tools.web_shell_acceptance_phases.http import (
     redeem_presenter_handoff,
     require_presenter_session,
 )
-from tools.web_shell_acceptance_phases.runtime import (
+from tools.web_shell.runtime_harness.runtime import (
     InstalledWebShell,
     TrustedLaunch,
     installed_web_shell,

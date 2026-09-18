@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
-import type { OAuthAuthorizationStatus, OAuthClientSetupInput, OAuthConnectionOperations, OAuthSetupView } from "../../../contracts/oauthConnections";
+import type { OAuthAuthorizationStatus, OAuthClientSetupInput, OAuthConnectionOperations, OAuthSetupView } from "../../../contracts/connections/oauthConnections";
 import { UiAlert, UiAsyncButton } from "../../ui/UiPrimitives";
 import { OAuthApprovalContent } from "./OAuthApprovalContent";
 import { OAuthClientConfiguration } from "./OAuthClientConfiguration";

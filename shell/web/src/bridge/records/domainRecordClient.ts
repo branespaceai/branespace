@@ -12,7 +12,7 @@ import type {
   DomainRecordType,
   DomainRecordTypeCatalog,
   DomainRecordTypeField,
-} from "../../contracts/domainRecords";
+} from "../../contracts/records/domainRecords";
 import {
   MAX_VALUE_LENGTH,
   optionalUnpaddedScalarString,

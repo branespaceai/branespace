@@ -4,7 +4,7 @@ import type {
   ContractProfileCatalog,
   PluginInventory,
   PluginInventoryOperations,
-} from "../../contracts/pluginSystem";
+} from "../../contracts/plugins/pluginSystem";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   pluginInventoryFromDocuments,

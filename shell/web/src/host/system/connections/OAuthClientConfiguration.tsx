@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { UiAsyncButton } from "../../ui/UiPrimitives";
-import type { OAuthClientSetupInput, OAuthClientSetupView } from "../../../contracts/oauthConnections";
+import type { OAuthClientSetupInput, OAuthClientSetupView } from "../../../contracts/connections/oauthConnections";
 
 export function OAuthClientConfiguration(props: {
   client: OAuthClientSetupView;

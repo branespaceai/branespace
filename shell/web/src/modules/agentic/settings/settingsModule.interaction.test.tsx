@@ -6,7 +6,7 @@ import {
   AgenticRunDefaultsMutationError,
   type AgenticRunDefaultsOperations,
   type AgenticRunDefaultsSnapshot,
-} from "../../../contracts/agenticRunDefaults";
+} from "../../../contracts/agents/agenticRunDefaults";
 import {
   AGENTIC_SETTINGS_CONTRIBUTION_ID,
   AGENTIC_SETTINGS_FRONTEND_MODULE_ID,

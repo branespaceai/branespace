@@ -4,7 +4,7 @@ import type {
   AgentSessionView,
   ModelOnlyCompositionPreset,
   ModelOnlyRunAuthority,
-} from "../../../contracts/agentic";
+} from "../../../contracts/agents/agentic";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { authorityInspectionRequiresProfileRepair, renderAuthority, renderAuthorityError, renderAuthorityProfileRepairRequired } from "../profiles/presentation";
 import { queryError, renderNotice } from "./feedback";

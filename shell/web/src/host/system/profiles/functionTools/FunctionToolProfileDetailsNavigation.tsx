@@ -1,14 +1,14 @@
 import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { withDeadline } from "../../../../composition/lifecycle";
-import type { FunctionToolGrantOperations } from "../../../../contracts/functionToolGrants";
+import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfile,
   FunctionToolProfileOperations,
-} from "../../../../contracts/functionTools";
-import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/profileNavigation";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agenticRunDefaults";
-import type { AgenticProviderCatalog } from "../../../../contracts/agentic";
+} from "../../../../contracts/functionTools/functionTools";
+import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
+import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
+import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";

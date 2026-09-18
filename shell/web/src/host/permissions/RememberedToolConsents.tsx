@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
-import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../contracts/functionToolGrants";
+import type { RememberedToolConsent, RememberedToolConsentOperations } from "../../contracts/functionTools/functionToolGrants";
 import { UiAlert } from "../ui/UiPrimitives";
 
 const UNKNOWN = "Revocation could not be confirmed. Refresh this list and inspect the affected approval before taking another action.";

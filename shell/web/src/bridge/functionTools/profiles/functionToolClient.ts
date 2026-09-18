@@ -4,7 +4,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   type FunctionToolProfileOperations,
   type FunctionToolProfileWrite,
-} from "../../../contracts/functionTools";
+} from "../../../contracts/functionTools/functionTools";
 import { ApiClientError } from "../../transport/apiClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import {

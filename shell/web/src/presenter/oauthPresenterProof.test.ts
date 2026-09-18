@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { OAuthClientSetupView, OAuthReview } from "../contracts/oauthConnections";
-import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
+import type { OAuthClientSetupView, OAuthReview } from "../contracts/connections/oauthConnections";
+import type { WebShellPresenterSessionMetadata } from "../contracts/authority/shellAuthority";
 import { canonicalJsonV1Bytes } from "./canonicalJson";
 import { signOAuthPresenterProof } from "./oauthPresenterProof";
 import { parseOAuthReview } from "../bridge/connections/oauthSetupResponses";

@@ -5,7 +5,7 @@ import {
   type DefaultConnectionCredentialOperations,
   type DefaultConnectionCredentialStatus,
   type ManagedProfileReconciliation,
-} from "../../contracts/defaultConnectionCredential";
+} from "../../contracts/connections/defaultConnectionCredential";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 

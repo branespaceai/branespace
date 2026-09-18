@@ -15,7 +15,7 @@ from branespace.plugin_api.runtime.connection_authorization_v1.client_setup impo
     encode_client_registration,
     parse_client_setup_result,
 )
-from tests.contract.authorization.test_oauth_contracts import request
+from tests.contract.authorization.protocol.test_oauth_contracts import request
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 

@@ -1,5 +1,5 @@
 import type { Disposable } from "../../../composition/contracts";
-import type { SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import type { SpatialSemanticNavigationTarget } from "../../../contracts/relevance/spatial";
 
 export type SemanticNavigationTargetListener = (
   target: SpatialSemanticNavigationTarget,

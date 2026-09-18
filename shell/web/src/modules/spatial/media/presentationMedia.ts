@@ -3,7 +3,7 @@ import {
   MAX_SPATIAL_MESSAGE_MEDIA_ITEMS,
   type AgenticSpatialSurfaceV3,
   type SpatialSemanticFilePreview,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 import { createSpatialMediaPreviews, revokeSpatialMediaUrl } from "./decoding";
 import { validateResolvedSpatialMessagePresentation } from "./validation";
 import type { SpatialMediaPreview, SpatialMediaTarget } from "./types";

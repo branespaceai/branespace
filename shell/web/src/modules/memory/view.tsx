@@ -13,7 +13,7 @@ import type {
   MemoryManagerPage,
   MemoryManagerViewOperations,
   MemoryUnresolvedForgetRequest,
-} from "../../contracts/memoryManager";
+} from "../../contracts/memory/memoryManager";
 import { UiAlert, UiLoadingIndicator } from "../../host/ui/UiPrimitives";
 
 const PAGE_LIMIT = 50;

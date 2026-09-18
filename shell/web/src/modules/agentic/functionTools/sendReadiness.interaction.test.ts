@@ -1,13 +1,13 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
-import { FunctionToolProfileToolsChangedError, FunctionToolCatalogReadinessError } from "../../../contracts/functionToolGrants";
+import { FunctionToolProfileToolsChangedError, FunctionToolCatalogReadinessError } from "../../../contracts/functionTools/functionToolGrants";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
-import type { AgenticViewOperations, AgentSessionTurn, AgentSessionView } from "../../../contracts/agentic";
+import type { AgenticViewOperations, AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 import { emptySession, completedArtifactImport, completedSessionTurn, completedSubmission, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import { queryButton, deferred, waitFor, waitForToolPermissionRead, waitForAbort } from "../interactionFixtures/browser.test.fixture";
 import { ACTIVE_GRANT_REVIEW, GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
-import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools";
+import { CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { SEQUENTIAL_PRESET_ID, runDefaultsFixture } from "../interactionFixtures/profiles.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();

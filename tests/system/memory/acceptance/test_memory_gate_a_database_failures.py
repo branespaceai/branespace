@@ -41,10 +41,6 @@ from tests.system.memory.acceptance.memory_gate_a_lifecycle_proof import (
     create_migration_only_provider_source,
     initialize_and_activate_migration_only_provider,
 )
-from tests.system.memory.acceptance.memory_gate_a_projection_provider_fixture import (
-    FIXTURE_GENERATION,
-    FIXTURE_STORE_ID,
-)
 from tests.system.memory.acceptance.memory_gate_a_proof import (
     MemoryGateAProofKnownFailure,
     memory_gate_a_delivery_key,
@@ -59,6 +55,10 @@ from tests.system.memory.acceptance.memory_gate_a_test_environment import (
     _provider_migration_sql,
     _read_sqlite_scalar,
     _sha256_label,
+)
+from tests.system.memory.acceptance_fixtures.memory_gate_a_projection_provider_fixture import (
+    FIXTURE_GENERATION,
+    FIXTURE_STORE_ID,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT as _REPOSITORY_ROOT
 

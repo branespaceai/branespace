@@ -1,5 +1,5 @@
-import type { AgenticViewOperations, AgentSessionView, ImportedLocalArtifact } from "../../../contracts/agentic";
-import { FUNCTION_TOOL_FAMILY, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools";
+import type { AgenticViewOperations, AgentSessionView, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
+import { FUNCTION_TOOL_FAMILY, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import type { SelectableSequentialProfile } from "../profiles/catalog";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";

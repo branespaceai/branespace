@@ -23,7 +23,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     protected_resource_request_commitment,
     require_protected_resource_target,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     digest,
     identity,
     value_digest,

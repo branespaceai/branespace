@@ -13,19 +13,19 @@ from urllib.parse import parse_qsl
 
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     OAuthCeremonyApproval,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_effects import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_effects import (
     PENDING_SCHEMA_ID,
     OAuthPendingAttempt,
     authorization_parameters_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
     CALLBACK_SCHEMA_ID,
     OAuthCallbackAdmission,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     parse_protocol_json,
     record,
     value_digest,

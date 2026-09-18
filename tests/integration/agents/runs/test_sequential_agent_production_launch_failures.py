@@ -37,7 +37,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.challenge
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.memory.operation_invocations.profile_coordination_failures import (
+from branespace.app.services.memory.operation_coordination.profiles.failures import (
     _MemoryProfileCoordinationUnavailable,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

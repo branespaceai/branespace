@@ -1,6 +1,6 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
-import type { AgenticViewOperations } from "../../../contracts/agentic";
+import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 import { authority, historyRevokedAuthority, toolAuthority, toolSequentialCatalog, SEQUENTIAL_AGENT_PROVIDER, AGENT_PLUGIN, MODEL_PROVIDER, MODEL_PLUGIN, MODEL_ID, AGENT_PROVIDER } from "../interactionFixtures/profiles.test.fixture";
 import { waitFor, queryButton, waitForElement } from "../interactionFixtures/browser.test.fixture";
 import { ApiClientError } from "../../../bridge/transport/apiClient";

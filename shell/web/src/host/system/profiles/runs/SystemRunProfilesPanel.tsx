@@ -4,7 +4,7 @@ import { Portal } from "solid-js/web";
 import type {
   CompositionPreset,
   SequentialCompositionPreset,
-} from "../../../../contracts/onboarding";
+} from "../../../../contracts/onboarding/onboarding";
 import type {
   SystemProfilesController,
   SystemProfilesControllerProps,
@@ -21,17 +21,17 @@ import type {
   FunctionToolProfile,
   FunctionToolProfileOperations,
   AgentToolSelection,
-} from "../../../../contracts/functionTools";
+} from "../../../../contracts/functionTools/functionTools";
 import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
 import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
-import type { FunctionToolGrantOperations } from "../../../../contracts/functionToolGrants";
+import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfileServices,
   FunctionToolProfilesController,
 } from "../functionTools/functionToolProfilesController";
 import { FunctionToolProfileEditor } from "../functionTools/FunctionToolProfileEditor";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
-import type { AgenticRunDefaultsSource } from "../../../../contracts/agenticRunDefaults";
+import type { AgenticRunDefaultsSource } from "../../../../contracts/agents/agenticRunDefaults";
 
 export type RunFamily = "model-only" | "sequential";
 type RunProfileFamily = RunFamily | "function-tools";

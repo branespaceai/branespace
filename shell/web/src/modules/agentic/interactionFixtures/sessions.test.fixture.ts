@@ -1,4 +1,4 @@
-import type { AgentSessionView, AgentSessionTurn, ModelOnlyAgentRunSubmission, DurableModelOnlyAgentRunCatalog, AgenticViewOperations, AgentSessionActivity, LocalArtifactImportOutcome } from "../../../contracts/agentic";
+import type { AgentSessionView, AgentSessionTurn, ModelOnlyAgentRunSubmission, DurableModelOnlyAgentRunCatalog, AgenticViewOperations, AgentSessionActivity, LocalArtifactImportOutcome } from "../../../contracts/agents/agentic";
 import { PRESET_ID, AGENT_PROVIDER, AGENT_PLUGIN, MODEL_PROVIDER, MODEL_PLUGIN, MODEL_ID } from "./profiles.test.fixture";
 import { CONVERSATION_TOOL_PROFILE } from "../../../../test-support/functionToolConversation";
 

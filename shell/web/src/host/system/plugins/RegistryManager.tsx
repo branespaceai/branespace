@@ -17,7 +17,7 @@ import type {
   PluginRegistryOperations,
   PluginRegistryProbe,
   PluginRegistrySource,
-} from "../../../contracts/pluginRegistry";
+} from "../../../contracts/plugins/pluginRegistry";
 import {
   UiAlert,
   UiLoadingIndicator,

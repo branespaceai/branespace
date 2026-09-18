@@ -20,12 +20,12 @@ from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_schema_digest,
     capability_semantic_profile_digest,
 )
-from tests.contract.tools.test_binding_authority import (
+from tests.contract.tools.agent.test_binding_authority import (
     SavedToolBinding,
     SavedToolBindingSet,
     typed_binding_payload,
 )
-from tests.contract.tools.test_run_approvals import approval_payload, leaf_requirement
+from tests.contract.tools.agent.test_run_approvals import approval_payload, leaf_requirement
 from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -303,14 +303,16 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
             OAuthClientRegistration,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._registration_events import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
             REGISTRATION_PUBLISHED_EVENT,
             REGISTRATION_RETIRED_EVENT,
             publication_event,
             replay_registration_event,
             retirement_event,
         )
-        from tests.contract.authorization.test_client_registrations import registration_payload
+        from tests.contract.authorization.registrations.test_client_registrations import (
+            registration_payload,
+        )
 
         saved = OAuthClientRegistration(registration_payload())
         slot = ExternalRegistrationSlot(saved.payload["slot_digest"])
@@ -332,11 +334,11 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         ):
             self.assertNotRegex(path.read_text(), r"(?i)\b(?:oauth|pkce|browser|endpoint|token)\b")
 
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approval_events import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
             APPROVAL_EVENT_FIELDS,
             APPROVAL_TRANSITIONED_EVENT,
         )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_events import (
+        from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
             OPERATION_EVENT_FIELDS,
         )
 
@@ -389,7 +391,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             STATIC_MCP_RECIPIENT_SCHEMA_ID,
             recipient_invalidated_event,
         )
-        from tests.contract.tools.test_recipient_acceptance import accepted, recipient_record
+        from tests.contract.tools.remote.test_recipient_acceptance import accepted, recipient_record
 
         record = recipient_record()
         text = companion(159)
@@ -487,7 +489,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             SavedRemoteClientSelection,
             remote_client_selection_event,
         )
-        from tests.contract.tools.test_client_selections import selection_record
+        from tests.contract.tools.remote.test_client_selections import selection_record
 
         selected = selection_record()
         self.assertEqual(
@@ -600,7 +602,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
 
     def test_remote_registration_records_preserve_the_inert_release_local_boundary(self) -> None:
         from branespace.plugin_api.runtime import remote_tool_client_v1
-        from tests.contract.tools.test_remote_facets import client_payload, source_payload
+        from tests.contract.tools.remote.test_remote_facets import client_payload, source_payload
 
         section = (
             companion(159)
@@ -636,7 +638,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.kernel.domain.remote_tools.sources import remote_source_event_payload
-        from tests.contract.tools.test_custom_sources import source_record
+        from tests.contract.tools.remote.test_custom_sources import source_record
 
         source = source_record()
         kind, payload = remote_source_event_payload(None, source)
@@ -705,7 +707,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             catalog_rejected_fact,
             catalog_reservation_fact,
         )
-        from tests.contract.tools.test_catalog_operations import dispatch, reservation
+        from tests.contract.tools.remote.test_catalog_operations import dispatch, reservation
 
         reserved = reservation()
         dispatched = dispatch(reserved)

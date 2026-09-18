@@ -5,7 +5,7 @@ import {
   DomainRecordAuthorityMutationError,
   type DomainRecordAuthority,
   type DomainRecordAuthorityOperations,
-} from "../../../contracts/domainRecordAuthorities";
+} from "../../../contracts/records/domainRecordAuthorities";
 import { SystemDomainRecordAuthoritiesPanel } from "./SystemDomainRecordAuthoritiesPanel";
 
 const PLUGIN_ID = "ai.branespace.example.records";

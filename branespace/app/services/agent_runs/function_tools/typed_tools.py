@@ -15,10 +15,12 @@ from branespace.app.services.authorizations.refresh_attempt import (
 from branespace.app.services.authorizations.resource_authorization import (
     resolve_oauth_typed_binding_authorization,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._credential_publications import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     POINTER_SCHEMA_ID,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    value_digest,
+)
 
 
 def _completed_read(_validated_response):

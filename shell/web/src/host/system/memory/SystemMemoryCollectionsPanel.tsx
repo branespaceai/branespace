@@ -11,14 +11,14 @@ import type {
   MemoryRebuildPreview,
   MemoryRebuildRequest,
   MemoryRebuildStatus,
-} from "../../../contracts/memoryRebuild";
-import type { EmbeddingTargetPreset } from "../../../contracts/onboarding";
-import type { ActivatedSettingsCatalog } from "../../../contracts/pluginSystem";
+} from "../../../contracts/memory/memoryRebuild";
+import type { EmbeddingTargetPreset } from "../../../contracts/onboarding/onboarding";
+import type { ActivatedSettingsCatalog } from "../../../contracts/plugins/pluginSystem";
 import type {
   JsonValue,
   PluginSettingsOperations,
   PluginSettingsSnapshot,
-} from "../../../contracts/pluginSettings";
+} from "../../../contracts/plugins/pluginSettings";
 
 export interface MemoryCollectionChoice {
   readonly pluginId: string;

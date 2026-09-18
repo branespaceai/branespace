@@ -1,12 +1,12 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import type { ConnectionRecord } from "../../../contracts/connections";
-import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/oauthConnections";
+import type { ConnectionRecord } from "../../../contracts/connections/connections";
+import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/connections/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
 import {
   RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation,
   type RemoteClientOptions, type RemoteClientSelection, type RemoteSource,
   type RemoteToolOperations,
-} from "../../../contracts/remoteTools";
+} from "../../../contracts/connections/remoteTools";
 import { UiAlert, UiAsyncButton, UiLoadingIndicator } from "../../ui/UiPrimitives";
 
 interface RemoteToolSetupProps {

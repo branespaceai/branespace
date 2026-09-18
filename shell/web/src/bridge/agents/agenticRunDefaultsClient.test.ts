@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { AgenticRunDefaultsMutationError, type AgenticRunDefaults } from "../../contracts/agenticRunDefaults";
+import { AgenticRunDefaultsMutationError, type AgenticRunDefaults } from "../../contracts/agents/agenticRunDefaults";
 import { createAgenticRunDefaultsOperations } from "./agenticRunDefaultsClient";
 import { ApiClientError } from "../transport/apiClient";
 import { createStableShellAuthorityController } from "../authority/stableShellAuthority";

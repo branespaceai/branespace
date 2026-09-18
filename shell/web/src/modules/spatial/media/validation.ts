@@ -4,7 +4,7 @@ import {
   type SpatialSemanticFilePreview,
   type SpatialSemanticMedia,
   type SpatialSemanticMessagePresentation,
-} from "../../../contracts/spatial";
+} from "../../../contracts/relevance/spatial";
 
 const MAX_IDENTITY_LENGTH = 255;
 const MAX_FILE_DISPLAY_NAME_LENGTH = 255;

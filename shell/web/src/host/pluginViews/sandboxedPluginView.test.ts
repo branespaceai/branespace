@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import type { DomainRecordOperations, DomainRecordType } from "../../contracts/domainRecords";
-import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/pluginViews";
+import type { DomainRecordOperations, DomainRecordType } from "../../contracts/records/domainRecords";
+import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import {
   SANDBOX_VIEW_PROTOCOL,
   SANDBOX_VIEW_HOST_PATH,

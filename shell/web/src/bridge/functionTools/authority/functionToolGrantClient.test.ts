@@ -7,7 +7,7 @@ import {
   wire,
 } from "../../../../test-support/functionTools";
 import { ApiClientError } from "../../transport/apiClient";
-import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionToolGrants";
+import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionTools/functionToolGrants";
 import { createFunctionToolGrantOperations } from "./functionToolGrantClient";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 

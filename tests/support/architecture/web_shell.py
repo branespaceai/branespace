@@ -19,10 +19,10 @@ ADR_010_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissions/permissionPromptabilityClient.ts",
         "bridge/authority/trustedShellSession.ts",
-        "contracts/permissionPromptability.ts",
+        "contracts/permissions/permissionPromptability.ts",
         "host/permissions/PermissionPromptabilityPanel.tsx",
         "host/app/ShellRoot.tsx",
-        "styles/diagnostics.css",
+        "styles/chrome/diagnostics.css",
     }
 )
 
@@ -32,9 +32,9 @@ ADR_040_WEB_SHELL_RECOVERY_FILES = frozenset(
     {
         "bridge/permissions/permissionRecoveryClient.ts",
         "bridge/authority/trustedShellSession.ts",
-        "contracts/permissionRecovery.ts",
+        "contracts/permissions/permissionRecovery.ts",
         "host/permissions/PermissionPromptabilityPanel.tsx",
-        "styles/diagnostics.css",
+        "styles/chrome/diagnostics.css",
     }
 )
 

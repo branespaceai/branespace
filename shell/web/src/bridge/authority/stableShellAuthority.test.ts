@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { AgenticViewOperations } from "../../contracts/agentic";
+import type { AgenticViewOperations } from "../../contracts/agents/agentic";
 import type {
   TrustedCommandOperations,
   TrustedShellSession,
@@ -9,7 +9,7 @@ import type {
   FullRestartRecoveryNotice,
   PluginLifecycleMutationOptions,
   PluginLifecycleMutationResult,
-} from "../../contracts/pluginLifecycle";
+} from "../../contracts/plugins/pluginLifecycle";
 import { ApiClientError } from "../transport/apiClient";
 import {
   ManagedRuntimeCoordinationRequiredError,

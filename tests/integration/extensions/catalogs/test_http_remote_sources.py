@@ -14,10 +14,8 @@ from branespace.app.services.connections.remote_sources import CustomRemoteSourc
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from tests.integration.extensions.mcp_gateway import (
-    test_custom_sources as fixture,
-)
-from tests.integration.extensions.mcp_gateway import (
+from tests.integration.extensions.mcp_gateway.clients import test_custom_sources as fixture
+from tests.integration.extensions.mcp_gateway.commands import (
     test_http_client_selection as http_fixture,
 )
 from tests.support.connections.fixtures import last_event_sequence

@@ -23,8 +23,8 @@ import { createAgenticRunDefaultsState } from "../../bootstrap/agenticRunDefault
 import type {
   FullRestartRecoveryNotice,
   ManagedRuntimeReconciler,
-} from "../../contracts/pluginLifecycle";
-import type { KernelStatus } from "../../contracts/status";
+} from "../../contracts/plugins/pluginLifecycle";
+import type { KernelStatus } from "../../contracts/operational/status";
 import { CapabilityInvocationDogfood } from "../system/status/CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
 import { PermissionDecisionPanel } from "../permissions/PermissionDecisionPanel";

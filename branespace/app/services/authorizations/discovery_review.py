@@ -31,29 +31,29 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataDiscoveryApproval,
     oauth_metadata_candidate_uri,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._approvals import (
-    ADAPTER_SELECTION_SCHEMA_ID,
-    APPROVAL_FIELDS,
-)
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._ceremony_approvals import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.ceremony_approvals import (
     CEREMONY_APPROVAL_SCHEMA_ID,
     NETWORK_BINDING_SCHEMA_ID,
     OAuthCeremonyApproval,
     ceremony_requested_scopes,
     network_binding,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._issuer_candidates import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.approvals import (
+    ADAPTER_SELECTION_SCHEMA_ID,
+    APPROVAL_FIELDS,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.issuer_candidates import (
     OAuthIssuerSelectionProof,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._metadata_effects import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
     metadata_source_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._resource_bindings import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.resource_bindings import (
     OAuthResourceEndpointBinding,
     OAuthResourceIndicator,
     oauth_registration_issuer_digest,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import (
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     bounded_value,
     value_digest,
 )
