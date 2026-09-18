@@ -22,7 +22,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_runs.sequential.execution.host.custody import (
     _sequential_exact_host_loading_result,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.plugin_runtime import (

@@ -61,7 +61,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.results i
 from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.kernel.services.agent_runs.fact_contracts import AgentRunEventReader

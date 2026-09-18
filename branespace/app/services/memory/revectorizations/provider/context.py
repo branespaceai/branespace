@@ -27,19 +27,19 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingResponse
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
-from .provider_context_contracts import (
+from .contracts import (
     _CONTEXT_OUTCOME_UNKNOWN_REASON as _CONTEXT_OUTCOME_UNKNOWN_REASON,
 )
-from .provider_context_contracts import (
+from .contracts import (
     _CONTEXT_UNAVAILABLE_REASON as _CONTEXT_UNAVAILABLE_REASON,
 )
-from .provider_context_contracts import (
+from .contracts import (
     _LIVE_AUTHORIZATION_STATES as _LIVE_AUTHORIZATION_STATES,
 )
-from .provider_context_contracts import (
+from .contracts import (
     _SHA256_DIGEST_PATTERN as _SHA256_DIGEST_PATTERN,
 )
-from .provider_context_contracts import (
+from .contracts import (
     _close_escaped_callable_result,
     _context_outcome_unknown,
     _context_unavailable,

@@ -7,7 +7,7 @@ from contextvars import Context
 from unittest.mock import patch
 from weakref import ref
 
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,
@@ -374,7 +374,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
                 acquired.set()
 
         with patch(
-            "branespace.app.services.computer_executions.process_gates._HTTP_GATE_RECHECK_SECONDS",
+            "branespace.app.services.computer_executions.custody.gates._HTTP_GATE_RECHECK_SECONDS",
             10.0,
         ):
             waiter = threading.Thread(target=wait_for_orphan, context=Context())

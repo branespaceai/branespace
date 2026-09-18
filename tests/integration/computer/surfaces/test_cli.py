@@ -9,15 +9,15 @@ from unittest.mock import Mock, patch
 
 from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
-from branespace.app.services.computer_executions.dtos import (
-    ExecuteSupervisedComputerCommand,
-    PrepareSupervisedComputerCommand,
-)
-from branespace.app.services.computer_executions.presenter import (
+from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateShutdownState,
+)
+from branespace.app.services.computer_executions.direct.dtos import (
+    ExecuteSupervisedComputerCommand,
+    PrepareSupervisedComputerCommand,
 )
 from branespace.kernel.domain.computer.executions.execution_results import (
     ComputerExecutionDirectResult,

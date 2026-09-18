@@ -31,7 +31,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.persisten
 from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     PreparedLocalHttpSequentialRun,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     revoke_live_computer_challenge_owner,
 )
 from branespace.app.services.local_access.web_shell_presenter import (

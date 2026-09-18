@@ -10,7 +10,7 @@ from contextlib import suppress
 from contextvars import Context
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,
@@ -432,7 +432,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         original_context = Context()
         reused_context = Context()
         with patch(
-            "branespace.app.services.computer_executions.process_gates.threading.get_ident",
+            "branespace.app.services.computer_executions.custody.gates.threading.get_ident",
             return_value=77,
         ):
             acquired, handoff = original_context.run(
@@ -475,7 +475,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_forked_process_copy_fails_closed(self) -> None:
         gates = ComputerExecutionProcessGates()
         with patch(
-            "branespace.app.services.computer_executions.process_gates.os.getpid",
+            "branespace.app.services.computer_executions.custody.gates.os.getpid",
             return_value=object.__getattribute__(gates, "_process_id") + 1,
         ):
             with self.assertRaises(ComputerExecutionProcessGateError) as captured:

@@ -28,12 +28,12 @@ from branespace.app.services.agent_runs.sequential.construction.local_cli.runtim
 from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.result import (
     _open_local_cli_response_construction_result_handoff,
 )
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
+from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
 )
 from branespace.app.services.plugin_runtime.mount import (
     MountedPluginRuntime,

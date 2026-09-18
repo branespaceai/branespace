@@ -56,33 +56,33 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
-from .dtos import (
-    ExecuteSupervisedComputerCommand,
-    PrepareSupervisedComputerCommand,
-    PrepareSupervisedComputerCommandResult,
-    PrepareSupervisedComputerCommandState,
-)
-from .execution_lifecycle import (
-    _DirectSupervisedComputerExecutionLifecycle,
-    _ExecutionCustody,
-    _remaining_shutdown_seconds,
-    _timestamp,
-)
-from .live_challenge_owners import (
-    live_computer_challenge_transition,
-    reconcile_live_computer_challenge_owner,
-    register_direct_live_computer_challenge_owner,
-)
-from .persistence import prepare_durable_challenge
-from .process_gates import (
+from ..approvals.resource_preparations import snapshot_prepared_computer_resource
+from ..custody.gates import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownFinalizer,
     ComputerExecutionProcessGateShutdownResult,
 )
+from ..custody.live_challenge_owners import (
+    live_computer_challenge_transition,
+    reconcile_live_computer_challenge_owner,
+    register_direct_live_computer_challenge_owner,
+)
+from ..persistence.operations import prepare_durable_challenge
+from .dtos import (
+    ExecuteSupervisedComputerCommand,
+    PrepareSupervisedComputerCommand,
+    PrepareSupervisedComputerCommandResult,
+    PrepareSupervisedComputerCommandState,
+)
+from .lifecycle import (
+    _DirectSupervisedComputerExecutionLifecycle,
+    _ExecutionCustody,
+    _remaining_shutdown_seconds,
+    _timestamp,
+)
 from .queries import durable_quarantined_computer_resource_lock_ids
-from .resource_preparations import snapshot_prepared_computer_resource
 from .results import (
     _INVALID_COMMAND_REASON,
     _OUTCOME_UNKNOWN_REASON,

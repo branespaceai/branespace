@@ -16,8 +16,8 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseContext,
 )
-from branespace.app.services.memory.revectorizations import provider_context
-from branespace.app.services.memory.revectorizations.provider_context import (
+from branespace.app.services.memory.revectorizations.provider import context as provider_context
+from branespace.app.services.memory.revectorizations.provider.context import (
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationContextCheckpoint,
     _MemoryRevectorizationContextOutcomeUnknown,

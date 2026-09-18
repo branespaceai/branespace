@@ -19,17 +19,17 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 )
 from branespace.kernel.ports.computer_executions import ComputerChallengePreparationState
 
-from .dtos import (
-    PrepareSupervisedComputerCommandResult,
-    PrepareSupervisedComputerCommandState,
-)
-from .persistence_dtos import (
+from ..persistence.dtos import (
     ComputerChallengePreparationPersistenceResult,
     ComputerChallengePreparationReceipt,
     ComputerExecutionDuplicateClassification,
     ComputerExecutionDuplicateClassificationResult,
     ComputerExecutionT1PersistenceResult,
     ComputerExecutionT1PersistenceState,
+)
+from .dtos import (
+    PrepareSupervisedComputerCommandResult,
+    PrepareSupervisedComputerCommandState,
 )
 
 _INVALID_COMMAND_REASON = "invalid_command"

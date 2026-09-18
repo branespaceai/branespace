@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.app.services.computer_executions import persistence
+from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )

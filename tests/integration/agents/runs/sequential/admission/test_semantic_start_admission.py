@@ -14,7 +14,7 @@ from branespace.app.services.agent_runs.sequential.execution.coordinator.product
 from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.data_layer.sqlite.database.manager import (

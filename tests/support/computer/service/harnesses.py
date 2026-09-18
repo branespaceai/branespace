@@ -10,23 +10,22 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
-from branespace.app.services.computer_executions import commands
-from branespace.app.services.computer_executions import execution_lifecycle as lifecycle
-from branespace.app.services.computer_executions.dtos import (
-    ExecuteSupervisedComputerCommand,
-    PrepareSupervisedComputerCommand,
-)
-from branespace.app.services.computer_executions.persistence import (
-    ComputerChallengePreparationPersistenceResult,
-    ComputerChallengePreparationReceipt,
-    ComputerExecutionDuplicateClassification,
-    ComputerExecutionT1PersistenceState,
-)
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
     PhysicalResourceGateAcquireState,
+)
+from branespace.app.services.computer_executions.direct import commands, lifecycle
+from branespace.app.services.computer_executions.direct.dtos import (
+    ExecuteSupervisedComputerCommand,
+    PrepareSupervisedComputerCommand,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
+    ComputerChallengePreparationPersistenceResult,
+    ComputerChallengePreparationReceipt,
+    ComputerExecutionDuplicateClassification,
+    ComputerExecutionT1PersistenceState,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,

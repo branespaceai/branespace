@@ -6,7 +6,7 @@ from os import getpid
 from pathlib import Path
 from threading import current_thread, get_ident
 
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     revoke_live_computer_challenge_owner,
 )
 from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (

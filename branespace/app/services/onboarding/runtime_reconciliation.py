@@ -8,7 +8,7 @@ from branespace.app.services.agent_run_composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
 )

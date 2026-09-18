@@ -73,24 +73,24 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
 
-from .acquisition import (
-    _MemoryRevectorizationJobAcquisition,
-    _MemoryRevectorizationJobAcquisitionLane,
-)
-from .dtos import _EligibleMemoryRevectorizationEmbeddingTarget
-from .provider_context import (
-    _MemoryRevectorizationActiveGenerationRole,
-    _MemoryRevectorizationProviderContextPhase,
-    _MemoryRevectorizationTargetVectorSpace,
-    _MemoryRevectorizationVectorSpaceIdentity,
-)
-from .queries import _inspect_memory_revectorization_target_eligibility
-from .target_admission import (
+from ..operator.dtos import _EligibleMemoryRevectorizationEmbeddingTarget
+from ..operator.queries import _inspect_memory_revectorization_target_eligibility
+from ..operator.target_admission import (
     _child_grant,
     _require_active_child_grant,
     _require_target_binding_matches_eligibility,
     _resolve_desired_target,
     _target_scope_from_binding,
+)
+from ..provider.context import (
+    _MemoryRevectorizationActiveGenerationRole,
+    _MemoryRevectorizationProviderContextPhase,
+    _MemoryRevectorizationTargetVectorSpace,
+    _MemoryRevectorizationVectorSpaceIdentity,
+)
+from .acquisition import (
+    _MemoryRevectorizationJobAcquisition,
+    _MemoryRevectorizationJobAcquisitionLane,
 )
 
 __all__: tuple[str, ...] = ()

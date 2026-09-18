@@ -28,11 +28,7 @@ from branespace.app.server.features.computer_executions.composition import (
 from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeShutdownEvidence,
 )
-from branespace.app.services.computer_executions.dtos import (
-    PrepareSupervisedComputerCommandResult,
-    PrepareSupervisedComputerCommandState,
-)
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,
@@ -40,6 +36,10 @@ from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownState,
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
+)
+from branespace.app.services.computer_executions.direct.dtos import (
+    PrepareSupervisedComputerCommandResult,
+    PrepareSupervisedComputerCommandState,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.computer.executions.execution_results import (

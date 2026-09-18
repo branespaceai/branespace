@@ -44,7 +44,7 @@ from branespace.app.services.agent_runs.sequential.construction.session.consumed
 from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.app.services.computer_executions import live_challenge_owners
+from branespace.app.services.computer_executions.custody import live_challenge_owners
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )

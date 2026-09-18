@@ -9,15 +9,15 @@ from branespace.app.services.plugin_runtime import (
     load_and_mount_plugin_runtime,
 )
 
-from .cancel_commands import cancel_memory_revectorization_from_local_operator
+from ..execution.driver import _MemoryRevectorizationDriver
+from .cancel import cancel_memory_revectorization_from_local_operator
 from .cancel_dtos import MemoryRevectorizationCancelResult
-from .commands import (
+from .dtos import MemoryRevectorizationStartResult, MemoryRevectorizationStatusResult
+from .queries import get_memory_revectorization_status
+from .start import (
     preview_memory_revectorization,
     start_memory_revectorization_from_local_operator,
 )
-from .driver import _MemoryRevectorizationDriver
-from .dtos import MemoryRevectorizationStartResult, MemoryRevectorizationStatusResult
-from .queries import get_memory_revectorization_status
 
 __all__ = (
     "cancel_and_drive_memory_revectorization_from_local_operator",

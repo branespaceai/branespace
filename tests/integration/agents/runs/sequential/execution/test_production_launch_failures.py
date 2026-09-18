@@ -34,7 +34,7 @@ from branespace.app.services.agent_runs.sequential.memory.execution.observation_
 from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.memory.operation_coordination.profiles.failures import (

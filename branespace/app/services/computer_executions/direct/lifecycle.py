@@ -36,13 +36,21 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
 )
 
-from .challenge_packets import (
+from ..approvals.packets import (
     parse_unique_computer_execution_challenge_packet,
     verify_computer_execution_challenge_packet,
 )
-from .dtos import ExecuteSupervisedComputerCommand
-from .live_challenge_owners import release_live_computer_challenge_owner
-from .persistence import (
+from ..approvals.resource_preparations import (
+    ComputerResourcePreparationSnapshot,
+    snapshot_prepared_computer_resource,
+)
+from ..custody.gates import (
+    ComputerExecutionProcessGateShutdownFinalizer,
+    PhysicalResourceGateAcquireState,
+    PhysicalResourceGateOperationHandoff,
+)
+from ..custody.live_challenge_owners import release_live_computer_challenge_owner
+from ..persistence.operations import (
     ComputerExecutionHttpIdempotency,
     ComputerExecutionPersistenceUnavailableError,
     ComputerExecutionT1PersistenceState,
@@ -55,18 +63,10 @@ from .persistence import (
     persist_t2,
     read_durable_challenge,
 )
-from .process_gates import (
-    ComputerExecutionProcessGateShutdownFinalizer,
-    PhysicalResourceGateAcquireState,
-    PhysicalResourceGateOperationHandoff,
-)
+from .dtos import ExecuteSupervisedComputerCommand
 from .queries import (
     durable_quarantined_computer_resource_lock_ids,
     get_quarantining_computer_execution_for_physical_resource,
-)
-from .resource_preparations import (
-    ComputerResourcePreparationSnapshot,
-    snapshot_prepared_computer_resource,
 )
 from .results import (
     _CHALLENGE_EXPIRED_REASON,

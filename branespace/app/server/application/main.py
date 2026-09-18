@@ -151,7 +151,7 @@ from branespace.app.services.agent_runs.sequential.http.owner.production_owner i
 from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
-from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
 from branespace.app.services.feedback import LocalFeedbackCommands
 from branespace.app.services.local_access.browser_bindings import (
     BrowserBindingAuthorityCoordinator,
@@ -181,7 +181,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterValidationError,
     generate_web_shell_presenter_handoff_code,
 )
-from branespace.app.services.memory.revectorizations.wake_worker import (
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.onboarding.runtime_reconciliation import (

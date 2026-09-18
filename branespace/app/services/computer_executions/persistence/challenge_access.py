@@ -23,7 +23,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
-from .persistence_dtos import (
+from .dtos import (
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
 )

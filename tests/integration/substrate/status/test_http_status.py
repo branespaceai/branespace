@@ -197,7 +197,7 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.server.application.main import create_server_app
-        from branespace.app.services.memory.revectorizations.wake_worker import (
+        from branespace.app.services.memory.revectorizations.execution.wake_worker import (
             MemoryRevectorizationWakeWorkerUnavailable,
         )
 

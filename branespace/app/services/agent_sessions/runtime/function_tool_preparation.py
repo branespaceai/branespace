@@ -34,7 +34,7 @@ from branespace.app.services.agent_tools.function_tool_profile_preparation impor
     PreparedFunctionToolProfile,
     prepare_function_tool_profile,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeOperationScope

@@ -26,14 +26,8 @@ from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
 )
 
-from .challenge_packets import (
-    ParsedComputerExecutionChallengePacket,
-    VerifiedComputerExecutionChallengePacket,
-    parse_unique_computer_execution_challenge_packet,
-    verify_computer_execution_challenge_packet,
-)
-from .commands import admit_local_cli_supervised_computer_execution_approval
-from .persistence import (
+from ..direct.commands import admit_local_cli_supervised_computer_execution_approval
+from ..persistence.operations import (
     ComputerChallengePresenterDecisionReceipt,
     ComputerChallengePresenterDecisionResult,
     ComputerChallengePresenterDecisionState,
@@ -43,10 +37,16 @@ from .persistence import (
     apply_presenter_decision,
     read_durable_challenge,
 )
-from .trusted_presenter_rendering import (
+from .packets import (
+    ParsedComputerExecutionChallengePacket,
+    VerifiedComputerExecutionChallengePacket,
+    parse_unique_computer_execution_challenge_packet,
+    verify_computer_execution_challenge_packet,
+)
+from .rendering import (
     quote_trusted_presenter_value,
 )
-from .trusted_presenter_rendering import (
+from .rendering import (
     render_trusted_presenter_field as _render_field,
 )
 

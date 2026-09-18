@@ -10,18 +10,18 @@ from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
     ComputerExecutionControllingTerminalUnavailableError,
 )
-from branespace.app.services.computer_executions import presenter
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.approvals import presenter
+from branespace.app.services.computer_executions.approvals.presenter import (
+    LocalComputerExecutionPresenterState,
+    approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
+    approve_supervised_computer_execution_from_local_controlling_terminal,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerChallengePresenterDecisionReceipt,
     ComputerChallengePresenterDecisionResult,
     ComputerChallengePresenterDecisionState,
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
-)
-from branespace.app.services.computer_executions.presenter import (
-    LocalComputerExecutionPresenterState,
-    approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
-    approve_supervised_computer_execution_from_local_controlling_terminal,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervised_challenges import (

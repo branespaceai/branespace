@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.commands as start_commands
-from branespace.app.services.memory.revectorizations.commands import (
+import branespace.app.services.memory.revectorizations.operator.start as start_commands
+from branespace.app.services.memory.revectorizations.operator.start import (
     _start_memory_revectorization_from_local_http,
     preview_memory_revectorization,
     start_memory_revectorization_from_local_operator,

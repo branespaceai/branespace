@@ -21,7 +21,9 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
 )
 from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agent_sessions.runtime import function_tool_execution as publication
-from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
 from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalPacket,
 )

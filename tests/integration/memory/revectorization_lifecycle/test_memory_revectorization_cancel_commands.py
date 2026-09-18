@@ -6,8 +6,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.cancel_commands as cancel_commands
-from branespace.app.services.memory.revectorizations.cancel_commands import (
+import branespace.app.services.memory.revectorizations.operator.cancel as cancel_commands
+from branespace.app.services.memory.revectorizations.operator.cancel import (
     MEMORY_REVECTORIZATION_CANCEL_COMMAND,
     _cancel_memory_revectorization_from_local_http,
     cancel_memory_revectorization_from_local_operator,

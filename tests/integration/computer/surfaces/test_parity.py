@@ -17,21 +17,21 @@ from branespace.app.cli.main import main
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
-from branespace.app.services.computer_executions import presenter
-from branespace.app.services.computer_executions.challenge_packets import (
+from branespace.app.services.computer_executions.approvals import presenter
+from branespace.app.services.computer_executions.approvals.packets import (
     parse_unique_computer_execution_challenge_packet,
     verify_computer_execution_challenge_packet,
 )
-from branespace.app.services.computer_executions.persistence import (
-    read_durable_challenge,
-)
-from branespace.app.services.computer_executions.presenter import (
+from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownState,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
+    read_durable_challenge,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
     MountedComputerResourceCatalog,

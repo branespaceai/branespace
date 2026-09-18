@@ -28,7 +28,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.contracts
 from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.models.inference.bindings import (

@@ -6,7 +6,7 @@ import pickle
 import unittest
 from dataclasses import dataclass
 
-from branespace.app.services.computer_executions.resource_preparations import (
+from branespace.app.services.computer_executions.approvals.resource_preparations import (
     COMPUTER_RESOURCE_PREPARATION_INVALID_REASON,
     ComputerResourcePreparationSnapshot,
     ComputerResourcePreparationValidationError,

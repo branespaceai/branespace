@@ -33,14 +33,14 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.challenge
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
+from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
-)
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     list_mounted_computer_resources,
 )
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime

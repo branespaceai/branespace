@@ -64,7 +64,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.surface i
     _surface_authority_scope,
     _web_presenter_context,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.local_access.web_shell_presenter import (

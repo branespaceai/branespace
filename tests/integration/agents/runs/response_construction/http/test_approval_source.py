@@ -56,7 +56,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.surface i
     _local_http_surface,
     _SequentialPreparationSurface,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,
     register_sequential_live_computer_challenge_owner,

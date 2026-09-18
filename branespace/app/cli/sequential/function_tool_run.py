@@ -43,7 +43,9 @@ from branespace.app.services.agent_sessions.runtime.function_tool_execution impo
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
 from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime

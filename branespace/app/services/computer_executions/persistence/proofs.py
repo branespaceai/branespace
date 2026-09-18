@@ -41,7 +41,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from branespace.kernel.domain.substrate.events import Event
 
-from .persistence_dtos import (
+from .dtos import (
     ComputerExecutionDuplicateClassification,
     ComputerExecutionDuplicateClassificationResult,
     ComputerExecutionHttpIdempotency,

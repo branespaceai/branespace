@@ -29,14 +29,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.persisten
 from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     SequentialAgentSessionInitializationResult,
 )
-from branespace.app.services.computer_executions.commands import (
-    DirectSupervisedComputerExecutionService,
-)
-from branespace.app.services.computer_executions.dtos import (
-    PrepareSupervisedComputerCommand,
-    PrepareSupervisedComputerCommandState,
-)
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,
     register_direct_live_computer_challenge_owner,
@@ -44,7 +37,14 @@ from branespace.app.services.computer_executions.live_challenge_owners import (
     release_live_computer_challenge_owner,
     revoke_live_computer_challenge_owner,
 )
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.direct.commands import (
+    DirectSupervisedComputerExecutionService,
+)
+from branespace.app.services.computer_executions.direct.dtos import (
+    PrepareSupervisedComputerCommand,
+    PrepareSupervisedComputerCommandState,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerChallengePresenterDecisionState,
     apply_presenter_decision,
     read_durable_challenge,

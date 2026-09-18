@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.computer_executions import presenter
-from branespace.app.services.computer_executions.challenge_packets import (
+from branespace.app.services.computer_executions.approvals import presenter
+from branespace.app.services.computer_executions.approvals.packets import (
     parse_unique_computer_execution_challenge_packet,
     verify_computer_execution_challenge_packet,
 )
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerChallengePresenterDecisionReceipt,
     ComputerChallengePresenterDecisionResult,
     ComputerChallengePresenterDecisionState,

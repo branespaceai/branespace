@@ -354,20 +354,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/plugin_registry_sources"): {
                 "recommendations.py",
             },
-            Path("app/services/computer_executions"): {
-                "challenge_access.py",
-                "challenge_packets.py",
-                "execution_lifecycle.py",
-                "live_challenge_owners.py",
-                "persistence.py",
-                "persistence_dtos.py",
-                "persistence_proofs.py",
-                "presenter.py",
-                "process_gate_primitives.py",
-                "process_gates.py",
-                "resource_preparations.py",
-                "trusted_presenter_rendering.py",
-            },
             Path("app/services/conversations"): {
                 "capability_result_messages.py",
                 "capability_result_provenance_queries.py",
@@ -523,6 +509,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 missing_modules.append(f"{relative_package}/queries.py or commands.py")
             for module_name in sorted(module_names - package_allowed_modules):
                 unexpected_modules.append(f"{relative_package}/{module_name}")
+
+        computer_root = service_root / "computer_executions"
+        computer_leaves = {
+            "approvals": {
+                "packets.py",
+                "presenter.py",
+                "rendering.py",
+                "resource_preparations.py",
+            },
+            "custody": {
+                "gates.py",
+                "live_challenge_owners.py",
+                "primitives.py",
+            },
+            "direct": {
+                "commands.py",
+                "dtos.py",
+                "lifecycle.py",
+                "queries.py",
+                "results.py",
+            },
+            "persistence": {
+                "challenge_access.py",
+                "dtos.py",
+                "operations.py",
+                "proofs.py",
+            },
+        }
+        self.assertEqual(
+            {path.relative_to(computer_root).as_posix() for path in computer_root.rglob("*.py")},
+            {"__init__.py"}
+            | {f"{leaf}/__init__.py" for leaf in computer_leaves}
+            | {
+                f"{leaf}/{module}"
+                for leaf, modules in computer_leaves.items()
+                for module in modules
+            },
+        )
 
         session_root = service_root / "agent_sessions"
         session_leaves = {
@@ -683,24 +707,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "pin_reads.py",
                 "queries.py",
             },
-            Path("revectorizations"): {
+            Path("revectorizations"): {"__init__.py"},
+            Path("revectorizations/execution"): {
                 "__init__.py",
                 "acquisition.py",
-                "cancel_commands.py",
-                "cancel_dtos.py",
-                "commands.py",
-                "context_checkpoints.py",
                 "driver.py",
-                "dtos.py",
-                "foreground.py",
-                "provider_context.py",
-                "provider_context_contracts.py",
-                "queries.py",
                 "reacquisition.py",
                 "runner.py",
-                "target_admission.py",
                 "terminal_reconciliation.py",
                 "wake_worker.py",
+            },
+            Path("revectorizations/operator"): {
+                "__init__.py",
+                "cancel.py",
+                "cancel_dtos.py",
+                "dtos.py",
+                "foreground.py",
+                "queries.py",
+                "start.py",
+                "target_admission.py",
+            },
+            Path("revectorizations/provider"): {
+                "__init__.py",
+                "checkpoints.py",
+                "context.py",
+                "contracts.py",
             },
         }
         for relative_package, expected_modules in expected_memory_modules.items():
@@ -709,6 +740,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     {path.name for path in (memory_root / relative_package).glob("*.py")},
                     expected_modules,
                 )
+
+        self.assertEqual(
+            {
+                path.relative_to(memory_root).as_posix()
+                for path in (memory_root / "revectorizations").rglob("*.py")
+            },
+            {
+                (package / module).as_posix()
+                for package, modules in expected_memory_modules.items()
+                if package.parts[0] == "revectorizations"
+                for module in modules
+            },
+        )
 
         active_generation_root = memory_root / "operation_coordination" / "active_generation"
         active_generation_fragment_classes = {
@@ -872,6 +916,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         dto_paths = {
             *(PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"),
             PACKAGE_ROOT / "app/services/agent_sessions/contracts/dtos.py",
+            PACKAGE_ROOT / "app/services/computer_executions/direct/dtos.py",
         }
         for path in sorted(dto_paths):
             for imported_name in imported_module_names(path):

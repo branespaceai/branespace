@@ -6,8 +6,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import challenge_packets
-from branespace.app.services.computer_executions.challenge_packets import (
+from branespace.app.services.computer_executions.approvals import packets as challenge_packets
+from branespace.app.services.computer_executions.approvals.packets import (
     ParsedComputerExecutionChallengePacket,
     VerifiedComputerExecutionChallengePacket,
     parse_unique_computer_execution_challenge_packet,

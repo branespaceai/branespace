@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
 )

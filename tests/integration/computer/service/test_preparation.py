@@ -4,11 +4,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import commands
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct import commands
+from branespace.app.services.computer_executions.direct.dtos import (
     PrepareSupervisedComputerCommandState,
 )
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
 )

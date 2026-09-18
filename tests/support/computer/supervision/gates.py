@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from uuid import uuid4
 
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,

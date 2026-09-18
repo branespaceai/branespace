@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.local_access.http_command_authority import (

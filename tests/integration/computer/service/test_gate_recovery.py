@@ -12,15 +12,15 @@ from typing import Any
 from unittest.mock import patch
 from uuid import UUID
 
-from branespace.app.services.computer_executions import commands, persistence
-from branespace.app.services.computer_executions import execution_lifecycle as lifecycle
-from branespace.app.services.computer_executions.persistence import (
-    ComputerExecutionT1PersistenceState,
-)
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownState,
     PhysicalResourceGateOperationHandoff,
+)
+from branespace.app.services.computer_executions.direct import commands, lifecycle
+from branespace.app.services.computer_executions.persistence import operations as persistence
+from branespace.app.services.computer_executions.persistence.operations import (
+    ComputerExecutionT1PersistenceState,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.computer_executions import SQLiteComputerExecutionStore

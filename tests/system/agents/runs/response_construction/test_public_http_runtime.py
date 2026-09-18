@@ -42,7 +42,7 @@ from branespace.app.services.agent_runs.sequential.http.construction.production_
 from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.local_access.http_command_authority import (

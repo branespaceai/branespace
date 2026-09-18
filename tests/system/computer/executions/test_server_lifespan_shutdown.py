@@ -38,7 +38,7 @@ from branespace.app.services.agent_runs.sequential.http.challenge.contracts impo
 from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeStartError,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )

@@ -39,7 +39,7 @@ from branespace.app.services.agent_runs.sequential.memory.preparation.outer_preb
 from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
     _exact_worker_facet,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
     list_mounted_computer_resources,
 )

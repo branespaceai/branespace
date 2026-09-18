@@ -27,7 +27,9 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
-from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )

@@ -29,10 +29,8 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.preparati
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.computer_executions import (
-    live_challenge_owners,
-)
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody import live_challenge_owners
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.data_layer.sqlite.database.manager import (

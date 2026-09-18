@@ -11,26 +11,26 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.profile_participant_admission as pins
-import branespace.app.services.memory.revectorizations.reacquisition as reacquisition
+import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_provider_database,
 )
 from branespace.app.services.memory.provider_databases.queries import (
     _resolve_current_memory_provider_database_evidence,
 )
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
 )
-from branespace.app.services.memory.revectorizations.provider_context import (
-    _MemoryRevectorizationActiveGenerationRole,
-    _MemoryRevectorizationProviderContextPhase,
-)
-from branespace.app.services.memory.revectorizations.reacquisition import (
+from branespace.app.services.memory.revectorizations.execution.reacquisition import (
     _MemoryRevectorizationReacquisitionUnavailable,
     _reacquire_memory_revectorization_provider_attempt,
+)
+from branespace.app.services.memory.revectorizations.provider.context import (
+    _MemoryRevectorizationActiveGenerationRole,
+    _MemoryRevectorizationProviderContextPhase,
 )
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.app.services.plugin_runtime import (

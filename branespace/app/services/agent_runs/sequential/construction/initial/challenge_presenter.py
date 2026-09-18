@@ -8,7 +8,7 @@ from branespace.app.runtime.computer.execution_terminal import (
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     _render_scalar_tree,
 )
-from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
 from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (

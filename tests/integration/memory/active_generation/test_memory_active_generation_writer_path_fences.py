@@ -10,9 +10,9 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
-import branespace.app.services.memory.revectorizations.context_checkpoints as checkpoints
-import branespace.app.services.memory.revectorizations.reacquisition as reacquisition
-import branespace.app.services.memory.revectorizations.runner as revectorization_runner
+import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
+import branespace.app.services.memory.revectorizations.execution.runner as revectorization_runner
+import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
 import branespace.app.services.plugin_management.lifecycle.commands as lifecycle_commands
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
@@ -33,10 +33,10 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseContext,
 )
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
 )
-from branespace.app.services.memory.revectorizations.runner import (
+from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
 )

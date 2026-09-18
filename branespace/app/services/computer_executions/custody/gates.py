@@ -11,7 +11,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
 )
 
-from .process_gate_primitives import (
+from .primitives import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGateShutdownFinalizer,

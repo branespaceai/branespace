@@ -9,14 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.memory.revectorizations.driver import (
+from branespace.app.services.memory.revectorizations.execution.driver import (
     _MemoryRevectorizationDriver,
     _MemoryRevectorizationJobDriveResult,
     _MemoryRevectorizationJobDriveState,
     _MemoryRevectorizationStartupDiscoveryResult,
     _MemoryRevectorizationStartupDiscoveryState,
 )
-from branespace.app.services.memory.revectorizations.wake_worker import (
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeSubmissionResult,
     MemoryRevectorizationWakeSubmissionState,
     MemoryRevectorizationWakeWorker,

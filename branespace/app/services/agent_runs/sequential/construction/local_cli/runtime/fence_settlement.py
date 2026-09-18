@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
+from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
 )
 from branespace.app.services.plugin_runtime.mount import (
     MountedPluginRuntime,

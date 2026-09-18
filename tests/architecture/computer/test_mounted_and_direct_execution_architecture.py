@@ -50,13 +50,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-133 compares and publishes one closed onboarding generation.
             Path("app/services/plugin_runtime/onboarding_expansion.py"),
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
-            Path("app/services/memory/revectorizations/context_checkpoints.py"),
+            Path("app/services/memory/revectorizations/provider/checkpoints.py"),
             # ADR-121 validates the exact mounted host before reacquiring a context.
-            Path("app/services/memory/revectorizations/reacquisition.py"),
+            Path("app/services/memory/revectorizations/execution/reacquisition.py"),
             # ADR-121 validates one operation-specific recovery driver's host once.
-            Path("app/services/memory/revectorizations/driver.py"),
+            Path("app/services/memory/revectorizations/execution/driver.py"),
             # ADR-121 validates the host before one synchronous Job attempt.
-            Path("app/services/memory/revectorizations/runner.py"),
+            Path("app/services/memory/revectorizations/execution/runner.py"),
         }
         # These owners inspect the exact mounted result; they do not obtain raw
         # host identities or identity-matcher access.
@@ -361,7 +361,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
 
 class DirectSupervisedComputerExecutionPacketArchitectureTests(unittest.TestCase):
     def test_shared_packet_verifier_has_only_pure_domain_dependencies(self) -> None:
-        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "challenge_packets.py"
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "approvals/packets.py"
         branespace_imports = {
             reference.module_name
             for reference in import_references(path)
@@ -400,7 +400,7 @@ class DirectSupervisedComputerExecutionPacketArchitectureTests(unittest.TestCase
                 self.assertNotIn(forbidden, source)
 
     def test_direct_service_delegates_packet_proof_to_shared_verifier(self) -> None:
-        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "execution_lifecycle.py"
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "direct/lifecycle.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         execute_method = next(
@@ -433,7 +433,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
     def test_presenter_uses_only_terminal_packet_persistence_and_pure_domain_boundaries(
         self,
     ) -> None:
-        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "presenter.py"
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "approvals/presenter.py"
         branespace_imports = {
             reference.module_name
             for reference in import_references(path)

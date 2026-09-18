@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct.dtos import (
     ExecuteSupervisedComputerCommand,
     PrepareSupervisedComputerCommand,
 )

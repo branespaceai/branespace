@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
 from tools.compatibility import compatibility_lock

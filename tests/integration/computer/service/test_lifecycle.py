@@ -3,12 +3,12 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGateShutdownState,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionPersistenceUnavailableError,
     ComputerExecutionT1PersistenceState,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGateShutdownState,
 )
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionDirectResultState,

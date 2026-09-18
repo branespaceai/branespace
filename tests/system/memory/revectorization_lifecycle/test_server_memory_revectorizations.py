@@ -10,7 +10,7 @@ from branespace.app.server.features.memory.composition import (
     AppMemoryRevectorizationEndpoint,
     AppMemoryRevectorizationLifespan,
 )
-from branespace.app.services.memory.revectorizations.wake_worker import (
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeSubmissionResult,
     MemoryRevectorizationWakeSubmissionState,
     MemoryRevectorizationWakeWorkerUnavailable,

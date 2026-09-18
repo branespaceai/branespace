@@ -64,7 +64,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.currentne
 from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.data_layer.sqlite.database.manager import (

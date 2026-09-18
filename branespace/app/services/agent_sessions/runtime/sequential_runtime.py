@@ -55,7 +55,7 @@ from branespace.app.services.agent_sessions.context.turn_context import (
 from branespace.app.services.agent_sessions.context.turn_context import (
     turn_binding as _turn_binding,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
 )

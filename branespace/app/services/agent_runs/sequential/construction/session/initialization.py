@@ -45,7 +45,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.initializ
 from branespace.app.services.agent_runs.sequential.preparation.session.readback import (
     _strict_session_initialization_readback,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
     claim_live_computer_challenge_owner_transition,
 )

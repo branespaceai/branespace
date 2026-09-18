@@ -10,9 +10,9 @@ from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.context_checkpoints as checkpoints
-import branespace.app.services.memory.revectorizations.reacquisition as reacquisition
-import branespace.app.services.memory.revectorizations.runner as runner
+import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
+import branespace.app.services.memory.revectorizations.execution.runner as runner
+import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
 )
@@ -22,16 +22,16 @@ from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseSessionSnapshot,
 )
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
 )
-from branespace.app.services.memory.revectorizations.provider_context import (
-    _MemoryRevectorizationKnownPrivateOutcome,
-    _MemoryRevectorizationProviderContextController,
-)
-from branespace.app.services.memory.revectorizations.runner import (
+from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
+)
+from branespace.app.services.memory.revectorizations.provider.context import (
+    _MemoryRevectorizationKnownPrivateOutcome,
+    _MemoryRevectorizationProviderContextController,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

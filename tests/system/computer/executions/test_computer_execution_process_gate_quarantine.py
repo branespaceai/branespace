@@ -4,7 +4,7 @@ import gc
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateError,
     ComputerExecutionProcessGateErrorCode,
     ComputerExecutionProcessGates,

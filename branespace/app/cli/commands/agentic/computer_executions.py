@@ -11,25 +11,25 @@ from typing import Any
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.computer_executions.commands import (
+from branespace.app.services.computer_executions.approvals.presenter import (
+    LocalComputerExecutionPresenterState,
+    approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
+    approve_supervised_computer_execution_from_local_controlling_terminal,
+)
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+    ComputerExecutionProcessGateShutdownState,
+)
+from branespace.app.services.computer_executions.direct.commands import (
     DirectSupervisedComputerExecutionService,
 )
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct.dtos import (
     ExecuteSupervisedComputerCommand,
     PrepareSupervisedComputerCommand,
     PrepareSupervisedComputerCommandResult,
     PrepareSupervisedComputerCommandState,
 )
-from branespace.app.services.computer_executions.presenter import (
-    LocalComputerExecutionPresenterState,
-    approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
-    approve_supervised_computer_execution_from_local_controlling_terminal,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
-    ComputerExecutionProcessGateShutdownState,
-)
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     inspect_computer_execution_operation,
     list_mounted_computer_resources,
 )

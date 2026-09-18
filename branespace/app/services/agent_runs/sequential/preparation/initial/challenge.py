@@ -25,7 +25,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.initializ
     InitializedSequentialAgentSessionCustody,
     _consume_approved_challenge_and_initialize_sequential_agent_session,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,

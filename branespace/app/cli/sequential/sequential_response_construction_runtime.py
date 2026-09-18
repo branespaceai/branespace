@@ -93,10 +93,10 @@ def invoke_local_cli_sequential_response_construction(
     from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
         _LOCAL_CLI_SURFACE,
     )
-    from branespace.app.services.computer_executions.process_gates import (
+    from branespace.app.services.computer_executions.custody.gates import (
         ComputerExecutionProcessGates,
     )
-    from branespace.app.services.computer_executions.queries import (
+    from branespace.app.services.computer_executions.direct.queries import (
         list_mounted_computer_resources,
     )
     from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime

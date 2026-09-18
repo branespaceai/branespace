@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (

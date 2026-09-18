@@ -52,7 +52,7 @@ from branespace.app.services.agent_runs.sequential.http.owner.live_execution imp
 from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.bootstrap.home.paths import resolve_home

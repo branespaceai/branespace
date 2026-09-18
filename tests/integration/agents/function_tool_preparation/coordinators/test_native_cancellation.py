@@ -15,7 +15,9 @@ from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessi
 from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as coordinator,

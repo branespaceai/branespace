@@ -31,23 +31,23 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
+from ..provider.checkpoints import (
+    _checkpoint_memory_revectorization_provider_attempt,
+    _MemoryRevectorizationCheckpointUnavailable,
+    _reserve_memory_revectorization_cutover,
+)
+from ..provider.context import (
+    _MemoryRevectorizationKnownPrivateOutcome,
+    _MemoryRevectorizationProviderContextController,
+    _MemoryRevectorizationProviderContextPhase,
+    _MemoryRevectorizationProviderContextSnapshot,
+)
 from .acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
     _revalidate_loaded_job_authorization,
-)
-from .context_checkpoints import (
-    _checkpoint_memory_revectorization_provider_attempt,
-    _MemoryRevectorizationCheckpointUnavailable,
-    _reserve_memory_revectorization_cutover,
-)
-from .provider_context import (
-    _MemoryRevectorizationKnownPrivateOutcome,
-    _MemoryRevectorizationProviderContextController,
-    _MemoryRevectorizationProviderContextPhase,
-    _MemoryRevectorizationProviderContextSnapshot,
 )
 from .reacquisition import (
     _MemoryRevectorizationReacquiredProviderAttempt,

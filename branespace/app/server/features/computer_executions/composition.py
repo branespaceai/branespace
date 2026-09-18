@@ -4,19 +4,19 @@ import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
-from branespace.app.services.computer_executions.commands import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+    ComputerExecutionProcessGateShutdownResult,
+)
+from branespace.app.services.computer_executions.direct.commands import (
     DirectSupervisedComputerExecutionService,
 )
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct.dtos import (
     ExecuteSupervisedComputerCommand,
     PrepareSupervisedComputerCommand,
     PrepareSupervisedComputerCommandResult,
 )
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
-    ComputerExecutionProcessGateShutdownResult,
-)
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     inspect_computer_execution_operation,
     list_mounted_computer_resources,
 )

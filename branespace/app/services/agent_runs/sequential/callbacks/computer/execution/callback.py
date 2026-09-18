@@ -27,12 +27,12 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveLifecycleUnavailable,
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
+from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    ComputerExecutionProcessGates,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
     ComputerResourceOperationHandoff,

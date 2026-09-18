@@ -58,17 +58,17 @@ from branespace.kernel.ports.memory_revectorizations import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
-from .dtos import _EligibleMemoryRevectorizationEmbeddingTarget
-from .provider_context import (
-    _MemoryRevectorizationContextCheckpoint,
-    _MemoryRevectorizationProviderContextPhase,
-)
-from .queries import _inspect_memory_revectorization_target_eligibility
-from .reacquisition import _MemoryRevectorizationReacquiredProviderAttempt
-from .target_admission import (
+from ..execution.reacquisition import _MemoryRevectorizationReacquiredProviderAttempt
+from ..operator.dtos import _EligibleMemoryRevectorizationEmbeddingTarget
+from ..operator.queries import _inspect_memory_revectorization_target_eligibility
+from ..operator.target_admission import (
     _child_grant,
     _require_active_child_grant,
     _target_scope_from_binding,
+)
+from .context import (
+    _MemoryRevectorizationContextCheckpoint,
+    _MemoryRevectorizationProviderContextPhase,
 )
 
 __all__: tuple[str, ...] = ()

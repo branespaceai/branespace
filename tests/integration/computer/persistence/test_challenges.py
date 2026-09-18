@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import persistence
+from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,

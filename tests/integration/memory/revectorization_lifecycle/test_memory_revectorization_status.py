@@ -8,11 +8,11 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.queries as status_queries
-from branespace.app.services.memory.revectorizations.dtos import (
+import branespace.app.services.memory.revectorizations.operator.queries as status_queries
+from branespace.app.services.memory.revectorizations.operator.dtos import (
     MemoryRevectorizationStatusResult,
 )
-from branespace.app.services.memory.revectorizations.queries import (
+from branespace.app.services.memory.revectorizations.operator.queries import (
     get_memory_revectorization_status,
 )
 from branespace.bootstrap.home.paths import ensure_home

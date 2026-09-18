@@ -5,25 +5,25 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
-from branespace.app.services.memory.revectorizations.cancel_commands import (
+from branespace.app.services.memory.revectorizations.execution.wake_worker import (
+    MemoryRevectorizationWakeSubmissionResult,
+)
+from branespace.app.services.memory.revectorizations.operator.cancel import (
     _cancel_memory_revectorization_from_local_http,
 )
-from branespace.app.services.memory.revectorizations.cancel_dtos import (
+from branespace.app.services.memory.revectorizations.operator.cancel_dtos import (
     MemoryRevectorizationCancelResult,
 )
-from branespace.app.services.memory.revectorizations.commands import (
-    _start_memory_revectorization_from_local_http,
-    preview_memory_revectorization,
-)
-from branespace.app.services.memory.revectorizations.dtos import (
+from branespace.app.services.memory.revectorizations.operator.dtos import (
     MemoryRevectorizationStartResult,
     MemoryRevectorizationStatusResult,
 )
-from branespace.app.services.memory.revectorizations.queries import (
+from branespace.app.services.memory.revectorizations.operator.queries import (
     get_memory_revectorization_status,
 )
-from branespace.app.services.memory.revectorizations.wake_worker import (
-    MemoryRevectorizationWakeSubmissionResult,
+from branespace.app.services.memory.revectorizations.operator.start import (
+    _start_memory_revectorization_from_local_http,
+    preview_memory_revectorization,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN

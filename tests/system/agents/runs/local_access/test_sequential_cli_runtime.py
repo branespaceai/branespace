@@ -22,7 +22,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.challenge
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )

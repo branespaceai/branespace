@@ -51,7 +51,7 @@ from branespace.app.services.agent_runs.sequential.execution.coordinator.product
 from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     _SequentialAgentForegroundExecutionOwner,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.kernel.domain.agents.sequential_response_construction_command_results import (

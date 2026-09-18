@@ -9,10 +9,10 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
 )
-from branespace.app.services.memory.revectorizations.driver import (
+from branespace.app.services.memory.revectorizations.execution.driver import (
     _is_monotonic_lane_successor,
     _MemoryRevectorizationCoreDecision,
     _MemoryRevectorizationCoreDecisionState,
@@ -23,11 +23,11 @@ from branespace.app.services.memory.revectorizations.driver import (
     _MemoryRevectorizationStartupDiscoveryState,
     _MemoryRevectorizationStartupRecoveryState,
 )
-from branespace.app.services.memory.revectorizations.runner import (
+from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResult,
     _MemoryRevectorizationRunnerResultState,
 )
-from branespace.app.services.memory.revectorizations.runner import (
+from branespace.app.services.memory.revectorizations.execution.runner import (
     _result as _runner_result,
 )
 from branespace.app.services.plugin_runtime import (

@@ -49,7 +49,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.currentne
 from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.bootstrap.home.paths import ensure_home

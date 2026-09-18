@@ -52,7 +52,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.persisten
 from branespace.app.services.agent_runs.sequential.preparation.session import (
     initialization as session_service,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.memory.operation_coordination.profiles.failures import (

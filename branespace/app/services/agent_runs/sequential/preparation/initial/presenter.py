@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
 from branespace.kernel.domain.agent_tools.initial_consent import (

@@ -59,7 +59,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.results i
     LocalCliSequentialRunPreparationReason,
     PreparedLocalCliSequentialRun,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownState,
 )

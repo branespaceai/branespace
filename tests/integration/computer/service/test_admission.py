@@ -4,15 +4,15 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import challenge_packets
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.approvals import packets as challenge_packets
+from branespace.app.services.computer_executions.custody.gates import (
+    PhysicalResourceGateAcquireState,
+)
+from branespace.app.services.computer_executions.direct.dtos import (
     ExecuteSupervisedComputerCommand,
 )
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionDuplicateClassification,
-)
-from branespace.app.services.computer_executions.process_gates import (
-    PhysicalResourceGateAcquireState,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
     MountedComputerResourceIdentityDrift,

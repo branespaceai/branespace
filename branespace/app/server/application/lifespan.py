@@ -22,7 +22,7 @@ from branespace.app.server.features.agent_runs.sequential_execution_lanes import
 from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeShutdownEvidence,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )

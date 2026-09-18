@@ -14,7 +14,7 @@ from branespace.app.services.agent_tools.function_tool_options import (
     FunctionToolOptionsResult,
     FunctionToolOptionsUnavailable,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope

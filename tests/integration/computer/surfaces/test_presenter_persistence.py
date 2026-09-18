@@ -5,15 +5,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import presenter
-from branespace.app.services.computer_executions.persistence import (
-    prepare_durable_challenge,
-    read_durable_challenge,
-)
-from branespace.app.services.computer_executions.presenter import (
+from branespace.app.services.computer_executions.approvals import presenter
+from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
     approve_supervised_computer_execution_from_local_controlling_terminal,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
+    prepare_durable_challenge,
+    read_durable_challenge,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database

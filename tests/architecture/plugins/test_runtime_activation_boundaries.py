@@ -327,7 +327,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory/operation_coordination/plans/models.py"),
             Path("app/services/memory/operation_coordination/plans/runtime_evidence.py"),
             # ADR-121 reacquires the exact Job-bound Memory handler here.
-            Path("app/services/memory/revectorizations/reacquisition.py"),
+            Path("app/services/memory/revectorizations/execution/reacquisition.py"),
             # ADR-131 revalidates one exact provider handler before its bounded
             # account-scoped metadata read; it never invokes that handler.
             Path("app/services/models/provider_account_catalog/queries.py"),

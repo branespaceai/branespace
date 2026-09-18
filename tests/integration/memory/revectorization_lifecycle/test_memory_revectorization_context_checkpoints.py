@@ -9,22 +9,22 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.context_checkpoints as checkpoints
-import branespace.app.services.memory.revectorizations.reacquisition as reacquisition
-from branespace.app.services.memory.revectorizations.acquisition import (
+import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
+import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
 )
-from branespace.app.services.memory.revectorizations.context_checkpoints import (
+from branespace.app.services.memory.revectorizations.execution.reacquisition import (
+    _MemoryRevectorizationReacquiredProviderAttempt,
+    _reacquire_memory_revectorization_provider_attempt,
+)
+from branespace.app.services.memory.revectorizations.provider.checkpoints import (
     _checkpoint_memory_revectorization_provider_attempt,
     _MemoryRevectorizationCheckpointUnavailable,
     _reserve_memory_revectorization_cutover,
-)
-from branespace.app.services.memory.revectorizations.reacquisition import (
-    _MemoryRevectorizationReacquiredProviderAttempt,
-    _reacquire_memory_revectorization_provider_attempt,
 )
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import (

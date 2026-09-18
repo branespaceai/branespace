@@ -8,13 +8,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _acquire_memory_revectorization_job,
     _MemoryRevectorizationJobAcquisition,
     _MemoryRevectorizationJobAcquisitionLane,
     _MemoryRevectorizationJobAcquisitionResultState,
 )
-from branespace.app.services.memory.revectorizations.terminal_reconciliation import (
+from branespace.app.services.memory.revectorizations.execution.terminal_reconciliation import (
     _MemoryRevectorizationTerminalKind,
     _MemoryRevectorizationTerminalReconciliationState,
     _reconcile_memory_revectorization_terminal,

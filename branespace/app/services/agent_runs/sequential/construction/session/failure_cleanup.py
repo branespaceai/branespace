@@ -19,7 +19,7 @@ from branespace.app.services.agent_runs.sequential.construction.initial.currentn
 from branespace.app.services.agent_runs.sequential.preparation.session.readback import (
     _strict_session_initialization_readback,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

@@ -36,7 +36,7 @@ from branespace.app.services.agent_runs.sequential.inspection.inspection import 
 from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.app.services.computer_executions.process_gate_primitives import (
+from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )

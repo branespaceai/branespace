@@ -10,11 +10,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.computer_executions import dtos, queries
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct import dtos, queries
+from branespace.app.services.computer_executions.direct.dtos import (
     ExecuteSupervisedComputerCommand,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     COMPUTER_EXECUTION_QUERY_UNAVAILABLE_REASON,
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,

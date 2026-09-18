@@ -3,8 +3,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.computer_executions import presenter
-from branespace.app.services.computer_executions.presenter import (
+from branespace.app.services.computer_executions.approvals import presenter
+from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )

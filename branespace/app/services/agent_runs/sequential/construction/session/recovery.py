@@ -14,7 +14,7 @@ from branespace.app.services.agent_runs.sequential.construction.initial.challeng
 from branespace.app.services.agent_runs.sequential.construction.initial.currentness import (
     SequentialRunResponseConstructionInitialCurrentnessCustody,
 )
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator

@@ -57,7 +57,7 @@ from branespace.app.services.agent_runs.sequential.execution.foreground.command_
 from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.app.services.construction_flows.contracts import (

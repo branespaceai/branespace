@@ -57,7 +57,7 @@ from branespace.app.services.agent_tools.profile_preparation_index import (
     ProfilePreparationLease,
     ProfilePreparationStale,
 )
-from branespace.app.services.computer_executions.queries import (
+from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.connections.remote_catalog_bindings import (

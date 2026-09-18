@@ -70,20 +70,20 @@ from branespace.kernel.ports.transactions import (
     TransactionScope,
 )
 
+from ..custody.live_challenge_owners import revoke_direct_live_computer_challenge_owner
 from .challenge_access import (
     _app_home,
     access_durable_challenge_from_sqlite,
     invalidate_approved_challenge_in_sqlite,
     read_durable_challenge_from_sqlite,
 )
-from .live_challenge_owners import revoke_direct_live_computer_challenge_owner
-from .persistence_dtos import (
+from .dtos import (
     PERSISTENCE_OUTCOME_UNKNOWN_REASON as PERSISTENCE_OUTCOME_UNKNOWN_REASON,
 )
-from .persistence_dtos import (
+from .dtos import (
     PERSISTENCE_UNAVAILABLE_REASON as PERSISTENCE_UNAVAILABLE_REASON,
 )
-from .persistence_dtos import (
+from .dtos import (
     ComputerChallengePreparationPersistenceResult,
     ComputerChallengePreparationReceipt,
     ComputerChallengePresenterDecisionReceipt,
@@ -103,7 +103,7 @@ from .persistence_dtos import (
     ComputerExecutionT2WriteReceipt,
     _canonical_timestamp,
 )
-from .persistence_proofs import (
+from .proofs import (
     confirm_t1_readback,
     confirm_t2_readback,
     hint_from_confirmation,

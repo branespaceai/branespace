@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from branespace.app.services.memory.revectorizations.acquisition import (
+from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _ACQUISITION_OUTCOME_UNKNOWN_REASON,
     _ACQUISITION_UNAVAILABLE_REASON,
     _acquire_memory_revectorization_job,

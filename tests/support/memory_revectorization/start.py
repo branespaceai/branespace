@@ -8,15 +8,15 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.revectorizations.commands as start_commands
+import branespace.app.services.memory.revectorizations.operator.start as start_commands
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
 )
-from branespace.app.services.memory.revectorizations.commands import (
-    start_memory_revectorization_from_local_operator,
-)
-from branespace.app.services.memory.revectorizations.dtos import (
+from branespace.app.services.memory.revectorizations.operator.dtos import (
     _EligibleMemoryRevectorizationEmbeddingTarget,
+)
+from branespace.app.services.memory.revectorizations.operator.start import (
+    start_memory_revectorization_from_local_operator,
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,

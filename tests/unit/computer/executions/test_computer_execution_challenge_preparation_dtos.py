@@ -6,7 +6,7 @@ import json
 import pickle
 import unittest
 
-from branespace.app.services.computer_executions.dtos import (
+from branespace.app.services.computer_executions.direct.dtos import (
     PrepareSupervisedComputerCommand,
     PrepareSupervisedComputerCommandResult,
     PrepareSupervisedComputerCommandState,

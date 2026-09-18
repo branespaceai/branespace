@@ -18,22 +18,22 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.challenge
 from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision,
 )
-from branespace.app.services.computer_executions import (
+from branespace.app.services.computer_executions.custody import (
     live_challenge_owners as live_owner_registry,
 )
-from branespace.app.services.computer_executions.commands import (
-    DirectSupervisedComputerExecutionService,
-)
-from branespace.app.services.computer_executions.dtos import (
-    PrepareSupervisedComputerCommandState,
-)
-from branespace.app.services.computer_executions.live_challenge_owners import (
+from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
     reconcile_live_computer_challenge_owner,
     register_sequential_live_computer_challenge_owner,
     revoke_live_computer_challenge_owner,
 )
-from branespace.app.services.computer_executions.persistence import (
+from branespace.app.services.computer_executions.direct.commands import (
+    DirectSupervisedComputerExecutionService,
+)
+from branespace.app.services.computer_executions.direct.dtos import (
+    PrepareSupervisedComputerCommandState,
+)
+from branespace.app.services.computer_executions.persistence.operations import (
     access_durable_challenge,
     read_durable_challenge,
 )

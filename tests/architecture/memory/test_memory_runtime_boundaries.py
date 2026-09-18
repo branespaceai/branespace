@@ -74,10 +74,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path(
                 "app/services/memory/operation_coordination/active_generation/profile_validation.py"
             ),
-            Path("app/services/memory/revectorizations/provider_context.py"),
-            Path("app/services/memory/revectorizations/reacquisition.py"),
+            Path("app/services/memory/revectorizations/provider/context.py"),
+            Path("app/services/memory/revectorizations/execution/reacquisition.py"),
             # ADR-121 gives one operation-specific runner the exact private facet.
-            Path("app/services/memory/revectorizations/runner.py"),
+            Path("app/services/memory/revectorizations/execution/runner.py"),
             # ADR-149 gives the dedicated local manager one exact private facet.
             Path("app/services/memory/management/service.py"),
         }

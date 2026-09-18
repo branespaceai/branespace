@@ -14,7 +14,7 @@ from branespace.app.runtime.computer.execution_terminal import (
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation_contracts import (
     SequentialAgentRunLiveCancellationRequestResult,
 )
-from branespace.app.services.computer_executions.trusted_presenter_rendering import (
+from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
 from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (

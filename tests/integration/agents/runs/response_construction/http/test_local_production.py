@@ -68,7 +68,7 @@ from branespace.app.services.agent_runs.sequential.http.construction.transport_d
     _claim_sequential_http_response_construction_lane_producer,
     _open_sequential_http_response_construction_response_destination,
 )
-from branespace.app.services.computer_executions.process_gates import (
+from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
