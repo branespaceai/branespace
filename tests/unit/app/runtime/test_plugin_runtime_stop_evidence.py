@@ -10,14 +10,14 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_supervisor import (
-    ComputerProviderSupervisorManager,
-)
-from branespace.app.runtime.computer_supervisor_close_evidence import (
+from branespace.app.runtime.computer.close_evidence import (
     _ComputerProviderSupervisorManagerCloseEvidence,
 )
-from branespace.app.runtime.computer_supervisor_proxy import (
+from branespace.app.runtime.computer.proxy import (
     ComputerProviderSupervisorUnavailableError,
+)
+from branespace.app.runtime.computer.supervisor import (
+    ComputerProviderSupervisorManager,
 )
 from branespace.app.services.plugin_runtime.mount import (
     MountedPluginRuntime,

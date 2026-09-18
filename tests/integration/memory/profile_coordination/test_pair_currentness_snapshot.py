@@ -10,8 +10,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import PluginRuntimeArtifactError
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.agent_runs.memory_aware import outer_evidence
 from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,

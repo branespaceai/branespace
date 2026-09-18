@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     validate_computer_execution_handler,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import (

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
     rematerialize_agent_run_sequential_worker_launch_recipe,
 )

@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker_context import (
+from branespace.app.runtime.agent_worker.context import (
     _build_agent_run_sequential_worker_context,
 )
 

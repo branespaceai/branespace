@@ -6,7 +6,7 @@ import time
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_registration_terminal import review_oauth_client_registration
+from branespace.app.runtime.oauth.registration_terminal import review_oauth_client_registration
 from branespace.app.services.authorizations.source_admission import (
     resolve_oauth_source_origin,
 )

@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalUnavailableError,
 )
 from branespace.app.services.agent_runs.sequential.preparation.initial import challenge as service

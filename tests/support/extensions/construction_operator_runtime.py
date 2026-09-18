@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,

@@ -2,7 +2,7 @@
 
 from contextlib import closing
 
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterBusy, OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterBusy, OAuthWriterOwner
 from branespace.app.services.authorizations.callback_attempt import (
     _inspection_only,
     resume_saved_attempt,
@@ -385,7 +385,7 @@ def reconcile_stopped_tool_credential_use(
     for the command. No remote outcome, retry, credential refresh or permission
     is inferred. This bounded legacy entry supports macOS process witnesses.
     """
-    from branespace.app.runtime.oauth_writer_owner import _StoppedToolOwnerWitness
+    from branespace.app.runtime.oauth.writer_owner import _StoppedToolOwnerWitness
     from branespace.data_layer.sqlite.authorizations.resource_use import (
         close_tool_credential_custody,
         inspect_tool_custody_closure,

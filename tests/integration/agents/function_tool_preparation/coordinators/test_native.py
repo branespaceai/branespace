@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerBootstrapSession
 from branespace.app.server.features.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )

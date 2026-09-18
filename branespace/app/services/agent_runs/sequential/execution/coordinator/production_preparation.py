@@ -11,15 +11,15 @@ from threading import RLock, get_ident
 from typing import NoReturn
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    AgentRunSequentialWorkerSemanticInput,
+    _preflight_agent_run_sequential_worker_semantic_start,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     AgentRunSequentialWorkerLaunchFailedError,
     _launch_agent_run_sequential_worker_into_response_construction_handoff,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
-    AgentRunSequentialWorkerSemanticInput,
-    _preflight_agent_run_sequential_worker_semantic_start,
 )
 from branespace.app.services.agent_runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryRunCustody,

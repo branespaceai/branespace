@@ -18,12 +18,12 @@ from pathlib import Path
 from typing import Any, NoReturn, final
 from uuid import uuid4
 
-from branespace.app.runtime import computer_supervisor_process as _process
-from branespace.app.runtime.computer_supervisor_close_evidence import (
+from branespace.app.runtime.computer import process as _process
+from branespace.app.runtime.computer.close_evidence import (
     _ComputerProviderSupervisorManagerCloseEvidence,
     _mint_computer_provider_supervisor_manager_close_evidence,
 )
-from branespace.app.runtime.computer_supervisor_process import (
+from branespace.app.runtime.computer.process import (
     _CURRENT_PROCESS_ID,
     COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
     _bounded_reap_exact_custody_group,
@@ -35,7 +35,7 @@ from branespace.app.runtime.computer_supervisor_process import (
     _manager_close_timeout_seconds,
     _unique_exact_custodies,
 )
-from branespace.app.runtime.computer_supervisor_protocol import (
+from branespace.app.runtime.computer.protocol import (
     _ComputerSupervisorLaunchSpecification,
     _handshake_identity_for_specification,
     _launch_ownership_identity,
@@ -45,7 +45,7 @@ from branespace.app.runtime.computer_supervisor_protocol import (
     _seal_launch_specification,
     _send_launch,
 )
-from branespace.app.runtime.computer_supervisor_proxy import (
+from branespace.app.runtime.computer.proxy import (
     ComputerProviderSupervisorLease,
     ComputerProviderSupervisorOutcomeUnknownError,  # noqa: F401
     ComputerProviderSupervisorProxy,
@@ -56,10 +56,10 @@ from branespace.app.runtime.computer_supervisor_proxy import (
     _new_launching_supervisor_proxy,
     _unique_exact_proxies,
 )
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
-from branespace.app.runtime.computer_supervisor_wire import (
+from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS,
     _ComputerSupervisorHandshakeIdentity,
     _receive_computer_supervisor_handshake,
@@ -78,7 +78,7 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 __all__: tuple[str, ...] = ()
 
 
-_WORKER_MODULE = "branespace.app.runtime.computer_supervisor_worker"
+_WORKER_MODULE = "branespace.app.runtime.computer.worker"
 
 
 @final

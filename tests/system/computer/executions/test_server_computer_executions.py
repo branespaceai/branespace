@@ -7,11 +7,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_supervisor_process import (
+from branespace.app.runtime.computer.process import (
     COMPUTER_SUPERVISOR_SPAWN_CEILING_SECONDS,
     COMPUTER_SUPERVISOR_TERMINAL_CLEANUP_CEILING_SECONDS,
 )
-from branespace.app.runtime.computer_supervisor_protocol import (
+from branespace.app.runtime.computer.protocol import (
     COMPUTER_SUPERVISOR_HANDSHAKE_CEILING_SECONDS,
     COMPUTER_SUPERVISOR_PROVIDER_CLEANUP_GRACE_SECONDS,
     COMPUTER_SUPERVISOR_RESPONSE_IPC_MARGIN_SECONDS,

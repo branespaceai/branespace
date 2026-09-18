@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_registration_terminal import select_oauth_client_registration
+from branespace.app.runtime.oauth.registration_terminal import select_oauth_client_registration
 from branespace.app.services.authorizations.client_registrations import oauth_callback_uri
 from branespace.app.services.authorizations.source_admission import (
     OAuthSourceRegistrationRequired,

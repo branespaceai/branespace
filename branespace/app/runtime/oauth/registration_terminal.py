@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible

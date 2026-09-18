@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import replace
 
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance as _RuntimeArtifactImportProvenance,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import (

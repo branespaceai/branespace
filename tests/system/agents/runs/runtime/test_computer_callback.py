@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import branespace.app.runtime.agent_run_worker as worker_module
+import branespace.app.runtime.agent_worker.session as worker_module
 import tests.support.agents.sequential_runtime as runtime_fixtures
 from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
     LocalSequentialComputerOperationApprovalPresenter,

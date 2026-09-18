@@ -12,8 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_runtime_snapshot_imports import RuntimeArtifactModuleLoader
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.snapshot_imports import RuntimeArtifactModuleLoader
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
@@ -289,7 +289,7 @@ def _computer_harness():
                 return_value=_host_facts(),
             ),
             patch(
-                "branespace.app.runtime.computer_host.resolve_local_macos_computer_host_facts",
+                "branespace.app.runtime.computer.host.resolve_local_macos_computer_host_facts",
                 return_value=_host_facts(),
             ),
         ):

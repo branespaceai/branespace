@@ -14,7 +14,7 @@ from dataclasses import replace
 from datetime import datetime
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_run_worker_recipe import AgentRunSequentialWorkerLaunchRecipe
+from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
 from branespace.app.services.agent_tools.function_tool_admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,

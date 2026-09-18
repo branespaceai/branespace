@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, PropertyMock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import launch_agent_run_sequential_worker
+from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
 from branespace.app.services.agent_runs.function_tools import currentness as currentness_module
 from branespace.app.services.agent_runs.function_tools.currentness import (
     FunctionToolRunCurrentness,

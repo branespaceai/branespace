@@ -8,7 +8,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     value_digest,
 )
 
-from .oauth_metadata_http import PUBLIC_METADATA_POLICY, OAuthMetadataHttpTransport
+from .metadata_http import PUBLIC_METADATA_POLICY, OAuthMetadataHttpTransport
 
 PUBLIC_REGISTRATION_POLICY = freeze_json_like(
     {

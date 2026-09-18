@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.memory.operation_coordination.plans import currentness, preparation
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,

@@ -4,13 +4,13 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_recipe import (
-    AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.agent_runs.sequential.execution.coordinator.launch_failure import (
     terminalize_sequential_agent_worker_launch_failure,

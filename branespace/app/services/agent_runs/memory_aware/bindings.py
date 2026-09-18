@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
 
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _exact_activation,
     _require_current_outer_evidence,

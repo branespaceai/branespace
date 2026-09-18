@@ -5,13 +5,13 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactError,
     snapshot_plugin_runtime_artifact_stage,
     stage_plugin_runtime_artifacts,
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.runtime.plugin_sources import (
+from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )

@@ -17,10 +17,10 @@ from types import FunctionType
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker_context import (
+from branespace.app.runtime.agent_worker.context import (
     _build_agent_run_sequential_worker_context,
 )
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker.protocol import (
     _CLOSE_KIND,
     _HANDSHAKE_MAX_WAIT_NS,
     _MAX_SEMANTIC_FRAME_BYTES,
@@ -34,7 +34,7 @@ from branespace.app.runtime.agent_run_worker_protocol import (
     _send_closed,
     _send_handshake,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     _START_FIELDS,
     _START_KIND,
     AgentRunSequentialWorkerSemanticInput,
@@ -47,10 +47,10 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _send_operation_request,
     _send_worker_failure,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     snapshot_plugin_runtime_artifact_stage,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleFinder,
     runtime_artifact_module_records,
     runtime_import_scope,

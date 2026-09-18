@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _MemoryObserveProfilePlanAdmissionLease,
     _MemoryRecallProfilePlanAdmissionLease,

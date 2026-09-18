@@ -11,8 +11,8 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime import plugin_runtime_artifacts as artifact_runtime
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins import artifacts as artifact_runtime
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactError,
     PluginRuntimeArtifactIntegrityError,
     PluginRuntimeArtifactSourceError,

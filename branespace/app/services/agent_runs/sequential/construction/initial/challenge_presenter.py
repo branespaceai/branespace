@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (

@@ -5,13 +5,13 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-from branespace.app.runtime.computer_host import ComputerHostFacts
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer.host import ComputerHostFacts
+from branespace.app.runtime.computer.recipe import (
+    ComputerSupervisorLaunchRecipe,
+)
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
-)
-from branespace.app.runtime.computer_supervisor_recipe import (
-    ComputerSupervisorLaunchRecipe,
 )
 from branespace.app.services.plugin_runtime.computer_facets import (
     ComputerProviderRuntimeFacet,

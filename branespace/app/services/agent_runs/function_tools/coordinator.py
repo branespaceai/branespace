@@ -12,7 +12,10 @@ from datetime import UTC, datetime
 from threading import current_thread
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    AgentRunSequentialWorkerSemanticInput,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerAgentResultInvalidError,
     AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerCallbackInvalidError,
@@ -20,9 +23,6 @@ from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerProtocolInvalidError,
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
-    AgentRunSequentialWorkerSemanticInput,
 )
 from branespace.app.services.agent_runs.function_tools.callbacks import FunctionToolWorkerCallbacks
 from branespace.app.services.agent_runs.function_tools.cli_presenter import (

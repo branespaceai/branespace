@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (

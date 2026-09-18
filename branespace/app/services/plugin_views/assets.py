@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
 from branespace.kernel.domain.extensions.plugin_views import (

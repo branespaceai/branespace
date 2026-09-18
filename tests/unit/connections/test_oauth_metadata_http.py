@@ -11,7 +11,7 @@ import unittest
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.runtime import oauth_metadata_http as http
+from branespace.app.runtime.oauth import metadata_http as http
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataReadRequest,

@@ -10,13 +10,13 @@ from pathlib import Path
 
 from branespace import __version__
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
-from branespace.app.runtime.environment import (
+from branespace.app.runtime.inspection.environment import (
     REQUIRED_PYTHON_SERIES,
     is_virtual_environment,
     python_target_status,
     tls_trust_store_status,
 )
-from branespace.app.runtime.status import local_kernel_status
+from branespace.app.runtime.inspection.status import local_kernel_status
 from branespace.app.server.application.main import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,

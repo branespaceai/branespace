@@ -6,7 +6,7 @@ import shutil
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime import oauth_resource_http
+from branespace.app.runtime.oauth import resource_http as oauth_resource_http
 from branespace.app.services.agent_tools.function_tool_options import FunctionToolOptionsCatalog
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,

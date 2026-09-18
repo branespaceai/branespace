@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.plugin_management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,

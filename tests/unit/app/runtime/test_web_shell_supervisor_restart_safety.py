@@ -5,8 +5,8 @@ import unittest
 from collections import deque
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.web_shell_protocol import WebShellCoreReadyV2
-from branespace.app.runtime.web_shell_supervisor import (
+from branespace.app.runtime.web_shell.protocol import WebShellCoreReadyV2
+from branespace.app.runtime.web_shell.supervisor import (
     WEB_SHELL_CHILD_RESTART_LIMIT,
     WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS,
     WebShellLaunchError,
@@ -21,16 +21,16 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         session = _restart_session([old_core])
 
         with (
-            patch("branespace.app.runtime.web_shell_supervisor._shutdown_children") as shutdown,
+            patch("branespace.app.runtime.web_shell.supervisor._shutdown_children") as shutdown,
             patch(
-                "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                "branespace.app.runtime.web_shell.supervisor._spawn_core",
                 return_value=(new_core, 1001),
             ) as spawn_core,
             patch(
-                "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                 side_effect=KeyboardInterrupt,
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._spawn_shell") as spawn_shell,
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
             self.assertRaises(KeyboardInterrupt),
         ):
             session._restart_children_until_ready(
@@ -80,13 +80,13 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         stop_thread = threading.Thread(target=stop)
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._shutdown_children",
+                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
                 side_effect=shutdown,
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._spawn_core") as spawn_core,
-            patch("branespace.app.runtime.web_shell_supervisor._close_quietly") as close,
-            patch("branespace.app.runtime.web_shell_supervisor.os.chmod") as chmod,
-            patch("branespace.app.runtime.web_shell_supervisor.os.rmdir") as rmdir,
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn_core,
+            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
+            patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
             restart_thread.start()
             self.assertTrue(cleanup_started.wait(timeout=1.0))
@@ -156,21 +156,21 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         stop_thread = threading.Thread(target=stop)
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._shutdown_children",
+                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
                 side_effect=shutdown,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                "branespace.app.runtime.web_shell.supervisor._spawn_core",
                 return_value=(new_core, 1001),
             ) as spawn_core,
             patch(
-                "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                 side_effect=receive_ready,
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._spawn_shell") as spawn_shell,
-            patch("branespace.app.runtime.web_shell_supervisor._close_quietly") as close,
-            patch("branespace.app.runtime.web_shell_supervisor.os.chmod") as chmod,
-            patch("branespace.app.runtime.web_shell_supervisor.os.rmdir") as rmdir,
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
+            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
+            patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
             restart_thread.start()
             self.assertTrue(readiness_started.wait(timeout=1.0))
@@ -214,7 +214,7 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor.time.monotonic",
+                "branespace.app.runtime.web_shell.supervisor.time.monotonic",
                 side_effect=lambda: monotonic,
             ),
             patch.object(WebShellSession, "_restart_children", side_effect=fail_slowly),
@@ -231,10 +231,10 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._shutdown_children",
+                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
                 side_effect=WebShellLaunchError("old cleanup incomplete"),
             ) as shutdown,
-            patch("branespace.app.runtime.web_shell_supervisor._spawn_core") as spawn_core,
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn_core,
         ):
             restarted = session._restart_children_until_ready(exempt_first_attempt_from_budget=True)
 
@@ -250,18 +250,18 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._shutdown_children",
+                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
                 side_effect=(None, WebShellLaunchError("new cleanup incomplete")),
             ) as shutdown,
             patch(
-                "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                "branespace.app.runtime.web_shell.supervisor._spawn_core",
                 return_value=(new_core, 1001),
             ) as spawn_core,
             patch(
-                "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                 side_effect=WebShellLaunchError("readiness failed"),
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._spawn_shell") as spawn_shell,
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
         ):
             restarted = session._restart_children_until_ready(exempt_first_attempt_from_budget=True)
 

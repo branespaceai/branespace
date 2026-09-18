@@ -9,7 +9,7 @@ import unittest
 from dataclasses import FrozenInstanceError, replace
 from uuid import uuid4
 
-from branespace.app.runtime.computer_supervisor_wire import (
+from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_CONTROL_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_EXECUTION_RESPONSE_MAX_FRAME_BYTES,

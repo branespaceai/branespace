@@ -12,8 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.authorizations.discovery_sources import (
     OAuthDiscoverySourceUnavailable,
     inspect_oauth_discovery_source,

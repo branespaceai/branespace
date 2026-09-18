@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (

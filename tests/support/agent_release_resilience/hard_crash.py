@@ -38,7 +38,7 @@ def run_owner(
     from unittest.mock import patch
 
     import tests.support.agents.sequential_runtime as runtime_fixtures
-    from branespace.app.runtime.computer_host import ComputerHostFacts
+    from branespace.app.runtime.computer.host import ComputerHostFacts
     from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
         SequentialAgentRunCoordinator,
     )
@@ -63,7 +63,7 @@ def run_owner(
         runtime_path = source_root / "sequential_computer" / "runtime.py"
         source = runtime_path.read_text(encoding="utf-8")
         host_import = (
-            "from branespace.app.runtime.computer_host import "
+            "from branespace.app.runtime.computer.host import "
             "resolve_local_macos_computer_host_facts\n"
         )
         host_resolution = "    facts = resolve_local_macos_computer_host_facts()\n"

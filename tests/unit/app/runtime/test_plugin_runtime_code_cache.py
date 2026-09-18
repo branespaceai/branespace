@@ -10,9 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime import plugin_runtime_code_cache as code_cache
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins import code_cache
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleFinder,
     nested_code_objects,
 )
@@ -207,7 +207,7 @@ class Example:
     def test_warm_load_preserves_compile_audit_veto(self):
         script = """
 import sys
-from branespace.app.runtime.plugin_runtime_code_cache import _SnapshotCodeCache
+from branespace.app.runtime.plugins.code_cache import _SnapshotCodeCache
 cache = _SnapshotCodeCache()
 cache.compile(b'value = 1', '/fixture.py')
 def reject(event, args):

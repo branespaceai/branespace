@@ -2,11 +2,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from branespace.app.runtime.agent_run_worker import launch_agent_run_sequential_worker
-from branespace.app.runtime.agent_run_worker_recipe import AgentRunSequentialWorkerLaunchRecipe
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
 )
+from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.agents.function_tools.execution.test_worker_custody_protocol import (
     launch_fixture,

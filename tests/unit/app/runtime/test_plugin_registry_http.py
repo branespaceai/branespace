@@ -8,7 +8,7 @@ import urllib.request
 from email.message import Message
 from typing import Any
 
-from branespace.app.runtime.plugin_registry_http import (
+from branespace.app.runtime.plugins.registry_http import (
     UrllibRegistryReadTransport,
     _build_registry_opener,
 )

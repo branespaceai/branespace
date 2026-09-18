@@ -8,7 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     _open_agent_run_sequential_worker_response_construction_handoff,
 )

@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 from uuid import uuid4
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (

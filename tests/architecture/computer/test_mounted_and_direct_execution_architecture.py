@@ -149,8 +149,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
 class MountedComputerResourcesArchitectureTests(unittest.TestCase):
     def test_verified_snapshot_importer_is_runtime_owned_and_feature_neutral(self) -> None:
-        importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugin_runtime_snapshot_imports.py"
-        cache_path = importer_path.with_name("plugin_runtime_code_cache.py")
+        importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugins/snapshot_imports.py"
+        cache_path = importer_path.with_name("code_cache.py")
         branespace_imports = {
             reference.module_name
             for reference in import_references_with_package_context(importer_path, PACKAGE_ROOT)
@@ -160,8 +160,8 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         # ADR-118's verified snapshot compiler may reuse immutable compiled code;
         # the cache has no Branespace dependency, live module or provider owner.
         allowed_modules = (
-            "branespace.app.runtime.plugin_runtime_artifacts",
-            "branespace.app.runtime.plugin_runtime_code_cache",
+            "branespace.app.runtime.plugins.artifacts",
+            "branespace.app.runtime.plugins.code_cache",
         )
         self.assertTrue(branespace_imports)
         self.assertTrue(
@@ -188,7 +188,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
     def test_computer_supervisor_recipe_is_primitive_and_service_neutral(self) -> None:
-        recipe_path = PACKAGE_ROOT / "app" / "runtime" / "computer_supervisor_recipe.py"
+        recipe_path = PACKAGE_ROOT / "app" / "runtime" / "computer/recipe.py"
         branespace_imports = {
             reference.module_name
             for reference in import_references_with_package_context(recipe_path, PACKAGE_ROOT)
@@ -212,7 +212,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
     def test_trusted_computer_host_adapter_is_plugin_and_persistence_neutral(self) -> None:
-        host_path = PACKAGE_ROOT / "app" / "runtime" / "computer_host.py"
+        host_path = PACKAGE_ROOT / "app" / "runtime" / "computer/host.py"
         branespace_imports = {
             reference.module_name
             for reference in import_references_with_package_context(host_path, PACKAGE_ROOT)
@@ -252,9 +252,9 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(len(mount_paths), 3)
         allowed_prefixes = (
-            "branespace.app.runtime.computer_host",
-            "branespace.app.runtime.computer_supervisor",
-            "branespace.app.runtime.computer_supervisor_close_evidence",
+            "branespace.app.runtime.computer.host",
+            "branespace.app.runtime.computer.supervisor",
+            "branespace.app.runtime.computer.close_evidence",
             "branespace.app.services.plugin_runtime.computer_challenge_preparation_handoff",
             "branespace.app.services.plugin_runtime.computer_facets",
             "branespace.app.services.plugin_runtime.computer_mount_state",
@@ -303,7 +303,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             for mount_path in mount_paths
             for node in ast.walk(ast.parse(mount_path.read_text(encoding="utf-8")))
             if isinstance(node, ast.ImportFrom)
-            and node.module == "branespace.app.runtime.computer_supervisor"
+            and node.module == "branespace.app.runtime.computer.supervisor"
             for alias in node.names
         }
         self.assertEqual(
@@ -320,7 +320,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         self,
     ) -> None:
         allowed_paths = {
-            Path("app/runtime/computer_host.py"),
+            Path("app/runtime/computer/host.py"),
             Path("app/services/plugin_runtime/computer_mount_state.py"),
         }
         offenders = []
@@ -441,7 +441,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
         }
 
         allowed_roots = (
-            "branespace.app.runtime.computer_execution_terminal",
+            "branespace.app.runtime.computer.execution_terminal",
             "branespace.kernel.domain.capabilities.contract_encoding",
             "branespace.kernel.domain.computer.executions.supervised_challenges",
             "branespace.kernel.domain.computer.executions.supervision_primitives",
@@ -475,7 +475,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
     def test_controlling_terminal_runtime_has_no_branespace_or_provider_dependency(
         self,
     ) -> None:
-        path = PACKAGE_ROOT / "app" / "runtime" / "computer_execution_terminal.py"
+        path = PACKAGE_ROOT / "app" / "runtime" / "computer/execution_terminal.py"
         branespace_imports = {
             reference.module_name
             for reference in import_references(path)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from threading import current_thread
 
-from branespace.app.runtime.oauth_metadata_http import (
+from branespace.app.runtime.oauth.metadata_http import (
     OAuthMetadataEndpointPin,
     OAuthPublicDnsResolver,
     _MetadataResponse,

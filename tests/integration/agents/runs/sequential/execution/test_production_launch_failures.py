@@ -7,8 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
 from branespace.app.services.agent_runs.sequential.execution.coordinator import (

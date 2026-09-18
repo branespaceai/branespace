@@ -9,10 +9,10 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from typing import Any, Protocol
 
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker.protocol import (
     _AgentRunSequentialWorkerIdentity,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     _SEMANTIC_ENQUEUE_MAX_WAIT_NS,
     AgentRunSequentialWorkerSemanticInput,
     _AgentRunSequentialWorkerOperationRequest,

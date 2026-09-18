@@ -9,8 +9,8 @@ import unittest
 from contextlib import suppress
 from unittest.mock import patch
 
-from branespace.app.runtime import computer_execution_terminal as terminal_module
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer import execution_terminal as terminal_module
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInterruptedError,
     ComputerExecutionControllingTerminalUnavailableError,
     open_local_computer_execution_controlling_terminal,

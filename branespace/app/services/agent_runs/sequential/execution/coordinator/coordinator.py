@@ -11,7 +11,7 @@ from contextlib import closing, suppress
 from datetime import UTC, datetime
 from typing import Any
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerAgentResultInvalidError,
     AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerCallbackInvalidError,

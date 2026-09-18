@@ -10,8 +10,8 @@ import threading
 from contextlib import suppress
 from typing import Any, NoReturn, final
 
-from branespace.app.runtime import computer_supervisor_process as _process
-from branespace.app.runtime.computer_supervisor_process import (
+from branespace.app.runtime.computer import process as _process
+from branespace.app.runtime.computer.process import (
     _CURRENT_PROCESS_ID,
     _WORKER_GRACEFUL_EXIT_SECONDS,
     _bounded_reap_exact_custody_group,
@@ -25,7 +25,7 @@ from branespace.app.runtime.computer_supervisor_process import (
     _unique_exact_custodies,
     _wait_for_exact_clean_exit,
 )
-from branespace.app.runtime.computer_supervisor_protocol import (
+from branespace.app.runtime.computer.protocol import (
     _EXECUTION_REQUEST_FRAME_KIND,
     _EXECUTION_RESPONSE_FRAME_KIND,
     _ComputerSupervisorLaunchSpecification,
@@ -37,7 +37,7 @@ from branespace.app.runtime.computer_supervisor_protocol import (
     _response_transport_deadline,
     _snapshot_limits,
 )
-from branespace.app.runtime.computer_supervisor_wire import (
+from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_EXECUTION_RESPONSE_MAX_FRAME_BYTES,
     _receive_envelope,

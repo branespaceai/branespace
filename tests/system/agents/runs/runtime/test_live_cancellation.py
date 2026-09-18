@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.runtime.computer_supervisor_proxy as computer_supervisor_proxy_module
+import branespace.app.runtime.computer.proxy as computer_supervisor_proxy_module
 import branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback as computer_callback_module
 import branespace.app.services.agent_runs.sequential.callbacks.model.facts as model_facts
 import branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation as live_cancellation_module

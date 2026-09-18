@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.runtime.plugin_registry_http import UrllibRegistryReadTransport
+from branespace.app.runtime.plugins.registry_http import UrllibRegistryReadTransport
 from branespace.app.services.plugin_registry import (
     REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
     REGISTRY_CATALOG_SNAPSHOT_PATH,

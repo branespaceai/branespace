@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     snapshot_plugin_runtime_artifact_stage,
 )
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.construction_flows.operator_invocations import (
     _ConstructionOperatorRequestEnvelope,
 )

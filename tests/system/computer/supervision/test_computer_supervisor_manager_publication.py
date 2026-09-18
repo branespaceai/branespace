@@ -7,10 +7,10 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.runtime.computer_supervisor as supervisor_module
-import branespace.app.runtime.computer_supervisor_protocol as _protocol
-import branespace.app.runtime.computer_supervisor_proxy as _proxy
-from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
+import branespace.app.runtime.computer.protocol as _protocol
+import branespace.app.runtime.computer.proxy as _proxy
+import branespace.app.runtime.computer.supervisor as supervisor_module
+from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
 from tests.support.computer.supervision.lifecycle import (
     _THREAD_TIMEOUT_SECONDS,
     ComputerProviderSupervisorOutcomeUnknownError,

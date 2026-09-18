@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from threading import Lock, get_ident
 from typing import Any, NoReturn
 
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker.protocol import (
     _MAX_SEMANTIC_FRAME_BYTES,
     _PROTOCOL,
     _AgentRunSequentialWorkerIdentity,

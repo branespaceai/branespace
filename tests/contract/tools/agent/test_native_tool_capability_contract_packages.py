@@ -4,7 +4,7 @@ import base64
 import hashlib
 import unittest
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
 )

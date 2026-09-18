@@ -8,13 +8,13 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
     validate_computer_execution_handler,
     validate_computer_resource_resolver,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.app.services.plugin_runtime import (

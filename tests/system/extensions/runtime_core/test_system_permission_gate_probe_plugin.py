@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.runtime.plugin_manifest_io import load_plugin_manifest
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.plugin_management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,

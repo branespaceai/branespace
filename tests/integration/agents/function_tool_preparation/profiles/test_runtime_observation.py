@@ -10,8 +10,8 @@ from collections import Counter
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleLoader,
 )
 from branespace.app.services.agent_tools import (

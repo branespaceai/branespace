@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.runtime import computer_execution_terminal as terminal_module
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer import execution_terminal as terminal_module
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
     ComputerExecutionControllingTerminalSession,
     ComputerExecutionControllingTerminalUnavailableError,

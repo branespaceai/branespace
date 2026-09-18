@@ -16,7 +16,7 @@ from branespace.app.cli.commands.common.administration import (
     plugin_source_roots_from_args,
     reject_json_constant,
 )
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.construction_flows.exact_subject_operation import (
     EXACT_CONSTRUCTION_SUBJECT_CLI_ACTOR_ID,
     ExactConstructionSubjectCommandError,

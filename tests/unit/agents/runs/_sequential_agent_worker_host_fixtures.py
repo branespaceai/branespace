@@ -6,15 +6,15 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from unittest import mock
 
-from branespace.app.runtime.agent_run_worker import (
-    AgentRunSequentialWorkerBootstrapSession,
-)
-from branespace.app.runtime.agent_run_worker_evidence import (
+from branespace.app.runtime.agent_worker.evidence import (
     _EVIDENCE_CREATION_GUARD,
     _AgentRunSequentialWorkerTerminationEvidence,
 )
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker.protocol import (
     _AgentRunSequentialWorkerIdentity,
+)
+from branespace.app.runtime.agent_worker.session import (
+    AgentRunSequentialWorkerBootstrapSession,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,

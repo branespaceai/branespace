@@ -248,7 +248,7 @@ def require_installed_core_matches_wheel(
 
 def _require_executing_launcher_from_distribution(distribution: Any) -> None:
     expected = Path(
-        distribution.locate_file("branespace/app/runtime/web_shell_installed_core.py")
+        distribution.locate_file("branespace/app/runtime/web_shell/installed_core.py")
     ).absolute()
     executing = Path(__file__).absolute()
     try:

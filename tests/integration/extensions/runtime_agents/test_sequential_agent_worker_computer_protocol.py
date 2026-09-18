@@ -7,14 +7,14 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    _AgentRunSequentialWorkerOperationResult,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
-    _AgentRunSequentialWorkerOperationResult,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (

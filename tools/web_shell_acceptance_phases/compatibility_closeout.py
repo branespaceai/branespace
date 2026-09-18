@@ -33,7 +33,7 @@ from tools.web_shell.distribution.web_shell_rollback_selection import (
 _INSTALLED_RELEASE_PROBE = "".join(
     (
         "from pathlib import Path;",
-        "from branespace.app.runtime.web_shell_release_custody import ",
+        "from branespace.app.runtime.web_shell.release_custody import ",
         "verify_web_shell_release;",
         "import sys;",
         "verify_web_shell_release(",

@@ -10,8 +10,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_run_worker import launch_agent_run_sequential_worker
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     FunctionToolAgentUnavailable,
     prepare_function_tool_agent,

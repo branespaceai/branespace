@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.plugin_runtime.dtos import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,

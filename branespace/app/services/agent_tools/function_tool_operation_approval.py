@@ -539,7 +539,7 @@ class FunctionToolOperationApprovals:
 
     def decide_from_controlling_terminal(self):
         """Read exact human consent locally, then recheck and CAS this proposal."""
-        from branespace.app.runtime.computer_execution_terminal import (
+        from branespace.app.runtime.computer.execution_terminal import (
             ComputerExecutionControllingTerminalInputError,
             ComputerExecutionControllingTerminalInterruptedError,
             ComputerExecutionControllingTerminalUnavailableError,

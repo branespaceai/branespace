@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (

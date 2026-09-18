@@ -3,10 +3,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (

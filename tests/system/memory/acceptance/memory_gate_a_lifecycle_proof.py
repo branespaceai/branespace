@@ -6,7 +6,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.runtime.plugin_manifest_io import (
+from branespace.app.runtime.plugins.manifest_io import (
     MAX_PLUGIN_MANIFEST_BYTES,
     load_plugin_manifest,
 )

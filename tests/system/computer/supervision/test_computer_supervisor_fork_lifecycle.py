@@ -12,8 +12,8 @@ import unittest
 import warnings
 from contextlib import suppress
 
-from branespace.app.runtime import computer_supervisor_worker as worker_module
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer import worker as worker_module
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
 )
 from tests.support.computer.supervision.supervisor import _SupervisorFixture

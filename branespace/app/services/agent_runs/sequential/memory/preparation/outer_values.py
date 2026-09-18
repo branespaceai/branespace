@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (

@@ -16,9 +16,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import PluginRuntimeArtifactError
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.models.embedding import binding_evidence, bindings
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
 from branespace.app.services.plugin_management.lifecycle.commands import (

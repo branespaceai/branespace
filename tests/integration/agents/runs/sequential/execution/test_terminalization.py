@@ -10,16 +10,16 @@ from typing import Any
 from unittest.mock import patch
 from uuid import uuid4
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
-    AgentRunSequentialWorkerLaunchFailedError,
-    launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_recipe import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
+)
+from branespace.app.runtime.agent_worker.session import (
+    AgentRunSequentialWorkerLaunchFailedError,
+    launch_agent_run_sequential_worker,
 )
 from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,

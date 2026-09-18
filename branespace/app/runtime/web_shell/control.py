@@ -15,7 +15,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from uuid import RFC_4122, UUID, uuid4
 
-from branespace.app.runtime.web_shell_protocol import TrustedWebShellLaunch
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
 
 WEB_SHELL_CONTROL_SOCKET_FILENAME = "installed-runtime.sock"

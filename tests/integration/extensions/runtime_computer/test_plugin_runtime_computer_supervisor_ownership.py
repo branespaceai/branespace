@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_host import (
+from branespace.app.runtime.computer.host import (
     ComputerHostFacts,
     ComputerHostFactsUnavailable,
 )

@@ -11,8 +11,8 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.runtime.oauth_discovery_http import _ProbeTransport
-from branespace.app.runtime.oauth_metadata_http import OAuthMetadataHttpTransport
+from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
+from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
 from branespace.app.services.authorizations import discovery_attempt as discovery
 from branespace.app.services.authorizations import discovery_review as review_module
 from branespace.app.services.authorizations.discovery_review import (

@@ -288,7 +288,7 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         from datetime import UTC, datetime
         from types import SimpleNamespace
 
-        from branespace.app.runtime import oauth_writer_owner
+        from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
         from branespace.app.services.agent_tools.function_tool_local_execution import (
             ToolInvocationOutcomeUnknown,
         )
@@ -471,7 +471,7 @@ server.shutdown();server.server_close();connection.close()
         asyncio.run(self.h.mounted.stop())
         self.h.connection.close()
         module_names = (
-            "branespace.app.runtime.oauth_writer_owner",
+            "branespace.app.runtime.oauth.writer_owner",
             "branespace.app.services.authorizations.reconciliation",
             "branespace.app.cli.commands.common.oauth_authorizations",
         )

@@ -9,11 +9,11 @@ import types
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime import computer_supervisor_worker as worker_module
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer import worker as worker_module
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
-from branespace.app.runtime.computer_supervisor_worker import (
+from branespace.app.runtime.computer.worker import (
     _PARENT_LIVENESS_POLL_SECONDS,
     _PARENT_LOSS_EXIT_SECONDS,
     _ExactComputerCallbackSeal,
@@ -23,7 +23,7 @@ from branespace.app.runtime.computer_supervisor_worker import (
     _require_exact_python_callback,
     _validate_worker_callback_result,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (

@@ -12,7 +12,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from threading import RLock, get_ident
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
 from branespace.app.services.agent_runs.function_tools.callbacks import FunctionToolWorkerCallbacks

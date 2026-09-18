@@ -18,7 +18,7 @@ if str(REPOSITORY_ROOT) not in sys.path:
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
-from branespace.app.runtime.web_shell_installed_core import (  # noqa: E402
+from branespace.app.runtime.web_shell.installed_core import (  # noqa: E402
     CapturedReleaseFile,
     WebShellReleaseError,
     capture_release_file,

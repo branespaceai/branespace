@@ -6,7 +6,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, NoReturn
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.agent_runs.sequential.execution.host.custody import (

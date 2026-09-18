@@ -8,7 +8,7 @@ from pathlib import Path
 from types import ModuleType
 from unittest.mock import patch
 
-from branespace.app.runtime import plugin_runtime_snapshot_imports as runtime_imports
+from branespace.app.runtime.plugins import snapshot_imports as runtime_imports
 
 
 class _EqualityEvasiveModuleName(str):

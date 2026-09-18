@@ -17,12 +17,12 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    AgentRunSequentialWorkerSemanticInput,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
-    AgentRunSequentialWorkerSemanticInput,
 )
 from branespace.app.services.agent_runs.function_tools.callbacks import (
     FunctionToolWorkerCallbacks,

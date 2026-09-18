@@ -7,8 +7,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )

@@ -8,12 +8,12 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_manifest_io import (
+from branespace.app.runtime.plugins.manifest_io import (
     MAX_PLUGIN_MANIFEST_BYTES,
     MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES,
     load_plugin_manifest,
 )
-from branespace.app.runtime.plugin_sources import (
+from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
@@ -394,7 +394,7 @@ class BoundedPluginManifestLoaderTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.runtime.plugin_manifest_io.os.fstat",
+                    "branespace.app.runtime.plugins.manifest_io.os.fstat",
                     side_effect=mutate_before_post_read_fstat,
                 ),
                 self.assertRaisesRegex(

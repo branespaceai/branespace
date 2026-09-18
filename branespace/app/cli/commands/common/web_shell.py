@@ -10,14 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
-from branespace.app.runtime.web_shell_control import (
+from branespace.app.runtime.web_shell.control import (
     WEB_SHELL_CONTROL_BROWSER_TARGETS,
     WebShellControlRequest,
     WebShellControlUnavailableError,
     request_installed_runtime_control,
 )
-from branespace.app.runtime.web_shell_protocol import TrustedWebShellLaunch
-from branespace.app.runtime.web_shell_supervisor import (
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
+from branespace.app.runtime.web_shell.supervisor import (
     WebShellLaunchError,
     WebShellLaunchSpec,
     WebShellRuntimeAlreadyActiveError,

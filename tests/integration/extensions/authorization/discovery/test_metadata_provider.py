@@ -18,8 +18,8 @@ from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
-from branespace.app.runtime import oauth_metadata_http as metadata_http
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.oauth import metadata_http
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.authorizations.oauth_metadata_custody import (
     OAuthMetadataCustody,
     OAuthMetadataCustodyUnavailable,

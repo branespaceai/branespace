@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 from uuid import RFC_4122, UUID, uuid4
 
 import branespace.app.services.agent_sessions as agent_sessions
-from branespace.app.runtime.development_shell_binding import prepare_development_shell_binding
-from branespace.app.runtime.status import local_status_service
+from branespace.app.runtime.inspection.status import local_status_service
+from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.features.agent_runs.composition import (
     AppAgentRunCommand,

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import RFC_4122, UUID, uuid4
 
-from branespace.app.runtime.web_shell_control import (
+from branespace.app.runtime.web_shell.control import (
     InstalledRuntimeControlListener,
     WebShellControlError,
     WebShellControlRequest,
@@ -34,7 +34,7 @@ from branespace.app.runtime.web_shell_control import (
     receive_control_payload,
     send_control_payload,
 )
-from branespace.app.runtime.web_shell_protocol import (
+from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReadyV2,
     WebShellProtocolError,
@@ -43,7 +43,7 @@ from branespace.app.runtime.web_shell_protocol import (
     send_core_ready_v2_frame,
     start_parent_death_watcher,
 )
-from branespace.app.runtime.web_shell_release_custody import (
+from branespace.app.runtime.web_shell.release_custody import (
     MaterializedWebShell,
     VerifiedWebShellRelease,
     WebShellReleaseError,
@@ -773,7 +773,7 @@ def _spawn_core(
         "-I",
         "-B",
         "-m",
-        "branespace.app.runtime.web_shell_supervisor",
+        "branespace.app.runtime.web_shell.supervisor",
         "--core-child",
         "--home",
         str(spec.app_home),

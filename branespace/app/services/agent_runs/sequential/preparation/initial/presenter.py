@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.app.services.computer_executions.trusted_presenter_rendering import (

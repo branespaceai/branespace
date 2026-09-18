@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 from threading import Event, current_thread
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     _require_agent_run_sequential_worker_termination_evidence,
 )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     _AgentRunSequentialWorkerResponseConstructionHandoff,
     _open_agent_run_sequential_worker_response_construction_handoff,

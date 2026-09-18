@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime import plugin_manifest_io as loader
+from branespace.app.runtime.plugins import manifest_io as loader
 from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,

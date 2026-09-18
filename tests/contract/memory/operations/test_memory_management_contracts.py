@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 import uuid
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.memory.memory_management import (
     MEMORY_ITEM_FORGET_CONTRACT_DIGEST,

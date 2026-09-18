@@ -65,7 +65,7 @@ class ImportReferenceTests(unittest.TestCase):
     def test_sqlite_detector_accepts_only_worker_receivers_with_factory_provenance(self) -> None:
         source = "\n".join(
             (
-                "from branespace.app.runtime.agent_run_worker import (",
+                "from branespace.app.runtime.agent_worker.session import (",
                 "    launch_agent_run_sequential_worker as launch,",
                 ")",
                 "def run():",
@@ -86,7 +86,7 @@ class ImportReferenceTests(unittest.TestCase):
             source + "\ndef launch(**kwargs):\n    return connection",
             source.replace("def run():", "def run(launch):"),
             source.replace("def _invoke(worker):", "def _invoke(worker):\n    worker = connection"),
-            source.replace("branespace.app.runtime.agent_run_worker", "unreviewed.worker"),
+            source.replace("branespace.app.runtime.agent_worker.session", "unreviewed.worker"),
             source.replace(
                 "worker.execute(semantic_input=semantic, host_callbacks=host)",
                 "worker.executemany(statement, rows)",

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from threading import Event
 from typing import NoReturn
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
     ComputerExecutionControllingTerminalInterruptedError,
     open_local_computer_execution_controlling_terminal,

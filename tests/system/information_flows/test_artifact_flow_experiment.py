@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
+from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,

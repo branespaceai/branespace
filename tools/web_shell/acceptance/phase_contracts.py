@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from branespace.app.runtime.web_shell_installed_core import CapturedReleaseFile
+from branespace.app.runtime.web_shell.installed_core import CapturedReleaseFile
 from tools.release_dependency_install.artifacts import CoreArtifactSnapshot
 from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import WebShellDiagnosticSession
 from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import PluginRuntimeArtifactError
+from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,

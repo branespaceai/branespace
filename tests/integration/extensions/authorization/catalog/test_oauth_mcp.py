@@ -8,7 +8,7 @@ from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.connections.remote_catalog_authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,

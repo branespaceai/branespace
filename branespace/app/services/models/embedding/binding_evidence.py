@@ -7,8 +7,8 @@ from inspect import getattr_static
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_AVAILABLE,
     MODEL_PROVIDER_OPTIONS_SCHEMA_ID,

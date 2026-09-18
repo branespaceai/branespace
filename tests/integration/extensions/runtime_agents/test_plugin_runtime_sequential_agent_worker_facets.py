@@ -6,11 +6,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.app.services.plugin_runtime import (
@@ -135,7 +135,7 @@ class SequentialAgentWorkerFacetTests(unittest.TestCase):
     def test_launch_recipe_is_runtime_owned_and_carries_only_closed_identity(self) -> None:
         self.assertEqual(
             AgentRunSequentialWorkerLaunchRecipe.__module__,
-            "branespace.app.runtime.agent_run_worker_recipe",
+            "branespace.app.runtime.agent_worker.recipe",
         )
         recipe = materialized_facet().worker_launch_recipe
         self.assertEqual(

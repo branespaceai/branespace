@@ -19,7 +19,7 @@ from types import CodeType
 from typing import Any, NoReturn
 from uuid import uuid4
 
-from branespace.app.runtime.computer_supervisor_protocol import (
+from branespace.app.runtime.computer.protocol import (
     _handshake_identity_for_worker_launch,
     _receive_execution_request,
     _receive_worker_launch,
@@ -27,18 +27,18 @@ from branespace.app.runtime.computer_supervisor_protocol import (
     _send_execution_response,
     _send_ready,
 )
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
-from branespace.app.runtime.computer_supervisor_wire import (
+from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_FRAME_MAX_WAIT_NS,
     _COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS,
     _send_computer_supervisor_handshake,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     snapshot_plugin_runtime_artifact_stage,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
     RuntimeArtifactModuleFinder,
     runtime_entrypoint_target,

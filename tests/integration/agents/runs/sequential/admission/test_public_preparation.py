@@ -12,10 +12,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-import branespace.app.runtime.agent_run_worker as worker_module
+import branespace.app.runtime.agent_worker.session as worker_module
 import branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation as production
 import branespace.app.services.agent_runs.sequential.execution.foreground.execution as foreground_module
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
 from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (

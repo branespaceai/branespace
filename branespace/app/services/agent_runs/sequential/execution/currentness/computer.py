@@ -8,10 +8,10 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import (
+from branespace.app.runtime.plugins.artifact_filesystem import (
     PluginRuntimeArtifactError,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (

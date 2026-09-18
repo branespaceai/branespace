@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime import agent_run_worker_semantic_protocol as semantic_protocol
+from branespace.app.runtime.agent_worker import semantic_protocol
 from branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation import (
     _claim_consumed_sequential_run_for_worker_launch,
     _launch_and_prepare_sequential_agent_run_execution,

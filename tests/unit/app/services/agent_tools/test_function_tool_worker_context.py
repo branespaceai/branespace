@@ -5,16 +5,16 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker_context import (
+from branespace.app.runtime.agent_worker.context import (
     _build_agent_run_sequential_worker_context,
 )
-from branespace.app.runtime.agent_run_worker_host_protocol import (
+from branespace.app.runtime.agent_worker.host_protocol import (
     _admit_operation_request,
     _AgentRunSequentialWorkerOperationState,
     _dispatch_host_operation,
     _send_callback_result_in_delivery_window,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationRequest,
     _AgentRunSequentialWorkerOperationResult,
 )

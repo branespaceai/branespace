@@ -4,7 +4,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
     ComputerExecutionControllingTerminalUnavailableError,
 )

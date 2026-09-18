@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from typing import Any
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunContractValidationError,
     validate_agent_run_contextual_request_payload,

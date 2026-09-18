@@ -1,10 +1,10 @@
 """Sealed custody for the fixed client-setup provider. Admission stays with its owner."""
 
-from branespace.app.runtime.oauth_client_setup_http import (
+from branespace.app.runtime.oauth.client_setup_http import (
     OAuthClientMetadataTransport,
     OAuthClientRegistrationTransport,
 )
-from branespace.app.runtime.oauth_discovery_http import OAuthMetadataDiscoveryTransport
+from branespace.app.runtime.oauth.discovery_http import OAuthMetadataDiscoveryTransport
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
     OAuthClientSetupResponse,
 )

@@ -12,8 +12,14 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
-from branespace.app.runtime.agent_run_worker import (
+import branespace.app.runtime.agent_worker.session as worker_module
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    _OPERATION_REQUEST_KIND,
+    AgentRunSequentialWorkerSemanticInput,
+    _AgentRunSequentialWorkerOperationRequest,
+    _AgentRunSequentialWorkerOperationResult,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerAgentResultInvalidError,
     AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerHandlerFailedError,
@@ -21,12 +27,6 @@ from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerProtocolInvalidError,
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
-    _OPERATION_REQUEST_KIND,
-    AgentRunSequentialWorkerSemanticInput,
-    _AgentRunSequentialWorkerOperationRequest,
-    _AgentRunSequentialWorkerOperationResult,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.support.agents.sequential_worker import stage_sequential_worker_recipe

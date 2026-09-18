@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.runtime.agent_run_worker as worker_module
+import branespace.app.runtime.agent_worker.session as worker_module
 import tests.support.memory.operation_plan_dependencies as dependency_fixtures
 import tests.support.memory.operation_plans as memory_provider_fixtures
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (

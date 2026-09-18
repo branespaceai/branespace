@@ -8,7 +8,7 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
     ToolInvocationPersistenceError,

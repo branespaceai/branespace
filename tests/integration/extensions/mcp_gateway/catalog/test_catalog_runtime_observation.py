@@ -13,7 +13,7 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactIntegrityError,
     stage_plugin_runtime_artifacts,
     verify_plugin_runtime_artifact_stage,

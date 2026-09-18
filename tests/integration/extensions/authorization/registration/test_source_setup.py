@@ -15,7 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.main import main
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.agent_tools.function_tool_preparation import (
     validate_custom_remote_source_connection,
 )
@@ -366,7 +366,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         before = last_event_sequence(self.home)
         with (
             patch(
-                "branespace.app.runtime.oauth_registration_terminal.open_local_computer_execution_controlling_terminal",
+                "branespace.app.runtime.oauth.registration_terminal.open_local_computer_execution_controlling_terminal",
                 side_effect=RuntimeError("terminal unavailable"),
             ),
             self.assertRaises(ClientRegistrationUnavailable),
@@ -769,7 +769,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         before = last_event_sequence(self.home)
         with (
             patch(
-                "branespace.app.runtime.oauth_registration_terminal.open_local_computer_execution_controlling_terminal",
+                "branespace.app.runtime.oauth.registration_terminal.open_local_computer_execution_controlling_terminal",
                 side_effect=RuntimeError("no native terminal"),
             ),
             self.assertRaises(ClientSelectionUnavailable),

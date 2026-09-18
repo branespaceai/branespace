@@ -48,9 +48,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_source_catalog_paths_do_not_populate_active_capability_registry(self) -> None:
         source_catalog_paths = (
-            PACKAGE_ROOT / "app" / "runtime" / "plugin_manifest_io.py",
-            PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
-            PACKAGE_ROOT / "app" / "runtime" / "status.py",
+            PACKAGE_ROOT / "app" / "runtime" / "plugins/manifest_io.py",
+            PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py",
+            PACKAGE_ROOT / "app" / "runtime" / "inspection/status.py",
             PACKAGE_ROOT / "app/services/capabilities/catalog/queries.py",
             PACKAGE_ROOT / "app/services/plugin_management/contract_inspection/queries.py",
             PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",

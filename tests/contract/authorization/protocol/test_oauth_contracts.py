@@ -88,7 +88,7 @@ class OAuthContractTests(unittest.TestCase):
                     value.package["capability_name"] = "arbitrary.effect"
 
     def test_client_setup_package_policy_and_activated_manifest_match_the_amendment(self):
-        from branespace.app.runtime.oauth_client_setup_http import (
+        from branespace.app.runtime.oauth.client_setup_http import (
             PUBLIC_REGISTRATION_POLICY,
             PUBLIC_REGISTRATION_POLICY_DIGEST,
         )

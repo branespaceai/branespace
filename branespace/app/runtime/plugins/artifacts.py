@@ -12,7 +12,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import (
+from branespace.app.runtime.plugins.artifact_filesystem import (
     _STAGED_EXECUTABLE_MODE,
     _STAGED_FILE_MODE,
     PluginRuntimeArtifactError,

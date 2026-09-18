@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     RUNTIME_ARTIFACT_DIRECTORY_NAME,
 )
 from branespace.app.services.construction_flows import (

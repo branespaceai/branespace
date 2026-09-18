@@ -9,13 +9,13 @@ from contextlib import closing, suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime import agent_run_worker as worker_runtime
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker import session as worker_runtime
+from branespace.app.runtime.agent_worker.evidence import (
+    _AgentRunSequentialWorkerProcessTermination,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_evidence import (
-    _AgentRunSequentialWorkerProcessTermination,
 )
 from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
     result as local_production_result,

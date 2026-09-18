@@ -7,12 +7,12 @@ import time
 from contextlib import closing
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_client_setup_http import PUBLIC_REGISTRATION_POLICY_DIGEST
-from branespace.app.runtime.oauth_metadata_http import (
+from branespace.app.runtime.oauth.client_setup_http import PUBLIC_REGISTRATION_POLICY_DIGEST
+from branespace.app.runtime.oauth.metadata_http import (
     PUBLIC_METADATA_POLICY_DIGEST,
     OAuthPublicDnsResolver,
 )
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterBusy, OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterBusy, OAuthWriterOwner
 from branespace.app.services.local_access.web_shell_presenter.client_setup_proof import (
     apply_client_setup_proof,
 )

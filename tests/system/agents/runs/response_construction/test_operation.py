@@ -18,7 +18,7 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     LocalCliSequentialResponseConstructionCompletionState,
     _execute_local_cli_sequential_response_construction,
 )
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
     _open_local_cli_sequential_response_construction_runtime_fence,
 )

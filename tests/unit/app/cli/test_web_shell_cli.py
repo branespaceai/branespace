@@ -9,12 +9,12 @@ from unittest.mock import patch
 
 from branespace.app.cli.commands.common.web_shell import _open_browser_url
 from branespace.app.cli.main import main, parse_args
-from branespace.app.runtime.web_shell_control import (
+from branespace.app.runtime.web_shell.control import (
     WebShellControlResult,
     WebShellControlUnavailableError,
 )
-from branespace.app.runtime.web_shell_protocol import TrustedWebShellLaunch
-from branespace.app.runtime.web_shell_supervisor import (
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
+from branespace.app.runtime.web_shell.supervisor import (
     WebShellLaunchError,
     WebShellRuntimeAlreadyActiveError,
 )

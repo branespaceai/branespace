@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import FunctionType
 
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.construction_flows.operator_bindings import (
     _bounded_wrapped_chain,
     _require_synchronous_handler,

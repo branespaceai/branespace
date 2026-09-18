@@ -26,7 +26,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/runtime/web_shell_supervisor.py"
+path = "branespace/app/runtime/web_shell/supervisor.py"
 ceiling = 1395
 owner = "ADR-126/ADR-162/ADR-164"
 reason = "Keep exact installed-release custody, stable Shell and Core listener ownership, same-user control handling, bounded child restart, duplicate-launch attachment, origin-rebind recovery, and exact controlled runtime-rollover exit classification and planned-replacement accounting in the one supervisor state machine while the installed-runtime boundary stabilizes."
@@ -70,14 +70,6 @@ path = "tests/unit/app/services/relevance/test_invocations.py"
 ceiling = 1086
 owner = "ADR-156/ADR-157/ADR-161"
 reason = "Keep relevance query and maintenance invocation routing, authority seals, provider currentness, failure mapping, cancellation, and malformed-result rejection in one service unit matrix pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/runtime"
-ceiling = 36
-owner = "ADR-126/ADR-129/ADR-160/ADR-162"
-reason = "Keep ADR-126's Core-owned Web Shell protocol, installed-release custody, clean-exec child mode, and supervisor modules, ADR-129's bounded registry HTTP transport, ADR-160's exact client-registration terminal review, separate one-use public-metadata and typed-resource HTTPS adapters with shared pinned TLS, and cooperative host writer lock, and ADR-162's installed-runtime control protocol separate. OAuth DNS/TLS/HTTP and owner liveness grant no effect authority."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -434,7 +426,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/runtime/agent_run_worker_context.py"
+path = "branespace/app/runtime/agent_worker/context.py"
 ceiling = 1113
 owner = "ADR-123/ADR-147/ADR-148/ADR-165"
 reason = "Keep trusted-host worker reconstruction of the closed sequential, native-tool, and provider-bound execution context in one process-entry module while the exact worker protocol stabilizes. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."

@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from branespace.app.runtime.development_shell_binding import prepare_development_shell_binding
+from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadataError,
     load_installed_runtime_metadata,

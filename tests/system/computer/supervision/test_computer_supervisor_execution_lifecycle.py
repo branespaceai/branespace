@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-import branespace.app.runtime.computer_supervisor as supervisor_module
-import branespace.app.runtime.computer_supervisor_proxy as _proxy
-from branespace.app.runtime.computer_supervisor import (
+import branespace.app.runtime.computer.proxy as _proxy
+import branespace.app.runtime.computer.supervisor as supervisor_module
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
@@ -104,7 +104,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             while traceback is not None:
                 if (
                     traceback.tb_frame.f_globals.get("__name__")
-                    == "branespace.app.runtime.computer_supervisor_proxy"
+                    == "branespace.app.runtime.computer.proxy"
                 ):
                     for value in traceback.tb_frame.f_locals.values():
                         self.assertNotIn(sentinel, repr(value))
@@ -551,7 +551,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
             while traceback is not None:
                 if (
                     traceback.tb_frame.f_globals.get("__name__")
-                    == "branespace.app.runtime.computer_supervisor_proxy"
+                    == "branespace.app.runtime.computer.proxy"
                 ):
                     for value in traceback.tb_frame.f_locals.values():
                         self.assertNotIn(sentinel, repr(value))

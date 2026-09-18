@@ -85,7 +85,7 @@ class _WorkerReceiverProvenance:
             alias.asname or alias.name
             for node in tree.body
             if isinstance(node, ast.ImportFrom)
-            and node.module == "branespace.app.runtime.agent_run_worker"
+            and node.module == "branespace.app.runtime.agent_worker.session"
             for alias in node.names
             if alias.name == "launch_agent_run_sequential_worker"
         }
@@ -109,7 +109,7 @@ class _WorkerReceiverProvenance:
             for alias in node.names
             if not (
                 isinstance(node, ast.ImportFrom)
-                and node.module == "branespace.app.runtime.agent_run_worker"
+                and node.module == "branespace.app.runtime.agent_worker.session"
                 and alias.name == "launch_agent_run_sequential_worker"
             )
         )

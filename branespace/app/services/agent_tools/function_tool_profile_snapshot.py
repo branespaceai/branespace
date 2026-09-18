@@ -35,10 +35,10 @@ class _ProfileMetadataCacheIneligible(_ProfileMetadataUnavailable):
 @lru_cache(maxsize=1)
 def _schema():
     # Lazy imports avoid the preparation modules' existing dependency cycle.
-    from branespace.app.runtime.agent_run_worker_recipe import (
+    from branespace.app.runtime.agent_worker.recipe import (
         AgentRunSequentialWorkerLaunchRecipe,
     )
-    from branespace.app.runtime.plugin_runtime_artifacts import (
+    from branespace.app.runtime.plugins.artifacts import (
         PluginRuntimeArtifactSnapshot,
     )
     from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (

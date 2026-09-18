@@ -4,10 +4,10 @@ import copy
 import pickle
 import unittest
 
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.plugin_runtime.contribution_materialization import (
     materialize_runtime_contribution,
 )

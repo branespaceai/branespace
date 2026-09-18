@@ -5,11 +5,11 @@ import time
 from contextlib import closing
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_metadata_http import (
+from branespace.app.runtime.oauth.metadata_http import (
     OAuthPublicDnsResolver,
     OAuthTokenHttpTransport,
 )
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.authorizations.callback_attempt import saved_source
 from branespace.app.services.authorizations.credential_custody import (
     OAuthCredentialSecrets,

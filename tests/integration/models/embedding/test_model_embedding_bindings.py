@@ -7,7 +7,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.models.embedding.bindings import (
     MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_BINDING_UNAVAILABLE_REASON,

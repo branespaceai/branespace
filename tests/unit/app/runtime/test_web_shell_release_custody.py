@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.web_shell_release_custody import (
+from branespace.app.runtime.web_shell.release_custody import (
     WEB_SHELL_ARCHIVE_ROOT,
     WebShellReleaseError,
     _require_installed_core_matches_wheel,
@@ -81,7 +81,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                     contract=contract,
                 )
                 with patch(
-                    "branespace.app.runtime.web_shell_release_custody."
+                    "branespace.app.runtime.web_shell.release_custody."
                     "_require_installed_core_matches_wheel",
                     return_value="0.1.0rc1",
                 ):
@@ -153,7 +153,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 path.write_bytes(contents)
             distribution = _FakeDistribution(root=root)
             with patch(
-                "branespace.app.runtime.web_shell_installed_core.importlib.metadata.distribution",
+                "branespace.app.runtime.web_shell.installed_core.importlib.metadata.distribution",
                 return_value=distribution,
             ):
                 with self.assertRaisesRegex(WebShellReleaseError, "does not originate"):
@@ -163,8 +163,8 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                         distribution_name="branespace",
                     )
                 with patch(
-                    "branespace.app.runtime.web_shell_installed_core.__file__",
-                    str(root / "branespace/app/runtime/web_shell_installed_core.py"),
+                    "branespace.app.runtime.web_shell.installed_core.__file__",
+                    str(root / "branespace/app/runtime/web_shell/installed_core.py"),
                 ):
                     distribution.record_available = False
                     with self.assertRaisesRegex(WebShellReleaseError, "RECORD is unavailable"):
@@ -215,13 +215,13 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.runtime.web_shell_installed_core."
+                    "branespace.app.runtime.web_shell.installed_core."
                     "importlib.metadata.distribution",
                     return_value=distribution,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_installed_core.__file__",
-                    str(root / "branespace/app/runtime/web_shell_installed_core.py"),
+                    "branespace.app.runtime.web_shell.installed_core.__file__",
+                    str(root / "branespace/app/runtime/web_shell/installed_core.py"),
                 ),
                 self.assertRaisesRegex(WebShellReleaseError, "editable"),
             ):
@@ -295,7 +295,7 @@ def _wheel_fixture() -> tuple[bytes, dict[str, bytes]]:
     payloads = {
         "branespace/__init__.py": b'__version__ = "0.1.0rc1"\n',
         "branespace/app/server/__init__.py": b"",
-        "branespace/app/runtime/web_shell_installed_core.py": b"exact launcher fixture\n",
+        "branespace/app/runtime/web_shell/installed_core.py": b"exact launcher fixture\n",
         "branespace/runtime.py": b"VALUE = 1\n",
         "branespace-0.1.0rc1.dist-info/METADATA": (
             b"Metadata-Version: 2.4\nName: branespace\nVersion: 0.1.0rc1\n"

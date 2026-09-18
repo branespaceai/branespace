@@ -17,7 +17,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime import computer_execution_terminal as terminal_module
+from branespace.app.runtime.computer import execution_terminal as terminal_module
 from tests.support.http.raw_stall_server import RawHTTPStallServer
 from tests.unit.release.four_role.test_four_role_acceptance import (
     _git,

@@ -16,19 +16,19 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from branespace.app.runtime.web_shell_control import (
+from branespace.app.runtime.web_shell.control import (
     WebShellControlRequest,
     WebShellCoreControlRequest,
     WebShellCoreControlResult,
     receive_control_payload,
     send_control_payload,
 )
-from branespace.app.runtime.web_shell_protocol import (
+from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReadyV2,
 )
-from branespace.app.runtime.web_shell_release_custody import MaterializedWebShell
-from branespace.app.runtime.web_shell_supervisor import (
+from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
+from branespace.app.runtime.web_shell.supervisor import (
     _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
     WEB_SHELL_CHILD_RESTART_LIMIT,
     WebShellCoreChildError,
@@ -103,29 +103,29 @@ class WebShellSupervisorTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._parse_core_child_args",
+                "branespace.app.runtime.web_shell.supervisor._parse_core_child_args",
                 return_value=args,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._adopt_bound_loopback_listener",
+                "branespace.app.runtime.web_shell.supervisor._adopt_bound_loopback_listener",
                 return_value=listener,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._adopt_core_control_socket",
+                "branespace.app.runtime.web_shell.supervisor._adopt_core_control_socket",
                 return_value=control,
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell_supervisor.start_parent_death_watcher"),
+            patch("branespace.app.runtime.web_shell.supervisor._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.supervisor.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell_supervisor.create_server_app",
+                "branespace.app.runtime.web_shell.supervisor.create_server_app",
                 side_effect=create_app,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._start_core_control_server",
+                "branespace.app.runtime.web_shell.supervisor._start_core_control_server",
                 return_value=control_thread,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._serve_core_child",
+                "branespace.app.runtime.web_shell.supervisor._serve_core_child",
                 side_effect=serve_core,
             ),
         ):
@@ -171,29 +171,29 @@ class WebShellSupervisorTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.runtime.web_shell_supervisor._parse_core_child_args",
+                "branespace.app.runtime.web_shell.supervisor._parse_core_child_args",
                 return_value=args,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._adopt_bound_loopback_listener",
+                "branespace.app.runtime.web_shell.supervisor._adopt_bound_loopback_listener",
                 return_value=listener,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._adopt_core_control_socket",
+                "branespace.app.runtime.web_shell.supervisor._adopt_core_control_socket",
                 return_value=control,
             ),
-            patch("branespace.app.runtime.web_shell_supervisor._require_supervision_pipe"),
-            patch("branespace.app.runtime.web_shell_supervisor.start_parent_death_watcher"),
+            patch("branespace.app.runtime.web_shell.supervisor._require_supervision_pipe"),
+            patch("branespace.app.runtime.web_shell.supervisor.start_parent_death_watcher"),
             patch(
-                "branespace.app.runtime.web_shell_supervisor.create_server_app",
+                "branespace.app.runtime.web_shell.supervisor.create_server_app",
                 side_effect=create_app,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._start_core_control_server",
+                "branespace.app.runtime.web_shell.supervisor._start_core_control_server",
                 return_value=control_thread,
             ),
             patch(
-                "branespace.app.runtime.web_shell_supervisor._serve_core_child",
+                "branespace.app.runtime.web_shell.supervisor._serve_core_child",
                 side_effect=serve_core,
             ),
         ):
@@ -238,7 +238,7 @@ class WebShellSupervisorTests(unittest.TestCase):
         adopted.getsockname.return_value = ("127.0.0.1", 49153)
         adopted.getsockopt.return_value = 0
         with patch(
-            "branespace.app.runtime.web_shell_supervisor.socket.socket",
+            "branespace.app.runtime.web_shell.supervisor.socket.socket",
             return_value=adopted,
         ):
             observed = _adopt_bound_loopback_listener(8)
@@ -347,43 +347,43 @@ class WebShellSupervisorTests(unittest.TestCase):
             ]
             with (
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.bind_installed_runtime_control",
+                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
                     return_value=_FakeControlListener(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.verify_web_shell_release",
+                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
                     return_value=Mock(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.materialize_verified_web_shell",
+                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
                     return_value=materialized,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._reserve_loopback_listener",
+                    "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
                 ) as spawn_core,
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                     return_value=WebShellCoreReadyV2(
                         core_origin=f"http://127.0.0.1:{core_port}",
                         initial_trusted_launch=TrustedWebShellLaunch(TRUSTED_URL),
                     ),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_shell",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
                     return_value=(shell, 1002),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_shell_ready_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
-                patch("branespace.app.runtime.web_shell_supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -422,43 +422,43 @@ class WebShellSupervisorTests(unittest.TestCase):
             sink = Mock()
             with (
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.bind_installed_runtime_control",
+                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
                     return_value=_FakeControlListener(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.verify_web_shell_release",
+                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
                     return_value=Mock(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.materialize_verified_web_shell",
+                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
                     return_value=materialized,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._reserve_loopback_listener",
+                    "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=[_FakeListener(49152), _FakeListener(49153)],
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
                 ) as spawn_core,
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                     return_value=WebShellCoreReadyV2(
                         core_origin="http://127.0.0.1:49153",
                         initial_trusted_launch=None,
                     ),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_shell",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
                     return_value=(shell, 1002),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_shell_ready_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
-                patch("branespace.app.runtime.web_shell_supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -493,51 +493,51 @@ class WebShellSupervisorTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.bind_installed_runtime_control",
+                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
                     return_value=_FakeControlListener(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.verify_web_shell_release",
+                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
                     return_value=Mock(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.materialize_verified_web_shell",
+                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
                     return_value=materialized,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.revoke_browser_bindings_for_origin_rebind",
+                    "branespace.app.runtime.web_shell.supervisor.revoke_browser_bindings_for_origin_rebind",
                     side_effect=observe_rebind_marker,
                 ) as revoke_bindings,
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._reserve_different_loopback_listener",
+                    "branespace.app.runtime.web_shell.supervisor._reserve_different_loopback_listener",
                     return_value=_FakeListener(49154),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._reserve_loopback_listener",
+                    "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     return_value=_FakeListener(49153),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
                 ) as spawn_core,
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                     return_value=WebShellCoreReadyV2(
                         core_origin=CORE_ORIGIN,
                         initial_trusted_launch=TrustedWebShellLaunch(rebound_url),
                     ),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_shell",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
                     return_value=(shell, 1002),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_shell_ready_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
-                patch("branespace.app.runtime.web_shell_supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
             ):
@@ -627,28 +627,28 @@ class WebShellSupervisorTests(unittest.TestCase):
             try:
                 with (
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                        "branespace.app.runtime.web_shell.supervisor._spawn_core",
                         return_value=(restarted_core, 1001),
                     ) as spawn_core,
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                        "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                         return_value=WebShellCoreReadyV2(
                             core_origin=CORE_ORIGIN,
                             initial_trusted_launch=None,
                         ),
                     ),
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor._spawn_shell",
+                        "branespace.app.runtime.web_shell.supervisor._spawn_shell",
                         return_value=(restarted_shell, 1002),
                     ) as spawn_shell,
-                    patch("branespace.app.runtime.web_shell_supervisor.receive_shell_ready_frame"),
-                    patch("branespace.app.runtime.web_shell_supervisor._probe_shell"),
+                    patch("branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame"),
+                    patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                 ):
@@ -666,11 +666,11 @@ class WebShellSupervisorTests(unittest.TestCase):
             finally:
                 with (
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                     patch(
-                        "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                         0.1,
                     ),
                 ):
@@ -839,43 +839,43 @@ class WebShellSupervisorTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.bind_installed_runtime_control",
+                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
                     return_value=_FakeControlListener(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.verify_web_shell_release",
+                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
                     return_value=Mock(),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.materialize_verified_web_shell",
+                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
                     return_value=materialized,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._reserve_loopback_listener",
+                    "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_core",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_core_ready_v2_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
                     return_value=WebShellCoreReadyV2(
                         core_origin=f"http://127.0.0.1:{core_port}",
                         initial_trusted_launch=TrustedWebShellLaunch(TRUSTED_URL),
                     ),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor._spawn_shell",
+                    "branespace.app.runtime.web_shell.supervisor._spawn_shell",
                     return_value=(shell, 1002),
                 ),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.receive_shell_ready_frame",
+                    "branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame",
                 ),
-                patch("branespace.app.runtime.web_shell_supervisor._probe_shell"),
-                patch("branespace.app.runtime.web_shell_supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
+                patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                patch("branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS", 0.1),
                 patch(
-                    "branespace.app.runtime.web_shell_supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                    "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
                     0.1,
                 ),
                 self.assertRaises(WebShellLaunchError) as raised,
@@ -925,9 +925,9 @@ class WebShellSupervisorTests(unittest.TestCase):
         core.errors = Mock()
         failure = WebShellLaunchError("Shell cleanup is incomplete.")
         with (
-            patch("branespace.app.runtime.web_shell_supervisor._close_quietly") as close,
+            patch("branespace.app.runtime.web_shell.supervisor._close_quietly") as close,
             patch(
-                "branespace.app.runtime.web_shell_supervisor._settle_child",
+                "branespace.app.runtime.web_shell.supervisor._settle_child",
                 side_effect=(failure, None),
             ) as settle,
             self.assertRaisesRegex(WebShellLaunchError, "Shell cleanup"),

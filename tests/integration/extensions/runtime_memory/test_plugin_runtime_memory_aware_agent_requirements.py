@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.services.plugin_runtime import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,

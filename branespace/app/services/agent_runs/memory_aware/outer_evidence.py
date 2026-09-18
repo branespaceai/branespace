@@ -3,9 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
     _AgentRunMemoryAwareAgentRoleEvidence,
     _AgentRunMemoryAwareModelRoleEvidence,

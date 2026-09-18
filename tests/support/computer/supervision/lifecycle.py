@@ -5,7 +5,7 @@ import time
 import unittest
 from collections.abc import Callable
 
-import branespace.app.runtime.computer_supervisor_proxy as _proxy
+import branespace.app.runtime.computer.proxy as _proxy
 
 ComputerProviderSupervisorOutcomeUnknownError = _proxy.ComputerProviderSupervisorOutcomeUnknownError
 ComputerProviderSupervisorUnavailableError = _proxy.ComputerProviderSupervisorUnavailableError

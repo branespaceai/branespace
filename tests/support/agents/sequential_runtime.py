@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerBootstrapSession,
     launch_agent_run_sequential_worker,
-)
-from branespace.app.runtime.agent_run_worker_recipe import (
-    AgentRunSequentialWorkerLaunchRecipe,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
@@ -896,7 +896,7 @@ def _write_computer_plugin(
 """
     )
     (plugin / "runtime.py").write_text(
-        f"""from branespace.app.runtime.computer_host import resolve_local_macos_computer_host_facts
+        f"""from branespace.app.runtime.computer.host import resolve_local_macos_computer_host_facts
 import time
 
 from branespace.kernel.domain.computer.resources.computer_resources import (

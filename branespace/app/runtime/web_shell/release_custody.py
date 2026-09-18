@@ -16,31 +16,31 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     MAX_RELEASE_INPUT_BYTES,
     CapturedReleaseFile,
     WebShellReleaseError,
     capture_release_file,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     canonical_json_bytes as _canonical_json_bytes,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     mapping as _mapping,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     require_digest as _require_digest,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     require_distinct_roles as _require_distinct_roles,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     require_installed_core_matches_wheel as _require_installed_core_matches_wheel,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     sha256 as _sha256,
 )
-from branespace.app.runtime.web_shell_installed_core import (
+from branespace.app.runtime.web_shell.installed_core import (
     strict_canonical_object as _strict_canonical_object,
 )
 

@@ -6,12 +6,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn, final
 
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
     rematerialize_agent_run_sequential_worker_launch_recipe,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
     runtime_artifact_module_records,
 )

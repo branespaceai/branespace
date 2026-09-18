@@ -6,7 +6,7 @@ from contextlib import ExitStack, closing
 from dataclasses import replace
 from threading import get_ident
 
-from branespace.app.runtime.oauth_resource_http import OAuthPublicDnsResolver
+from branespace.app.runtime.oauth.resource_http import OAuthPublicDnsResolver
 from branespace.app.services.agent_tools.function_tool_preparation import _current_contributions
 from branespace.app.services.authorizations.protected_resource_context import (
     ProtectedResourceOAuthContext,

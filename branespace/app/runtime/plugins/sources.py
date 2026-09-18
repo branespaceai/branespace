@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugin_manifest_io import load_plugin_manifest
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,

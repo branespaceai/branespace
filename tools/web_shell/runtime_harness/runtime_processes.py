@@ -18,7 +18,7 @@ PROCESS_SETTLE_SECONDS = 15.0
 PROCESS_FENCE_SECONDS = 3.0
 MAX_PROCESS_QUERY_BYTES = 16 * 1024
 
-_CORE_MARKER = "-m branespace.app.runtime.web_shell_supervisor --core-child"
+_CORE_MARKER = "-m branespace.app.runtime.web_shell.supervisor --core-child"
 _SHELL_MARKER = "".join(
     (
         "-I -S -B -c import runpy,sys;",

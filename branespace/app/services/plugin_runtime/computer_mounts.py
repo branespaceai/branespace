@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, NoReturn, final
 
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorLease,
     ComputerProviderSupervisorProxy,
     ComputerProviderSupervisorUnavailableError,

@@ -8,8 +8,8 @@ from dataclasses import (
 from inspect import getattr_static
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryRetentionInferenceDependency,
 )

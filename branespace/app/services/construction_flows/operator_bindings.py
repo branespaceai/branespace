@@ -7,7 +7,7 @@ import inspect
 from dataclasses import dataclass, field
 from types import FunctionType
 
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,

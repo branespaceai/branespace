@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.plugin_manifest_io import load_plugin_manifest
+from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.services.plugin_management.contract_inspection.queries import (
     list_plugin_contracts,
 )

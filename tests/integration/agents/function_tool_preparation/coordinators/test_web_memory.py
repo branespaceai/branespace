@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from threading import Lock, local
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime import plugin_sources
+from branespace.app.runtime.plugins import sources as plugin_sources
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,

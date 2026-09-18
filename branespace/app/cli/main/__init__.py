@@ -31,7 +31,7 @@ from branespace.app.cli.commands.common import (
 )
 from branespace.app.cli.main import backups, node
 from branespace.app.cli.sequential import sequential_agent_runs
-from branespace.app.runtime.environment import tls_trust_store_status
+from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.server.application.main import run_server
 
 

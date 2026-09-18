@@ -6,7 +6,7 @@ from dataclasses import replace
 from functools import wraps
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.services.plugin_runtime.commands import (
     retained_handler_with_runtime_import_scope,
 )

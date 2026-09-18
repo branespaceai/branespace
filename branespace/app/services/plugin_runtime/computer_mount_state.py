@@ -10,12 +10,12 @@ from threading import RLock
 from typing import Any, NoReturn, final
 from uuid import RFC_4122, UUID, uuid4
 
-from branespace.app.runtime.computer_host import (
+from branespace.app.runtime.computer.host import (
     ComputerHostFacts,
     ComputerHostFactsUnavailable,
     resolve_local_macos_computer_host_facts,
 )
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorProxy,
     ComputerProviderSupervisorUnavailableError,

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_writer_owner import (
+from branespace.app.runtime.oauth.writer_owner import (
     OAuthWriterBusy,
     OAuthWriterOwner,
     OAuthWriterUnavailable,
@@ -41,7 +41,7 @@ class OAuthWriterOwnerTests(unittest.TestCase):
         code = """
 import sys
 from pathlib import Path
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 owner = OAuthWriterOwner(home=Path(sys.argv[1]), authorization_id=sys.argv[2])
 print('held', flush=True)
 sys.stdin.readline()
@@ -78,7 +78,7 @@ sys.stdin.readline()
 @unittest.skipUnless(sys.platform == "darwin", "legacy process witness is explicitly macOS-only")
 class StoppedToolOwnerWitnessTests(unittest.TestCase):
     def setUp(self):
-        from branespace.app.runtime import oauth_writer_owner
+        from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
 
         self.module = oauth_writer_owner
         self.temporary = tempfile.TemporaryDirectory(prefix="branespace-stopped-tool-")

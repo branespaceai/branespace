@@ -6,7 +6,7 @@ import secrets
 import time
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_metadata_http import PUBLIC_TOKEN_POLICY_DIGEST
+from branespace.app.runtime.oauth.metadata_http import PUBLIC_TOKEN_POLICY_DIGEST
 from branespace.app.services.plugin_runtime.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,

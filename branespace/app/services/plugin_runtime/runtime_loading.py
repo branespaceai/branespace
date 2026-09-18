@@ -3,16 +3,16 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactError,
     PluginRuntimeArtifactSnapshot,
     snapshot_plugin_runtime_artifact_stage,
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance as _RuntimeArtifactImportProvenance,
 )
-from branespace.app.runtime.plugin_sources import (
+from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )

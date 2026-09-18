@@ -7,7 +7,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_typed_tool_projection,
 )

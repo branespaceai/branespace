@@ -9,7 +9,7 @@ from dataclasses import dataclass, fields, replace
 from inspect import signature
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.models.embedding import bound_invocations

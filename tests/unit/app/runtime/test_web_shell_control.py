@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from branespace.app.runtime.web_shell_control import (
+from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
     WebShellControlRequest,
     WebShellControlResult,
@@ -17,7 +17,7 @@ from branespace.app.runtime.web_shell_control import (
     request_installed_runtime_control,
     send_control_payload,
 )
-from branespace.app.runtime.web_shell_protocol import TrustedWebShellLaunch
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
 
 SHELL_ORIGIN = "http://127.0.0.1:49152"
 REQUEST_ID = "10000000-0000-4000-8000-000000000001"

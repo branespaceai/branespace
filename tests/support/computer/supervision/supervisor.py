@@ -3,10 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (

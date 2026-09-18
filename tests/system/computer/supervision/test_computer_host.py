@@ -10,8 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime import computer_host
-from branespace.app.runtime.computer_host import (
+from branespace.app.runtime.computer import host as computer_host
+from branespace.app.runtime.computer.host import (
     COMPUTER_HOST_FACTS_UNAVAILABLE_REASON,
     ComputerHostFacts,
     ComputerHostFactsUnavailable,

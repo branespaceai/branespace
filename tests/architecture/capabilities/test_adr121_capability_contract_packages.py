@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from typing import Any
 
-from branespace.app.runtime.plugin_sources import (
+from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )

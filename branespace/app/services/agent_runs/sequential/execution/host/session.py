@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from threading import RLock, get_ident
 from typing import Any, final
 
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerBootstrapSession
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,
     SequentialComputerDeferredResult,

@@ -248,7 +248,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
     def invoke_resource(
         self, vault, *, text="Authorized document", document_id="doc-1", replay=False
     ):
-        from branespace.app.runtime import oauth_resource_http
+        from branespace.app.runtime.oauth import resource_http as oauth_resource_http
         from branespace.app.services.capabilities.invocations import (
             invoke_prepared_capability_provider,
             prepare_capability_provider_invocation,

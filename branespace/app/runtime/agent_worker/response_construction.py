@@ -46,7 +46,7 @@ class _AgentRunSequentialWorkerResponseConstructionHandoff:
                 raise RuntimeError(_RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE)
 
     def _deposit(self, session: object) -> None:
-        from .agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+        from .session import AgentRunSequentialWorkerBootstrapSession
 
         if type(session) is not AgentRunSequentialWorkerBootstrapSession:
             raise TypeError(_RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE)
@@ -91,7 +91,7 @@ class _AgentRunSequentialWorkerResponseConstructionHandoff:
             return False
 
     def _claim(self):
-        from .agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+        from .session import AgentRunSequentialWorkerBootstrapSession
 
         self._require_thread()
         with self._lock:
@@ -109,7 +109,7 @@ class _AgentRunSequentialWorkerResponseConstructionHandoff:
             return publication[0]
 
     def _acknowledge(self, session: object) -> None:
-        from .agent_run_worker import AgentRunSequentialWorkerBootstrapSession
+        from .session import AgentRunSequentialWorkerBootstrapSession
 
         if type(session) is not AgentRunSequentialWorkerBootstrapSession:
             raise TypeError(_RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE)
@@ -170,7 +170,7 @@ def _launch_agent_run_sequential_worker_into_response_construction_handoff(
     recipe: object,
     destination: _AgentRunSequentialWorkerResponseConstructionHandoff,
 ) -> None:
-    from .agent_run_worker import (
+    from .session import (
         AgentRunSequentialWorkerUnavailableError,
         _launch_agent_run_sequential_worker,
     )
@@ -187,7 +187,7 @@ def _launch_agent_run_sequential_worker_into_response_construction_handoff(
 
 
 def _retry_agent_run_sequential_worker_response_construction_cleanup(session: object) -> None:
-    from .agent_run_worker import (
+    from .session import (
         AgentRunSequentialWorkerBootstrapSession,
         AgentRunSequentialWorkerUnavailableError,
         _bounded_finish_process,

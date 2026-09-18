@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
 from branespace.app.services.connections.remote_client_options import (
     MAX_SNAPSHOTS,

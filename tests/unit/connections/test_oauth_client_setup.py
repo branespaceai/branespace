@@ -5,8 +5,8 @@ import time
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime import oauth_metadata_http as http
-from branespace.app.runtime.oauth_client_setup_http import OAuthClientRegistrationTransport
+from branespace.app.runtime.oauth import metadata_http as http
+from branespace.app.runtime.oauth.client_setup_http import OAuthClientRegistrationTransport
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientSetupRequest,
 )

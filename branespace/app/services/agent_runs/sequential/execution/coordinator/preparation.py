@@ -14,14 +14,14 @@ from threading import Lock, get_ident
 from typing import Any, NoReturn
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import (
-    AgentRunSequentialWorkerBootstrapSession,
-)
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
+)
+from branespace.app.runtime.agent_worker.session import (
+    AgentRunSequentialWorkerBootstrapSession,
 )
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,

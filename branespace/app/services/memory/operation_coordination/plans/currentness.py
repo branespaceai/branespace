@@ -8,8 +8,8 @@ from dataclasses import (
 )
 from pathlib import Path
 
-from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,

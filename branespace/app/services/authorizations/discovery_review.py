@@ -7,12 +7,12 @@ import time
 from dataclasses import dataclass
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_metadata_http import (
+from branespace.app.runtime.oauth.metadata_http import (
     PUBLIC_METADATA_POLICY_DIGEST,
     PUBLIC_METADATA_POLICY_ID,
     PUBLIC_TOKEN_POLICY_DIGEST,
 )
-from branespace.app.runtime.oauth_registration_terminal import (
+from branespace.app.runtime.oauth.registration_terminal import (
     oauth_ceremony_display,
     oauth_discovery_display,
 )

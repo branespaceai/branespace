@@ -12,7 +12,7 @@ from threading import Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_runtime_artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database

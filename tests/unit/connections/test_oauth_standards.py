@@ -178,8 +178,8 @@ class OAuthStandardsTests(unittest.TestCase):
         import time
         from unittest.mock import patch
 
-        from branespace.app.runtime.oauth_discovery_http import _ProbeTransport
-        from branespace.app.runtime.oauth_metadata_http import OAuthPublicDnsResolver
+        from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
+        from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
             OAuthMetadataReadRequest,
         )

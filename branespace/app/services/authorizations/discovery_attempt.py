@@ -12,14 +12,14 @@ import webbrowser
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.oauth_discovery_http import OAuthMetadataDiscoveryTransport
-from branespace.app.runtime.oauth_metadata_http import OAuthPublicDnsResolver
-from branespace.app.runtime.oauth_registration_terminal import (
+from branespace.app.runtime.oauth.discovery_http import OAuthMetadataDiscoveryTransport
+from branespace.app.runtime.oauth.metadata_http import OAuthPublicDnsResolver
+from branespace.app.runtime.oauth.registration_terminal import (
     review_oauth_ceremony,
     review_oauth_metadata_discovery,
     select_oauth_metadata_adapter,
 )
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.authorizations.browser_custody import OAuthBrowserCustody
 from branespace.app.services.authorizations.ceremony_effect_admission import (
     OAuthCeremonyEffectAdmission,

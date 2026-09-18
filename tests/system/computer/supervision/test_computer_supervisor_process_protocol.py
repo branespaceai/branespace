@@ -10,10 +10,10 @@ import unittest
 from contextlib import suppress
 from unittest.mock import patch
 
-import branespace.app.runtime.computer_supervisor as supervisor_module
-import branespace.app.runtime.computer_supervisor_protocol as _protocol
-import branespace.app.runtime.computer_supervisor_proxy as _proxy
-from branespace.app.runtime.computer_supervisor import (
+import branespace.app.runtime.computer.protocol as _protocol
+import branespace.app.runtime.computer.proxy as _proxy
+import branespace.app.runtime.computer.supervisor as supervisor_module
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
@@ -315,7 +315,7 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                     "-I",
                     "-B",
                     "-m",
-                    "branespace.app.runtime.computer_supervisor_worker",
+                    "branespace.app.runtime.computer.worker",
                 ),
             )
             self.assertFalse(hasattr(proxy, "_process"))

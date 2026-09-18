@@ -4,7 +4,7 @@ import copy
 import pickle
 import unittest
 
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.app.services.plugin_runtime.contribution_publication import (
@@ -79,9 +79,12 @@ class RelevanceAuthorityLocalReadinessRegistrationTests(unittest.TestCase):
         ):
             context = runtime_context()
             declare_external_authority_local_support(context)
-            with self.subTest(detail=detail), self.assertRaisesRegex(
-                CapabilityRegistrationError,
-                detail,
+            with (
+                self.subTest(detail=detail),
+                self.assertRaisesRegex(
+                    CapabilityRegistrationError,
+                    detail,
+                ),
             ):
                 context.declare_relevance_authority_local_readiness(
                     provider_id=PROVIDER_ID,

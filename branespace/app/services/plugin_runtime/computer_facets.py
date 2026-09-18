@@ -4,13 +4,13 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, NoReturn, final
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
     rematerialize_computer_supervisor_launch_recipe,
     validate_computer_execution_handler,
     validate_computer_resource_resolver,
 )
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (

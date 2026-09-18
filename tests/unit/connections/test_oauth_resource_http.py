@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime import oauth_resource_http as http
+from branespace.app.runtime.oauth import resource_http as http
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     protected_resource_request_commitment,
 )

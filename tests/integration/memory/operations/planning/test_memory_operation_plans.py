@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_operation_plans
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.memory.operation_contracts.bindings import (

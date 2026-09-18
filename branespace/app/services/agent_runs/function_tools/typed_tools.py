@@ -1,6 +1,6 @@
 """Compose ordinary typed reads with the existing Run journal and OAuth context."""
 
-from branespace.app.runtime.oauth_resource_http import OAuthPublicDnsResolver
+from branespace.app.runtime.oauth.resource_http import OAuthPublicDnsResolver
 from branespace.app.services.agent_tools.function_tool_leaf_authority import typed_read_leaf_scope
 from branespace.app.services.agent_tools.function_tool_local_execution import (
     LocalFunctionToolExecutor,

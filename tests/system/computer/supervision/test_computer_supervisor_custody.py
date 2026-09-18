@@ -11,9 +11,9 @@ import unittest
 from contextlib import suppress
 from unittest.mock import patch
 
-import branespace.app.runtime.computer_supervisor_proxy as _proxy
-from branespace.app.runtime import computer_supervisor as supervisor_module
-from branespace.app.runtime.computer_supervisor import (
+import branespace.app.runtime.computer.proxy as _proxy
+from branespace.app.runtime.computer import supervisor as supervisor_module
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,

@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import get_ident
 from typing import NamedTuple
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,

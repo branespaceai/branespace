@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSED_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,

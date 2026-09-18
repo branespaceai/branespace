@@ -9,11 +9,11 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_client_setup_http import (
+from branespace.app.runtime.oauth.client_setup_http import (
     OAuthClientRegistrationTransport,
 )
-from branespace.app.runtime.oauth_discovery_http import _ProbeTransport
-from branespace.app.runtime.oauth_metadata_http import OAuthMetadataHttpTransport
+from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
+from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
 from branespace.app.services.authorizations import (
     callback_attempt,
     discovery_attempt,

@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from types import CodeType, FunctionType
 from typing import Any, Protocol
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     validate_computer_execution_handler,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (

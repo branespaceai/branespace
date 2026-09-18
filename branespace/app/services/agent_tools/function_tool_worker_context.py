@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, final
 
-from branespace.app.runtime.agent_run_worker_context import (
+from branespace.app.runtime.agent_worker.context import (
     _AgentRunSequentialWorkerContext,
     _ContextProtocolViolation,
     _freeze_computer_plan,

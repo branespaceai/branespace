@@ -4,7 +4,7 @@ import importlib
 import unittest
 from collections.abc import Mapping
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
 )

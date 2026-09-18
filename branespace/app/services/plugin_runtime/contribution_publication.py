@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from branespace.app.runtime.declared_contract_catalog import declared_contract_catalog
+from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )

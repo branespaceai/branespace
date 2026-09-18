@@ -12,7 +12,7 @@ from datetime import timedelta
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInterruptedError,
     ComputerExecutionControllingTerminalUnavailableError,
 )

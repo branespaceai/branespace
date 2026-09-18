@@ -6,7 +6,7 @@ import pickle
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (

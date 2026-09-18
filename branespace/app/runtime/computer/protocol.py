@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.app.runtime.computer_supervisor_recipe import (
+from branespace.app.runtime.computer.recipe import (
     ComputerSupervisorLaunchRecipe,
     rematerialize_computer_supervisor_launch_recipe,
 )
-from branespace.app.runtime.computer_supervisor_wire import (
+from branespace.app.runtime.computer.wire import (
     _COMPUTER_SUPERVISOR_EXECUTION_REQUEST_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_EXECUTION_RESPONSE_MAX_FRAME_BYTES,
     _COMPUTER_SUPERVISOR_HANDSHAKE_MAX_WAIT_NS,

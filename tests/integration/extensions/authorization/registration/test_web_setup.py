@@ -10,7 +10,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
 from branespace.app.services.authorizations import (
     callback_attempt,

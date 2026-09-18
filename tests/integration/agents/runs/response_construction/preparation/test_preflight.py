@@ -12,7 +12,7 @@ from threading import Event
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_runs.sequential.construction.preparation import (
     preflight as preflight_module,
 )

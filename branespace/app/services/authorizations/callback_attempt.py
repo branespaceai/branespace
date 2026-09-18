@@ -3,7 +3,7 @@
 import time
 from contextlib import closing, contextmanager
 
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.authorizations.discovery_attempt import (
     OAuthDiscoveryUnavailable,
     _DiscoveryAttempt,

@@ -23,7 +23,7 @@ from branespace.app.cli.sequential.sequential_agent_runs import (
     _read_bounded_utf8_stdin,
     _sequential_computer_predicates_from_args,
 )
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.app.services.agent_runs.function_tools.initial_owner import (

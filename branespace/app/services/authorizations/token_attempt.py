@@ -2,7 +2,7 @@
 
 import time
 
-from branespace.app.runtime.oauth_metadata_http import (
+from branespace.app.runtime.oauth.metadata_http import (
     OAuthPublicDnsResolver,
     OAuthTokenHttpTransport,
 )

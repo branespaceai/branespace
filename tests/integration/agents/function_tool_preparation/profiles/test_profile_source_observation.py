@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_runs.memory_aware import outer_evidence
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
     _AgentRunMemoryAwareOuterPrebindingUnavailable,

@@ -6,7 +6,7 @@ from collections.abc import Mapping as MappingABC
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.plugin_runtime.dtos import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,

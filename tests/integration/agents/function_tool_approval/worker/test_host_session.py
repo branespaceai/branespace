@@ -14,8 +14,8 @@ from contextlib import contextmanager, suppress
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.runtime import agent_run_worker as worker_runtime
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.agent_worker import session as worker_runtime
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agent_runs.function_tools.host_session import (
     FunctionToolWorkerHostSession,
 )

@@ -4,7 +4,7 @@ import hashlib
 import time
 from threading import get_ident
 
-from branespace.app.runtime.oauth_resource_http import prepare_oauth_resource_address
+from branespace.app.runtime.oauth.resource_http import prepare_oauth_resource_address
 from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
 from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES

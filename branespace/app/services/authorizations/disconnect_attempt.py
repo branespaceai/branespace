@@ -5,7 +5,7 @@ import time
 from contextlib import closing
 from uuid import uuid4
 
-from branespace.app.runtime.oauth_writer_owner import OAuthWriterBusy, OAuthWriterOwner
+from branespace.app.runtime.oauth.writer_owner import OAuthWriterBusy, OAuthWriterOwner
 from branespace.app.services.authorizations.credential_custody import (
     OAuthCredentialCustodyUnavailable,
     OAuthCredentialVault,

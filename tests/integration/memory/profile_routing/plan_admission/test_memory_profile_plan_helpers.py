@@ -9,7 +9,7 @@ from unittest import mock
 import branespace.app.services.memory.operation_coordination.plans.currentness as currentness
 import branespace.app.services.memory.operation_coordination.plans.preparation as preparation
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as runtime_evidence
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )

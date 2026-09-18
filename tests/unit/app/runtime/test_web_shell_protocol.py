@@ -6,7 +6,7 @@ import struct
 import threading
 import unittest
 
-from branespace.app.runtime.web_shell_protocol import (
+from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReady,
     WebShellCoreReadyV2,

@@ -7,15 +7,15 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime import plugin_runtime_snapshot_imports as _runtime_snapshot_imports
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins import snapshot_imports as _runtime_snapshot_imports
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance as _RuntimeArtifactImportProvenance,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleFinder as _RuntimeArtifactModuleFinder,
 )
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeEntrypointTargetImportError,
     runtime_entrypoint_target,
     runtime_import_scope,

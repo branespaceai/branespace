@@ -15,10 +15,10 @@ from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Any
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
-from branespace.app.runtime.plugin_runtime_code_cache import compile_snapshot_module
+from branespace.app.runtime.plugins.code_cache import compile_snapshot_module
 
 __all__: tuple[str, ...] = ()
 

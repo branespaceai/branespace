@@ -6,7 +6,7 @@ from branespace.plugin_api.runtime.connection_authorization_v1.discovery import 
     discover_metadata,
 )
 
-from .oauth_metadata_http import PUBLIC_METADATA_POLICY, OAuthMetadataHttpTransport
+from .metadata_http import PUBLIC_METADATA_POLICY, OAuthMetadataHttpTransport
 
 PUBLIC_RESOURCE_PROBE_POLICY = freeze_json_like(
     {

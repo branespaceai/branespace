@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.authorizations.plugin_registrations import (
     PluginRegistrationUnavailable,
     current_registration_manifest,

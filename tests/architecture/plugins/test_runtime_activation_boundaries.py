@@ -49,10 +49,10 @@ def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder:
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sequential_agent_worker_bootstrap_is_private_and_profile_specific(self) -> None:
         runtime_root = PACKAGE_ROOT / "app" / "runtime"
-        recipe_path = runtime_root / "agent_run_worker_recipe.py"
-        protocol_path = runtime_root / "agent_run_worker_protocol.py"
-        process_path = runtime_root / "agent_run_worker_process.py"
-        parent_path = runtime_root / "agent_run_worker.py"
+        recipe_path = runtime_root / "agent_worker/recipe.py"
+        protocol_path = runtime_root / "agent_worker/protocol.py"
+        process_path = runtime_root / "agent_worker/process.py"
+        parent_path = runtime_root / "agent_worker/session.py"
 
         recipe_imports = imported_module_names(recipe_path)
         self.assertTrue(recipe_imports)
@@ -82,7 +82,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 not imported.startswith("branespace.")
                 or imported.startswith("branespace.kernel.domain.")
                 or imports_forbidden_prefix(
-                    imported, ("branespace.app.runtime.agent_run_worker_context",)
+                    imported, ("branespace.app.runtime.agent_worker.context",)
                 )
                 for imported in imported_module_names(context_path)
             )
@@ -137,7 +137,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(semantic_handler_calls[0].keywords, [])
 
-        from branespace.app.runtime.agent_run_worker_protocol import _LAUNCH_FIELDS
+        from branespace.app.runtime.agent_worker.protocol import _LAUNCH_FIELDS
 
         self.assertEqual(
             _LAUNCH_FIELDS
@@ -240,23 +240,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_runtime_paths = {
             # ADR-122 admits its verified snapshot loader and only the exact
             # dedicated supervisor runtime-process symbol owners under app/runtime.
-            Path("app/runtime/plugin_runtime_snapshot_imports.py"),
-            Path("app/runtime/computer_supervisor.py"),
-            Path("app/runtime/computer_supervisor_process.py"),
-            Path("app/runtime/computer_supervisor_proxy.py"),
-            Path("app/runtime/computer_supervisor_worker.py"),
+            Path("app/runtime/plugins/snapshot_imports.py"),
+            Path("app/runtime/computer/supervisor.py"),
+            Path("app/runtime/computer/process.py"),
+            Path("app/runtime/computer/proxy.py"),
+            Path("app/runtime/computer/worker.py"),
             # ADR-123 admits only this closed, profile-specific worker bootstrap.
-            Path("app/runtime/agent_run_worker.py"),
-            Path("app/runtime/agent_run_worker_evidence.py"),
-            Path("app/runtime/agent_run_worker_process.py"),
-            Path("app/runtime/agent_run_worker_protocol.py"),
-            Path("app/runtime/agent_run_worker_recipe.py"),
+            Path("app/runtime/agent_worker/session.py"),
+            Path("app/runtime/agent_worker/evidence.py"),
+            Path("app/runtime/agent_worker/process.py"),
+            Path("app/runtime/agent_worker/protocol.py"),
+            Path("app/runtime/agent_worker/recipe.py"),
         }
         allowed_subprocess_paths = {
             # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
-            Path("app/runtime/web_shell_supervisor.py"),
+            Path("app/runtime/web_shell/supervisor.py"),
             # ADR-160: bounded old-owner liveness evidence before credential closure.
-            Path("app/runtime/oauth_writer_owner.py"),
+            Path("app/runtime/oauth/writer_owner.py"),
         }
         offenders = []
 
@@ -387,8 +387,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_source_activation_and_activated_contract_paths_do_not_runtime_load(self) -> None:
         inert_paths = (
-            PACKAGE_ROOT / "app" / "runtime" / "plugin_manifest_io.py",
-            PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
+            PACKAGE_ROOT / "app" / "runtime" / "plugins/manifest_io.py",
+            PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py",
             PACKAGE_ROOT / "app/services/plugin_management/lifecycle/commands.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
@@ -516,7 +516,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_plugin_source_discovery_only_checks_migration_file_presence(self) -> None:
-        source_path = PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py"
+        source_path = PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py"
         forbidden_imports = (
             "importlib",
             "runpy",

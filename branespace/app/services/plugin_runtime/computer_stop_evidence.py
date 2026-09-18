@@ -5,10 +5,10 @@ from __future__ import annotations
 from threading import RLock
 from typing import Any, NoReturn
 
-from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
-from branespace.app.runtime.computer_supervisor_close_evidence import (
+from branespace.app.runtime.computer.close_evidence import (
     _ComputerProviderSupervisorManagerCloseEvidence,
 )
+from branespace.app.runtime.computer.supervisor import ComputerProviderSupervisorManager
 
 from .computer_mount_state import (
     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,

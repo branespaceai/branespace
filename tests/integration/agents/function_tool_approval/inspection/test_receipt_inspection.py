@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agent_runs.function_tools.receipts import (
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,

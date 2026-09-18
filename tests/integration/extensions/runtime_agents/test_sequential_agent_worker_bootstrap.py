@@ -7,14 +7,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from branespace.app.runtime.agent_run_worker import (
+from branespace.app.runtime.agent_worker.recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.runtime.agent_run_worker_recipe import (
-    AgentRunSequentialWorkerLaunchRecipe,
-)
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (

@@ -8,13 +8,13 @@ from types import MappingProxyType
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime import agent_run_worker_semantic_protocol as semantic_protocol
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker import semantic_protocol
+from branespace.app.runtime.agent_worker.protocol import (
     _MAX_SEMANTIC_FRAME_BYTES,
     _AgentRunSequentialWorkerIdentity,
     _send_frame,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
     _AgentRunSequentialWorkerOperationRequest,
     _AgentRunSequentialWorkerOperationResult,

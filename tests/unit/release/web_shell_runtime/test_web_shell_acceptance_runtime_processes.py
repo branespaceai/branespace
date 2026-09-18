@@ -19,7 +19,7 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
                 b"101\n102\n",
                 (
                     b"101 99 101 /installed/python -I -B -m "
-                    b"branespace.app.runtime.web_shell_supervisor --core-child --home /private\n"
+                    b"branespace.app.runtime.web_shell.supervisor --core-child --home /private\n"
                 ),
                 (
                     b"102 99 102 /installed/python -I -S -B -c import runpy,sys;"
@@ -52,7 +52,7 @@ class InstalledWebShellProcessCustodyTests(unittest.TestCase):
                     b"101\n102\n",
                     (
                         b"101 99 101 /installed/python -I -B -m "
-                        b"branespace.app.runtime.web_shell_supervisor --core-child\n"
+                        b"branespace.app.runtime.web_shell.supervisor --core-child\n"
                     ),
                     b"102 99 102 /usr/bin/foreign-worker --destructive-target\n",
                 ),

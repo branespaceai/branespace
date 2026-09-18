@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from branespace.app.runtime import oauth_metadata_http as http
+from branespace.app.runtime.oauth import metadata_http as http
 from branespace.app.services.authorizations.token_custody import (
     OAuthTokenCustody,
     OAuthTokenCustodyUnavailable,

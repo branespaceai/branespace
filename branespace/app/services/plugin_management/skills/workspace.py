@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
-from branespace.app.runtime.plugin_runtime_artifact_filesystem import (
+from branespace.app.runtime.plugins.artifact_filesystem import (
     PluginRuntimeArtifactError,
     _open_directory_chain,
 )

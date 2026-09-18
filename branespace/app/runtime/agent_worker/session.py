@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NoReturn, final
 from uuid import uuid4
 
-from branespace.app.runtime.agent_run_worker_evidence import (
+from branespace.app.runtime.agent_worker.evidence import (
     _EVIDENCE_CREATION_GUARD,
     _AgentRunSequentialWorkerCleanTerminationEvidence,
     _AgentRunSequentialWorkerLaunchCleanupEvidence,
@@ -23,10 +23,10 @@ from branespace.app.runtime.agent_run_worker_evidence import (
     _launch_cleanup_evidence_for,
     _require_launch_cleanup_evidence,
 )
-from branespace.app.runtime.agent_run_worker_evidence import (
+from branespace.app.runtime.agent_worker.evidence import (
     _require_agent_run_sequential_worker_launch_cleanup_evidence as _require_launch_cleanup_evidence_for_recipe,
 )
-from branespace.app.runtime.agent_run_worker_host_protocol import (
+from branespace.app.runtime.agent_worker.host_protocol import (
     _admit_operation_request,
     _AgentRunSequentialWorkerDeferredResult,
     _AgentRunSequentialWorkerHostCallbacks,
@@ -34,10 +34,10 @@ from branespace.app.runtime.agent_run_worker_host_protocol import (
     _dispatch_host_operation,
     _validate_and_record_operation_result,
 )
-from branespace.app.runtime.agent_run_worker_host_protocol import (
+from branespace.app.runtime.agent_worker.host_protocol import (
     _send_callback_result_in_delivery_window as _send_host_callback_result,
 )
-from branespace.app.runtime.agent_run_worker_protocol import (
+from branespace.app.runtime.agent_worker.protocol import (
     _GRACEFUL_CLOSE_SECONDS,
     _HANDSHAKE_MAX_WAIT_NS,
     _TERMINATION_GRACE_SECONDS,
@@ -50,17 +50,17 @@ from branespace.app.runtime.agent_run_worker_protocol import (
     _send_close,
     _send_launch,
 )
-from branespace.app.runtime.agent_run_worker_recipe import (
+from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.runtime.agent_run_worker_response_construction import (  # noqa: F401
+from branespace.app.runtime.agent_worker.response_construction import (  # noqa: F401
     _RESPONSE_CONSTRUCTION_WORKER_HANDOFF_UNAVAILABLE,
     _AgentRunSequentialWorkerResponseConstructionHandoff,
     _launch_agent_run_sequential_worker_into_response_construction_handoff,
     _open_agent_run_sequential_worker_response_construction_handoff,
     _retry_agent_run_sequential_worker_response_construction_cleanup,
 )
-from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+from branespace.app.runtime.agent_worker.semantic_protocol import (
     _FINAL_RESULT_KIND,
     _OPERATION_REQUEST_KIND,
     _WORKER_FAILURE_KIND,
@@ -77,7 +77,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
 )
 
 __all__: tuple[str, ...] = ()
-_WORKER_MODULE = "branespace.app.runtime.agent_run_worker_process"
+_WORKER_MODULE = "branespace.app.runtime.agent_worker.process"
 
 
 class AgentRunSequentialWorkerUnavailableError(RuntimeError):

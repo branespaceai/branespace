@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
 from branespace.app.services.plugin_runtime.runtime_loading import (

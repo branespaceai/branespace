@@ -5,8 +5,8 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
-from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
 from branespace.app.services.plugin_runtime.contribution_publication import (
@@ -151,9 +151,7 @@ class RelevanceProviderRouteSupportTests(unittest.TestCase):
             RelevanceProviderRuntimeFacetValidationError,
             "cannot carry a connection type",
         ):
-            RelevanceProviderRouteSupport(
-                **(base | {"connection_type_id": "fixture.relevance"})
-            )
+            RelevanceProviderRouteSupport(**(base | {"connection_type_id": "fixture.relevance"}))
 
         host_local = RelevanceProviderRouteSupport(
             **(
@@ -604,9 +602,7 @@ def activated_fixture(
                         "risk_class": "high",
                         "contract_references": [
                             {
-                                "steward_plugin_id": (
-                                    RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID
-                                ),
+                                "steward_plugin_id": (RELEVANCE_QUERY_CONTRACT_STEWARD_PLUGIN_ID),
                                 "contract_id": RELEVANCE_QUERY_CONTRACT_ID,
                                 "contract_digest": RELEVANCE_QUERY_CONTRACT_DIGEST,
                             }

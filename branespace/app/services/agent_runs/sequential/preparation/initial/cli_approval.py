@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.computer_execution_terminal import (
+from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInputError,
     ComputerExecutionControllingTerminalUnavailableError,
     open_local_computer_execution_controlling_terminal,

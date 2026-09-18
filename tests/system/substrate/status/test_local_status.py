@@ -6,7 +6,7 @@ from contextlib import closing
 from json import dumps
 from pathlib import Path
 
-from branespace.app.runtime.status import local_kernel_status
+from branespace.app.runtime.inspection.status import local_kernel_status
 from branespace.app.services.plugin_management.lifecycle.commands import activate_plugin
 from branespace.app.services.plugin_runtime import (
     ActiveProviderInspectionResult,

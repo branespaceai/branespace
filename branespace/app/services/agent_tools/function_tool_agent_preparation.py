@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.runtime.agent_run_worker_recipe import AgentRunSequentialWorkerLaunchRecipe
+from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
 from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_exact_model_contract_package,
     _require_source_activation,

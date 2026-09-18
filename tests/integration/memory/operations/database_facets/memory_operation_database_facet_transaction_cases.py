@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
-from branespace.app.runtime.plugin_runtime_artifacts import (
+from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.memory.operation_databases.database_facets import (
