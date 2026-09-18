@@ -24,11 +24,11 @@ from branespace.app.services.agent_sessions.context.operation_workspace import (
 from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-from tests.integration.agents.function_tool_approval import test_remote_worker as tool_worker
-from tests.integration.agents.function_tool_preparation import (
+from tests.integration.agents.function_tool_approval.worker import test_remote_worker as tool_worker
+from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as tool_fixture,
 )
-from tests.integration.agents.function_tools import test_model_moves as tool_model
+from tests.integration.agents.function_tools.execution import test_model_moves as tool_model
 from tests.integration.agents.sessions.test_agent_sessions import (
     CORE_PLUGIN_SOURCE_ROOT,
     configured_service,

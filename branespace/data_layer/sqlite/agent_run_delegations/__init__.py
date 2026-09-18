@@ -6,13 +6,13 @@ from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_appro
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_inspection import (
     SQLiteSequentialComputerOperationInspectionReader,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialInitializationRuntimeStore,
     SQLiteSequentialRunDelegationStore,
     read_sequential_run_delegation,
+)
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
 )
 
 __all__ = (

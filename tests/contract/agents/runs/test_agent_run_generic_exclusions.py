@@ -153,9 +153,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         self.assertFalse(any(fnmatch.fnmatchcase("tests", pattern) for pattern in package_patterns))
         self.assertFalse(
             any(
-                fnmatch.fnmatchcase(
-                    "tests.system.agents.runs.dynamic_agent_callback_proof", pattern
-                )
+                fnmatch.fnmatchcase("tests.system.agents.runs.dynamic_callbacks.proof", pattern)
                 for pattern in package_patterns
             )
         )

@@ -13,7 +13,7 @@ from tests.contract.tools.agent.test_worker_session_v2 import (
     FUNCTION_TOOLS_PROFILE,
     function_session_binding,
 )
-from tests.integration.agents.runs.test_sequential_agent_session_initialization import _binding
+from tests.integration.agents.runs.sequential.execution.test_session_initialization import _binding
 
 
 def _metadata(binding):

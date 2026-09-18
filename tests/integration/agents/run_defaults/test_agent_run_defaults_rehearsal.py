@@ -18,12 +18,12 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from tests.integration.agents.function_tool_preparation import test_profile_preparation as fixture
-from tests.integration.agents.function_tools.test_http_presets import (
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
+from tests.integration.agents.function_tools.profiles.test_http_presets import (
     AUTHORIZATION,
     services,
 )
-from tests.integration.agents.function_tools.test_http_presets import (
+from tests.integration.agents.function_tools.profiles.test_http_presets import (
     PATH as PROFILE_PATH,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier

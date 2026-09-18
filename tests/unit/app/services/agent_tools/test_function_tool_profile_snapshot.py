@@ -213,7 +213,7 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
         from branespace.app.services.agent_tools.function_tool_profile_preparation import (
             prepare_function_tool_profile,
         )
-        from tests.integration.agents.function_tool_preparation.test_profile_preparation import (
+        from tests.integration.agents.function_tool_preparation.profiles.test_preparation import (
             FunctionToolProfilePreparationTests,
         )
 

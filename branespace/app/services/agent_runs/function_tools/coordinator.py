@@ -106,11 +106,11 @@ from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore

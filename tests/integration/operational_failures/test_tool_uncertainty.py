@@ -21,7 +21,9 @@ from branespace.app.services.operational_failures.uncertainty import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.kernel.domain.substrate.branes import RelationTargetType
-from tests.integration.agents.function_tools import test_remote_execution as remote_fixtures
+from tests.integration.agents.function_tools.execution import (
+    test_remote as remote_fixtures,
+)
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 

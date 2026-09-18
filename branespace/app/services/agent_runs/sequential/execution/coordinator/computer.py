@@ -37,11 +37,11 @@ from branespace.app.services.agent_runs.sequential.http.owner.coordinator_hooks 
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore

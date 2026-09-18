@@ -1,0 +1,518 @@
+"""Published configuration stays fixed while canonical runtime eligibility remains live."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import unittest
+from collections import Counter
+from contextlib import contextmanager
+from unittest.mock import patch
+
+from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
+from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+    RuntimeArtifactModuleLoader,
+)
+from branespace.app.services.agent_tools import (
+    function_tool_model_preparation as model_module,
+)
+from branespace.app.services.agent_tools import (
+    function_tool_profile_preparation as profile_module,
+)
+from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    FunctionToolProfileUnavailable,
+    prepare_function_tool_profile,
+)
+from branespace.app.services.agent_tools.provider_options import resolve_agent_tool_provider_option
+from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.app.services.plugin_runtime import (
+    ModelProviderOptionsResolverReference,
+    PluginRuntimeLoadState,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+    runtime_loading,
+)
+from branespace.app.services.plugin_runtime.agent_tool_facets import (
+    AgentToolProviderOptionsResolverReference,
+)
+from branespace.app.services.plugin_runtime.health import (
+    RUNTIME_SOURCE_UNCERTAIN_REASON,
+    runtime_admission_unavailable_reason,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.tools.web_search import (
+    WEB_SEARCH_CONTRACT_DIGEST,
+    WEB_SEARCH_CONTRACT_ID,
+)
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
+from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
+from tests.support.extensions.contract_sidecars import base_manifest_data
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tools.repository.repository_paths import REPOSITORY_ROOT
+
+
+class FunctionToolRuntimeObservationTests(unittest.TestCase):
+    def harness(self, *, native=True):
+        return fixture.FunctionToolProfilePreparationTests.harness(self, native=native)
+
+    def arguments(self, harness):
+        return fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
+
+    @contextmanager
+    def without_runtime_registration(self):
+        # These fixture callbacks need no lazy imports. Other providers may
+        # legitimately import verified helpers inside an admitted callback.
+        with (
+            patch.object(
+                RuntimeArtifactModuleLoader,
+                "exec_module",
+                side_effect=AssertionError("Currentness imported plugin code"),
+            ) as imported,
+            patch.object(
+                runtime_loading,
+                "run_runtime_entrypoint",
+                side_effect=AssertionError("Currentness ran plugin registration"),
+            ) as registered,
+        ):
+            try:
+                yield
+            finally:
+                imported.assert_not_called()
+                registered.assert_not_called()
+
+    def test_cold_options_compile_once_while_direct_inspection_remains_live(self):
+        harness = self.harness()
+        runtime = harness.mounted.loading_result
+        before = harness.events.list_events()
+        native_query = AgentToolProviderOptionsResolverReference.resolve
+        model_query = ModelProviderOptionsResolverReference.resolve
+        native_queries, model_queries = [], []
+
+        def native_options(resolver, query, context):
+            self.assertTrue(
+                any(
+                    resolver.resolver is item.resolver
+                    and (
+                        resolver.provider_id,
+                        resolver.provider_plugin_id,
+                        resolver.capability_name,
+                    )
+                    == (item.provider_id, item.provider_plugin_id, item.capability_name)
+                    for item in runtime.agent_tool_provider_option_resolvers
+                )
+            )
+            native_queries.append(resolver.capability_name)
+            return native_query(resolver, query, context)
+
+        def model_options(resolver, query, context):
+            self.assertTrue(
+                any(
+                    resolver.resolver is item.resolver
+                    and (
+                        resolver.provider_id,
+                        resolver.provider_plugin_id,
+                        resolver.capability_name,
+                    )
+                    == (item.provider_id, item.provider_plugin_id, item.capability_name)
+                    for item in runtime.model_provider_option_resolvers
+                )
+            )
+            model_queries.append(resolver.provider_id)
+            return model_query(resolver, query, context)
+
+        with (
+            self.without_runtime_registration(),
+            patch.object(AgentToolProviderOptionsResolverReference, "resolve", new=native_options),
+            patch.object(ModelProviderOptionsResolverReference, "resolve", new=model_options),
+        ):
+            prepared = prepare_function_tool_profile(**self.arguments(harness))
+            self.assertIs(prepared.agent.generation, runtime)
+            first_model_queries = len(model_queries)
+            self.assertGreater(first_model_queries, 0)
+            prepared.require_current()
+            self.assertEqual(len(model_queries), first_model_queries)
+            self.assertEqual(Counter(native_queries), {"image.generate": 1, "web.search": 1})
+            harness.native_control.write_text("unavailable")
+            direct_options = dict(
+                home=harness.home,
+                plugin_source_roots=(harness.root,),
+                mounted_runtime=harness.mounted,
+                capability_name="image.generate",
+                provider_id="ai.fixture.native.image_generate",
+                provider_plugin_id="ai.fixture.native",
+                model_id="fixture.native",
+            )
+            try:
+                prepared.require_current()
+                self.assertEqual(len(model_queries), first_model_queries)
+                self.assertEqual(Counter(native_queries), {"image.generate": 1, "web.search": 1})
+                self.assertIsNone(resolve_agent_tool_provider_option(**direct_options))
+            finally:
+                harness.native_control.write_text("available")
+            self.assertIsNotNone(resolve_agent_tool_provider_option(**direct_options))
+            self.assertEqual(Counter(native_queries), {"image.generate": 3, "web.search": 1})
+            prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_retained_profile_checks_reuse_configuration_without_model_callbacks(self):
+        harness = self.harness(native=False)
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        retained_model = prepared.agent.model
+        before = harness.events.list_events()
+        with (
+            patch.object(
+                profile_module, "_prepare", side_effect=AssertionError("Profile rebuilt")
+            ) as rebuilt,
+            patch.object(
+                model_module,
+                "resolve_model_provider_option",
+                side_effect=AssertionError("Model options rerun"),
+            ) as options,
+        ):
+            prepared.require_current()
+            prepared.require_current()
+            rebuilt.assert_not_called()
+            options.assert_not_called()
+        with patch.object(
+            model_module,
+            "resolve_model_provider_option",
+            side_effect=AssertionError("Warm acquisition reran model options"),
+        ) as options:
+            current = prepare_function_tool_profile(**self.arguments(harness))
+            options.assert_not_called()
+        self.assertIs(prepared.agent.model, retained_model)
+        self.assertEqual(current.agent.model, retained_model)
+        self.assertIsNot(current.agent.model, retained_model)
+        self.assertIsNot(
+            current.agent.model.authority_scope.payload, retained_model.authority_scope.payload
+        )
+        self.assertIsNot(current.agent.model.binding_context, retained_model.binding_context)
+        self.assertIs(current.agent.model.handler, retained_model.handler)
+        self.assertIsNone(prepared.image_generation)
+        self.assertIsNone(prepared.web_search)
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_next_checkpoint_detects_disabled_native_plugin(self):
+        harness = self.harness()
+        before = harness.events.list_events()
+        with self.without_runtime_registration():
+            prepared = prepare_function_tool_profile(**self.arguments(harness))
+            self.assertIsNotNone(prepared.image_generation)
+            self.assertIsNotNone(prepared.web_search)
+            self.assertEqual(len(prepared.projections), 1)
+            prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+
+        disable_plugin(
+            home=harness.home,
+            plugin_id="ai.fixture.native",
+            plugin_source_roots=(harness.root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        with self.without_runtime_registration(), self.assertRaises(FunctionToolProfileUnavailable):
+            prepared.require_current()
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_native_disable_during_cold_option_callback_prevents_publication(self):
+        harness = self.harness()
+        original = AgentToolProviderOptionsResolverReference.resolve
+        disabled = []
+
+        def disable_after_options(resolver, query, context):
+            result = original(resolver, query, context)
+            if resolver.provider_id == "ai.fixture.native.image_generate" and not disabled:
+                disable_plugin(
+                    home=harness.home,
+                    plugin_id="ai.fixture.native",
+                    plugin_source_roots=(harness.root,),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                disabled.append(resolver.provider_id)
+            return result
+
+        with (
+            self.without_runtime_registration(),
+            patch.object(
+                AgentToolProviderOptionsResolverReference, "resolve", new=disable_after_options
+            ),
+            self.assertRaises(FunctionToolProfileUnavailable),
+        ):
+            prepare_function_tool_profile(**self.arguments(harness))
+        self.assertEqual(disabled, ["ai.fixture.native.image_generate"])
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_forged_retained_binding_cannot_change_the_immutable_configuration(self):
+        harness = self.harness()
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        before = harness.events.list_events()
+        binding = prepared.agent.model.binding_context
+        original_digest = binding.binding_digest
+        try:
+            # Explicit consumer forgery, not a settings update: this frozen
+            # dataclass still has an accessible instance dictionary.
+            binding.__dict__["binding_digest"] = "sha256:" + "0" * 64
+            with (
+                self.without_runtime_registration(),
+                patch.object(
+                    AgentToolProviderOptionsResolverReference,
+                    "resolve",
+                    side_effect=AssertionError("Warm checks invoked options"),
+                ) as options,
+            ):
+                with self.assertRaises(FunctionToolProfileUnavailable):
+                    prepared.require_current()
+                current = prepare_function_tool_profile(**self.arguments(harness))
+                self.assertEqual(
+                    current.agent.model.binding_context.binding_digest, original_digest
+                )
+                self.assertIsNot(current.agent.model.binding_context, binding)
+                current.require_current()
+                options.assert_not_called()
+        finally:
+            binding.__dict__["binding_digest"] = original_digest
+        prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_new_loading_rejects_source_collision_while_published_route_stays_current(self):
+        harness = self.harness()
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        manifest = base_manifest_data(
+            plugin_id="ai.fixture.unselected_collision",
+            plugin_type="feature",
+            entrypoints={},
+            capabilities={"provides": [], "requires": []},
+        )
+        for name in ("unselected-first", "unselected-second"):
+            folder = harness.root / name
+            folder.mkdir()
+            (folder / "plugin.json").write_text(json.dumps(manifest))
+        before = harness.events.list_events()
+        with self.without_runtime_registration():
+            prepared.require_current()
+        replacement = load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        )
+        self.assertEqual(replacement.source_conflict_count, 1)
+        self.assertEqual(
+            runtime_admission_unavailable_reason(replacement, caller_plugin_id=None),
+            RUNTIME_SOURCE_UNCERTAIN_REASON,
+        )
+        prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_changed_source_and_staged_bytes_preserve_publication_but_new_loading_rejects(self):
+        harness = self.harness()
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        before = harness.events.list_events()
+        manifest_path = harness.root / "ai.fixture.native" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text())
+        package_path = harness.root / "core.tools" / "plugin.json"
+        package = json.loads(package_path.read_text())
+        selected = next(
+            item
+            for item in package["capabilities"]["contracts"]
+            if item["contract_id"] == "image.generate.v2"
+        )
+        selected["semantic_profile"]["document"] += "\nChanged fixture contract."
+        stage = verify_plugin_runtime_artifact_stage(
+            app_home=harness.home,
+            plugin_id="ai.fixture.native",
+            runtime_artifact_revision=prepared.image_generation.resolved.activation.runtime_artifact_revision,
+        )
+        executed = harness.home / "tampered-runtime-executed"
+        tampered_runtime = (
+            "from pathlib import Path\n"
+            f"Path({str(executed)!r}).write_text('executed')\n"
+            "raise RuntimeError('changed fixture')\n"
+        ).encode()
+        for kind, path, replacement in (
+            ("manifest", manifest_path, json.dumps(manifest | {"name": "Changed source"}).encode()),
+            ("package", package_path, json.dumps(package).encode()),
+            (
+                "artifact",
+                stage.root_path / "runtime.py",
+                tampered_runtime,
+            ),
+        ):
+            original, mode = path.read_bytes(), path.stat().st_mode & 0o777
+            with self.subTest(kind=kind):
+                try:
+                    path.chmod(0o600)
+                    path.write_bytes(replacement)
+                    path.chmod(mode)
+                    with self.without_runtime_registration():
+                        prepared.require_current()
+                    replacement_runtime = load_plugin_runtime_providers(
+                        home=harness.home, plugin_source_roots=(harness.root,)
+                    )
+                    selected_plugin = (
+                        "ai.branespace.core.tools" if kind == "package" else "ai.fixture.native"
+                    )
+                    selected_result = next(
+                        item
+                        for item in replacement_runtime.plugin_results
+                        if item.plugin_id == selected_plugin
+                    )
+                    self.assertIs(
+                        selected_result.state,
+                        PluginRuntimeLoadState.FAILED_IMPORT
+                        if kind == "artifact"
+                        else PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                    )
+                    self.assertFalse(executed.exists(), "New loading executed unverified bytes")
+                    prepared.require_current()
+                finally:
+                    path.chmod(0o600)
+                    path.write_bytes(original)
+                    path.chmod(mode)
+        with self.without_runtime_registration():
+            prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_malformed_new_source_blocks_new_admission_without_changing_publication(self):
+        harness = self.harness()
+        prepared = prepare_function_tool_profile(**self.arguments(harness))
+        folder = harness.root / "unselected-malformed"
+        folder.mkdir()
+        (folder / "plugin.json").write_text("{not valid JSON")
+        before = harness.events.list_events()
+        with self.without_runtime_registration():
+            prepared.require_current()
+        replacement = load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        )
+        self.assertEqual(replacement.source_error_count, 1)
+        self.assertEqual(
+            runtime_admission_unavailable_reason(replacement, caller_plugin_id=None),
+            RUNTIME_SOURCE_UNCERTAIN_REASON,
+        )
+        prepared.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_unrelated_failed_registration_does_not_disable_valid_mounted_route(self):
+        harness = self.harness()
+        plugin_id = "ai.fixture.unrelated_invalid"
+        manifest = base_manifest_data(
+            plugin_id=plugin_id,
+            plugin_type="provider",
+            entrypoints={"python": "runtime:register"},
+            capabilities={"provides": [], "requires": []},
+        )
+        manifest["runtime_artifacts"] = ["runtime.py"]
+        options_fixture._install(
+            harness.root,
+            harness.home,
+            plugin_id,
+            manifest,
+            "def register(context):\n    raise ValueError('invalid fixture registration')\n",
+        )
+        asyncio.run(harness.mounted.stop())
+        runtime = load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        )
+        failures = tuple(item for item in runtime.plugin_results if item.plugin_id == plugin_id)
+        self.assertEqual(len(failures), 1)
+        self.assertIs(failures[0].state, PluginRuntimeLoadState.FAILED_ENTRYPOINT)
+        harness.mounted = mount_plugin_runtime(
+            home=harness.home, source_roots=(harness.root,), loading_result=runtime
+        )
+        before = harness.events.list_events()
+        with self.without_runtime_registration():
+            prepared = prepare_function_tool_profile(**self.arguments(harness))
+            prepared.require_current()
+        self.assertIs(prepared.agent.generation, runtime)
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_mounted_registration_capture_is_not_replaced_by_a_new_unpublished_runtime(self):
+        harness = self.harness(native=False)
+        shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.tools", harness.root / "core.tools")
+        install_enable_activate_plugin(harness.home, "ai.branespace.core.tools", harness.root)
+        plugin_id, provider_id = "ai.fixture.captured_native", "ai.fixture.captured_native.search"
+        claim = {
+            "steward_plugin_id": "ai.branespace.core.tools",
+            "contract_id": WEB_SEARCH_CONTRACT_ID,
+            "contract_digest": WEB_SEARCH_CONTRACT_DIGEST,
+        }
+        manifest = base_manifest_data(
+            plugin_id=plugin_id,
+            plugin_type="provider",
+            entrypoints={"python": "runtime:register"},
+            capabilities={
+                "provides": [
+                    {"name": "web.search", "risk_class": "high", "contract_references": [claim]}
+                ],
+                "requires": [],
+            },
+        )
+        manifest["runtime_artifacts"] = ["runtime.py"]
+        control = harness.home / "fixture-registration-class"
+        control.write_text("deterministic_test")
+        options_fixture._install(
+            harness.root,
+            harness.home,
+            plugin_id,
+            manifest,
+            f"""
+from pathlib import Path
+def handler(request, context):
+    raise AssertionError("Preparation cannot invoke the captured native tool")
+def register(context):
+    captured_class = Path({str(control)!r}).read_text()
+    def options(query, operation_context):
+        return {{"schema_id": "agent.tool.provider_options.v1", "schema_version": 1,
+            "provider_id": {provider_id!r}, "provider_plugin_id": {plugin_id!r},
+            "capability_name": "web.search", "options": [{{
+                "model_id": "fixture." + captured_class, "availability": "available"}}]}}
+    context.provide_capability(provider_id={provider_id!r}, capability_name="web.search",
+        risk_class="high", handler=handler)
+    context.declare_provider_contract(provider_id={provider_id!r}, **{claim!r})
+    context.declare_agent_tool_authority(provider_id={provider_id!r}, capability_name="web.search",
+        provider_class=captured_class, data_egress_class="none")
+    context.declare_agent_tool_provider_options(provider_id={provider_id!r},
+        capability_name="web.search", resolver=options)
+""",
+        )
+        fixture.FunctionToolProfilePreparationTests.replace_profile(
+            self,
+            harness,
+            web_search_provider_id=provider_id,
+            web_search_provider_plugin_id=plugin_id,
+            web_search_model_id="fixture.deterministic_test",
+        )
+        asyncio.run(harness.mounted.stop())
+        runtime = load_plugin_runtime_providers(
+            home=harness.home, plugin_source_roots=(harness.root,)
+        )
+        harness.mounted = mount_plugin_runtime(
+            home=harness.home, source_roots=(harness.root,), loading_result=runtime
+        )
+        before = harness.events.list_events()
+        with self.without_runtime_registration():
+            prepared = prepare_function_tool_profile(**self.arguments(harness))
+            control.write_text("local_runtime")
+            prepared.require_current()
+        self.assertIs(prepared.agent.generation, runtime)
+        self.assertEqual(
+            prepared.web_search.resolved.authority.provider_class, "deterministic_test"
+        )
+        self.assertEqual(prepared.web_search.resolved.option.model_id, "fixture.deterministic_test")
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())

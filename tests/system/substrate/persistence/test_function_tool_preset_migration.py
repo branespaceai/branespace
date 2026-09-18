@@ -20,7 +20,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetRecord,
     sequential_preset_snapshot_payload,
 )
-from tests.integration.agents.function_tools import test_saved_presets as fixture
+from tests.integration.agents.function_tools.profiles import test_saved_presets as fixture
 from tests.system.substrate.persistence.test_sequential_composition_preset_v5_migration import (
     COMPUTER_RESOURCE_REFERENCE,
     COMPUTER_SELECTION_ID,

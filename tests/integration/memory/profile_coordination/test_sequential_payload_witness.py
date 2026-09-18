@@ -22,7 +22,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 )
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.integration.agents.function_tool_preparation import (
+from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as remote_fixture,
 )
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent

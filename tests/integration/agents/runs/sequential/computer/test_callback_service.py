@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing, contextmanager
+from pathlib import Path
+from threading import Event as ThreadEvent
+from threading import Lock, Thread
+from unittest.mock import patch
+
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
+    LocalSequentialComputerOperationApprovalPresenter,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
+    SequentialAgentComputerCallback,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.contracts import (
+    SequentialComputerCallbackIdentity,
+    SequentialComputerCallbackPersistence,
+    SequentialComputerCallbackUnavailable,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.facts import (
+    SequentialComputerMoveFacts,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.ledger import (
+    SequentialComputerFactLedgerAdapter,
+)
+from branespace.app.services.agent_runs.sequential.execution.coordinator.computer import (
+    _compose_sequential_computer_callback,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
+    SequentialAgentMoveLifecycleOwner,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+    SQLiteSequentialComputerOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+    sequential_computer_operation_approval_expires_at,
+)
+from branespace.kernel.domain.agents.sequential_contracts import (
+    AgentRunSequentialComputerPlan,
+)
+from branespace.kernel.domain.agents.sequential_run_delegations import (
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    validate_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.services.runtime.service import RuntimeService
+from tests.support.agents.sequential_runtime import sequential_runtime_fixture
+
+_PRIVATE_ARGUMENT = "direct-computer-private-argument-26453761"
+
+
+class _BoundaryClock:
+    def __init__(self, value: str) -> None:
+        self._value = value
+        self._lock = Lock()
+
+    def advance(self, value: str) -> None:
+        with self._lock:
+            self._value = value
+
+    def __call__(self) -> str:
+        with self._lock:
+            return self._value
+
+
+@contextmanager
+def _write_lock_boundary(
+    *,
+    transactions: SQLiteUnitOfWork,
+    database: Path,
+    target_transaction: int,
+    clock: _BoundaryClock,
+    boundary_time: str,
+):
+    original_transaction = transactions.transaction
+    transaction_count = 0
+    errors: list[BaseException] = []
+
+    @contextmanager
+    def boundary_transaction():
+        nonlocal transaction_count
+        transaction_count += 1
+        holder: Thread | None = None
+        if transaction_count == target_transaction:
+            held = ThreadEvent()
+            attempted = ThreadEvent()
+
+            def hold_write_slot() -> None:
+                connection = connect_existing_database(database)
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    held.set()
+                    if not attempted.wait(10.0):
+                        raise AssertionError("computer T1 lock attempt timed out")
+                    clock.advance(boundary_time)
+                    connection.execute("COMMIT")
+                except BaseException as exc:
+                    errors.append(exc)
+                    held.set()
+                finally:
+                    connection.close()
+
+            holder = Thread(target=hold_write_slot)
+            holder.start()
+            if not held.wait(10.0):
+                raise AssertionError("computer T1 lock acquisition timed out")
+            if errors:
+                raise errors[0]
+            attempted.set()
+        try:
+            with original_transaction() as scope:
+                yield scope
+        finally:
+            if holder is not None:
+                holder.join(10.0)
+                if holder.is_alive():
+                    raise AssertionError("computer T1 lock holder did not finish")
+                if errors:
+                    raise errors[0]
+
+    transactions.transaction = boundary_transaction  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        transactions.transaction = original_transaction  # type: ignore[method-assign]
+
+
+class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
+    def test_known_launch_failure_is_one_completed_move_and_deferred_delivery(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=(
+                    "def handle(request, context):\n"
+                    "    return {'schema_version': 1, 'output': []}\n"
+                ),
+            ) as arranged,
+        ):
+            prepared = arranged.custody._claim_execution()
+            claim = prepared.session
+            metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
+            binding = claim.binding.payload
+            computer_plan = AgentRunSequentialComputerPlan(
+                prepared.semantic_input.provider_context["computer_plan"]
+            )
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                runtime_store = SQLiteRuntimeStore(connection)
+                events = SQLiteEventStore(connection)
+                relations = SQLiteRelationStore(connection)
+                transactions = SQLiteUnitOfWork(connection)
+                delegations = SQLiteSequentialRunDelegationStore(
+                    connection,
+                    transactions=transactions,
+                )
+                operations = SQLiteSequentialRunComputerExecutionStore(
+                    connection,
+                    transactions=transactions,
+                )
+                approvals = SQLiteSequentialComputerOperationApprovalStore(
+                    connection,
+                    transactions=transactions,
+                )
+                runtime = RuntimeService(
+                    runtime=runtime_store,
+                    events=events,
+                    transactions=transactions,
+                )
+                branes = BraneRegistryService(
+                    branes=SQLiteBraneStore(connection),
+                    relations=relations,
+                    events=events,
+                    transactions=transactions,
+                )
+                predicate = claim.bind_move_session_predicate(
+                    connection=connection,
+                    transactions=transactions,
+                    currentness=prepared.currentness,
+                )
+                lifecycle = SequentialAgentMoveLifecycleOwner(
+                    job=claim.job,
+                    run=claim.run,
+                    actor_id=metadata["agent_provider_plugin_id"],
+                    runtime_store=runtime_store,
+                    runtime=runtime,
+                    transactions=transactions,
+                    session=predicate,
+                )
+                callback = SequentialAgentComputerCallback(
+                    identity=SequentialComputerCallbackIdentity(
+                        invocation_id=metadata["invocation_id"],
+                        job_id=claim.job.id,
+                        run_id=claim.run.id,
+                        agent_provider_id=binding["agent_provider_id"],
+                        agent_provider_plugin_id=binding["agent_provider_plugin_id"],
+                        binding_digest=claim.binding.digest,
+                        authority_scope_schema_id=claim.authority_scope.payload["schema_id"],
+                        authority_scope_digest=claim.authority_scope.digest,
+                        delegation_id=claim.delegation.delegation_id,
+                        delegation_scope_digest=(claim.delegation.delegation_scope_digest),
+                        computer_binding_digest=claim.binding.computer_binding_digest,
+                        worker_generation_id=prepared.worker.worker_generation_id,
+                        computer_plan=computer_plan,
+                    ),
+                    currentness=prepared.currentness,
+                    persistence=SequentialComputerCallbackPersistence(
+                        transactions=transactions,
+                        delegations=delegations,
+                        approvals=approvals,
+                        operations=operations,
+                        ledger=SequentialComputerFactLedgerAdapter(
+                            transactions=transactions,
+                            events=events,
+                            relation_writer=branes,
+                            relation_store=relations,
+                        ),
+                    ),
+                    lifecycle=lifecycle,
+                    process_gates=prepared.computer_process_gates,
+                )
+
+                deferred = callback.invoke(
+                    {
+                        "schema_version": 1,
+                        "executable": "/bin/printf",
+                        "arguments": ["%s", _PRIVATE_ARGUMENT],
+                        "cwd": "/tmp",
+                    }
+                )
+                delivered = to_json_compatible(deferred.materialize_for_callback_delivery())
+                with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                    deferred.materialize_for_callback_delivery()
+
+                move = callback.terminal_move
+                self.assertIsNotNone(move)
+                assert move is not None
+                self.assertIs(move.state, MoveState.COMPLETED)
+                self.assertEqual(move.move_type, "agent.run.computer_execution.v1")
+                self.assertEqual(
+                    delivered,
+                    {
+                        "schema_id": "agent.run.sequential.computer_callback_result.v1",
+                        "schema_version": 1,
+                        "allowance_ordinal": 1,
+                        "allowance_remaining": 0,
+                        "delegation_state": "exhausted",
+                        "response": {
+                            "schema_version": 1,
+                            "outcome": "launch_failed",
+                        },
+                    },
+                )
+                current = delegations.get(claim.delegation.delegation_id)
+                self.assertIsNotNone(current)
+                assert current is not None
+                self.assertIs(current.state, SequentialRunDelegationState.EXHAUSTED)
+                self.assertEqual(current.allowance_reserved, 1)
+                self.assertEqual(current.next_allowance_ordinal, 2)
+                self.assertIsNone(current.active_operation_id)
+                operation_rows = connection.execute(
+                    """
+                    SELECT state, provider_outcome, allowance_ordinal
+                    FROM agent_run_sequential_computer_operations
+                    WHERE run_id = ?
+                    """,
+                    (claim.run.id,),
+                ).fetchall()
+                self.assertEqual(
+                    [tuple(row) for row in operation_rows],
+                    [("terminal_recorded", "launch_failed", 1)],
+                )
+                self.assertNotIn(_PRIVATE_ARGUMENT, "\n".join(connection.iterdump()))
+                callback.freeze()
+
+    def test_run_delegated_t1_uses_host_time_after_write_lock_wait(self) -> None:
+        self._assert_t1_lock_boundary(
+            approval_requirement="run_delegated",
+            expected_reason="protocol_invalid",
+            expected_failure="computer_delegation_expired",
+        )
+
+    def test_per_operation_t1_uses_host_time_after_write_lock_wait(self) -> None:
+        self._assert_t1_lock_boundary(
+            approval_requirement="per_operation",
+            expected_reason="unavailable",
+            expected_failure="computer_operation_approval_expired",
+        )
+
+    def _assert_t1_lock_boundary(
+        self,
+        *,
+        approval_requirement: str,
+        expected_reason: str,
+        expected_failure: str,
+    ) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=(
+                    "def handle(request, context):\n"
+                    "    return {'schema_version': 1, 'output': []}\n"
+                ),
+                computer_approval_requirement=approval_requirement,
+                delegation_lifetime_seconds=(
+                    600 if approval_requirement == "per_operation" else 300
+                ),
+            ) as arranged,
+        ):
+            prepared = arranged.custody._claim_execution()
+            claim = prepared.session
+            metadata = validate_sequential_agent_run_job_metadata(claim.job.payload)
+            initial_time = claim.delegation.state_changed_at
+            boundary_time = (
+                claim.delegation.scope.expires_at
+                if approval_requirement == "run_delegated"
+                else sequential_computer_operation_approval_expires_at(
+                    issued_at=initial_time,
+                    delegation_expires_at=claim.delegation.scope.expires_at,
+                )
+            )
+            clock = _BoundaryClock(initial_time)
+            with closing(connect_existing_database(database_path(arranged.app_home))) as connection:
+                runtime_store = SQLiteRuntimeStore(connection)
+                events = SQLiteEventStore(connection)
+                relations = SQLiteRelationStore(connection)
+                transactions = SQLiteUnitOfWork(connection)
+                delegations = SQLiteSequentialRunDelegationStore(
+                    connection,
+                    transactions=transactions,
+                )
+                runtime = RuntimeService(
+                    runtime=runtime_store,
+                    events=events,
+                    transactions=transactions,
+                )
+                branes = BraneRegistryService(
+                    branes=SQLiteBraneStore(connection),
+                    relations=relations,
+                    events=events,
+                    transactions=transactions,
+                )
+                predicate = claim.bind_move_session_predicate(
+                    connection=connection,
+                    transactions=transactions,
+                    currentness=prepared.currentness,
+                )
+                lifecycle = SequentialAgentMoveLifecycleOwner(
+                    job=claim.job,
+                    run=claim.run,
+                    actor_id=metadata["agent_provider_plugin_id"],
+                    runtime_store=runtime_store,
+                    runtime=runtime,
+                    transactions=transactions,
+                    session=predicate,
+                )
+                computer = _compose_sequential_computer_callback(
+                    connection=connection,
+                    prepared=prepared,
+                    metadata=metadata,
+                    transactions=transactions,
+                    delegations=delegations,
+                    lifecycle=lifecycle,
+                    events=events,
+                    relations=relations,
+                    branes=branes,
+                )
+                callback = computer.callback
+                callback._timestamp_now = clock
+                assert callback._approval_ceremony is not None
+                callback._approval_ceremony._timestamp_now = clock
+                target_transaction = 1 if approval_requirement == "run_delegated" else 3
+                provider_effect_calls = 0
+
+                def reject_provider_effect(*_args, **_kwargs):
+                    nonlocal provider_effect_calls
+                    provider_effect_calls += 1
+                    raise AssertionError("expired computer T1 dispatched a provider effect")
+
+                with (
+                    _write_lock_boundary(
+                        transactions=transactions,
+                        database=database_path(arranged.app_home),
+                        target_transaction=target_transaction,
+                        clock=clock,
+                        boundary_time=boundary_time,
+                    ),
+                    patch.object(
+                        LocalSequentialComputerOperationApprovalPresenter,
+                        "present",
+                        return_value=True,
+                    ),
+                    patch.object(
+                        SequentialComputerMoveFacts,
+                        "execute_effect",
+                        new=reject_provider_effect,
+                    ),
+                    self.assertRaises(SequentialComputerCallbackUnavailable) as raised,
+                ):
+                    callback.invoke(
+                        {
+                            "schema_version": 1,
+                            "executable": "/bin/printf",
+                            "arguments": ["%s", "must-not-dispatch"],
+                            "cwd": "/tmp",
+                        },
+                        callback_ordinal=(1 if approval_requirement == "per_operation" else None),
+                    )
+
+                self.assertEqual(
+                    (raised.exception.reason_code, raised.exception.failure_code),
+                    (expected_reason, expected_failure),
+                )
+                self.assertEqual(provider_effect_calls, 0)
+                counts = connection.execute(
+                    """
+                    SELECT
+                      (SELECT COUNT(*) FROM moves WHERE run_id = ?),
+                      (SELECT COUNT(*)
+                       FROM agent_run_sequential_computer_operations
+                       WHERE run_id = ?),
+                      (SELECT COUNT(*)
+                       FROM computer_execution_physical_resource_reservations),
+                      (SELECT COUNT(*) FROM events
+                       WHERE event_type = ?)
+                    """,
+                    (
+                        claim.run.id,
+                        claim.run.id,
+                        "kernel.computer.execution.run_delegated.intent_recorded",
+                    ),
+                ).fetchone()
+                self.assertEqual(tuple(counts), (0, 0, 0, 0))
+                delegation = delegations.get(claim.delegation.delegation_id)
+                self.assertIsNotNone(delegation)
+                assert delegation is not None
+                self.assertEqual(delegation.allowance_reserved, 0)
+                self.assertIsNone(delegation.active_operation_id)
+                if approval_requirement == "run_delegated":
+                    self.assertIs(delegation.state, SequentialRunDelegationState.EXPIRED)
+                    self.assertIsNone(computer.approvals.get_nonterminal_for_run(claim.run.id))
+                else:
+                    self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
+                    approval = connection.execute(
+                        """
+                        SELECT state, invalidation_code
+                        FROM agent_run_sequential_computer_operation_approvals
+                        WHERE run_id = ?
+                        """,
+                        (claim.run.id,),
+                    ).fetchone()
+                    self.assertEqual(tuple(approval), ("expired", None))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,483 @@
+"""Actual function-tool worker with a paired synthetic Memory provider."""
+
+import asyncio
+import json
+import shutil
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+from dataclasses import asdict
+from threading import Event
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agent_runs.function_tools.host_session import (
+    FunctionToolWorkerHostSession,
+)
+from branespace.app.services.agent_runs.function_tools.initial_owner import (
+    prepare_function_tool_cli_initial_run,
+)
+from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
+from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+    SequentialMemoryObservation,
+)
+from branespace.app.services.agent_sessions.context.function_tool_context import (
+    prepare_function_tool_cli_turn,
+)
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.submission import (
+    submit_function_tool_cli_turn,
+)
+from branespace.app.services.agent_sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agent_sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_cli_roles,
+)
+from branespace.app.services.plugin_management.settings import replace_plugin_settings
+from branespace.app.services.plugin_runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agents.sequential_composition_presets import (
+    SequentialAgentRunMemoryMode,
+)
+from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+    FunctionToolGrantRequirementResponse,
+)
+from tests.integration.agents.function_tool_approval.worker import (
+    test_remote_worker as remote_worker,
+)
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.integration.agents.function_tool_preparation.profiles import (
+    test_remote_preparation as remote,
+)
+from tests.integration.agents.function_tools.execution import test_model_moves as model
+from tests.support.agents.sequential_runtime import _seed_memory_recall_items
+from tests.support.extensions.mcp_gateway import fault_server, reply
+from tests.support.memory import operation_plan_dependencies as dependencies
+from tests.support.memory import operation_plans as memory
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+from tools.repository.repository_paths import REPOSITORY_ROOT
+
+WORKER = """
+def handle(request, context):
+    base = context.seal_base_blocks(tuple(request['goal']))
+    recalled = context.recall_bound_memory()
+    handles = tuple(item['handle'] for item in recalled['items'])
+    if not handles:
+        raise RuntimeError('synthetic Memory was not recalled')
+    result = context.invoke_bound_tool_model_inference(layout=handles + base, generation={})
+    return {'schema_version': 1, 'output': [{'type': 'text', 'text': result.result.text}]}
+"""
+
+
+def install_memory(harness):
+    root, home = harness.root, harness.home
+    asyncio.run(harness.mounted.stop())
+    shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.memory", root / "core.memory")
+    log = memory._write_provider(
+        root,
+        provider_number=1,
+        with_private_database=True,
+        recall_items=("Synthetic remembered preference.",),
+        synchronous_handlers=True,
+        observe_commits=True,
+    )
+    dependencies._add_model_requirements_to_memory_provider(root, with_retention_settings=True)
+    dependencies._write_provider_plugin(
+        root, provider_call_log_path=home / "embedding-calls", behavior="valid"
+    )
+    dependencies._write_model_provider(root, model_call_log=home / "retention-calls")
+    # The fixture Engine explicitly consumes both unchanged Memory contracts.
+    manifest_path = next(
+        path
+        for path in root.glob("*/plugin.json")
+        if json.loads(path.read_text())["id"] == model.AGENT_PLUGIN
+    )
+    manifest = json.loads(manifest_path.read_text())
+    for role in ("recall", "observe"):
+        manifest["capabilities"]["requires"].append("memory." + role)
+        manifest["capabilities"]["contract_requirements"].append(
+            {"name": "memory." + role, "accepts": [memory._contract_reference(role)]}
+        )
+    manifest_path.write_text(json.dumps(manifest))
+    for plugin_id in (
+        dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID,
+        dependencies.MODEL_PROVIDER_PLUGIN_ID,
+        memory.PROVIDER_ONE_PLUGIN_ID,
+        model.AGENT_PLUGIN,
+    ):
+        install_enable_activate_plugin(home, plugin_id, root)
+    _seed_memory_recall_items(home, ("Synthetic remembered preference.",))
+    runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(root,))
+    replace_plugin_settings(
+        home=home,
+        plugin_source_roots=(root,),
+        plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+        expected_revision=None,
+        command_origin="local.cli",
+        runtime_snapshot=runtime,
+        settings={
+            "retention_target": {
+                "provider_id": dependencies.MODEL_INFER_PROVIDER_ID,
+                "model_id": dependencies.RETENTION_MODEL_ID,
+            },
+            "embedding_target": {
+                "provider_id": dependencies.MODEL_EMBED_PROVIDER_ID,
+                "model_id": dependencies.MODEL_ID,
+            },
+        },
+    )
+    harness.mounted = mount_plugin_runtime(home=home, source_roots=(root,), loading_result=runtime)
+    return log
+
+
+class FunctionToolMemoryTests(unittest.TestCase):
+    def test_complete_snapshot_is_visible_while_memory_observation_is_blocked(self):
+        self._exercise(preview_case="blocked")
+
+    def test_turn_cancellation_after_run_success_suppresses_snapshot_and_publication(self):
+        self._exercise(preview_case="cancel")
+
+    def test_raising_snapshot_observer_does_not_skip_observation_or_publication(self):
+        self._exercise(preview_case="observer_failure")
+
+    def test_oversized_snapshot_keeps_full_final_answer_and_memory_observation(self):
+        self._exercise(preview_case="oversized")
+
+    def test_real_worker_recalls_into_model_then_observes_one_completed_turn(self):
+        self._exercise()
+
+    def test_memory_model_and_mcp_share_one_durable_move_prefix(self):
+        self._exercise(with_remote=True)
+
+    def test_cancel_after_recall_retains_move_and_observes_without_model_egress(self):
+        self._exercise(cancel=True)
+
+    def test_returned_recall_waits_for_its_inflight_cancellation_result(self):
+        self._exercise(cancel=True, wait_for_cancellation=False)
+
+    def _exercise(
+        self, *, with_remote=False, cancel=False, wait_for_cancellation=True, preview_case=None
+    ):
+        source = (
+            remote_worker.WORKER_SOURCE.replace(
+                "    transcript = None",
+                "    memory = context.recall_bound_memory()\n"
+                "    base = tuple(item['handle'] for item in memory['items']) + base\n"
+                "    transcript = None",
+            )
+            if with_remote
+            else WORKER
+        )
+        with patch.object(model, "WORKER_SOURCE", source):
+            if with_remote:
+                create = profile.FunctionToolProfilePreparationTests.harness
+                logs = []
+
+                def memory_harness(test, **kwargs):
+                    selected = create(test, **kwargs)
+                    logs.append(install_memory(selected))
+                    return selected
+
+                with patch.object(
+                    profile.FunctionToolProfilePreparationTests, "harness", memory_harness
+                ):
+                    remote.RemoteFunctionToolPreparationTests.setUp(self, remote_only=True)
+                harness = self.harness
+                memory_log = logs[0]
+            else:
+                harness = profile.FunctionToolProfilePreparationTests.harness(self)
+                memory_log = install_memory(harness)
+        profile.FunctionToolProfilePreparationTests.replace_profile(
+            self,
+            harness,
+            memory_mode=SequentialAgentRunMemoryMode.BOUND,
+            memory_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+            memory_recall_provider_id=memory._provider_id(1, "recall"),
+            memory_observe_provider_id=memory._provider_id(1, "observe"),
+            memory_scope_id="fixture.memory.scope.v1",
+            **({} if with_remote else {"function_tool_bindings": SavedToolBindingSet(())}),
+        )
+        arguments = profile.FunctionToolProfilePreparationTests.arguments(self, harness)
+        if with_remote:
+            arguments["remote_catalog"] = self.catalog
+        roles = self.enterContext(
+            prepare_function_tool_cli_roles(
+                **arguments,
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            )
+        )
+        grants = FunctionToolProfileAuthority(
+            profile=roles.profile, computer=roles.computer, memory=roles.memory
+        )
+        self.addCleanup(grants.close)
+        review = grants.inspect()
+        self.assertEqual(
+            [item.role for item in review.requirements[-2:]],
+            ["memory_retention", "memory_embedding"],
+        )
+        self.assertTrue(
+            all(
+                item.grant.caller_plugin_id == memory.PROVIDER_ONE_PLUGIN_ID
+                for item in review.requirements[-2:]
+            )
+        )
+        for requirement in review.requirements:
+            FunctionToolGrantRequirementResponse.model_validate(asdict(requirement))
+        grants.authorize_all(
+            grant_requirements_snapshot_id=review.grant_requirements_snapshot_id,
+            expected_preset_revision=review.preset_revision,
+            idempotency_key=str(uuid4()),
+            command_origin="local.cli",
+        )
+        service = AgentSessionService(
+            app_home=harness.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
+        )
+        session = service.create_session(
+            command_origin="local.cli",
+            authority_scope=f"app_home:{harness.home}",
+            idempotency_key=str(uuid4()),
+        ).session
+        _, turn = submit_function_tool_cli_turn(
+            service=service,
+            profile=roles.profile,
+            session_id=session.session_id,
+            text_blocks=("Use my saved preference.",),
+            generation_id=str(uuid4()),
+            idempotency_key=str(uuid4()),
+        )
+        _, request, _ = consent.payloads(turn.execution_profile)
+        prepared = prepare_function_tool_cli_turn(
+            profile=roles.profile,
+            computer=roles.computer,
+            memory=roles.memory,
+            claimed=turn,
+            computer_predicates=request["computer_predicates"],
+        )
+        self.addCleanup(prepared.memory_owner.revoke)
+        owner = prepare_function_tool_cli_initial_run(prepared)
+        self.addCleanup(owner.close)
+        with patch(
+            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            return_value=True,
+        ):
+            initialized = owner.present_and_consume()
+        self.assertEqual(initialized.state.value, "initialized")
+        self.addCleanup(initialized.custody.close)
+        controls, cancellations = [], []
+        expected_output = model.PRIVATE_OUTPUT
+        with ExitStack() as effects:
+            preview = None
+            if preview_case is not None:
+                hub = AgentSessionActivityHub()
+                preview = hub.answer_snapshot_publisher_for(
+                    session_id=session.session_id, turn_id=turn.turn_id
+                )
+                if preview_case == "oversized":
+                    expected_output = "complete answer " * 1200
+                    harness.set_response(
+                        {
+                            "schema_version": 1,
+                            "response_kind": "assistant",
+                            "assistant_text": expected_output,
+                            "stop_reason": "complete",
+                        }
+                    )
+                if preview_case == "observer_failure":
+                    effects.enter_context(patch.object(hub, "publish", side_effect=RuntimeError))
+                if preview_case == "cancel":
+                    publish = execution._publish_answer_snapshot
+
+                    def cancel_before_snapshot(*args, **kwargs):
+                        service.cancel_turn(
+                            session_id=session.session_id,
+                            turn_id=turn.turn_id,
+                            command_origin="local.cli",
+                            authority_scope=f"app_home:{harness.home}",
+                            idempotency_key=str(uuid4()),
+                        )
+                        return publish(*args, **kwargs)
+
+                    effects.enter_context(
+                        patch.object(execution, "_publish_answer_snapshot", cancel_before_snapshot)
+                    )
+                if preview_case == "blocked":
+                    entered, release = Event(), Event()
+                    observe = SequentialMemoryObservation.observe_known_terminal
+                    pool = effects.enter_context(ThreadPoolExecutor(max_workers=1))
+
+                    def inspect_pending():
+                        try:
+                            self.assertTrue(entered.wait(15))
+                            items = hub.snapshot(session_id=session.session_id, after_by_turn={})
+                            self.assertEqual(len(items), 1)
+                            self.assertEqual(
+                                tuple(items[0].payload["text_blocks"]), (expected_output,)
+                            )
+                            current = service.get_turn(
+                                session_id=session.session_id, turn_id=turn.turn_id
+                            )
+                            self.assertEqual(current.state, "running")
+                            self.assertIsNone(current.output_message_id)
+                            self.assertEqual(
+                                memory_log.read_text().splitlines(),
+                                ["recall provider call sentinel"],
+                            )
+                        finally:
+                            release.set()
+
+                    inspected_preview = pool.submit(inspect_pending)
+
+                    def blocked_observation(owner, **kwargs):
+                        entered.set()
+                        self.assertTrue(release.wait(15))
+                        return observe(owner, **kwargs)
+
+                    effects.enter_context(
+                        patch.object(
+                            SequentialMemoryObservation,
+                            "observe_known_terminal",
+                            blocked_observation,
+                        )
+                    )
+            if with_remote:
+                self._remote_effects(effects, harness, roles.profile)
+            if cancel:
+                pool = effects.enter_context(ThreadPoolExecutor(max_workers=1))
+                invoke = FunctionToolNativeRoles.invoke_memory
+                if not wait_for_cancellation:
+                    publish = FunctionToolWorkerHostSession.publish_cancellation_result
+
+                    def delayed_publication(host, reservation, result):
+                        # Reproduce an attempt that outlives worker return and
+                        # the old two-second handoff, without changing authority.
+                        time.sleep(2.2)
+                        return publish(host, reservation, result)
+
+                    effects.enter_context(
+                        patch.object(
+                            FunctionToolWorkerHostSession,
+                            "publish_cancellation_result",
+                            delayed_publication,
+                        )
+                    )
+
+                def cancel_after_recall(native, **kwargs):
+                    recalled = invoke(native, **kwargs)
+                    service.cancel_turn(
+                        session_id=session.session_id,
+                        turn_id=turn.turn_id,
+                        command_origin="local.cli",
+                        authority_scope=f"app_home:{harness.home}",
+                        idempotency_key=str(uuid4()),
+                    )
+                    cancellations.append(
+                        pool.submit(controls[0].cancel, reason_code="operator_cancelled")
+                    )
+                    # Finish the independent cancellation attempt while the
+                    # completed Recall result is still held at the host boundary.
+                    if wait_for_cancellation:
+                        cancellations[-1].result(timeout=60)
+                    return recalled
+
+                effects.enter_context(
+                    patch.object(FunctionToolNativeRoles, "invoke_memory", cancel_after_recall)
+                )
+            terminal = execute_function_tool_cli_turn(
+                initialized.custody,
+                live_control_ready=controls.append,
+                answer_snapshot_publisher=preview,
+            )
+            if preview_case == "blocked":
+                inspected_preview.result(timeout=15)
+            elif preview_case is not None:
+                self.assertEqual(hub.snapshot(session_id=session.session_id, after_by_turn={}), ())
+            if cancel:
+                self.assertEqual(len(cancellations), 1)
+                cancellation = cancellations[0].result(timeout=30)
+                self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
+        observed = inspect_function_tool_run(home=harness.home, job_id=terminal.job_id)
+        self.assertEqual(
+            terminal.state.value,
+            "cancelled" if cancel or preview_case == "cancel" else "completed",
+            observed,
+        )
+        self.assertEqual(observed["record"]["move_count"], 1 if cancel else 4 if with_remote else 2)
+        self.assertEqual(
+            memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
+        if cancel:
+            self.assertEqual(harness.requests(), [])
+            self.assertIsNone(terminal.output_message_id)
+        elif preview_case == "cancel":
+            self.assertIsNone(terminal.output_message_id)
+            self.assertEqual(observed["record"]["run_state"], "completed")
+        else:
+            self.assertIn("Synthetic remembered preference.", repr(harness.requests()))
+            self.assertEqual(len(harness.requests()), 2 if with_remote else 1)
+            self.assertEqual(service._turn_view(terminal).output_text_blocks, (expected_output,))
+
+    def _remote_effects(self, effects, harness, selected):
+        binding = selected.record.document.function_tool_bindings.bindings[0]
+        responses = [
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": binding.definition.payload["tool_alias"],
+                    "arguments_json": '{"message":"synthetic Memory and MCP request"}',
+                },
+            },
+            {**remote_worker.FINAL, "assistant_text": model.PRIVATE_OUTPUT},
+        ]
+        invoke = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
+
+        def next_model(host, **kwargs):
+            harness.set_response(responses.pop(0))
+            return invoke(host, **kwargs)
+
+        class Terminal:
+            def present_and_select_exact(self, **_kwargs):
+                return 0
+
+            def present_and_confirm_prepared(self, **_kwargs):
+                return True
+
+        @contextmanager
+        def terminal():
+            yield Terminal()
+
+        effects.enter_context(
+            patch.object(
+                FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", next_model
+            )
+        )
+        effects.enter_context(
+            patch(
+                "branespace.app.services.agent_runs.function_tools.cli_presenter.open_local_computer_execution_controlling_terminal",
+                side_effect=terminal,
+            )
+        )
+        calls = effects.enter_context(
+            fault_server(
+                self.http,
+                lambda body, _: reply(
+                    body, {"content": [{"type": "text", "text": "synthetic MCP answer"}]}
+                ),
+            )
+        )
+        effects.callback(lambda: self.assertEqual(len(calls), 1))

@@ -307,13 +307,13 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         )
         from branespace.data_layer.sqlite.events.store import SQLiteEventStore
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-        from tests.integration.agents.function_tools.test_oauth_remote_execution import (
+        from tests.integration.agents.function_tools.execution.test_oauth_remote_execution import (
             OAuthRemoteToolExecutionTests,
         )
-        from tests.integration.agents.function_tools.test_remote_execution import (
+        from tests.integration.agents.function_tools.execution.test_remote import (
             RemoteFunctionToolExecutionTests,
         )
-        from tests.integration.agents.function_tools.test_session_authority import (
+        from tests.integration.agents.function_tools.execution.test_session_authority import (
             initialize_session,
         )
         from tests.support.extensions.mcp_gateway import fault_server

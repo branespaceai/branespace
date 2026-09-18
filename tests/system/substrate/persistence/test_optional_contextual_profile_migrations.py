@@ -20,7 +20,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from tests.integration.agents.function_tools.test_saved_presets import document
+from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.system.substrate.persistence import test_database_migrations as fixtures
 from tests.system.substrate.persistence.test_function_tool_session_migration import schema
 from tests.system.substrate.persistence.test_function_tool_turn_migration import add_attachment

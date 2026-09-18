@@ -29,19 +29,19 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agent_runs.sequential.execution_schemas import (
     SequentialRunStartResultResponse,
 )
-from tests.integration.agents.runs.test_sequential_http_routes import (
+from tests.integration.agents.runs.sequential.http.test_routes import (
     AUTHORIZATION as _HTTP_AUTHORIZATION,
 )
-from tests.integration.agents.runs.test_sequential_http_routes import (
+from tests.integration.agents.runs.sequential.http.test_routes import (
     START as _HTTP_START,
 )
-from tests.integration.agents.runs.test_sequential_http_routes import (
+from tests.integration.agents.runs.sequential.http.test_routes import (
     _Endpoint as _HttpEndpoint,
 )
-from tests.integration.agents.runs.test_sequential_http_routes import (
+from tests.integration.agents.runs.sequential.http.test_routes import (
     _prepare_result as _http_prepare_result,
 )
-from tests.integration.agents.runs.test_sequential_http_routes import (
+from tests.integration.agents.runs.sequential.http.test_routes import (
     _Verifier as _HttpVerifier,
 )
 from tests.support.agents.sequential_runtime import sequential_runtime_fixture

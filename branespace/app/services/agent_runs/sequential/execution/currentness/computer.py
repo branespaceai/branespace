@@ -44,7 +44,7 @@ from branespace.app.services.plugin_runtime.mounted_currentness import (
     _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
     SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (

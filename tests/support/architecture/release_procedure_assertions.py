@@ -96,9 +96,9 @@ ZERO_SKIP_CONTROL_TEMPLATES = {
     "cli_control_matrix": (
         "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
         "--expected-tests 15 "
-        "tests.system.agents.runs.test_cli_sequential_agent_run_controls "
-        "tests.system.agents.runs.test_cli_sequential_agent_run_approval "
-        "tests.system.agents.runs.test_cli_sequential_response_construction_runtime."
+        "tests.system.agents.runs.local_access.test_sequential_cli_controls "
+        "tests.system.agents.runs.local_access.test_sequential_cli_approval "
+        "tests.system.agents.runs.response_construction.test_cli_runtime."
         "SequentialResponseConstructionCliRealRuntimeTests."
         "test_public_forkpty_provider_stage_transforms_before_one_stdout_result "
         "tests.system.construction_flows.test_cli_exact_subject_construction"
@@ -106,9 +106,9 @@ ZERO_SKIP_CONTROL_TEMPLATES = {
     "http_control_matrix": (
         "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
         "--expected-tests 12 "
-        "tests.system.agents.runs.test_sequential_http_live_inspection_runtime "
-        "tests.integration.agents.runs.test_sequential_http_routes "
-        "tests.system.agents.runs.test_sequential_response_construction_public_http_runtime."
+        "tests.system.agents.runs.runtime.test_http_live_inspection "
+        "tests.integration.agents.runs.sequential.http.test_routes "
+        "tests.system.agents.runs.response_construction.test_public_http_runtime."
         "SequentialResponseConstructionPublicHttpRuntimeTests."
         "test_prepare_approve_start_duplicate_and_restart_are_real_http"
     ),

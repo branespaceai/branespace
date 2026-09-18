@@ -1,0 +1,272 @@
+"""Atomic initial consumption binds a real turn before any worker or Move."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from contextlib import closing
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.runtime.agent_run_worker import launch_agent_run_sequential_worker
+from branespace.app.services.agent_runs.function_tools.currentness import (
+    FunctionToolRunCurrentness,
+    FunctionToolSessionUnavailable,
+)
+from branespace.app.services.agent_runs.function_tools.initial_authority import (
+    capture_function_tool_initial_authority,
+)
+from branespace.app.services.agent_runs.function_tools.initial_owner import (
+    prepare_function_tool_cli_initial_run,
+)
+from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    FunctionToolInitialConsentUnavailable,
+    prepare_function_tool_initial_consent,
+)
+from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+    _mint_sequential_computer_currentness_from_prepared_resource,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+    read_durable_sequential_run_challenge,
+)
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime import function_tool_run_binding as binding
+from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agent_tools.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from tests.integration.agents.function_tool_preparation.initial_consent import (
+    test_initial_authority as fixture,
+)
+from tools.repository.repository_paths import REPOSITORY_ROOT
+
+
+class FunctionToolTurnBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.f = fixture.FunctionToolInitialAuthorityTests()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.f.owner.authorize(self.f.owner.grants.inspect())
+        self.home = self.f.prepared.profile.home
+        self.sessions = AgentSessionService(
+            app_home=self.home,
+            plugin_source_roots=(REPOSITORY_ROOT / "plugins",),
+        )
+
+    def events(self):
+        return self.f.owner.harness.events.list_events()
+
+    def inspect(self, challenge):
+        return inspect_function_tool_run(home=self.home, job_id=challenge.payload["job_id"])
+
+    def cancel(self):
+        return self.sessions.cancel_turn(
+            session_id=self.f.turn.conversation_id,
+            turn_id=self.f.turn.turn_id,
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+
+    def consume(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        return self.f.consume(approved, authority)
+
+    def test_absent_or_foreign_turn_claims_refuse_read_only_authority_capture(self):
+        before = self.events()
+        original = self.f.prepared.prepare_result.plan.payload
+        for key in ("turn_id", "conversation_id", "accepted_event_id", "claimed_generation_id"):
+            with self.subTest(selector=key):
+                request = json.loads(canonical_json_bytes(original["request"]))
+                request["metadata"]["branespace.conversation_turn.v1"][key] = str(uuid4())
+                prepared = prepare_function_tool_initial_consent(
+                    profile=self.f.prepared.profile,
+                    computer=self.f.prepared.computer,
+                    request=request,
+                    computer_cwd=original["computer_cwd"],
+                    computer_predicates=original["computer_predicates"],
+                )
+                with self.assertRaises(FunctionToolInitialConsentUnavailable):
+                    capture_function_tool_initial_authority(prepared)
+                self.assertEqual(self.events(), before)
+
+    def test_cancellation_after_capture_invalidates_approval_without_a_run(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        self.assertEqual(self.cancel().turn.state, "cancellation_requested")
+        before = self.events()
+        result = self.f.consume(approved, authority)
+        self.assertEqual(result.state, "invalidated")
+        self.assertIsNone(result.custody)
+        self.assertIs(
+            result.invalidated_challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED
+        )
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_binding_projection_failure_rolls_back_root_approval_and_event_together(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        before = self.events()
+        with patch.object(
+            SQLiteAgentSessionTurnStore,
+            "mark_function_tool_run_bound",
+            side_effect=RuntimeError("fixture_write_failure"),
+        ) as write:
+            result = self.f.consume(approved, authority)
+        write.assert_called_once()
+        self.assertEqual(result.state, "unavailable")
+        self.assertIsNone(result.custody)
+        self.assertEqual(self.events(), before)
+        self.assertEqual(
+            read_durable_sequential_run_challenge(
+                app_home=self.home, challenge_id=approved.challenge_id
+            ),
+            approved,
+        )
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            self.assertEqual(
+                SQLiteAgentSessionTurnStore(connection).get(self.f.turn.turn_id), self.f.turn
+            )
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_lost_binding_readback_retains_zero_move_run_and_restart_provenance(self):
+        approved = self.f.approve()
+        authority = capture_function_tool_initial_authority(self.f.prepared)
+        with patch.object(
+            binding,
+            "read_bound_function_tool_turn",
+            side_effect=binding.FunctionToolTurnBindingUnavailable(),
+        ):
+            result = self.f.consume(approved, authority)
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertIsNone(result.custody)
+        consumed = read_durable_sequential_run_challenge(
+            app_home=self.home, challenge_id=approved.challenge_id
+        )
+        self.assertIs(consumed.state, SequentialRunSupervisedChallengeState.CONSUMED)
+        inspection = self.inspect(consumed)
+        self.assertEqual(inspection["classification"], "running")
+        self.assertEqual(inspection["record"]["turn_id"], self.f.turn.turn_id)
+        self.assertEqual(inspection["record"]["move_count"], 0)
+        event = next(
+            event
+            for event in self.events()
+            if event.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
+        )
+        self.assertNotEqual(event.payload["generation_id"], event.payload["host_generation_id"])
+        self.assertEqual(event.payload["generation_id"], self.f.turn.claimed_generation_id)
+        recovered = self.sessions.reconcile_interrupted_turns()
+        self.assertEqual(recovered.outcome_unknown_turn_ids, (self.f.turn.turn_id,))
+        after = self.inspect(consumed)
+        self.assertEqual(after["classification"], "outcome_unknown")
+        self.assertEqual(after["reason_code"], "turn_execution_outcome_unknown")
+        self.assertEqual(after["record"]["turn_id"], self.f.turn.turn_id)
+        self.assertEqual(after["record"]["job_state"], "running")
+        self.assertEqual(after["record"]["run_state"], "running")
+        self.assertEqual(after["record"]["move_count"], 0)
+        self.assertIsNone(after["record"]["quarantined_resource"])
+        before_retry = self.events()
+        self.assertEqual(self.f.consume(approved, authority).state, "unavailable")
+        self.assertEqual(self.events(), before_retry)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_cancellation_after_consumption_refuses_the_managed_launch_claim(self):
+        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
+        self.addCleanup(owner.close)
+        with patch(
+            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            return_value=True,
+        ):
+            initialized = owner.present_and_consume()
+        self.assertEqual(initialized.state.value, "initialized")
+        self.addCleanup(initialized.custody.close)
+        self.assertEqual(initialized.custody._turn.revision, 3)
+        self.cancel()
+        with self.assertRaisesRegex(RuntimeError, "^function_tool_initial_launch_unavailable$"):
+            initialized.custody._claim_for_worker_launch()
+        inspection = self.inspect(initialized.challenge)
+        self.assertEqual(inspection["classification"], "running")
+        self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
+        self.assertEqual(inspection["record"]["move_count"], 0)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_erased_projection_link_cannot_hide_canonical_turn_run_ownership(self):
+        initialized = self.consume()
+        self.assertEqual(initialized.state, "initialized")
+        challenge = initialized.consumed_challenge
+        before = self.events()
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            connection.execute(
+                "UPDATE conversation_agent_turns SET run_id = NULL, job_id = NULL, "
+                "agent_run_invocation_id = NULL WHERE turn_id = ?",
+                (self.f.turn.turn_id,),
+            )
+            connection.commit()
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.inspect(challenge)["classification"], "structural_invalid")
+        with self.assertRaises(binding.FunctionToolTurnBindingUnavailable):
+            binding.read_bound_function_tool_turn(consent=self.f.prepared, challenge=challenge)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_bound_turn_cancellation_revokes_live_model_and_tool_admission(self):
+        owner = prepare_function_tool_cli_initial_run(self.f.prepared)
+        self.addCleanup(owner.close)
+        with patch(
+            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            return_value=True,
+        ):
+            initialized = owner.present_and_consume()
+        self.assertEqual(initialized.state.value, "initialized")
+        self.addCleanup(initialized.custody.close)
+        prepared, _, claim, _ = initialized.custody._claim_for_worker_launch()
+        profile, computer = prepared.profile, prepared.computer
+        worker = launch_agent_run_sequential_worker(
+            app_home=self.home, recipe=profile.agent.worker_recipe
+        )
+        self.addCleanup(worker.terminate)
+        proof = _mint_sequential_computer_currentness_from_prepared_resource(
+            app_home=self.home,
+            plugin_source_roots=profile.source_roots,
+            mounted_runtime=profile.mounted_runtime,
+            prepared_resource=computer._prepared_resource_for_currentness(),
+            run_resource=computer,
+            binding=claim.binding,
+            authority_scope=claim.authority_scope,
+        )
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            live = FunctionToolRunCurrentness(
+                profile=profile,
+                claim=claim,
+                computer_proof=proof,
+                worker=worker,
+                session_id=str(uuid4()),
+                connection=connection,
+                transactions=transactions,
+            )
+            try:
+                self.assertEqual(live._turn, initialized.custody._turn)
+                with transactions.transaction() as scope:
+                    live.read_current_boundary(scope, ())
+                self.cancel()
+                for selected in ((), tuple(tool.binding.digest for tool in profile.remote_tools)):
+                    with (
+                        transactions.transaction() as scope,
+                        self.assertRaises(FunctionToolSessionUnavailable),
+                    ):
+                        live.read_current_boundary(scope, selected)
+                inspection = self.inspect(initialized.challenge)
+                self.assertEqual(inspection["record"]["move_count"], 0)
+                self.assertEqual(inspection["record"]["turn_state"], "cancellation_requested")
+            finally:
+                live.close()
+        self.assertEqual(self.f.owner.harness.requests(), [])

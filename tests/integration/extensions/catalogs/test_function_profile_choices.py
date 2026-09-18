@@ -24,9 +24,9 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     agent_run_sequential_contract_digest,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from tests.integration.agents.function_tools import test_http_presets as http
-from tests.integration.agents.function_tools import test_preset_commands as profiles
-from tests.integration.agents.function_tools import test_tool_options as tools
+from tests.integration.agents.function_tools.profiles import test_http_presets as http
+from tests.integration.agents.function_tools.profiles import test_preset_commands as profiles
+from tests.integration.agents.function_tools.profiles import test_tool_options as tools
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tools.repository.repository_paths import REPOSITORY_ROOT

@@ -18,22 +18,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "tests/integration/agents/function_tool_preparation"
-ceiling = 25
-owner = "ADR-159"
-reason = "Keep finite-read, remembered-consent, native-role, OAuth, constructed publication and public CLI/HTTP worker scenarios in focused modules over shared disposable fixtures."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/integration/agents/function_tools"
-ceiling = 19
-owner = "ADR-159/ADR-160"
-reason = "Keep remembered-consent persistence, scope isolation, actual CLI revocation, and historical evidence checks beside the existing invocation and provider-context tests."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "branespace/app/services/connections"
 ceiling = 19
 owner = "ADR-074/ADR-159/ADR-160"
@@ -162,14 +146,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "tests/integration/agents/runs"
-ceiling = 110
-owner = "ADR-135/ADR-138/ADR-147/ADR-148/ADR-149/ADR-163"
-reason = "Keep composition-preset generations, restart-stable selection, history egress, native authority, Memory child authority, shared acknowledged Move prefixes, and exact terminal-fact proofs as focused modules beside existing sequential Run and response-construction coverage."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "tests/support/agents"
 ceiling = 17
 owner = "ADR-138"
@@ -202,7 +178,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/integration/agents/runs/test_sequential_http_challenge_custody.py"
+path = "tests/integration/agents/runs/sequential/http/test_challenge_custody.py"
 ceiling = 1062
 owner = "ADR-123/ADR-147/ADR-148"
 reason = "Keep the adversarial challenge-custody lifecycle, native-tool reply shapes, shutdown, typed replies, and exact live-control protocol matrix together pending conformance-fixture extraction."
@@ -222,14 +198,6 @@ path = "tests/integration/computer"
 ceiling = 17
 owner = "ADR-123"
 reason = "Keep the delegated-computer shared-reservation persistence proof separate from direct challenge, execution, presentation, and supervision integration suites."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/system/agents/runs"
-ceiling = 36
-owner = "ADR-125"
-reason = "Keep independently runnable ADR-123 worker proofs alongside focused ADR-125 selected-v2 CLI, Memory, operation-fence, command-projection, sink-safety, and public HTTP runtime proofs."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -322,7 +290,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/integration/agents/runs/test_agent_run_strict_model_child.py"
+path = "tests/integration/agents/runs/invocation/test_strict_model_child.py"
 ceiling = 1082
 owner = "ADR-139"
 reason = "Keep strict child-model provenance and currentness, real activity forwarding, and closed provider-failure diagnostic conformance in one matrix pending focused fixture extraction."
@@ -635,7 +603,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/integration/agents/runs/test_sequential_agent_terminalization.py"
+path = "tests/integration/agents/runs/sequential/execution/test_terminalization.py"
 ceiling = 1057
 owner = "ADR-123/ADR-147/ADR-148"
 reason = "Keep aggregate terminalization, delegated model, Memory, computer and native-tool facts, failure precedence, cancellation, and currentness adversarial coverage together pending fixture extraction."
@@ -643,7 +611,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/integration/agents/runs/test_sequential_web_computer_operation_approval.py"
+path = "tests/integration/agents/runs/sequential/computer/test_web_operation_approval.py"
 ceiling = 1098
 owner = "ADR-123"
 reason = "Keep Web approval challenge, exact operation display, decision custody, expiration, restart, cancellation, physical-effect fencing, and terminal projection coverage in one adversarial matrix."

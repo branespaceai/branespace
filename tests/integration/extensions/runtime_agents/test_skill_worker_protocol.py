@@ -8,7 +8,9 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from tests.integration.agents.function_tools.test_worker_custody_protocol import launch_fixture
+from tests.integration.agents.function_tools.execution.test_worker_custody_protocol import (
+    launch_fixture,
+)
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
     RecordingHostCallbacks,
     _semantic_input,

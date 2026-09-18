@@ -10,13 +10,13 @@ from branespace.app.server.features.sequential_agent_run_composition_presets.fun
     AppFunctionToolPresetEndpoint,
 )
 from branespace.app.services.connections import create_connection
-from tests.integration.agents.function_tools import (
+from tests.integration.agents.function_tools.profiles import (
     test_http_presets as profile_http,
 )
-from tests.integration.agents.function_tools import (
+from tests.integration.agents.function_tools.profiles import (
     test_preset_commands as profile_fixture,
 )
-from tests.integration.agents.function_tools import (
+from tests.integration.agents.function_tools.profiles import (
     test_remote_catalog_options as fixture,
 )
 from tests.integration.extensions.mcp_gateway.commands import (

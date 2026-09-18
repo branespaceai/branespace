@@ -1308,3 +1308,117 @@ findings remain zero, and the exact comparison introduces no new finding.
 Both width waves remain uncommitted. No exhaustive Python/Shell suite, live
 provider workflow, release qualification, repin, canonical artifact rebuild or
 push was performed, and no live home was changed.
+
+## Directory-width remediation, third wave
+
+R&D mode. The first two directory-width waves were committed together as
+`1f8b8e8a` (`Reduce directory width across contracts, surfaces, tools and tests`).
+Their 4,144 owned file hashes matched the verified snapshot before that commit.
+This third wave is a separate, uncommitted change against that clean baseline.
+
+### Scope and placement
+
+| Directory | Immediate owned entries, before → after |
+| --- | --- |
+| `tests/integration/agents/runs` | 112 → 6 |
+| `tests/integration/agents/function_tool_preparation` | 40 → 5 |
+| `tests/integration/agents/function_tools` | 22 → 4 |
+| `tests/integration/agents/function_tool_approval` | 17 → 4 |
+| `tests/system/agents/runs` | 37 → 5 |
+| `branespace/data_layer/sqlite/agent_run_delegations` | 17 → 15 |
+
+The test layout follows existing responsibilities: lifecycle, invocation,
+composition, sequential execution, response construction, preparation,
+approval, and public access. The explicit map relocates 223 test/support files
+and two SQLite implementations. Twenty-eight empty Python package markers
+enable ordinary discovery. Redundant basename prefixes are shortened where the
+new directory already names the responsibility; existing imported aliases
+preserve local bindings.
+
+SQLite's sequential computer-operation implementation and inspection-integrity
+helper move into the existing `computer_executions` owner. Both implementation
+files retain their exact bytes, including SQL and event/table identities.
+The existing delegation facade continues to export the same objects. A larger
+four-module move was rejected after cold imports exposed an initialization
+cycle through the delegation store; the two independent modules avoid that
+cycle without new forwarding modules or lazy imports.
+
+The 16-entry conversation service remains visible debt. Its modules form one
+existing owner, and merging its small shared relation helper into an already
+large query implementation would reduce a count without improving cohesion.
+It needs a considered responsibility split in a later slice.
+
+### Compatibility and discovery evidence
+
+The 111 integration-run modules retain 821 test IDs and 116 driver class
+hierarchies. The 76 function-tool modules retain 596 IDs, 111 class hierarchies,
+and 429 fixture bindings. The system grouping retains 203 IDs. These counts
+refer to mapped collection and identity evidence, not execution of every test.
+
+One repository-root lookup changes its parent depth to match the move. Two
+fresh-process module strings follow the exact map. Logical fixture identities
+such as `tests.dynamic_agent_callback*` and their declaration hashes remain
+unchanged. Active release-procedure selectors and their strict test templates
+follow the relocated test modules; procedure IDs and other metadata do not
+change. Historical reports retain the coordinates of their original evidence.
+No compatibility lock, signature, frozen artifact or canonical evidence is
+repinned or regenerated.
+
+### Focused verification
+
+| Check | Result |
+| --- | --- |
+| Integration-run scenarios | 12 pass before/after, 141.113/145.194 s |
+| Function-tool preparation/execution/approval scenarios | 10 pass before/after; after families 52.668/34.620/39.848 s |
+| System scenarios | 7 pass and the same 1 method fails before/after (3 subcases), 44.600/44.801 s |
+| SQLite operation and inspection scenarios | 6 pass before/after, 64.846/67.948 s |
+| Global inventory policy | 2 pass, 3.890 s; exact mapped inventory preserved |
+| All 281 affected Python files | Ruff lint and format checks pass |
+
+Rows may overlap. These are focused conformance checks, not release
+qualification.
+
+The dynamic-callback fresh-process durability method already failed its
+success/failure/running subcases at the committed baseline, reporting
+`dynamic callback inspection invalid.` The after-run comparison preserves
+the same mapped failure identities and full traceback messages; assertions and
+fixtures are not weakened. Previously documented unrelated failures are outside this slice.
+
+A disposable pre-move test wrapper initially selected unittest discovery by
+mistake. It was stopped after 267.890 seconds and is not conformance evidence;
+its partial log is retained. All 4,144 owned source hashes still matched the
+commit afterward. The corrected runner asserted its exact 4/3/3 selections;
+all ten intended baseline scenarios passed. Initial sandbox loopback-bind
+errors were rerun with the required socket access and are not product failures.
+
+The global inventory retains exactly 9,998 tests in 1,077 modules: 214 test
+modules and 1,620 module-prefixed IDs are remapped one for one. Every lane count,
+category, support rule and live exclusion is unchanged. Both inventory-policy
+checks pass. Ruff lint and format checks pass for all 281 affected Python files.
+
+The owned-file comparison accounts for exactly 225 moves, 28 empty package
+markers, 29 stationary consumers and the intended manifest, ledger and report
+changes. No unexpected source addition, deletion or modification is present.
+Only two historical development reports/plans retain old non-Python references;
+active selectors have none.
+
+Four resolved package budgets are removed and four source-size records follow
+moved paths, reducing the ledger from 99 to 95 entries. Ceilings and approval
+metadata are unchanged. The global guard checks 777 owned directories and
+reports 31 width, 27 exception-ledger, nine legacy package-width and 25
+unexcepted source-size errors; these categories overlap. All 81 oversized
+sources remain separate debt. Mixed-directory findings remain zero, and the
+exact mapped comparison introduces no new finding.
+
+Independent challenge compares all 225 moved sources and 28 stationary Python
+consumers against their committed hashes and mapped AST/import identities;
+76 moved files retain their exact bytes. It verifies the 28 inert package
+markers, nine selector inventories, SQLite import closure and facade, and both
+999-line system files. A targeted AST scan of 906 candidate Python files finds
+no stale old imports or module literals. The reviewer also checks all focused
+results, including the unchanged restart failure. No actionable finding remains.
+
+Exact commands, maps, snapshots and logs are indexed in
+`/tmp/branespace-width-wave3/verification.json`. This is focused structural
+conformance evidence. No complete product suite, release qualification,
+dependent-repository repin, canonical artifact rebuild or push was performed.

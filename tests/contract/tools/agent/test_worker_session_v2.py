@@ -46,7 +46,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from tests.integration.agents.runs.test_sequential_agent_session_initialization import (
+from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _scope_seed,
 )

@@ -9,21 +9,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.sqlite.agent_run_delegations.computer_inspection_integrity import (
-    pending_computer_approval_matches_root,
-    sequential_resource_is_quarantined,
-)
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.inspection_prefix_validation import (
     validate_full_prefix_in_bounded_chunks,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.computer_executions.sequential_inspection_integrity import (
+    pending_computer_approval_matches_root,
+    sequential_resource_is_quarantined,
+)
+from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
+    SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.events.store import event_from_row

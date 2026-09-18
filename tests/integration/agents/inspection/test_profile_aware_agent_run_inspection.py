@@ -48,21 +48,21 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from tests.integration.agents.runs.test_sequential_agent_currentness import (
+from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
 )
-from tests.integration.agents.runs.test_sequential_agent_launch_failure_terminalization import (
+from tests.integration.agents.runs.sequential.execution.test_launch_failure_terminalization import (
     _proven_launch_cleanup,
     _ready_runtime_currentness,
 )
-from tests.integration.agents.runs.test_sequential_agent_session_initialization import (
+from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _initialize,
     _initialized_home,
 )
 from tests.support.agents.run_bindings import _profile as _memory_aware_profile
 from tests.support.plugins.lifecycle import initialized_home
-from tests.system.agents.runs.test_agent_run_inspection import (
+from tests.system.agents.runs.runtime.test_inspection import (
     _invoke as _invoke_legacy,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
