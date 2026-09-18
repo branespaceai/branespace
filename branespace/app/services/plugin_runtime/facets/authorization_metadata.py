@@ -7,9 +7,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    connection_type_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA_DIGEST,
     OAUTH_PUBLIC_METADATA_RESULT_SCHEMA_DIGEST,

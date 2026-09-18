@@ -31,8 +31,8 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tests.system.agents.runs.dynamic_callbacks.operation import (

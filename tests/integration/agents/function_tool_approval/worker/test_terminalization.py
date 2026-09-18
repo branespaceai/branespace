@@ -46,8 +46,8 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
 from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.runtime.service import RuntimeService
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,

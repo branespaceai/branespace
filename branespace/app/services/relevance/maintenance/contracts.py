@@ -30,7 +30,7 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.ports.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 

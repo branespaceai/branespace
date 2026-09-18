@@ -12,7 +12,7 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class RuntimeServiceTests(unittest.TestCase):

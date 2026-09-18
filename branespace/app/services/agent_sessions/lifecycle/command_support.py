@@ -79,7 +79,7 @@ from branespace.kernel.ports.transactions import (
     TransactionError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )

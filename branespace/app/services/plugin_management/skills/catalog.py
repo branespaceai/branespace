@@ -17,7 +17,7 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     lifecycle_records_for_home,
 )
 from branespace.kernel.domain.extensions.skills import PluginSkillDeclaration
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
 

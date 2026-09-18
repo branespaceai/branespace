@@ -63,7 +63,7 @@ from branespace.kernel.domain.substrate.connections import (
     ConnectionStatus,
     connection_binding_digest,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )

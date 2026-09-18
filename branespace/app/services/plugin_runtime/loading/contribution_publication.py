@@ -55,11 +55,13 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     CapabilityContractCatalogError,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 from ...relevance.runtime.publication import (
     published_relevance_provider_runtime_facets,

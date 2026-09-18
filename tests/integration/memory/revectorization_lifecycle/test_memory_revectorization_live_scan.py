@@ -34,7 +34,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
     MemoryRevectorizationValidationError,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.authorization import NOW, _digest, _parts
 
 

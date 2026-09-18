@@ -43,7 +43,9 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_SOURCE = PROJECT_ROOT / "plugins" / "core.models"

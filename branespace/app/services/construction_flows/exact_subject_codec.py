@@ -34,7 +34,7 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     json_object_without_duplicate_keys,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractPackage,
 )
 

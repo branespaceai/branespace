@@ -28,12 +28,12 @@ from branespace.kernel.domain.construction_flows.plans import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 
 def _selected_source_records(

@@ -47,7 +47,7 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 MAX_OPTIONS = 256
 MAX_SNAPSHOTS = 16

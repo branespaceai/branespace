@@ -54,7 +54,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestError,
     SourcePluginRecord,
 )

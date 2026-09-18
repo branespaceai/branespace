@@ -82,9 +82,11 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.contract.tools.agent.test_run_approvals import DIGEST, approval_payload
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools.profiles import test_tool_options as fixture

@@ -71,7 +71,7 @@ from branespace.kernel.ports.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .integrity import (
     SequentialTerminalCurrentnessUnavailable,

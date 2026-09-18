@@ -33,11 +33,11 @@ from branespace.data_layer.sqlite.events.profile_preparation_changes import (
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import RuntimeArtifactValidationError
 from branespace.kernel.services.capabilities.provider_contracts import ProviderContractClaim
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 from ..loading.contribution_publication import (
     provider_contract_sidecars_for,

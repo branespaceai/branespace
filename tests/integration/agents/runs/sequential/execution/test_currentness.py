@@ -115,7 +115,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.computer.resources.mounts import (
     _facet,
     _FakeSupervisorManager,

@@ -52,7 +52,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,

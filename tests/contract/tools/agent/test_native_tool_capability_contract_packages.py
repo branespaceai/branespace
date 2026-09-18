@@ -78,7 +78,7 @@ from branespace.kernel.domain.tools.web_search_authority import (
     WebSearchAuthorityValidationError,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.tools.image_generate_v1 import (

@@ -10,7 +10,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     PluginManifestValidationError,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_payload
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
 from tests.contract.extensions.catalogs.manifests.test_plugin_manifests import valid_manifest_data
 
 

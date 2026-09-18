@@ -51,7 +51,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.transactions import TransactionScope
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class ToolInvocationJournalError(RuntimeError):

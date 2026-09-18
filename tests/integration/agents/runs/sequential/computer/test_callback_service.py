@@ -64,7 +64,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 _PRIVATE_ARGUMENT = "direct-computer-private-argument-26453761"

@@ -4,19 +4,19 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     CapabilityContractCatalogDiagnostic,
     CapabilityContractCatalogLimitError,
     DeclaredCapabilityContractCatalog,
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContract,
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginRecord,

@@ -56,7 +56,9 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 PLUGIN_ID = "ai.branespace.fixture.computer_provider"
 PROVIDER_ID = "ai.branespace.fixture.computer_provider.local"

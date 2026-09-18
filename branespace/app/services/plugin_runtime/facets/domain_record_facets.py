@@ -17,7 +17,9 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 from ..loading.dtos import (
     ProviderContractSidecarResult,

@@ -35,7 +35,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (  # noqa: E40
     validate_runtime_artifact_digest,
     validate_runtime_artifact_path,
 )
-from branespace.kernel.services.plugins.activation import (  # noqa: E402
+from branespace.kernel.services.extensions.plugins.activation import (  # noqa: E402
     manifest_contract_digest,
 )
 from tools.compatibility.compatibility_primitives import canonical_json_bytes  # noqa: E402

@@ -14,10 +14,14 @@ from branespace.data_layer.sqlite.events.profile_preparation_changes import (
     ProfilePreparationChangeCursor,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_payload
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginDiscovery,

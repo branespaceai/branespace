@@ -74,7 +74,7 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.ports.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 _DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)

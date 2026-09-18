@@ -22,7 +22,7 @@ from branespace.app.services.plugin_runtime.mounted import mounted_currentness
 from branespace.kernel.domain.agents import sequential_session_metadata as metadata
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
 from tests.support.agents.sequential.runtime import COMPUTER_PLUGIN_ID
 

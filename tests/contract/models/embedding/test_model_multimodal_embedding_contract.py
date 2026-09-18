@@ -44,7 +44,7 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     validate_model_embed_multimodal_response_for_request,
     validate_model_embed_multimodal_response_for_vector_space,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.models import embed_multimodal_v1 as public_contract

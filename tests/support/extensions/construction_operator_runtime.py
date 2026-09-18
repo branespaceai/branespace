@@ -13,7 +13,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT

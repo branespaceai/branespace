@@ -43,7 +43,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,

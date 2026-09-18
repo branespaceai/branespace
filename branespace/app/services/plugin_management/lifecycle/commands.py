@@ -59,7 +59,7 @@ from branespace.kernel.domain.governance.commands import (
     CommandValidationError,
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationError,
     PluginActivationService,
     PluginMigrationPhaseResult,
@@ -69,12 +69,12 @@ from branespace.kernel.services.plugins.activation import (
     preflight_record_for,
     runtime_artifact_revision_changed_for_release,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
     build_activation_preflight_report,
 )
-from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.lifecycle import PluginLifecycleService
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourcePluginDiscovery,
     SourcePluginRecord,

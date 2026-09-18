@@ -7,12 +7,12 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     manifest_contract_digest,
     plugin_is_currently_activated,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
 

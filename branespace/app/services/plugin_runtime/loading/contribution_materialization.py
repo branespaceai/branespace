@@ -23,8 +23,10 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 from ..facets.agent_tool_facets import (
     materialize_function_tool_contributions,

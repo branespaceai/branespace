@@ -54,8 +54,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 __all__: tuple[str, ...] = ()
 _OUTER_PREBINDING_GUARD = object()

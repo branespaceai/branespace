@@ -18,7 +18,7 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1 import (

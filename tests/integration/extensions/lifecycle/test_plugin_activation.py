@@ -22,7 +22,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     ACTIVATION_DECLARATION_CATALOG_CAPACITY_EXCEEDED,
     ACTIVATION_DECLARATION_IDENTITY_DRIFT,
     ACTIVATION_MIGRATION_PHASE_FAILED,
@@ -37,10 +37,10 @@ from branespace.kernel.services.plugins.activation import (
     manifest_contract_payload,
     plugin_is_currently_activated,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
-from branespace.kernel.services.plugins.declaration_identity_history import (
+from branespace.kernel.services.extensions.plugins.declaration_identity_history import (
     DOMAIN_RECORD_DECLARATION_DIGESTS_FIELD,
 )
 

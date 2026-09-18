@@ -80,7 +80,7 @@ from branespace.kernel.domain.construction_flows.primitives import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.construction_flows.planning import ConstructionPlanPolicy
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 from tests.system.information_flows.response_operator_binding_experiment import (
     BOMB_PROVIDER_ID,
     BOMB_PROVIDER_PLUGIN_ID,

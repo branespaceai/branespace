@@ -20,7 +20,9 @@ from branespace.app.services.plugin_runtime.loading import (
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 PLUGIN_ID = "ai.branespace.fixture.composite"
 PROVIDER_ID = "ai.branespace.fixture.composite.default"

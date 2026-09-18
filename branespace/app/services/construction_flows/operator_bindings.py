@@ -40,11 +40,11 @@ from branespace.kernel.domain.extensions.runtime_artifacts import RuntimeArtifac
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractPackage,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 from .contracts import (
     _ConstructionAuthorityPhase,

@@ -17,7 +17,7 @@ from branespace.app.services.capabilities.invocations import invoke_capability_p
 from branespace.app.services.plugin_runtime.loading import commands, queries, runtime_loading
 from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeLoadState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.extensions.contract_sidecars import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,

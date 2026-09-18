@@ -642,14 +642,6 @@ reason = "Keep managed-foundation readiness, exact legacy lineage, duplicate-sel
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "branespace/kernel/services"
-ceiling = 17
-owner = "ADR-156/ADR-161/ADR-166"
-reason = "Keep generic assessment event admission separate from provider relevance and storage adapters; messages and domain records are concrete consumers."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/relevance/query/preparation.py"
 ceiling = 1029

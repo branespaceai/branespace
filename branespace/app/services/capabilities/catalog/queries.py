@@ -9,7 +9,7 @@ from branespace.kernel.services.capabilities.catalog import (
     CapabilityDeclaration,
     CapabilityDeclarationDirection,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
 )

@@ -57,11 +57,11 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 from ..facets.computer_facets import ComputerProviderRuntimeFacet
 from ..facets.model_embedding_artifact_facets import (

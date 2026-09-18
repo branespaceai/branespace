@@ -57,7 +57,7 @@ from branespace.kernel.services.agent_runs import (
 )
 from branespace.kernel.services.agent_runs.facts import MEMORY_SELECTION_PROVENANCE_INVALID_REASON
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .bindings import PreparedAgentRunBinding
 from .context import AgentRunBoundModelAttemptResult

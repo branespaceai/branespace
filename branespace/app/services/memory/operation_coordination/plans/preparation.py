@@ -55,7 +55,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 
 def prepare_memory_observe_participant(

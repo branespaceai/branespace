@@ -51,7 +51,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.plugin_registry_sources import (
+from branespace.kernel.services.extensions.plugin_registry_sources import (
     PluginRegistrySourceCapacityExceeded,
     PluginRegistrySourceDeleted,
     PluginRegistrySourceIdentityChanged,
@@ -60,7 +60,7 @@ from branespace.kernel.services.plugin_registry_sources import (
     PluginRegistrySourceService,
     PluginRegistrySourceUniquenessConflict,
 )
-from branespace.kernel.services.plugin_registry_sources import (
+from branespace.kernel.services.extensions.plugin_registry_sources import (
     PluginRegistrySourceError as KernelPluginRegistrySourceError,
 )
 

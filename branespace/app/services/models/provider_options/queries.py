@@ -37,8 +37,10 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistryError,
 )
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 from .dtos import (
     MODEL_PROVIDER_OPTION_AVAILABLE,

@@ -34,11 +34,13 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import MISSING_CONTRACT
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
+    MISSING_CONTRACT,
+)
 
 PLUGIN_ID = "ai.branespace.fixture.release_rollover"
 CAPABILITY_NAME = "fixture.release.compute"

@@ -38,23 +38,23 @@ from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
     CapabilityDeclarationDirection,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
     plugin_is_currently_activated,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     PluginActivationPreflightReport,
     build_activation_preflight_report,
 )
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
-from branespace.kernel.services.plugins.settings_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 from branespace.kernel.services.status.service import StatusService
 
 EVENT_TABLE = "events"

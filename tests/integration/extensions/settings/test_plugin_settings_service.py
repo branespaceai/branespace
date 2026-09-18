@@ -37,7 +37,7 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     validate_plugin_settings_document,
 )
 from branespace.kernel.domain.substrate.settings import SettingsValidationError
-from branespace.kernel.services.plugin_settings.service import (
+from branespace.kernel.services.extensions.plugin_settings.service import (
     PLUGIN_SETTINGS_EVENT_SOURCE,
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PluginSettingsPersistenceError,

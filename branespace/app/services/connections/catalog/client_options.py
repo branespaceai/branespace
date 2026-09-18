@@ -84,8 +84,10 @@ from branespace.kernel.domain.remote_tools.client_selections import (
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 MAX_OPTIONS = 256
 MAX_SNAPSHOTS = 16

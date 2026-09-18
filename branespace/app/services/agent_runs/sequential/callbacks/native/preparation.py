@@ -23,8 +23,10 @@ from branespace.kernel.domain.tools.image_generation_v2 import (
 )
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 
 @dataclass(frozen=True, slots=True, repr=False)

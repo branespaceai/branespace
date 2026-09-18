@@ -10,7 +10,7 @@ from unittest.mock import patch
 from branespace.app.runtime.plugins import declared_contract_catalog as memo
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     CapabilityContractCatalogLimitError,
     DeclaredCapabilityContractCatalog,
 )

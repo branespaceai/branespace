@@ -91,7 +91,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 __all__: tuple[str, ...] = ()
 

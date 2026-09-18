@@ -50,7 +50,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.construction_flows.planning import ConstructionPlanPolicy
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 from .claims import _ConstructionFlowClaimRegistry
 from .contracts import (

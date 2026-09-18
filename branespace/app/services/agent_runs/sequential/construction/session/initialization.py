@@ -95,7 +95,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Run, RunState
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,

@@ -494,7 +494,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.kernel.ports.permissions",
             "branespace.kernel.services.events",
             "branespace.kernel.services.permissions.grants",
-            "branespace.kernel.services.runtime",
+            "branespace.kernel.services.extensions.runtime",
             "branespace.app.services.capabilities.invocations",
             "branespace.app.services.capabilities.invocation_envelopes",
             "branespace.app.services.capabilities.invocation_traces.commands",

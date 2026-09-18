@@ -34,7 +34,7 @@ from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )

@@ -37,7 +37,7 @@ from branespace.kernel.ports.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 __all__: tuple[str, ...] = ()
 

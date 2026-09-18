@@ -33,7 +33,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     REQUIRED_CAPABILITY_UNAVAILABLE,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT

@@ -100,8 +100,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )

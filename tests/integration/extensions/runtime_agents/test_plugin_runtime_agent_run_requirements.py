@@ -26,7 +26,9 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 PLUGIN_ID = "ai.example.agent"
 PROVIDER_ID = "ai.example.agent.default"

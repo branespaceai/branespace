@@ -16,11 +16,11 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.activation import PluginActivationStatus
+from branespace.kernel.services.extensions.plugins.activation import PluginActivationStatus
 
 
 @dataclass(frozen=True, slots=True, repr=False)

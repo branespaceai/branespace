@@ -60,7 +60,7 @@ from branespace.kernel.ports.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentCallbackController,
     DynamicAgentCallbackResult,

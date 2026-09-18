@@ -98,8 +98,10 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 __all__: tuple[str, ...] = ()
 

@@ -56,7 +56,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 __all__: tuple[str, ...] = ()
 

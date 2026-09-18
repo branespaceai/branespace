@@ -61,13 +61,13 @@ from branespace.kernel.domain.substrate.json_values import (
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 TEST_DYNAMIC_AGENT_SOURCE = "tests.dynamic_agent_callback"
 TEST_DYNAMIC_AGENT_OPERATION_SCOPE_SCHEMA_ID = "tests.dynamic_agent_callback.authority_scope.v1"

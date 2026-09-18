@@ -15,12 +15,12 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     activated_relevance_source_catalog_bytes,
     activated_relevance_source_catalog_entry_value,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_declaration_catalog_capacity_exceeded,
     manifest_contract_digest,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
 

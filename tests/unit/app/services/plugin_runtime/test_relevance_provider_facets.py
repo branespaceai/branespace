@@ -46,7 +46,9 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 PLUGIN_ID = "ai.branespace.fixture.relevance"
 PROVIDER_ID = "ai.branespace.fixture.relevance.provider"

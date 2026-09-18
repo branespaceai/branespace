@@ -23,11 +23,11 @@ from branespace.kernel.domain.extensions.plugins import (
     ProvidedCapability,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     MAX_CAPABILITY_CONTRACT_CATALOG_RECORDS,
     DeclaredCapabilityContractCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 _MAX_ENTRIES = 16
 _MAX_ENTRY_BYTES = 4 * 1024 * 1024

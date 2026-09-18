@@ -41,7 +41,7 @@ from branespace.kernel.domain.extensions.registry_sources import (
     validate_plugin_registry_priority,
     validate_plugin_registry_source_kind,
 )
-from branespace.kernel.services.plugin_registry_sources import (
+from branespace.kernel.services.extensions.plugin_registry_sources import (
     PluginRegistrySourceCapacityExceeded,
     PluginRegistrySourceIdentityChanged,
     PluginRegistrySourceRevisionConflict,

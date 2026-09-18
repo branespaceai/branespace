@@ -69,8 +69,10 @@ from branespace.kernel.domain.agent_tools.execution.operations import RunToolLim
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from tests.contract.tools.agent.test_run_approvals import DIGEST, approval_payload
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,

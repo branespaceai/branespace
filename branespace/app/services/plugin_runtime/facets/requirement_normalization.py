@@ -44,7 +44,9 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 from ..loading.dtos import (
     AgentRunSequentialWorkerHandlerDeclaration,

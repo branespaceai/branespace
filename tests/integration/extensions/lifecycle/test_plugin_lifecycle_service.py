@@ -12,8 +12,8 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.lifecycle import PluginLifecycleService
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginDiscovery,

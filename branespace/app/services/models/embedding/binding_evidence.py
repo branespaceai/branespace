@@ -58,13 +58,13 @@ from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
     DeclaredCapabilityContractPackage,
     DeclaredCapabilityContractReference,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 MODEL_EMBED_BINDING_UNAVAILABLE_REASON = "model embedding binding unavailable."
 

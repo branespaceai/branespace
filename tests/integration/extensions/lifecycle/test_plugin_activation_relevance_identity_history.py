@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.plugins.declaration_identity_history import (
+from branespace.kernel.services.extensions.plugins.declaration_identity_history import (
     RELEVANCE_ROUTE_DECLARATION_SET_DIGEST_FIELD,
     SEMANTIC_FACET_DECLARATION_SET_DIGEST_FIELD,
     DeclarationIdentityHistoryError,

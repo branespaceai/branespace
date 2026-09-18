@@ -536,7 +536,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "branespace.app.services.plugin_runtime",
             "branespace.app.services.plugin_management.lifecycle",
             "branespace.data_layer",
-            "branespace.kernel.services.plugins",
+            "branespace.kernel.services.extensions.plugins",
             "branespace.surfaces",
             "fastapi",
             "starlette",
@@ -586,7 +586,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
         forbidden_import_prefixes = (
             "branespace.kernel.domain.extensions.runtime",
-            "branespace.kernel.services.runtime",
+            "branespace.kernel.services.extensions.runtime",
             "branespace.data_layer.sqlite.runtime",
         )
         forbidden_symbols = (

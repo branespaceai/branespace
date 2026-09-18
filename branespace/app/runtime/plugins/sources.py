@@ -9,8 +9,10 @@ from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,
 )
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginDiscovery,

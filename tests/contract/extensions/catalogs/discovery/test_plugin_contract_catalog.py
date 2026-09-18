@@ -4,7 +4,7 @@ import unittest
 
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )

@@ -34,7 +34,7 @@ from branespace.kernel.domain.extensions.plugins import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     ACTIVATION_RUNTIME_ARTIFACT_DRIFT,
     ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
     ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED,
@@ -46,7 +46,7 @@ from branespace.kernel.services.plugins.activation import (
     manifest_contract_payload,
     plugin_is_currently_activated,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
 

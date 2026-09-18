@@ -24,10 +24,10 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 __all__: tuple[str, ...] = ()
 AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON = (

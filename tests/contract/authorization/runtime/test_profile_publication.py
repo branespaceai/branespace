@@ -12,8 +12,10 @@ from branespace.app.services.plugin_runtime.facets.authorization_profiles import
 )
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,

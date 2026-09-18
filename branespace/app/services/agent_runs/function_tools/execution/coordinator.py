@@ -130,7 +130,7 @@ from branespace.kernel.domain.agent_tools.execution.operations import RunToolLim
 from branespace.kernel.domain.agents.agent_run_artifacts import AgentRunNativeImageArtifactDrafts
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 __all__: tuple[str, ...] = ()
 _UNAVAILABLE = "function_tool_coordinator_unavailable"

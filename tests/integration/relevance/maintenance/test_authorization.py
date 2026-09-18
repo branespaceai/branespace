@@ -45,7 +45,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionLifecycleState,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 

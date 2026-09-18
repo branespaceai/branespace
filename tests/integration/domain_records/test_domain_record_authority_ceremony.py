@@ -51,10 +51,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
+from branespace.kernel.services.extensions.plugin_settings import PluginSettingsService
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
-from branespace.kernel.services.plugin_settings import PluginSettingsService
 
 _PLUGIN_ID = "example.records"
 _VERSION = "1.2.3"

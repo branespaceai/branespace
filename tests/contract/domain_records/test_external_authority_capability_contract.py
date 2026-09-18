@@ -16,7 +16,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.domain_records.external_authority_v1 import (

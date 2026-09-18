@@ -13,7 +13,9 @@ from branespace.data_layer.sqlite.relevance_projections.provider_database import
     SQLiteRelevanceProviderDatabaseController,
     seal_existing_relevance_provider_database,
 )
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 
 class RelevanceProviderDatabasePreparationUnavailable(RuntimeError):

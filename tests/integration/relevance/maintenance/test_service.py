@@ -48,7 +48,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
     RelevanceHostProjectionValidationError,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._authorization_harness import (
     LegacyAuthorizedMaintenanceHarness,
 )

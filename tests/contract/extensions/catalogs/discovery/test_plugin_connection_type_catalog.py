@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.connection_type_catalog import (
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     DeclaredPluginConnectionTypeCatalog,
     connection_type_digest,
 )

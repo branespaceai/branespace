@@ -108,7 +108,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.runs.sequential.execution.test_model_callback import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     _layout,

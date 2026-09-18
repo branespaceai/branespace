@@ -24,9 +24,13 @@ from branespace.kernel.domain.agent_tools.declarations.facets import AgentToolRe
 from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    connection_type_digest,
+)
 from tests.support.extensions.mcp_gateway import DIGEST, PLUGIN, load_gateway
 from tools.repository.repository_paths import REPOSITORY_ROOT
 

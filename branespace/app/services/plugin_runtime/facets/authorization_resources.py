@@ -8,8 +8,10 @@ from branespace.app.services.authorizations.registration.plugins import (
     validate_plugin_registration_declarations,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAuthProtectedResourceCompatibility,

@@ -73,7 +73,7 @@ from branespace.kernel.ports.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
 from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)
 NOW = "2026-07-18T09:00:00Z"

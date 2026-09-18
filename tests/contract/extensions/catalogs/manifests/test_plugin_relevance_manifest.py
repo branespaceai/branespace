@@ -24,11 +24,11 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_digest,
     manifest_contract_payload,
 )
-from branespace.kernel.services.plugins.declaration_identity_history import (
+from branespace.kernel.services.extensions.plugins.declaration_identity_history import (
     RELEVANCE_ROUTE_DECLARATION_SET_DIGEST_FIELD,
     SEMANTIC_FACET_DECLARATION_SET_DIGEST_FIELD,
     DeclarationIdentityHistoryError,

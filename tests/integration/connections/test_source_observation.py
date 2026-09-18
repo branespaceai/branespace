@@ -23,7 +23,7 @@ from branespace.app.services.runtime_connection_context import (
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 from tests.integration.connections.test_runtime_connection_context import (
     RecordingReadableVault,
     create_openai_default_connection,

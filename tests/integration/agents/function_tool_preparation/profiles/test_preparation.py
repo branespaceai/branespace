@@ -357,7 +357,9 @@ def register(context):
             PluginSettingsSchemaArtifact,
             validate_plugin_settings_document,
         )
-        from branespace.kernel.services.plugin_settings.service import PluginSettingsService
+        from branespace.kernel.services.extensions.plugin_settings.service import (
+            PluginSettingsService,
+        )
 
         schema = {
             "type": "object",

@@ -20,7 +20,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:

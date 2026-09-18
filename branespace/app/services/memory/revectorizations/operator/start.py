@@ -96,8 +96,8 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.runtime.service import RuntimeService
 
 from .dtos import MemoryRevectorizationStartResult
 from .queries import _inspect_memory_revectorization_target_eligibility

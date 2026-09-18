@@ -17,7 +17,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tests.system.agents.runs.dynamic_callbacks.controller import (

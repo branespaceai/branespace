@@ -36,7 +36,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
     DeclaredCapabilityContractPackage,
 )

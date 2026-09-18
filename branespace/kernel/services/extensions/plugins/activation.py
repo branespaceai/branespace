@@ -45,25 +45,25 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.transactions import TransactionManager
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
     PluginActivationPreflightRecord,
     PluginActivationPreflightReport,
     build_activation_preflight_report,
 )
-from branespace.kernel.services.plugins.connection_type_catalog import (
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     connection_type_contract_payload,
 )
-from branespace.kernel.services.plugins.declaration_catalog_capacity import (
+from branespace.kernel.services.extensions.plugins.declaration_catalog_capacity import (
     ActivationDeclarationCatalogManifest,
     declaration_catalog_capacity_exceeded,
 )
-from branespace.kernel.services.plugins.declaration_identity_history import (
+from branespace.kernel.services.extensions.plugins.declaration_identity_history import (
     DeclarationIdentityHistoryError,
     activation_declaration_identity_drifted,
     activation_declaration_identity_payload,
 )
-from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
+from branespace.kernel.services.extensions.plugins.source_catalog import SourceManifestConflict
 
 ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
 ACTIVATION_MIGRATION_PHASE_FAILED = "activation_migration_phase_failed"

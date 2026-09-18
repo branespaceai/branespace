@@ -67,7 +67,7 @@ from branespace.kernel.ports.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,  # noqa: F401

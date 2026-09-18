@@ -19,14 +19,16 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )
-from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    connection_type_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,

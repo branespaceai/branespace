@@ -17,7 +17,7 @@ from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
     to_json_compatible,
 )
-from branespace.kernel.services.plugins.manifest_loader import validate_plugin_manifest
+from branespace.kernel.services.extensions.plugins.manifest_loader import validate_plugin_manifest
 
 MAX_PLUGIN_MANIFEST_BYTES = 262_144
 MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES = 128

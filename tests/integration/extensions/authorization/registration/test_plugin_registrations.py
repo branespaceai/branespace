@@ -41,11 +41,13 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     PluginManifestValidationError,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     manifest_contract_digest,
     manifest_contract_payload,
 )
-from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    connection_type_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
 )

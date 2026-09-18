@@ -6,8 +6,10 @@ from dataclasses import dataclass, field
 
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_BROWSER_LAUNCH,

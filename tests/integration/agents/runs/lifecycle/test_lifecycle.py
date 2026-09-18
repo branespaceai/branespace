@@ -32,7 +32,7 @@ from branespace.kernel.domain.extensions.runtime import (
     MoveState,
     RunState,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 BINDING_DIGEST = "sha256:" + ("1" * 64)
 AGENT_SCOPE_DIGEST = "sha256:" + ("2" * 64)

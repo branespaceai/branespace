@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.metadata_facet_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.metadata_facet_schema_catalog import (
     DeclaredPluginMetadataFacetSchemaCatalog,
 )
 

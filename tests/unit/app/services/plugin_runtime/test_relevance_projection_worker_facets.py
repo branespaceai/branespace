@@ -37,7 +37,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import (
     PLUGIN_ID,
     PROVIDER_ID,

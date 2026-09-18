@@ -20,7 +20,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MemoryProviderDatabaseMode,
     memory_provider_database_mode_for_contract,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT

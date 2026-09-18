@@ -7,7 +7,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ACTIVATION_MANIFEST_INVALID,
     ACTIVATION_MIGRATION_MISSING,
     MANIFEST_VERSION_MISMATCH,
@@ -17,7 +17,7 @@ from branespace.kernel.services.plugins.activation_preflight import (
     ActivationManifestCandidate,
     build_activation_preflight_report,
 )
-from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
+from branespace.kernel.services.extensions.plugins.source_catalog import SourceManifestConflict
 
 
 class PluginActivationPreflightTests(unittest.TestCase):

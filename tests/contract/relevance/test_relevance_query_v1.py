@@ -19,7 +19,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     validate_relevance_query_request_for_grant,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.relevance.query_v1 import (

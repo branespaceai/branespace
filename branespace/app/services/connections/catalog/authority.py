@@ -77,8 +77,8 @@ from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUG
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
 CATALOG_CALLER = CATALOG_CALLER_PLUGIN_ID
 CATALOG_CAPABILITY = "mcp.catalog.read"

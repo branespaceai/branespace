@@ -33,7 +33,7 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
 from branespace.kernel.ports.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .authorization import (
     relevance_host_projection_maintenance_scope_from_record,

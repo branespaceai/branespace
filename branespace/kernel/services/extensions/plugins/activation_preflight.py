@@ -11,7 +11,7 @@ from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_string,
     validate_plugin_lifecycle_state,
 )
-from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
+from branespace.kernel.services.extensions.plugins.source_catalog import SourceManifestConflict
 
 SOURCE_MANIFEST_MISSING = "source_manifest_missing"
 SOURCE_MANIFEST_CONFLICT = "source_manifest_conflict"

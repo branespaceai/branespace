@@ -37,7 +37,9 @@ from branespace.kernel.domain.agent_tools.values.primitives import AgentToolCont
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 from branespace.plugin_api.runtime.agent_tool_contributions_v1 import AgentToolContractFamily
 from tests.contract.tools.agent.test_policy_and_projections import contract_policy, package_payload
 from tests.support.extensions.contract_sidecars import base_manifest_data, install_and_activate

@@ -31,7 +31,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )

@@ -10,7 +10,7 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
 from branespace.kernel.domain.capabilities.contract_instances import (
     validate_capability_contract_instance,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v1 import (

@@ -49,7 +49,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CAPABILITY_CONTRACT_SEMANTIC_MEDIA_TYPE,
     CapabilityContractSchemaRole,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractPackage,
 )
 

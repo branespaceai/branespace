@@ -53,7 +53,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tests.integration.models.embedding.test_bound_model_embedding_invocations import _invoke

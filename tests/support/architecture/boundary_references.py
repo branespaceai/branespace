@@ -454,7 +454,7 @@ def trace_storage_and_mutation_import_offenders(
         "branespace.kernel.ports.permissions",
         "branespace.kernel.services.events",
         "branespace.kernel.services.permissions.grants",
-        "branespace.kernel.services.runtime",
+        "branespace.kernel.services.extensions.runtime",
         "branespace.surfaces.http",
         "plugins",
     )
@@ -565,7 +565,7 @@ def invocation_storage_and_mutation_import_offenders(
         "branespace.kernel.ports.permissions",
         "branespace.kernel.services.events",
         "branespace.kernel.services.permissions.grants",
-        "branespace.kernel.services.runtime",
+        "branespace.kernel.services.extensions.runtime",
         "branespace.surfaces.http",
         "plugins",
     )

@@ -27,7 +27,9 @@ from branespace.data_layer.sqlite.relevance_projections.provider_database import
     seal_existing_relevance_provider_database,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 _PLUGIN_ID = "ai.branespace.relevance.fixture"
 _DIGESTS = tuple("sha256:" + (value * 64) for value in "1234")

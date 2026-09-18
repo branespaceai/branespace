@@ -12,7 +12,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     PluginManifestValidationError,
 )
-from branespace.kernel.services.plugins.manifest_loader import validate_plugin_manifest
+from branespace.kernel.services.extensions.plugins.manifest_loader import validate_plugin_manifest
 
 
 class PluginManifestTests(unittest.TestCase):

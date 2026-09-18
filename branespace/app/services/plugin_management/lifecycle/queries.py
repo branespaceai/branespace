@@ -22,17 +22,17 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleValidationError,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
     manifest_contract_digest,
     plugin_is_currently_activated,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
     PluginActivationPreflightRecord,
     build_activation_preflight_report,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginRecord,

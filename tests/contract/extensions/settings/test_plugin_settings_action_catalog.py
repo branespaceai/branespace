@@ -17,7 +17,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
     MemorySettingsActionHostCommandName,
 )
-from branespace.kernel.services.plugins.settings_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     PLUGIN_SETTINGS_ACTION_SCHEMA_ID,
     DeclaredPluginSettingsAction,
     DeclaredPluginSettingsSchemaCatalog,

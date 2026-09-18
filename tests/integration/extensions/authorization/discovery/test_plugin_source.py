@@ -26,7 +26,9 @@ from branespace.data_layer.sqlite.database.manager import connect_existing_datab
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
+    connection_type_digest,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthClientRegistrationDeclaration,

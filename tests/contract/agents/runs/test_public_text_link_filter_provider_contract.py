@@ -14,7 +14,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tests.support.plugins.catalog import (

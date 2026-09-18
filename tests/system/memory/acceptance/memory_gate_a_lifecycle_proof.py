@@ -36,7 +36,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     validate_runtime_artifact_digest,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 PROOF_MIGRATION_RELATIVE_PATH = "migrations/0001_projection_provider.sql"
 PROOF_UNLOADED_ENTRYPOINT = "memory_gate_a_unloaded_provider:register"

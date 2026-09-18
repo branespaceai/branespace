@@ -83,15 +83,15 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.ports.transactions import TransactionScope
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from branespace.kernel.services.plugin_settings import (
+from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsPersistenceError,
     PluginSettingsSchemaDriftError,
     PluginSettingsService,
 )
-from branespace.kernel.services.plugin_settings import (
+from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsRevisionConflictError as KernelPluginSettingsRevisionConflictError,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 DOMAIN_RECORD_AUTHORITY_DISCLOSURE_CODES = (
     "remote_canonical_ownership",

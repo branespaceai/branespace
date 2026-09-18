@@ -4,12 +4,12 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.services.plugins.settings_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsAction,
     DeclaredPluginSettingsSchema,
     DeclaredPluginSettingsSchemaCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
 )

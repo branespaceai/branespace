@@ -21,7 +21,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class HttpRunSurfaceTests(unittest.TestCase):

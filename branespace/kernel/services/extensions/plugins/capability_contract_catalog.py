@@ -19,7 +19,7 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 
 MAX_CAPABILITY_CONTRACT_CATALOG_RECORDS = 4_096
 SEMANTIC_PROFILE_COMPONENT_ROLE = "semantic_profile"

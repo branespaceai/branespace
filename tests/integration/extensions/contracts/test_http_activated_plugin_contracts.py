@@ -22,7 +22,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 
 class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):

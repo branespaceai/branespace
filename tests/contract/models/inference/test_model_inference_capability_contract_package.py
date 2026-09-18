@@ -27,7 +27,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     validate_contextual_model_infer_request_payload,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tests.support.models.inference_contract_vectors import (

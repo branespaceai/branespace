@@ -31,7 +31,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_windows_computer_execution_response_payload,
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT

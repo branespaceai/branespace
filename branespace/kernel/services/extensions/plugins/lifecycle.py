@@ -16,7 +16,7 @@ from branespace.kernel.domain.extensions.plugins import (
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.plugins import PluginLifecycleStore
 from branespace.kernel.ports.transactions import TransactionManager
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )

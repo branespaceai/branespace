@@ -45,7 +45,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_EVENT_SOURCE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.extensions.runtime_loading import (
     install_enabled,
     load_manifest,

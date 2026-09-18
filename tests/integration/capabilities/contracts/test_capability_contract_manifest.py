@@ -26,7 +26,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifestValidationError,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
     manifest_contract_payload,

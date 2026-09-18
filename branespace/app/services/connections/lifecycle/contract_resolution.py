@@ -37,16 +37,18 @@ from branespace.kernel.domain.substrate.secrets import (
     is_secret_key,
     validate_no_raw_secret_values,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.activation import activation_statuses_from_events
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.connection_type_catalog import (
+from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     DeclaredPluginConnectionTypeCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
     SourcePluginDiscovery,

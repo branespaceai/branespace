@@ -19,24 +19,24 @@ from branespace.kernel.services.capabilities.catalog import (
     CapabilityDeclaration,
     CapabilityDeclarationDirection,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.connection_type_catalog import (
+from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     DeclaredPluginConnectionType,
     DeclaredPluginConnectionTypeCatalog,
 )
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContract,
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
-from branespace.kernel.services.plugins.settings_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchema,
     DeclaredPluginSettingsSchemaCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,
 )

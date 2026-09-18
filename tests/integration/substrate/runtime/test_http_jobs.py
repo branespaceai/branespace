@@ -21,7 +21,7 @@ from branespace.kernel.domain.extensions.runtime import (
     JobState,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class HttpJobSurfaceTests(unittest.TestCase):

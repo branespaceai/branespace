@@ -13,8 +13,10 @@ from branespace.app.services.plugin_runtime.facets.authorization_metadata import
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,

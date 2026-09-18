@@ -13,20 +13,20 @@ from branespace.app.runtime.plugins.sources import (
 )
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from branespace.kernel.services.plugins.contract_catalog import (
+from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
-from branespace.kernel.services.plugins.metadata_facet_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.metadata_facet_schema_catalog import (
     DeclaredPluginMetadataFacetSchemaCatalog,
 )
-from branespace.kernel.services.plugins.settings_schema_catalog import (
+from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
+from branespace.kernel.services.extensions.plugins.source_catalog import PluginLifecycleState
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MEMORY_PLUGIN_ID = "ai.branespace.core.memory"

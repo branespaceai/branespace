@@ -33,7 +33,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleState,
     PluginManifest,
 )
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CAPABILITY_NAME = "fixture.execute"
@@ -372,7 +372,7 @@ def duplicate_handler_runtime_source(contract_digest: str) -> str:
 
 def out_of_stage_provider_handler_source(contract_digest: str) -> str:
     return f"""
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 {RUNTIME_BYTES_MARKER} = True
 
@@ -394,7 +394,7 @@ def register(context):
 
 def out_of_stage_entrypoint_source() -> str:
     return f"""
-from branespace.kernel.services.plugins.activation import manifest_contract_digest as register
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest as register
 
 {RUNTIME_BYTES_MARKER} = True
 """

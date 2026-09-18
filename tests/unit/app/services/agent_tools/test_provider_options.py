@@ -35,7 +35,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 _PLUGIN_ID = "example.search.brave"
 _PROVIDER_ID = "example.search.brave.web_search"

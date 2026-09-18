@@ -29,7 +29,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
     MemoryProviderDatabaseMigration,
 )
-from branespace.kernel.services.plugins.source_catalog import (
+from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )

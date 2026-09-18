@@ -26,7 +26,7 @@ from branespace.kernel.domain.extensions.domain_records import (
     domain_record_declaration_manifest_value,
     domain_record_presentation_manifest_value,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
 

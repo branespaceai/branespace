@@ -48,7 +48,9 @@ from branespace.kernel.domain.agents.sequential_requirements import (
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
+    ActivatedPluginManifest,
+)
 
 __all__: tuple[str, ...] = ()
 

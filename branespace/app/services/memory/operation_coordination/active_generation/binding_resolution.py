@@ -113,7 +113,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 
 def _current_memory_profile_runtime_evidence(

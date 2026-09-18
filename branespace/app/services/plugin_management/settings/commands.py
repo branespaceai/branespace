@@ -69,18 +69,18 @@ from branespace.kernel.domain.substrate.events import (
 )
 from branespace.kernel.ports.plugin_settings import PluginSettingsSchemaActivationResolver
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.plugin_settings import (
+from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsPersistenceError,
     PluginSettingsSchemaDriftError,
     PluginSettingsService,
 )
-from branespace.kernel.services.plugin_settings import (
+from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsRevisionConflictError as KernelPluginSettingsRevisionConflictError,
 )
-from branespace.kernel.services.plugins.activated_contracts import (
+from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.plugins.activation import (
+from branespace.kernel.services.extensions.plugins.activation import (
     activation_statuses_from_events,
     manifest_contract_digest,
 )

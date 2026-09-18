@@ -17,7 +17,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 from branespace.app.services.plugin_management.skills.catalog import skill_source_roots
 from branespace.app.services.plugin_management.skills.packages import wrap_skill_files
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 _IMPORT_LOCK = threading.RLock()
 

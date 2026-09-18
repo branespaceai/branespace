@@ -25,7 +25,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
     RuntimeValidationError,
 )
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 class RuntimeSQLiteIntegrationTests(unittest.TestCase):

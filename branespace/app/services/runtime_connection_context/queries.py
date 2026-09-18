@@ -25,8 +25,10 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretValue,
 )
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
-from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
+from branespace.kernel.services.extensions.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+)
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 
 from .dtos import RuntimeConnectionResolutionError
 

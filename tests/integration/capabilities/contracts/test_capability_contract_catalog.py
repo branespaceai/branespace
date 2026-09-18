@@ -11,7 +11,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
-from branespace.kernel.services.plugins.capability_contract_catalog import (
+from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     CAPABILITY_MISMATCH,
     CAPABILITY_SCHEMA_IDENTITY_CONFLICT,
     CAPABILITY_SEMANTIC_PROFILE_IDENTITY_CONFLICT,
@@ -23,7 +23,7 @@ from branespace.kernel.services.plugins.capability_contract_catalog import (
     CapabilityContractCatalogLimitError,
     DeclaredCapabilityContractCatalog,
 )
-from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
 from tests.support.capabilities.capability_contract_fixture import (
     valid_package_value,
     valid_reference,

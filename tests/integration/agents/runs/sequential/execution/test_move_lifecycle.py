@@ -41,7 +41,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.runtime.service import RuntimeService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 _ACTOR_ID = "ai.example.agent"
 _INVOCATION_ID = "11111111-1111-4111-8111-111111111111"
