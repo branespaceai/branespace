@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.authorizations import resource_authorization
+from branespace.app.services.authorizations.lifecycle import readiness as resource_authorization
 from branespace.app.services.connections.catalog import context as remote_catalog_context
 from branespace.app.services.connections.catalog import credentials as remote_catalog_credentials
 from branespace.app.services.connections.catalog.discovery import (

@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.authorizations.plugin_registrations import (
+from branespace.app.services.authorizations.registration.plugins import (
     PluginRegistrationUnavailable,
     current_registration_manifest,
     registration_from_declaration,
@@ -214,7 +214,7 @@ class PluginRegistrationActivationTests(unittest.TestCase):
         self.install()
         with (
             patch(
-                "branespace.app.services.authorizations.plugin_registrations.SQLiteAuthorizationRegistrationStore.publish",
+                "branespace.app.services.authorizations.registration.plugins.SQLiteAuthorizationRegistrationStore.publish",
                 side_effect=PluginRegistrationUnavailable,
             ),
             self.assertRaises(PluginActivationCommandError),

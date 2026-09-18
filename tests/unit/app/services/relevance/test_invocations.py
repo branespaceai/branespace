@@ -10,20 +10,20 @@ from unittest.mock import patch
 from branespace.app.services.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.relevance import invocations as invocations_module
-from branespace.app.services.relevance.invocations import (
+from branespace.app.services.relevance.query import invocations as invocations_module
+from branespace.app.services.relevance.query.invocations import (
     RelevanceProviderInvocationLane,
     RelevanceQueryInvocationReason,
     RelevanceQueryInvocationState,
     invoke_relevance_query,
 )
-from branespace.app.services.relevance.provider_context import (
+from branespace.app.services.relevance.runtime.context import (
     RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID,
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
     RelevanceQueryProviderContext,
 )
-from branespace.app.services.relevance.routes import (
+from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,
     RelevanceProviderSelection,
     resolve_relevance_route,

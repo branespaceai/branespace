@@ -728,7 +728,7 @@ class RemoteCatalogAuthority:
         return authority, grant, recipient
 
     def _oauth(self, selection, *, admission=True, maintenance=False):
-        from branespace.app.services.authorizations.resource_authorization import (
+        from branespace.app.services.authorizations.lifecycle.readiness import (
             resolve_oauth_mcp_authorization,
         )
 

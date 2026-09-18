@@ -3,13 +3,13 @@
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.authorizations import credential_custody
-from branespace.app.services.authorizations import discovery_attempt as discovery
-from branespace.app.services.authorizations.disconnect_attempt import (
+from branespace.app.services.authorizations.ceremony import discovery
+from branespace.app.services.authorizations.custody import credentials as credential_custody
+from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.authorizations.lifecycle.disconnect import (
     OAuthDisconnectUnavailable,
     disconnect_oauth_authorization,
 )
-from branespace.app.services.authorizations.private_custody import OAuthPrivateVault
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
     OAuthDiscoveryScenario,
     PendingVault,
@@ -292,7 +292,7 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         from branespace.app.services.agent_tools.execution.local import (
             ToolInvocationOutcomeUnknown,
         )
-        from branespace.app.services.authorizations import reconciliation
+        from branespace.app.services.authorizations.lifecycle import reconciliation
         from branespace.data_layer.sqlite.agent_run_delegations import function_tool_turns
         from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
             SQLiteToolInvocationStore,
@@ -472,7 +472,7 @@ server.shutdown();server.server_close();connection.close()
         self.h.connection.close()
         module_names = (
             "branespace.app.runtime.oauth.writer_owner",
-            "branespace.app.services.authorizations.reconciliation",
+            "branespace.app.services.authorizations.lifecycle.reconciliation",
             "branespace.app.cli.commands.common.oauth_authorizations",
         )
         paths = {name: importlib.import_module(name).__file__ for name in module_names}

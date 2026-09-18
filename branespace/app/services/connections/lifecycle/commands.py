@@ -6,7 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from branespace.app.services.authorizations.disconnect_attempt import (
+from branespace.app.services.authorizations.lifecycle.disconnect import (
     OAuthDisconnectUnavailable,
     disconnect_oauth_authorization,
 )

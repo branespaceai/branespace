@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.app.services.authorizations.plugin_registrations import (
+from branespace.app.services.authorizations.registration.plugins import (
     validate_plugin_registration_declarations,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError

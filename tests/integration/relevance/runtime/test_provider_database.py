@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.relevance.provider_database import (
+from branespace.app.services.relevance.runtime.database import (
     RelevanceProviderDatabasePreparationUnavailable,
     prepare_relevance_provider_database_binding,
 )

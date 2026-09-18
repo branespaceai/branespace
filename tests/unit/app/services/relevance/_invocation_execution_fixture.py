@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.relevance.provider_context import (
+from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
 )

@@ -8,12 +8,12 @@ from branespace.app.services.agent_tools.execution.local import (
     ToolOAuthPreparationUnavailable,
 )
 from branespace.app.services.agent_tools.execution.oauth_context import TypedToolOAuthContext
-from branespace.app.services.authorizations.refresh_attempt import (
+from branespace.app.services.authorizations.lifecycle.readiness import (
+    resolve_oauth_typed_binding_authorization,
+)
+from branespace.app.services.authorizations.lifecycle.refresh import (
     OAuthRefreshUnavailable,
     refresh_oauth_authorization,
-)
-from branespace.app.services.authorizations.resource_authorization import (
-    resolve_oauth_typed_binding_authorization,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     POINTER_SCHEMA_ID,

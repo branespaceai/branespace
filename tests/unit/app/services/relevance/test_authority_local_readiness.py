@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.relevance.authority_local_readiness import (
+from branespace.app.services.relevance.runtime.authority_local_readiness import (
     RELEVANCE_AUTHORITY_LOCAL_READINESS_OPERATION_BINDING_SCHEMA_ID,
     RELEVANCE_AUTHORITY_LOCAL_READINESS_RESPONSE_SCHEMA_ID,
     RelevanceAuthorityLocalReadinessInvocationReason,

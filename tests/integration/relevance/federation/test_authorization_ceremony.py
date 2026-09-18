@@ -6,13 +6,13 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.relevance.authorization_ceremony import (
+from branespace.app.services.relevance.query.authorization import (
     RELEVANCE_AUTHORIZATION_ACTOR_ID,
     RelevanceAuthorizationCeremony,
     RelevanceAuthorizationCeremonyConflict,
     RelevanceAuthorizationCeremonyNotFound,
 )
-from branespace.app.services.relevance.preparation import (
+from branespace.app.services.relevance.query.preparation import (
     SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
     RelevanceAuthorizationInspection,
     RelevanceAuthorizationRouteInspection,

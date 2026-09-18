@@ -8,7 +8,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.authorizations.discovery_sources import (
+from branespace.app.services.authorizations.ceremony.sources import (
     OAuthDiscoverySourceUnavailable,
     inspect_oauth_discovery_source,
     resolve_oauth_discovery_source,

@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from branespace.app.services.relevance.maintenance_worker import (
+from branespace.app.services.relevance.maintenance.worker import (
     RelevanceHostProjectionMaintenanceWorker,
 )
 

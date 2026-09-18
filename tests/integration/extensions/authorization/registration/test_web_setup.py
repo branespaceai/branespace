@@ -12,13 +12,11 @@ from uuid import uuid4
 
 from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
-from branespace.app.services.authorizations import (
-    callback_attempt,
-    discovery_attempt,
-    token_attempt,
-)
-from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
-from branespace.app.services.authorizations.private_custody import OAuthPrivateVault
+from branespace.app.services.authorizations.ceremony import callback as callback_attempt
+from branespace.app.services.authorizations.ceremony import discovery as discovery_attempt
+from branespace.app.services.authorizations.ceremony import exchange as token_attempt
+from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -147,7 +145,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             self.assertIsNone(self.inspect())
 
     def test_unselected_registration_requires_a_session_bound_http_choice_before_reviews(self):
-        from branespace.app.services.authorizations.registration_selections import (
+        from branespace.app.services.authorizations.registration.selections import (
             inspect_oauth_registration_selection,
         )
 

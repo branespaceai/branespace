@@ -7,7 +7,7 @@ from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, NoReturn
 
-from branespace.app.services.authorizations.refresh_coordinator import OAuthRefreshCoordinator
+from branespace.app.services.authorizations.lifecycle.refresh_waiters import OAuthRefreshCoordinator
 from branespace.bootstrap.home.paths import resolve_home
 
 from .computer_mounts import (

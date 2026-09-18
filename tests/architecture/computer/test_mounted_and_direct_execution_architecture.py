@@ -62,13 +62,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         # host identities or identity-matcher access.
         loading_result_paths = {
             # ADR-156: authority-affine query preparation, routing and currentness.
-            Path("app/services/relevance/invocations.py"),
-            Path("app/services/relevance/authority_local_readiness.py"),
-            Path("app/services/relevance/preparation.py"),
+            Path("app/services/relevance/query/invocations.py"),
+            Path("app/services/relevance/runtime/authority_local_readiness.py"),
+            Path("app/services/relevance/query/preparation.py"),
             # ADR-161: host maintenance generation, planner and provider currentness.
-            Path("app/services/relevance/host_projection_maintenance.py"),
-            Path("app/services/relevance/host_projection_planning.py"),
-            Path("app/services/relevance/production.py"),
+            Path("app/services/relevance/maintenance/service.py"),
+            Path("app/services/relevance/maintenance/planning.py"),
+            Path("app/services/relevance/runtime/production.py"),
             # ADR-154: exact external-record provider route sealing and revalidation.
             Path("app/services/domain_records/external_authority.py"),
             # ADR-159: saved finite Profile configuration, with live mounted custody.
@@ -82,12 +82,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agent_tools/native/bound_invocations.py"),
             Path("app/services/agent_tools/native/provider_options.py"),
             # ADR-160: current OAuth provider/package/authorization joins before effects.
-            Path("app/services/authorizations/resource_authorization.py"),
-            Path("app/services/authorizations/client_setup.py"),
-            Path("app/services/authorizations/refresh_attempt.py"),
-            Path("app/services/authorizations/registration_selections.py"),
-            Path("app/services/authorizations/discovery_attempt.py"),
-            Path("app/services/authorizations/client_registrations.py"),
+            Path("app/services/authorizations/lifecycle/readiness.py"),
+            Path("app/services/authorizations/registration/setup.py"),
+            Path("app/services/authorizations/lifecycle/refresh.py"),
+            Path("app/services/authorizations/registration/selections.py"),
+            Path("app/services/authorizations/ceremony/discovery.py"),
+            Path("app/services/authorizations/registration/clients.py"),
             # ADR-159/160: command-local MCP catalog and authorization observations.
             Path("app/services/connections/catalog/authority.py"),
             Path("app/services/connections/catalog/client_options.py"),
@@ -123,13 +123,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             for relative_path, source, admitted in (
-                ("app/services/relevance/invocations.py", "loading_result_for_host", True),
+                ("app/services/relevance/query/invocations.py", "loading_result_for_host", True),
                 (
-                    "app/services/relevance/invocations.py",
+                    "app/services/relevance/query/invocations.py",
                     "_MountedPluginRuntimeHostIdentity",
                     False,
                 ),
-                ("app/services/relevance/invocations.py", "_matches_host_identity", False),
+                ("app/services/relevance/query/invocations.py", "_matches_host_identity", False),
                 ("app/services/unadmitted.py", "loading_result_for_host", False),
             ):
                 path = root / relative_path

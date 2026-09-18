@@ -3,10 +3,10 @@
 import hashlib
 from contextlib import suppress
 
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as AttemptState,
 )
-from branespace.app.services.relevance.host_projection_runtime import (
+from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceExactRecoveryTarget,
     promotion_metadata_is_current,
     read_recovery_record,

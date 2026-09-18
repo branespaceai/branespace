@@ -14,7 +14,7 @@ from branespace.app.services.agent_tools.preparation.tools import (
     _current_contributions,
     validate_custom_remote_source_connection,
 )
-from branespace.app.services.authorizations.source_admission import (
+from branespace.app.services.authorizations.registration.sources import (
     current_oauth_profile,
     validate_oauth_source_connection,
 )

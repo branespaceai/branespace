@@ -823,7 +823,7 @@ def materialize_remote_sources(
         ):
             raise AgentToolContractValidationError("remote_source_secret_shape_invalid")
         if authentication == "oauth_bearer":
-            from branespace.app.services.authorizations.plugin_registrations import (
+            from branespace.app.services.authorizations.registration.plugins import (
                 validate_plugin_registration_declarations,
             )
 

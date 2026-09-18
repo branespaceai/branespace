@@ -334,8 +334,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # identity as opaque custody; this owner does not invoke handlers.
             Path("app/services/agent_tools/preparation/snapshot.py"),
             # ADR-156/161: sealed, authority-affine Relevance invocation and currentness.
-            Path("app/services/relevance/invocations.py"),
-            Path("app/services/relevance/routes.py"),
+            Path("app/services/relevance/query/invocations.py"),
+            Path("app/services/relevance/sources/routes.py"),
             # ADR-159: exact finite Profile preparation, current selection and invocation.
             Path("app/services/agent_tools/preparation/model.py"),
             Path("app/services/agent_tools/authority/admission.py"),

@@ -19,14 +19,14 @@ from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifa
 from branespace.app.services.agent_tools.preparation.tools import (
     validate_custom_remote_source_connection,
 )
-from branespace.app.services.authorizations.client_registrations import (
+from branespace.app.services.authorizations.registration.clients import (
     ClientRegistrationDeclined,
     ClientRegistrationOutcomeUnknown,
     ClientRegistrationUnavailable,
     OAuthClientRegistrationCommands,
     inspect_oauth_client_registration,
 )
-from branespace.app.services.authorizations.registration_selections import (
+from branespace.app.services.authorizations.registration.selections import (
     ClientSelectionDeclined,
     ClientSelectionOutcomeUnknown,
     ClientSelectionUnavailable,
@@ -184,7 +184,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
     @staticmethod
     def review_patch(**kwargs):
         return patch(
-            "branespace.app.services.authorizations.client_registrations.review_oauth_client_registration",
+            "branespace.app.services.authorizations.registration.clients.review_oauth_client_registration",
             **kwargs,
         )
 
@@ -288,7 +288,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         with (
             self.review_patch(return_value=True),
             patch(
-                "branespace.app.services.authorizations.client_registrations.time.monotonic",
+                "branespace.app.services.authorizations.registration.clients.time.monotonic",
                 side_effect=(10.0, 131.0),
             ),
             self.assertRaises(ClientRegistrationUnavailable),
@@ -348,7 +348,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         with (
             self.review_patch(return_value=True),
             patch(
-                "branespace.app.services.authorizations.client_registrations.inspect_oauth_client_registration",
+                "branespace.app.services.authorizations.registration.clients.inspect_oauth_client_registration",
                 side_effect=RuntimeError("private_read_failure"),
             ),
             self.assertRaises(ClientRegistrationOutcomeUnknown) as raised,
@@ -563,7 +563,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
     @staticmethod
     def selection_patch(**kwargs):
         return patch(
-            "branespace.app.services.authorizations.registration_selections.select_oauth_client_registration",
+            "branespace.app.services.authorizations.registration.selections.select_oauth_client_registration",
             **kwargs,
         )
 
@@ -726,7 +726,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         def choose_expired(*, snapshot):
             nonlocal clock
             clock = patch(
-                "branespace.app.services.authorizations.registration_selections.time.time_ns",
+                "branespace.app.services.authorizations.registration.selections.time.time_ns",
                 return_value=snapshot["expires_at_epoch_ms"] * 1_000_000,
             )
             clock.start()
@@ -749,7 +749,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 side_effect=lambda *, snapshot: snapshot["options"][0]["option_id"]
             ),
             patch(
-                "branespace.app.services.authorizations.registration_selections.inspect_oauth_registration_selection",
+                "branespace.app.services.authorizations.registration.selections.inspect_oauth_registration_selection",
                 side_effect=RuntimeError("lost readback"),
             ),
             self.assertRaises(ClientSelectionOutcomeUnknown) as raised,

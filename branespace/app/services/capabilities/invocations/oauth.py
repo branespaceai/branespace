@@ -8,10 +8,10 @@ from threading import get_ident
 
 from branespace.app.runtime.oauth.resource_http import OAuthPublicDnsResolver
 from branespace.app.services.agent_tools.preparation.tools import _current_contributions
-from branespace.app.services.authorizations.protected_resource_context import (
+from branespace.app.services.authorizations.custody.resource import (
     ProtectedResourceOAuthContext,
 )
-from branespace.app.services.authorizations.resource_authorization import (
+from branespace.app.services.authorizations.lifecycle.readiness import (
     resolve_oauth_typed_authorization,
 )
 from branespace.app.services.connections import resolve_global_default_connection
@@ -206,7 +206,7 @@ class _DirectInvocation:
         )
 
     def _refresh_before_reservation(self):
-        from branespace.app.services.authorizations.refresh_attempt import (
+        from branespace.app.services.authorizations.lifecycle.refresh import (
             refresh_oauth_authorization,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (

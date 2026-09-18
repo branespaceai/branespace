@@ -6,8 +6,8 @@ from dataclasses import replace
 from types import MappingProxyType
 from unittest.mock import patch
 
-from branespace.app.services.authorizations import refresh_attempt
-from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.data_layer.sqlite.authorizations import (
     ceremony_read_memo,
     publications,

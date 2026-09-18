@@ -3,13 +3,13 @@
 import time
 from threading import get_ident
 
-from branespace.app.services.authorizations.protected_resource_context import (
+from branespace.app.services.authorizations.custody.resource import (
     ProtectedResourceOAuthContext,
 )
-from branespace.app.services.authorizations.protected_resource_context import (
+from branespace.app.services.authorizations.custody.resource import (
     TypedResourceOAuthUnavailable as TypedToolOAuthUnavailable,
 )
-from branespace.app.services.authorizations.resource_authorization import OAuthResourceAuthorization
+from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
 from branespace.data_layer.sqlite.authorizations.resource_use import (
     inspect_tool_recipient_rejection,
     invalidate_tool_recipient,

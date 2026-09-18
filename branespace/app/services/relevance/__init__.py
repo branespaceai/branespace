@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .federation import (
+from .query.federation import (
     MAX_RELEVANCE_FEDERATION_LANES,
     MAX_RELEVANCE_FEDERATION_PROVENANCE_ITEMS,
     RELEVANCE_FEDERATION_ALGORITHM_DIGEST,
@@ -66,19 +66,19 @@ _SOURCE_COORDINATE_EXPORTS = frozenset(
 
 def __getattr__(name: str) -> object:
     if name in _INVOCATION_EXPORTS:
-        from . import invocations
+        from .query import invocations
 
         return getattr(invocations, name)
     if name in _PROVIDER_CONTEXT_EXPORTS:
-        from . import provider_context
+        from .runtime import context as provider_context
 
         return getattr(provider_context, name)
     if name in _PREPARATION_EXPORTS:
-        from . import preparation
+        from .query import preparation
 
         return getattr(preparation, name)
     if name in _SOURCE_COORDINATE_EXPORTS:
-        from . import source_coordinates
+        from .sources import coordinates as source_coordinates
 
         return getattr(source_coordinates, name)
     raise AttributeError(name)

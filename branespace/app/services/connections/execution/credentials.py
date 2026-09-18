@@ -68,7 +68,7 @@ def require_tool_bearer_current(context):
 def _read_bearer(context, selected):
     require_tool_bearer_current(context)
     if context._prepared.binding.payload["authentication_class"] == "oauth_bearer":
-        from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
 
         catalog = context._prepared._catalog
         authorization = catalog._authority._oauth(selected, admission=False)

@@ -9,18 +9,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
 )
-from branespace.app.services.relevance.host_projection_custody import (
+from branespace.app.services.relevance.maintenance.custody import (
     RelevanceHostProjectionJobCustody,
 )
-from branespace.app.services.relevance.host_projection_maintenance import (
+from branespace.app.services.relevance.maintenance.materialization import (
+    _materialize_change,
+)
+from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
     RelevanceHostProjectionMaintenanceState,
-)
-from branespace.app.services.relevance.host_projection_materialization import (
-    _materialize_change,
 )
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
@@ -202,11 +202,11 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_materialization._event_payload",
+                "branespace.app.services.relevance.maintenance.materialization._event_payload",
                 return_value=payload,
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_materialization."
+                "branespace.app.services.relevance.maintenance.materialization."
                 "read_domain_record_relevance_source"
             ) as read_source,
             self.assertRaisesRegex(

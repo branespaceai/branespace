@@ -61,11 +61,11 @@ from branespace.kernel.services.plugins.capability_contract_catalog import (
 )
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
-from ..relevance.provider_publication import (
+from ..relevance.runtime.publication import (
     published_relevance_provider_runtime_facets,
     relevance_runtime_facet_validation_failures_for,
 )
-from ..relevance.provider_publication import (
+from ..relevance.runtime.publication import (
     relevance_provider_runtime_facet_validation_failures_for as _relevance_validation_failures,
 )
 from .computer_facets import ComputerProviderRuntimeFacet

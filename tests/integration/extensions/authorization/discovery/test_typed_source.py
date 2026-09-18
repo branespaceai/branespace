@@ -15,9 +15,9 @@ from branespace.app.services.agent_tools.preparation.options import (
     _option,
     _typed_bindings,
 )
-from branespace.app.services.authorizations.callback_attempt import saved_source
-from branespace.app.services.authorizations.discovery_sources import OAuthDiscoverySourceUnavailable
-from branespace.app.services.authorizations.resource_authorization import (
+from branespace.app.services.authorizations.ceremony.callback import saved_source
+from branespace.app.services.authorizations.ceremony.sources import OAuthDiscoverySourceUnavailable
+from branespace.app.services.authorizations.lifecycle.readiness import (
     ready_oauth_typed_authorizations,
     resolve_oauth_typed_authorization,
     resolve_oauth_typed_binding_authorization,

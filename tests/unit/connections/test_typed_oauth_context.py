@@ -13,8 +13,8 @@ from branespace.app.services.agent_tools.execution import oauth_context as owner
 from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.authorizations import protected_resource_context
-from branespace.app.services.authorizations.resource_authorization import OAuthResourceAuthorization
+from branespace.app.services.authorizations.custody import resource as protected_resource_context
+from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
 from branespace.kernel.domain.agent_tools.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,

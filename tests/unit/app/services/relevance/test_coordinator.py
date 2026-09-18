@@ -8,7 +8,7 @@ from dataclasses import replace
 from threading import Barrier, Lock
 from unittest.mock import patch
 
-from branespace.app.services.relevance.coordinator import (
+from branespace.app.services.relevance.query.coordinator import (
     PreparedRelevanceLaneFacts,
     RelevanceCoordinationContext,
     RelevanceCoordinationLaneState,
@@ -17,13 +17,13 @@ from branespace.app.services.relevance.coordinator import (
     RelevanceLanePreparationState,
     coordinate_relevance_query,
 )
-from branespace.app.services.relevance.invocations import (
+from branespace.app.services.relevance.query.invocations import (
     RelevanceProviderInvocationLane,
     RelevanceQueryInvocationReason,
     RelevanceQueryInvocationResult,
     RelevanceQueryInvocationState,
 )
-from branespace.app.services.relevance.routes import (
+from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,
     RelevanceRouteResolution,
     SealedRelevanceRoute,
@@ -254,7 +254,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         preparation = RelevanceLanePreparation.ready(_facts(source, operation=1))
 
         with patch(
-            "branespace.app.services.relevance.coordinator.invoke_relevance_query",
+            "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
             side_effect=_accepted_invocation,
         ) as invoke:
             result = coordinate_relevance_query(
@@ -319,7 +319,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             with (
                 self.subTest(reason=expected_reason),
                 patch(
-                    "branespace.app.services.relevance.coordinator.invoke_relevance_query"
+                    "branespace.app.services.relevance.query.coordinator.invoke_relevance_query"
                 ) as invoke,
             ):
                 result = coordinate_relevance_query(
@@ -402,7 +402,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         source, resolution = _resolved_external_route()
 
         with patch(
-            "branespace.app.services.relevance.coordinator.invoke_relevance_query"
+            "branespace.app.services.relevance.query.coordinator.invoke_relevance_query"
         ) as invoke:
             result = coordinate_relevance_query(
                 app_home=unittest.mock.ANY,
@@ -452,7 +452,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
 
         started = time.monotonic()
         with patch(
-            "branespace.app.services.relevance.coordinator.invoke_relevance_query",
+            "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
             side_effect=concurrent_invocation,
         ):
             result = coordinate_relevance_query(
@@ -504,7 +504,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.relevance.coordinator.invoke_relevance_query"
+            "branespace.app.services.relevance.query.coordinator.invoke_relevance_query"
         ) as invoke:
             result = coordinate_relevance_query(
                 app_home=unittest.mock.ANY,
@@ -558,7 +558,7 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             return _accepted_invocation(**kwargs)
 
         with patch(
-            "branespace.app.services.relevance.coordinator.invoke_relevance_query",
+            "branespace.app.services.relevance.query.coordinator.invoke_relevance_query",
             side_effect=mixed_invocation,
         ):
             result = coordinate_relevance_query(

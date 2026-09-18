@@ -8,25 +8,25 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.relevance.authority_local_readiness import (
-    RELEVANCE_AUTHORITY_LOCAL_READINESS_RESPONSE_SCHEMA_ID,
-    RelevanceAuthorityLocalReadinessInvocationReason,
-    RelevanceAuthorityLocalReadinessInvocationResult,
-    RelevanceAuthorityLocalReadinessInvocationState,
-    RelevanceAuthorityLocalReadinessResponse,
-)
-from branespace.app.services.relevance.coordinator import (
+from branespace.app.services.relevance.query.coordinator import (
     RelevanceCoordinationContext,
     RelevanceCoordinationLaneState,
     RelevanceLanePreparationState,
     _build_relevance_request,
 )
-from branespace.app.services.relevance.federation import RelevanceFederationState
-from branespace.app.services.relevance.preparation import (
+from branespace.app.services.relevance.query.federation import RelevanceFederationState
+from branespace.app.services.relevance.query.preparation import (
     ProductionRelevanceQueryService,
     RelevanceAuthorizationRouteState,
     RelevanceCompletedFocus,
     _DiscoveredRoute,
+)
+from branespace.app.services.relevance.runtime.authority_local_readiness import (
+    RELEVANCE_AUTHORITY_LOCAL_READINESS_RESPONSE_SCHEMA_ID,
+    RelevanceAuthorityLocalReadinessInvocationReason,
+    RelevanceAuthorityLocalReadinessInvocationResult,
+    RelevanceAuthorityLocalReadinessInvocationState,
+    RelevanceAuthorityLocalReadinessResponse,
 )
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
@@ -207,19 +207,19 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.catalog.list_activated_relevance_sources",
+                "branespace.app.services.relevance.sources.catalog.list_activated_relevance_sources",
                 return_value=(activated_source,),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.list_activated_domain_record_types",
+                "branespace.app.services.relevance.sources.catalog.list_activated_domain_record_types",
                 return_value=(activated,),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
+                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
-                "branespace.app.services.relevance.catalog._selected_connection_binding_digest",
+                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
                 return_value=_sha("e"),
             ),
         ):
@@ -270,11 +270,9 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
     def test_retained_focus_seals_membership_without_copying_transcript(self) -> None:
         with (
             patch(
-                "branespace.app.services.relevance.focus_preparation.SQLiteMessageRelevanceSource"
+                "branespace.app.services.relevance.query.focus.SQLiteMessageRelevanceSource"
             ) as source,
-            patch(
-                "branespace.app.services.relevance.focus_preparation.SQLiteFeedbackStore"
-            ) as feedback,
+            patch("branespace.app.services.relevance.query.focus.SQLiteFeedbackStore") as feedback,
         ):
             source.return_value.focus_revision.return_value = (300, 501)
             feedback.return_value.context_revision.return_value = 502
@@ -373,11 +371,11 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
+                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
-                "branespace.app.services.relevance.catalog._selected_connection_binding_digest",
+                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
                 return_value=_sha("e"),
             ),
         ):
@@ -399,11 +397,11 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             )
         with (
             patch(
-                "branespace.app.services.relevance.catalog.resolve_canonical_source_authority",
+                "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
                 return_value=selected_authority,
             ),
             patch(
-                "branespace.app.services.relevance.catalog._selected_connection_binding_digest",
+                "branespace.app.services.relevance.sources.catalog._selected_connection_binding_digest",
                 return_value=_sha("e"),
             ),
         ):
@@ -455,7 +453,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             )
 
         with patch(
-            "branespace.app.services.relevance.preparation."
+            "branespace.app.services.relevance.query.preparation."
             "invoke_relevance_authority_local_readiness",
             side_effect=observe_readiness,
         ):
@@ -481,7 +479,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         response = _query_response_for(request)
         with (
             patch(
-                "branespace.app.services.relevance.preparation."
+                "branespace.app.services.relevance.query.preparation."
                 "invoke_relevance_authority_local_readiness",
                 side_effect=observe_readiness,
             ),
@@ -753,7 +751,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     "source_lineage": ({"source": references[2]},),
                 }
                 with patch(
-                    "branespace.app.services.relevance.canonical_sources."
+                    "branespace.app.services.relevance.sources.canonical."
                     "list_activated_domain_record_types",
                     return_value=(activated,),
                 ):
@@ -785,7 +783,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     )
 
                 with patch(
-                    "branespace.app.services.relevance.canonical_sources."
+                    "branespace.app.services.relevance.sources.canonical."
                     "list_activated_domain_record_types",
                     return_value=(activated,),
                 ):

@@ -35,7 +35,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/integration/relevance/maintenance/test_generation_currentness.py"
-ceiling = 1183
+ceiling = 1182
 owner = "ADR-156/ADR-157/ADR-161"
 reason = "Keep host-projection generation fencing, source-change invalidation, maintenance admission, failure recovery, and restart currentness in one relevance integration matrix while the authority-affine projection protocol stabilizes."
 review_by = 2026-10-31
@@ -78,14 +78,6 @@ path = "branespace/app/services/plugin_runtime"
 ceiling = 30
 owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-160/ADR-161"
 reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, fixed authorization profile publication, pure metadata-adapter and typed-resource compatibility publication, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services/relevance"
-ceiling = 31
-owner = "ADR-156/ADR-157/ADR-161/ADR-166"
-reason = "Keep route sealing, query and maintenance authorization ceremonies, federation, semantic-material validation, host-local projection authority, planning, maintenance, provider contexts, and production composition together as one auditable application-service leaf while the exact relevance boundary stabilizes. Canonical source adapters and paged invocation-bound focus access replace the Core query centroid."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -667,14 +659,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "branespace/app/services/authorizations"
-ceiling = 24
-owner = "ADR-160"
-reason = "Keep typed protected-resource authorization, browser and token custody, local publication/reconciliation, and refresh/disconnect ownership in distinct bounded modules. No new generic OAuth dispatcher is introduced."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "branespace/kernel/domain/agent_tools"
 ceiling = 20
 owner = "ADR-159"
@@ -691,7 +675,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/relevance/preparation.py"
+path = "branespace/app/services/relevance/query/preparation.py"
 ceiling = 1029
 owner = "ADR-156/ADR-161/ADR-166"
 reason = "The query coordinator retains nonce, route, grant, generation and response currentness in one state machine. New presentation freshness checks share those same fences; paged material and canonical source validation have separate existing-owner modules."

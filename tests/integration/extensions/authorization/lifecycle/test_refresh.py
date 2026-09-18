@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from branespace.app.services.authorizations import refresh_attempt
-from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
@@ -35,7 +35,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
     def test_recovery_proves_an_interrupted_refresh_was_not_dispatched_and_restores_its_pointer(
         self,
     ):
-        from branespace.app.services.authorizations import reconciliation
+        from branespace.app.services.authorizations.lifecycle import reconciliation
 
         class SimulatedProcessExit(BaseException):
             pass
@@ -74,7 +74,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(vault.values), 1)
 
     def test_recovery_publishes_only_the_saved_refresh_candidate_after_the_dispatch_deadline(self):
-        from branespace.app.services.authorizations import reconciliation
+        from branespace.app.services.authorizations.lifecycle import reconciliation
         from branespace.data_layer.sqlite.authorizations.ceremonies import (
             SQLiteAuthorizationCeremonyStore,
         )
@@ -389,7 +389,9 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             self.refresh(previous, vault)
 
     def test_revoked_maintenance_grant_denies_before_any_vault_read_or_dns(self):
-        from branespace.app.services.authorizations.commands import inspect_oauth_authorization
+        from branespace.app.services.authorizations.lifecycle.commands import (
+            inspect_oauth_authorization,
+        )
 
         previous, vault = self.initial()
         query = dict(home=self.home, connection_id=previous.binding["connection_id"])
@@ -419,7 +421,9 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(self.inspect(), previous)
 
     def test_refresh_token_without_operator_consent_is_not_shown_as_usable_refresh(self):
-        from branespace.app.services.authorizations.commands import inspect_oauth_authorization
+        from branespace.app.services.authorizations.lifecycle.commands import (
+            inspect_oauth_authorization,
+        )
 
         previous, _ = self.initial(consent=False)
         with patch("socket.getaddrinfo", side_effect=AssertionError("Status inspection used DNS")):

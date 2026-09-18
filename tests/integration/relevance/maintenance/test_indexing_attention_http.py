@@ -18,19 +18,19 @@ from branespace.app.server.features.relevance_federation import AppRelevanceFede
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
-from branespace.app.services.relevance.catalog import _DiscoveredRoute, _ScopeFacts
-from branespace.app.services.relevance.coordinator import RelevanceCoordinationResult
-from branespace.app.services.relevance.federation import (
+from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationResult
+from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
     include_relevance_discovery_failures,
 )
-from branespace.app.services.relevance.preparation import ProductionRelevanceQueryService
-from branespace.app.services.relevance.provider_context import RelevanceQueryLocalExecutionBinding
-from branespace.app.services.relevance.routes import resolve_relevance_route
-from branespace.app.services.relevance.source_coordinates import (
+from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
+from branespace.app.services.relevance.runtime.context import RelevanceQueryLocalExecutionBinding
+from branespace.app.services.relevance.sources.catalog import _DiscoveredRoute, _ScopeFacts
+from branespace.app.services.relevance.sources.coordinates import (
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceHostLocalSourceCoordinate,
 )
+from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,

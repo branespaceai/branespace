@@ -6,28 +6,28 @@ import unittest
 from branespace.app.server.features.relevance_federation import (
     AppRelevanceFederationEndpoint,
 )
-from branespace.app.services.relevance.authorization_ceremony import (
+from branespace.app.services.relevance.maintenance.authorization_ceremony import (
+    RelevanceMaintenanceAuthorizationInspection,
+    RelevanceMaintenanceAuthorizationRouteInspection,
+    RelevanceMaintenanceAuthorizationState,
+)
+from branespace.app.services.relevance.query.authorization import (
     RelevanceAuthorizationCeremonyConflict,
     RelevanceAuthorizationCeremonyNotFound,
     RelevanceAuthorizationCeremonyRejected,
     RelevanceAuthorizationCeremonyUnavailable,
 )
-from branespace.app.services.relevance.coordinator import (
+from branespace.app.services.relevance.query.coordinator import (
     RelevanceCoordinatedLane,
     RelevanceCoordinationLaneState,
     RelevanceCoordinationResult,
 )
-from branespace.app.services.relevance.federation import (
+from branespace.app.services.relevance.query.federation import (
     RelevanceFederationLaneOutcome,
     RelevanceFederationRoute,
     federate_relevance_lanes,
 )
-from branespace.app.services.relevance.maintenance_authorization_ceremony import (
-    RelevanceMaintenanceAuthorizationInspection,
-    RelevanceMaintenanceAuthorizationRouteInspection,
-    RelevanceMaintenanceAuthorizationState,
-)
-from branespace.app.services.relevance.preparation import (
+from branespace.app.services.relevance.query.preparation import (
     RelevanceAuthorizationInspection,
     RelevanceAuthorizationRouteInspection,
     RelevanceAuthorizationRouteState,

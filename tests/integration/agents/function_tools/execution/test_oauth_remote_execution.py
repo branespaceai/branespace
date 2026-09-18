@@ -20,8 +20,8 @@ from branespace.app.services.agent_tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
 from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
-from branespace.app.services.authorizations import refresh_attempt
-from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,

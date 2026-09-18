@@ -651,7 +651,7 @@ def _configuration_dependencies(
 
 
 def _require_typed_authorizations(profile, *, selected=None):
-    from branespace.app.services.authorizations.resource_authorization import (
+    from branespace.app.services.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
     )
 
@@ -864,7 +864,7 @@ def _projections(
     from branespace.app.services.agent_tools.authority.leaf import (
         typed_read_leaf_scope,
     )
-    from branespace.app.services.authorizations.resource_authorization import (
+    from branespace.app.services.authorizations.lifecycle.readiness import (
         resolve_oauth_typed_binding_authorization,
     )
 

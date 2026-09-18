@@ -15,7 +15,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.authorizations.plugin_registrations import (
+from branespace.app.services.authorizations.registration.plugins import (
     PluginRegistrationUnavailable,
     publish_activated_registrations,
     validate_plugin_registration_declarations,

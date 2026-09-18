@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from branespace.app.services.relevance.host_projection_planner_protocol import (
+from branespace.app.services.relevance.maintenance.planner_protocol import (
     MAX_RELEVANCE_HOST_PROJECTION_SOURCE_ITEMS,
     RelevanceHostProjectionEmbeddingTarget,
     RelevanceHostProjectionPlannerPhase,

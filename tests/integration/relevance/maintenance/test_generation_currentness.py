@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjection,
     PreparedRelevanceHostProjectionRecovery,
     RelevanceHostProjectionBatch,
@@ -18,23 +18,23 @@ from branespace.app.services.relevance.host_projection_contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionRouteDrifted,
 )
-from branespace.app.services.relevance.host_projection_maintenance import (
-    RelevanceHostProjectionMaintenanceService,
-)
-from branespace.app.services.relevance.host_projection_planning import (
+from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
 )
-from branespace.app.services.relevance.host_projection_worker_protocol import (
+from branespace.app.services.relevance.maintenance.service import (
+    RelevanceHostProjectionMaintenanceService,
+)
+from branespace.app.services.relevance.maintenance.worker_protocol import (
     RelevanceHostProjectionWorkerInvoker,
     build_relevance_host_projection_worker_request,
     core_effect_unresolved_digest,
 )
-from branespace.app.services.relevance.preparation import (
+from branespace.app.services.relevance.query.preparation import (
     ProductionRelevanceQueryService,
     RelevanceLanePreparationState,
     _LaneUnavailable,
 )
-from branespace.app.services.relevance.provider_context import (
+from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryLocalExecutionBinding,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -172,7 +172,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             closing(connect_existing_database(database_path(self.home))) as connection,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding"
             ) as prepare_database,
         ):
@@ -265,7 +265,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             closing(connect_existing_database(database_path(self.home))) as connection,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding"
             ) as prepare_database,
         ):
@@ -365,22 +365,22 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 side_effect=open_database,
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization"
             ) as require_authorization,
         ):
@@ -446,22 +446,22 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization",
                 side_effect=require_authorization,
             ),
@@ -522,17 +522,17 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 side_effect=lambda **values: _DatabaseContext(
                     values["provider_database"],
@@ -540,12 +540,12 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 ),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_invoke_presealed_model_embedding",
                 side_effect=invoke_embedding,
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization"
             ),
         ):
@@ -597,22 +597,22 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 side_effect=lambda *, binding, revalidate: _RevalidatingDatabase(revalidate),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 side_effect=lambda **values: _DatabaseContext(values["provider_database"]),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "require_relevance_host_projection_maintenance_authorization"
             ) as require_authorization,
         ):
@@ -636,17 +636,17 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             closing(connect_existing_database(database_path(self.home))) as connection,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ) as prepare_database,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 return_value=object(),
             ) as open_database,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 return_value=_Context(),
             ),
@@ -688,17 +688,17 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         with (
             closing(connect_existing_database(database_path(self.home))) as connection,
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "open_relevance_provider_database_controller",
                 return_value=object(),
             ),
             patch(
-                "branespace.app.services.relevance.host_projection_worker_protocol."
+                "branespace.app.services.relevance.maintenance.worker_protocol."
                 "_seal_relevance_host_projection_worker_context",
                 return_value=_Context(),
             ),
@@ -779,8 +779,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.host_projection_planning."
-                "lifecycle_records_for_home",
+                "branespace.app.services.relevance.maintenance.planning.lifecycle_records_for_home",
                 return_value=((), "unreadable"),
             ),
             self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable) as raised,
@@ -987,11 +986,11 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.preparation.promoted_record_matches_route",
+                "branespace.app.services.relevance.query.preparation.promoted_record_matches_route",
                 side_effect=matches_promoted_scope,
             ),
             patch(
-                "branespace.app.services.relevance.preparation.RelevanceHostLocalQueryProjection",
+                "branespace.app.services.relevance.query.preparation.RelevanceHostLocalQueryProjection",
                 side_effect=lambda **values: values,
             ),
         ):

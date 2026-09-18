@@ -14,16 +14,14 @@ from branespace.app.runtime.oauth.client_setup_http import (
 )
 from branespace.app.runtime.oauth.discovery_http import _ProbeTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
-from branespace.app.services.authorizations import (
-    callback_attempt,
-    discovery_attempt,
-    token_attempt,
-)
-from branespace.app.services.authorizations.client_registrations import (
+from branespace.app.services.authorizations.ceremony import callback as callback_attempt
+from branespace.app.services.authorizations.ceremony import discovery as discovery_attempt
+from branespace.app.services.authorizations.ceremony import exchange as token_attempt
+from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
+from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
+from branespace.app.services.authorizations.registration.clients import (
     inspect_oauth_client_registration,
 )
-from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
-from branespace.app.services.authorizations.private_custody import OAuthPrivateVault
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
 )
@@ -428,7 +426,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
 
     def test_interrupted_registration_recovers_from_events_without_replaying_post(self):
-        from branespace.app.services.authorizations.client_setup import OAuthClientSetupCommands
+        from branespace.app.services.authorizations.registration.setup import (
+            OAuthClientSetupCommands,
+        )
 
         initial = self.prepare()
         with patch.object(OAuthMetadataHttpTransport, "get_once", self.metadata):

@@ -45,7 +45,7 @@ def prepared_function_tool_leaves(profile):
             authority = typed_read_leaf_scope(binding, resolved)
             destination = value["provider_id"]
             if value["authentication_class"] == "oauth_bearer":
-                from branespace.app.services.authorizations.resource_authorization import (
+                from branespace.app.services.authorizations.lifecycle.readiness import (
                     resolve_oauth_typed_binding_authorization,
                 )
 

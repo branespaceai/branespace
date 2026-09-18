@@ -5,12 +5,12 @@ from pathlib import Path
 from branespace.app.services.agent_sessions.projections.corpus_revision import (
     read_agent_session_corpus_revision,
 )
-from branespace.app.services.relevance.coordinator import RelevanceCoordinationLaneState
-from branespace.app.services.relevance.focus_preparation import (
+from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
+from branespace.app.services.relevance.query.focus import (
     RelevanceCompletedFocusUnavailable,
     read_completed_relevance_focus,
 )
-from branespace.app.services.relevance.preparation import (
+from branespace.app.services.relevance.query.preparation import (
     RelevanceIndexingNeedsAttention,
     RelevanceIndexingPending,
     RelevancePreparationUnavailable,

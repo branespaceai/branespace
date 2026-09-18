@@ -15,10 +15,10 @@ from branespace.app.server.features.spatial_semantic_neighborhoods.relevance imp
     AppRelevanceMessageNeighborhoodEndpoint,
 )
 from branespace.app.services.feedback import LocalFeedbackCommands
-from branespace.app.services.relevance.coordinator import RelevanceCoordinationLaneState
-from branespace.app.services.relevance.focus_preparation import read_completed_relevance_focus
-from branespace.app.services.relevance.preparation import RelevancePreparationUnavailable
-from branespace.app.services.relevance.query_sources import RelevanceQuerySourceAccess
+from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
+from branespace.app.services.relevance.query.focus import read_completed_relevance_focus
+from branespace.app.services.relevance.query.preparation import RelevancePreparationUnavailable
+from branespace.app.services.relevance.sources.query_access import RelevanceQuerySourceAccess
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

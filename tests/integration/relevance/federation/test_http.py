@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.services.relevance.federation import (
+from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
     RelevanceFederationLaneOutcome,
     RelevanceFederationRoute,

@@ -4,7 +4,7 @@ import copy
 import hashlib
 import unittest
 
-from branespace.app.services.relevance.federation import (
+from branespace.app.services.relevance.query.federation import (
     MAX_RELEVANCE_FEDERATION_LANES,
     RELEVANCE_FEDERATION_ALGORITHM_DIGEST,
     RELEVANCE_FEDERATION_ALGORITHM_ID,

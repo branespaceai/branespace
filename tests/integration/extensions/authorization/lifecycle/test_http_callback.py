@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.connections.oauth import AppOAuthCallbackEndpoint
-from branespace.app.services.authorizations.commands import authorization_status
+from branespace.app.services.authorizations.lifecycle.commands import authorization_status
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices

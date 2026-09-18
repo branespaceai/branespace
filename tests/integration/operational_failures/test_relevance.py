@@ -21,17 +21,17 @@ from branespace.app.services.operational_failures.relevance import (
     reconcile_existing_indexing_failures,
     report_maintenance_attempt,
 )
-from branespace.app.services.relevance.canonical_sources import canonical_source_corpus_revision
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
 )
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
 )
-from branespace.app.services.relevance.host_projection_runtime import (
+from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceExactRecoveryUnavailable,
     promotion_metadata_is_current,
 )
+from branespace.app.services.relevance.sources.canonical import canonical_source_corpus_revision
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.domain_records.store import SQLiteDomainRecordProjectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -69,7 +69,7 @@ class RelevanceOperationalFailureTests(TestCase):
         # and failure observations below use the real SQLite stores.
         self.source_revision = 1
         source = patch(
-            "branespace.app.services.relevance.host_projection_runtime.canonical_source_corpus_revision",
+            "branespace.app.services.relevance.maintenance.runtime.canonical_source_corpus_revision",
             side_effect=lambda *_: self.source_revision,
         )
         source.start()

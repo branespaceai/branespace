@@ -9,15 +9,15 @@ from unittest.mock import patch
 from branespace.app.services.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.relevance.catalog import (
+from branespace.app.services.relevance.sources.catalog import (
     RelevanceSourceCatalogUnavailable,
     list_activated_relevance_sources,
     resolve_current_activated_relevance_source,
 )
-from branespace.app.services.relevance.domain_records import (
+from branespace.app.services.relevance.sources.domain_records import (
     resolve_domain_record_relevance_route,
 )
-from branespace.app.services.relevance.routes import (
+from branespace.app.services.relevance.sources.routes import (
     RelevanceRouteNoLongerCurrent,
     RelevanceRouteResolutionState,
     RelevanceRouteUnavailable,
@@ -667,17 +667,17 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         with (
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_activated_domain_record_type",
                 return_value=activated,
             ) as resolve_record,
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_current_activated_relevance_source",
                 return_value=source,
             ) as resolve_source,
             patch(
-                "branespace.app.services.relevance.domain_records.resolve_domain_record_authority",
+                "branespace.app.services.relevance.sources.domain_records.resolve_domain_record_authority",
                 return_value=selected,
             ) as resolve_authority,
         ):
@@ -719,12 +719,12 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_activated_domain_record_type",
                 return_value=current,
             ),
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_current_activated_relevance_source",
             ) as resolve_source,
             self.assertRaisesRegex(RelevanceRouteUnavailable, "no longer current"),
@@ -742,17 +742,17 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_activated_domain_record_type",
                 return_value=activated,
             ),
             patch(
-                "branespace.app.services.relevance.domain_records."
+                "branespace.app.services.relevance.sources.domain_records."
                 "resolve_current_activated_relevance_source",
                 return_value=foreign_source,
             ),
             patch(
-                "branespace.app.services.relevance.domain_records.resolve_domain_record_authority",
+                "branespace.app.services.relevance.sources.domain_records.resolve_domain_record_authority",
             ) as resolve_authority,
             self.assertRaisesRegex(RelevanceRouteUnavailable, "do not belong"),
         ):
@@ -782,23 +782,23 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         status = SimpleNamespace(event_sequence=23)
         with (
             patch(
-                "branespace.app.services.relevance.catalog.discover_source_plugins",
+                "branespace.app.services.relevance.sources.catalog.discover_source_plugins",
                 return_value=SimpleNamespace(),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.discover_activation_manifest_candidates",
+                "branespace.app.services.relevance.sources.catalog.discover_activation_manifest_candidates",
                 return_value=(),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.lifecycle_records_for_home",
+                "branespace.app.services.relevance.sources.catalog.lifecycle_records_for_home",
                 return_value=((), None),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.activation_statuses_for_home",
+                "branespace.app.services.relevance.sources.catalog.activation_statuses_for_home",
                 return_value=({"example.records": status}, None),
             ),
             patch(
-                "branespace.app.services.relevance.catalog.currently_activated_plugin_manifests",
+                "branespace.app.services.relevance.sources.catalog.currently_activated_plugin_manifests",
                 return_value=(plugin,),
             ),
         ):
@@ -826,7 +826,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         source = _source(authority=_authority())
         with (
             patch(
-                "branespace.app.services.relevance.catalog.list_activated_relevance_sources",
+                "branespace.app.services.relevance.sources.catalog.list_activated_relevance_sources",
                 return_value=(source,),
             ),
             self.assertRaises(RelevanceSourceCatalogUnavailable),

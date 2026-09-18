@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from threading import Event, RLock
 
-from branespace.app.services.authorizations.resource_authorization import (
+from branespace.app.services.authorizations.lifecycle.readiness import (
     _resolve_saved_catalog_snapshot,
 )
 from branespace.app.services.connections.catalog.authority import (
@@ -313,7 +313,7 @@ class RemoteCatalogDiscovery:
                     raise RemoteCatalogDiscoveryConflict("remote_catalog_review_conflict")
             refresh_deadline = time.time_ns() // 1_000_000 + 60_000
         if requirement.authority.payload["authorization_binding_digest"] is not None:
-            from branespace.app.services.authorizations.refresh_attempt import (
+            from branespace.app.services.authorizations.lifecycle.refresh import (
                 refresh_oauth_authorization,
             )
             from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (

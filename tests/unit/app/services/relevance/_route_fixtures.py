@@ -30,7 +30,7 @@ from branespace.app.services.plugin_runtime.relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeFacet,
 )
-from branespace.app.services.relevance.routes import (
+from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,
     RelevanceProviderSelection,
 )

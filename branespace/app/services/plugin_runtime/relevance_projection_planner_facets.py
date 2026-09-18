@@ -14,7 +14,7 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
     runtime_import_scope,
 )
-from branespace.app.services.relevance.host_projection_planner_protocol import (
+from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionPlannerRequest,
     RelevanceHostProjectionPlannerResponse,
     RelevanceHostProjectionPlannerValidationError,

@@ -461,7 +461,7 @@ class ResolvedTypedToolProjection:
 
     def saved_oauth_binding(self, *, authorization, **coordinates) -> SavedToolBinding:
         """Project one explicitly selected current OAuth connection; no grant or token access."""
-        from branespace.app.services.authorizations.resource_authorization import (
+        from branespace.app.services.authorizations.lifecycle.readiness import (
             OAuthResourceAuthorization,
         )
 

@@ -74,7 +74,7 @@ def require_catalog_bearer_current(context):
 
 
 def _require_oauth_bearer_current(context):
-    from branespace.app.services.authorizations.resource_authorization import (
+    from branespace.app.services.authorizations.lifecycle.readiness import (
         _resolve_catalog_dispatch_snapshot,
     )
 
@@ -138,7 +138,7 @@ def _read_bearer(context):
     require_catalog_bearer_current(context)
     selected = context._requirement.selection
     if context._record.payload["credential_fences"]["credential_revision"] is not None:
-        from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
+        from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
 
         authorization = context._owner._authority._oauth(selected, admission=False)
         material = OAuthCredentialVault(context._owner._vault).read_candidate(

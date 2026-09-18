@@ -6,17 +6,17 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.app.services.relevance.host_projection_authorization import (
+from branespace.app.services.relevance.maintenance.authorization import (
     relevance_host_projection_maintenance_scope_matches_route,
 )
-from branespace.app.services.relevance.routes import resolve_relevance_route
-from branespace.app.services.relevance.source_coordinates import (
+from branespace.app.services.relevance.sources.coordinates import (
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceSourceScopeFacts,
     resolve_core_local_domain_record_relevance_source_coordinate,
 )
+from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,

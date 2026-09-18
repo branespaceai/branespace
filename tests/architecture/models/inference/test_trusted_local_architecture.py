@@ -113,9 +113,9 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
         _CONVERSATION_IDENTITY_TERMS
     ),
     Path("branespace/app/services/feedback/commands.py"): _CONVERSATION_IDENTITY_TERMS,
-    Path("branespace/app/services/relevance/canonical_sources.py"): {"conversation_id"},
-    Path("branespace/app/services/relevance/focus_preparation.py"): {"conversation_id"},
-    Path("branespace/app/services/relevance/query_sources.py"): {"message_id"},
+    Path("branespace/app/services/relevance/sources/canonical.py"): {"conversation_id"},
+    Path("branespace/app/services/relevance/query/focus.py"): {"conversation_id"},
+    Path("branespace/app/services/relevance/sources/query_access.py"): {"message_id"},
     Path("branespace/data_layer/sqlite/relevance_projections/message_source.py"): (
         _CONVERSATION_IDENTITY_TERMS
     ),

@@ -8,12 +8,12 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.authorizations import discovery_attempt as discovery
-from branespace.app.services.authorizations.discovery_sources import (
+from branespace.app.services.authorizations.ceremony import discovery
+from branespace.app.services.authorizations.ceremony.sources import (
     OAuthDiscoverySourceUnavailable,
     resolve_oauth_discovery_source,
 )
-from branespace.app.services.authorizations.registration_selections import (
+from branespace.app.services.authorizations.registration.selections import (
     OAuthClientRegistrationSelectionCommands,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import (

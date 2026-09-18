@@ -9,21 +9,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from branespace.app.services.relevance.host_projection_custody import (
+from branespace.app.services.relevance.maintenance.custody import (
     RelevanceHostProjectionJobCustody,
 )
-from branespace.app.services.relevance.host_projection_maintenance import (
+from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionMaintenanceService,
     RelevanceHostProjectionMaintenanceState,
     RelevanceHostProjectionRouteDrifted,
 )
-from branespace.app.services.relevance.host_projection_worker_protocol import (
+from branespace.app.services.relevance.maintenance.worker_protocol import (
     RelevanceHostProjectionWorkerRequest,
     build_relevance_host_projection_worker_request,
     validate_relevance_host_projection_worker_recovery,
 )
-from branespace.app.services.relevance.host_projection_worker_protocol import (
+from branespace.app.services.relevance.maintenance.worker_protocol import (
     validate_relevance_host_projection_worker_receipt as _validate_worker_receipt,
 )
 from branespace.data_layer.sqlite.database.manager import (

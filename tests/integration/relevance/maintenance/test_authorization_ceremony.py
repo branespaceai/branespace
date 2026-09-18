@@ -6,19 +6,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.services.relevance.host_projection_authorization import (
+from branespace.app.services.relevance.maintenance.authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
     list_active_relevance_host_projection_maintenance_scopes,
 )
-from branespace.app.services.relevance.host_projection_contracts import (
-    RelevanceHostProjectionMaintenanceUnavailable,
-)
-from branespace.app.services.relevance.host_projection_planning import (
-    RelevanceHostProjectionPlanner,
-)
-from branespace.app.services.relevance.maintenance_authorization_ceremony import (
+from branespace.app.services.relevance.maintenance.authorization_ceremony import (
     RelevanceMaintenanceAuthorizationCeremony,
     RelevanceMaintenanceAuthorizationState,
+)
+from branespace.app.services.relevance.maintenance.contracts import (
+    RelevanceHostProjectionMaintenanceUnavailable,
+)
+from branespace.app.services.relevance.maintenance.planning import (
+    RelevanceHostProjectionPlanner,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -110,7 +110,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             ceremony = _ceremony(home, _scope())
 
             with patch(
-                "branespace.app.services.relevance.maintenance_authorization_ceremony."
+                "branespace.app.services.relevance.maintenance.authorization_ceremony."
                 "active_relevance_host_projection_maintenance_grant",
                 side_effect=RelevanceHostProjectionMaintenanceUnavailable(
                     "private database sentinel"

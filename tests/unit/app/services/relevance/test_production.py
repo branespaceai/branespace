@@ -7,18 +7,18 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.relevance.host_projection_contracts import (
+from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjectionRecovery,
     RelevanceHostProjectionMaintenanceUnavailable,
 )
-from branespace.app.services.relevance.host_projection_planning import (
+from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
 )
-from branespace.app.services.relevance.production import (
+from branespace.app.services.relevance.runtime.production import (
     _ProductionRelevanceResolver,
     create_production_relevance_composition,
 )
-from branespace.app.services.relevance.source_coordinates import (
+from branespace.app.services.relevance.sources.coordinates import (
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_AUTHORITY_ID,
     CORE_LOCAL_DOMAIN_RECORD_SOURCE_CORPUS_ID,
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
@@ -119,7 +119,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._database_sessions.readonly.return_value.__enter__.return_value = connection
 
         with patch(
-            "branespace.app.services.relevance.production.SQLiteDomainRecordProjectionStore",
+            "branespace.app.services.relevance.runtime.production.SQLiteDomainRecordProjectionStore",
             autospec=True,
         ) as store_type:
             store_type.return_value.count_active_records_for_declarations.return_value = (3000,)
@@ -168,7 +168,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.relevance.host_projection_planning.record_matches_recovery",
+            "branespace.app.services.relevance.maintenance.planning.record_matches_recovery",
             return_value=True,
         ):
             result = planner.prepare_recovery_for_record(record)
@@ -276,20 +276,20 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         with (
             patch.object(resolver, "_embedding_preplan", return_value=MagicMock()),
             patch(
-                "branespace.app.services.relevance.production._PresealedModelEmbeddingChild",
+                "branespace.app.services.relevance.runtime.production._PresealedModelEmbeddingChild",
                 return_value=MagicMock(),
             ),
             patch(
-                "branespace.app.services.relevance.production."
+                "branespace.app.services.relevance.runtime.production."
                 "build_relevance_host_projection_maintenance_authority_scope",
                 return_value=scope,
             ),
             patch(
-                "branespace.app.services.relevance.production."
+                "branespace.app.services.relevance.runtime.production."
                 "require_relevance_host_projection_maintenance_authorization",
             ) as require_authorization,
             patch(
-                "branespace.app.services.relevance.production."
+                "branespace.app.services.relevance.runtime.production."
                 "prepare_relevance_host_local_query_execution_binding",
                 return_value=binding,
             ) as prepare_binding,

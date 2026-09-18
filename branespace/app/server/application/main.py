@@ -196,7 +196,7 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
     load_and_mount_plugin_runtime,
 )
-from branespace.app.services.relevance.production import (
+from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry

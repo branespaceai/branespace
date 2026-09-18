@@ -321,7 +321,7 @@ class RemoteFunctionToolExecutor:
                 }
             )
             if value["authentication_class"] == "oauth_bearer":
-                from branespace.app.services.authorizations.refresh_attempt import (
+                from branespace.app.services.authorizations.lifecycle.refresh import (
                     OAuthRefreshUnavailable,
                 )
 
@@ -513,7 +513,7 @@ class RemoteFunctionToolExecutor:
                 logging.getLogger(__name__).warning("remote_tool_custody_closure_unconfirmed")
 
     def _refresh_before_reservation(self, prepared, deadline):
-        from branespace.app.services.authorizations.refresh_attempt import (
+        from branespace.app.services.authorizations.lifecycle.refresh import (
             refresh_oauth_authorization,
         )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (

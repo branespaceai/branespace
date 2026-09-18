@@ -16,7 +16,7 @@ from branespace.app.services.agent_tools.preparation.tools import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
-from branespace.app.services.authorizations.resource_authorization import (
+from branespace.app.services.authorizations.lifecycle.readiness import (
     OAuthResourceAuthorization,
     ready_oauth_typed_authorizations,
 )

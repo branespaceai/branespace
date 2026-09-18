@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime.relevance_projection_planner_facets 
 from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
     typed_relevance_projection_worker_declarations_from_context,
 )
-from branespace.app.services.relevance.host_projection_planner_protocol import (
+from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionEmbeddingTarget,
     RelevanceHostProjectionPlannerPhase,
     RelevanceHostProjectionPlannerRequest,
