@@ -15,10 +15,10 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.agent_tools import function_tool_profile_preparation as profile_module

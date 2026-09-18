@@ -17,43 +17,43 @@ from branespace.app.runtime.agent_run_worker import (
 from branespace.app.runtime.agent_run_worker_evidence import (
     _AgentRunSequentialWorkerProcessTermination,
 )
-from branespace.app.services.agent_runs.sequential import (
-    production_execution_preparation as production_preparation,
+from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+    result as local_production_result,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_local_cli_production_result as local_production_result,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_production_execution as production,
-)
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
-    _open_sequential_agent_foreground_execution_owner,
-    _SequentialAgentForegroundExecutionOwner,
-    create_sequential_agent_run_live_cancellation,
-)
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
-    _open_sequential_http_live_execution_slot,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_local_cli_runtime_fence import (
+from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
     _open_local_cli_sequential_response_construction_runtime_fence,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_operation import (
+from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
     _PreparedSequentialResponseConstructionOperation,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_production_execution import (
+from branespace.app.services.agent_runs.sequential.construction.production import (
+    execution as production,
+)
+from branespace.app.services.agent_runs.sequential.construction.production.execution import (
     LocalCliSequentialResponseConstructionProductionExecutionOwner,
     _claim_initialized_local_cli_sequential_response_construction_production_execution,
     _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_production_launch_owner import (
+from branespace.app.services.agent_runs.sequential.construction.production.launch_owner import (
     _open_sequential_response_construction_production_launch_owner,
     _SequentialResponseConstructionProductionLaunchOwner,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator import (
+    production_preparation as production_preparation,
+)
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+    _open_sequential_agent_foreground_execution_owner,
+    _SequentialAgentForegroundExecutionOwner,
+    create_sequential_agent_run_live_cancellation,
+)
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+    _open_sequential_http_live_execution_slot,
+)
+from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     SequentialAgentSessionInitializationResult,
 )
 from branespace.data_layer.sqlite.database.manager import (

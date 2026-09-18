@@ -17,20 +17,20 @@ from branespace.app.services.agent_runs.function_tools.construction_preparation 
 from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
-    read_durable_sequential_run_challenge,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_operation_operators import (
+from branespace.app.services.agent_runs.sequential.construction.operation.operators import (
     _seal_response_construction_operators,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_source import (
+from branespace.app.services.agent_runs.sequential.construction.operation.source import (
     _SequentialPublicTextSubjectCodec,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     _observation,
 )
-from branespace.app.services.agent_sessions.sequential_completion import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
+    read_durable_sequential_run_challenge,
+)
+from branespace.app.services.agent_sessions.lifecycle.sequential_completion import (
     require_proven_sequential_completion,
 )
 from branespace.app.services.construction_flows.claims import _ConstructionFlowClaimRegistry

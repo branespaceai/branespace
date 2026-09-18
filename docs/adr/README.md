@@ -140,6 +140,22 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-167 establishes one kernel-owned, event-backed operational-failure lifecycle
+for declared plugin failures and safe host fallback observations. The bounded
+active list is a projection; existing operation owners retain execution and
+settlement. Recovery is explicit and capability-mediated, with current authority,
+revision, and uncertain-effect fences. ADR-004 admits the shared fact boundary;
+ADR-161 admits only exact-target recovery through its existing maintenance owner.
+Normal means no unresolved observed failures in a complete current projection,
+not universal plugin health. Status reads perform no recovery.
+
+```text
+global operational envelope and owner-specific recovery
+ADR-004 -> ADR-139 -> ADR-167
+ADR-159 -> ADR-160 -> ADR-167
+ADR-156 -> ADR-161 -> ADR-167
+```
+
 ADR-160's owner-approved 2026-09-16 recovery amendment separates canonical host
 credential-custody closure from external effect certainty. Exact proved closure
 may release ordinary OAuth MCP tool credential use for later independently authorized
@@ -1114,7 +1130,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `167`.
+permanently reserved. The next eligible number is `168`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

@@ -6,10 +6,10 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.computer_operation_inspection import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_computer_operation_inspection import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (

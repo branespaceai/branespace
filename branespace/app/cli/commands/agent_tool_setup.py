@@ -14,7 +14,7 @@ from branespace.app.cli.commands.administration import plugin_source_roots_from_
 from branespace.app.runtime.computer_execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
 from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority

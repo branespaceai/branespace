@@ -1,0 +1,334 @@
+import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { describe, test, vi, expect } from "vitest";
+import { functionToolOperations, CONVERSATION_TOOL_PROFILE, toolReview } from "../../../../test-support/functionToolConversation";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { completedSessionTurn, completedSubmission, emptySession, sessionWithTurn, functionToolSessionTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
+import type { AgenticViewOperations, AgentSessionTurn } from "../../../contracts/agentic";
+import { queryButton, waitForAbort, deferred } from "../interactionFixtures/browser.test.fixture";
+describe("Agentic workspace interaction boundary", () => {
+  const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
+
+
+  test("keeps unknown function-tool acceptance locked when recovery is pending and another tab adds a canonical turn", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockResolvedValue(null);
+    const unrelated = completedSessionTurn(["Message from another tab."], completedSubmission());
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "My original message.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    visible = sessionWithTurn(emptySession(), unrelated);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(host.textContent).toContain("Message from another tab.");
+    expect(goal.value).toBe("My original message.");
+    expect(goal.disabled).toBe(true);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.recoverSubmission.mock.calls.length).toBeGreaterThan(1);
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("resumes unknown function-tool acceptance only after its exact queued receipt is recovered", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    let visible = emptySession();
+    let receiptAvailable = false;
+    tools.recoverSubmission.mockImplementation(async () => {
+      if (!receiptAvailable) return null;
+      visible = sessionWithTurn(emptySession(), turn);
+      return { turn, duplicate: true };
+    });
+    const review = toolReview("recovered-initial-review");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot, signal }) => {
+      onSnapshot(visible);
+      if (visible.summary.activeTurnId !== null) await waitForAbort(signal);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host, operations } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(goal.value).toBe("hi");
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    receiptAvailable = true;
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(tools.recoverSubmission).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, signal: expect.any(AbortSignal) }));
+    expect(tools.observeInitial).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, turnId: turn.turnId }));
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    const recoveredCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(recoveredCount);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+  });
+
+  test.each(["queued", "failed"] as const)("displays the canonical %s turn while exact receipt recovery for unknown function-tool acceptance is still pending", async (state) => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn(state);
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockImplementation(() => receipt.promise);
+    const review = toolReview("receipt-after-canonical-turn");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    visible = sessionWithTurn(emptySession(), turn);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(getAgentSession.mock.calls.length).toBeGreaterThan(2);
+    expect(host.textContent).toContain("1 exchange");
+    expect(host.querySelectorAll(`[data-turn-id="${turn.turnId}"]`).length).toBeGreaterThan(0);
+    expect(goal.value).toBe("hi");
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    receipt.resolve({ turn, duplicate: true });
+    await vi.advanceTimersByTimeAsync(750);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    if (state === "queued") {
+      const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+      expect(panel.hidden).toBe(false);
+      expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+      expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    } else {
+      expect(host.textContent).toContain(turn.reason);
+      expect(goal.disabled).toBe(false);
+      expect(queryButton(host, "Send")).toBeDefined();
+      expect(tools.observeInitial).not.toHaveBeenCalled();
+    }
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("retains an exact receipt for unknown function-tool acceptance when it arrives after the recovery read deadline", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockResolvedValue(null)
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => receipt.promise);
+    const review = toolReview("receipt-after-read-deadline");
+    tools.observeInitial.mockResolvedValueOnce({
+      revision: 1, state: "prepared", jobId: null, runId: null,
+      toolPresenterReady: false, review,
+    });
+    let visible = emptySession();
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => visible);
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot, signal }) => {
+      onSnapshot(visible);
+      if (visible.summary.activeTurnId !== null) await waitForAbort(signal);
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(750);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(2);
+    const signal = tools.recoverSubmission.mock.calls[1]![0].signal!;
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(signal.aborted).toBe(true);
+    expect(goal.value).toBe("hi");
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    visible = sessionWithTurn(emptySession(), turn);
+    receipt.resolve({ turn, duplicate: true });
+    await vi.advanceTimersByTimeAsync(750);
+    const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    expect(tools.observeInitial).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, turnId: turn.turnId }));
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(2);
+    expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    { failedReads: 0, queuedReceipt: false },
+    { failedReads: 2, queuedReceipt: false },
+    { failedReads: 0, queuedReceipt: true },
+  ])("reconciles unknown function-tool acceptance after an empty closing stream (failed reads: $failedReads, queued receipt: $queuedReceipt)", async ({ failedReads, queuedReceipt }) => {
+    const profile = CONVERSATION_TOOL_PROFILE;
+    const failedTurn = functionToolSessionTurn("failed");
+    const terminal = sessionWithTurn(emptySession(), failedTurn);
+    let visible = emptySession();
+    let readCount = 0;
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async () => {
+      readCount += 1;
+      if (readCount <= 3) return emptySession();
+      if (readCount <= 3 + failedReads) throw new ApiClientError("Temporarily unavailable", "network");
+      visible = terminal;
+      return visible;
+    });
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(visible);
+    });
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    tools.recoverSubmission.mockImplementation(async () =>
+      visible.summary.latestTurnId === failedTurn.turnId
+        ? { turn: queuedReceipt ? functionToolSessionTurn("queued") : failedTurn, duplicate: true }
+        : null);
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: profile.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(streamAgentSession).toHaveBeenCalled();
+    expect(getAgentSession).toHaveBeenCalledTimes(2);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(host.textContent).toContain(failedTurn.reason);
+    expect(host.textContent).toContain("1 exchange");
+    expect(host.querySelectorAll(`[data-turn-id="${failedTurn.turnId}"]`).length).toBeGreaterThan(0);
+    expect(goal.disabled).toBe(false);
+    expect(goal.value).toBe("");
+    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Send")).toBeDefined();
+    expect(host.textContent).not.toContain("no new turn is yet visible");
+    expect(tools.submit).toHaveBeenCalledOnce();
+    expect(tools.recoverSubmission).toHaveBeenCalled();
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    const settledReadCount = getAgentSession.mock.calls.length;
+    const settledStreamCount = streamAgentSession.mock.calls.length;
+    const settledRecoveryCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(settledReadCount);
+    expect(streamAgentSession).toHaveBeenCalledTimes(settledStreamCount);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(settledRecoveryCount);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("stops unknown function-tool acceptance recovery polls when the view is disposed", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(emptySession());
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(emptySession());
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(getAgentSession.mock.calls.length).toBeGreaterThan(2);
+    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(tools.recoverSubmission).toHaveBeenCalled();
+    await disposeRenderedAgenticViews();
+    const stoppedReadCount = getAgentSession.mock.calls.length;
+    const stoppedStreamCount = streamAgentSession.mock.calls.length;
+    const stoppedRecoveryCount = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getAgentSession).toHaveBeenCalledTimes(stoppedReadCount);
+    expect(streamAgentSession).toHaveBeenCalledTimes(stoppedStreamCount);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(stoppedRecoveryCount);
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+
+  test("aborts unknown function-tool acceptance recovery on disposal and ignores a late queued receipt", async () => {
+    const tools = functionToolOperations();
+    tools.submit.mockRejectedValue(new ApiClientError("Acceptance response lost", "network"));
+    const turn = functionToolSessionTurn("queued");
+    const receipt = deferred<{ turn: AgentSessionTurn; duplicate: boolean } | null>();
+    tools.recoverSubmission.mockImplementation(() => receipt.promise);
+    const getAgentSession = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValue(emptySession());
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ onSnapshot }) => {
+      onSnapshot(emptySession());
+    });
+    vi.useFakeTimers();
+    const pending = renderAgentic({ functionTools: tools, getAgentSession, streamAgentSession,
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await pending;
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    const signal = tools.recoverSubmission.mock.calls[0]![0].signal!;
+    expect(signal.aborted).toBe(false);
+    const disposing = disposeRenderedAgenticViews();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signal.aborted).toBe(true);
+    receipt.resolve({ turn, duplicate: true });
+    await disposing;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledOnce();
+    expect(tools.observeInitial).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+    expect(tools.submit).toHaveBeenCalledOnce();
+  });
+});

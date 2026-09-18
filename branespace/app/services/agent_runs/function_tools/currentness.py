@@ -17,24 +17,28 @@ from branespace.app.runtime.agent_run_worker import (
     _require_agent_run_sequential_worker_termination_evidence,
 )
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
     SequentialComputerCurrentnessProof,
 )
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.currentness_durable import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.durable import (
     _inspect_lifecycle_durable_currentness,
     _lineage_matches,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
+)
+from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
-from branespace.app.services.agent_sessions.commands import _require_input_artifact_graph
+from branespace.app.services.agent_sessions.context.artifact_graph import (
+    _require_input_artifact_graph,
+)
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolRuntimeEvidence
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
     FunctionToolAgentUnavailable,
@@ -152,7 +156,7 @@ class FunctionToolRunCurrentness:
         self._binding, self._authority = binding, authority
         self._memory = memory
         if document.memory_mode.value == "bound":
-            from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+            from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
                 _SequentialBoundMemoryRuntimeTransfer,
             )
 

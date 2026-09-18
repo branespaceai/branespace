@@ -9,7 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential import currentness_durable
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    durable as currentness_durable,
+)
 from branespace.app.services.agent_tools import function_tool_admission as admission_module
 from branespace.app.services.agent_tools import function_tool_execution_facts as facts_module
 from branespace.app.services.agent_tools.function_tool_admission import (

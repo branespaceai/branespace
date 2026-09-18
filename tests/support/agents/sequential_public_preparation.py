@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from branespace.app.services.agent_runs.sequential.preparation import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
     prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
 )

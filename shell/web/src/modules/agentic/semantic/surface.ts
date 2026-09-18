@@ -1,0 +1,88 @@
+import type { AgentSessionView } from "../../../contracts/agentic";
+import type {
+  AgenticSpatialSurfaceV3,
+  SpatialSemanticNavigationTarget,
+} from "../../../contracts/spatial";
+import type { SpatialNeighborhoodController } from "./neighborhood";
+
+interface SpatialSurfaceOptions {
+  readonly viewId: string;
+  readonly getSession: () => AgentSessionView | undefined;
+  readonly neighborhood: Pick<
+    SpatialNeighborhoodController,
+    "projection" | "freshness" | "problem" | "invalidate" | "loadMore"
+  >;
+  readonly resolveMessagePresentation: AgenticSpatialSurfaceV3["resolveMessagePresentation"];
+  readonly navigateToTarget?: (
+    target: SpatialSemanticNavigationTarget,
+  ) => Promise<boolean>;
+}
+
+interface SpatialSurfaceSource {
+  readonly readerRoot: HTMLElement;
+  readonly composerRoot: HTMLElement;
+  readonly getItems: AgenticSpatialSurfaceV3["getItems"];
+}
+
+/** Presentation-only publication of the owning Agentic view's exact projection. */
+export class SpatialSurfacePublisher {
+  readonly #listeners = new Set<() => void>();
+
+  constructor(private readonly options: SpatialSurfaceOptions) { }
+
+  snapshot(source: SpatialSurfaceSource): AgenticSpatialSurfaceV3 {
+    return {
+      apiVersion: 3,
+      viewId: this.options.viewId,
+      readerRoot: source.readerRoot,
+      composerRoot: source.composerRoot,
+      getItems: source.getItems,
+      getSemanticNeighborhood: () => this.options.neighborhood.projection,
+      getSemanticNeighborhoodFreshness: () => this.options.neighborhood.freshness,
+      getSemanticNeighborhoodProblem: () => this.options.neighborhood.problem,
+      refreshSemanticNeighborhood: () => this.options.neighborhood.invalidate(),
+      getSemanticFocus: () => {
+        const selected = this.options.getSession();
+        if (selected === undefined || selected.turns.length === 0) return undefined;
+        const latestCompletedTurn = [...selected.turns]
+          .reverse()
+          .find((candidate) => candidate.state === "completed");
+        return {
+          sessionId: selected.summary.sessionId,
+          sourceTitle: selected.summary.title,
+          ...(latestCompletedTurn === undefined
+            ? {}
+            : {
+              conversationRevision: latestCompletedTurn.latestEventSequence,
+            }),
+        };
+      },
+      loadMoreSemanticNeighborhood: () => this.options.neighborhood.loadMore(),
+      resolveMessagePresentation: this.options.resolveMessagePresentation,
+      navigateToTarget: (target) =>
+        this.options.navigateToTarget?.(target) ?? Promise.resolve(false),
+      subscribe: (listener) => {
+        this.#listeners.add(listener);
+        return {
+          dispose: () => {
+            this.#listeners.delete(listener);
+          },
+        };
+      },
+    };
+  }
+
+  notify(): void {
+    for (const listener of this.#listeners) {
+      try {
+        listener();
+      } catch {
+        // A presentation enhancement cannot break the Agentic reader.
+      }
+    }
+  }
+
+  dispose(): void {
+    this.#listeners.clear();
+  }
+}

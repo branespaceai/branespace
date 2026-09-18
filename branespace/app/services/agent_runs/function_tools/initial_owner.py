@@ -21,14 +21,14 @@ from branespace.app.services.agent_runs.function_tools.initial_launch_custody im
 from branespace.app.services.agent_runs.function_tools.initial_preparation import (
     PreparedFunctionToolInitialConsent,
 )
-from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
+from branespace.app.services.agent_runs.sequential.http.owner.initial_challenge import (
     _apply_verified_web_initial_challenge_decision,
     _require_exact_packet,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     SequentialRunInitialChallengePersistenceUnavailableError,
     access_durable_sequential_run_challenge,
@@ -37,17 +37,17 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_persistence
     prepare_durable_sequential_run_challenge,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     LocalSequentialRunInitialChallengePresenter,
 )
-from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,
     _consumption_authority_drift_in_current_transaction,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_consumed_challenge,
 )
-from branespace.app.services.agent_sessions.function_tool_run_binding import (
+from branespace.app.services.agent_sessions.runtime.function_tool_run_binding import (
     require_unbound_function_tool_turn,
 )
 from branespace.app.services.computer_executions.live_challenge_owners import (

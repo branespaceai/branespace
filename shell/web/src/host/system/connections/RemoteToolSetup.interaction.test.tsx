@@ -1,0 +1,384 @@
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { type ConnectionRecord } from "../../../contracts/connections";
+import type { OAuthAuthorizationStatus } from "../../../contracts/oauthConnections";
+import {
+  RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogLatest, type RemoteCatalogOperation,
+  type RemoteClientSelection, type RemoteSource, type RemoteTarget, type RemoteToolOperations,
+} from "../../../contracts/remoteTools";
+import { RemoteToolSetup } from "./RemoteToolSetup";
+
+const CONNECTION = `conn_${"a".repeat(32)}`;
+const OTHER_CONNECTION = `conn_${"b".repeat(32)}`;
+const SOURCE = "22222222-2222-4222-8222-222222222222";
+const OPTION = "33333333-3333-4333-8333-333333333333";
+const SNAPSHOT = "44444444-4444-4444-8444-444444444444";
+const REQUIREMENT = "55555555-5555-4555-8555-555555555555";
+const OPERATION = "66666666-6666-4666-8666-666666666666";
+const DISPOSERS: (() => void)[] = [];
+
+afterEach(() => { DISPOSERS.splice(0).forEach((dispose) => dispose()); document.body.replaceChildren(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe("MCP Settings interactions", () => {
+  test("OAuth readiness reuses the pending saved-state load when reopening setup", async () => {
+    const operations = remoteOperations(true);
+    let finish!: (value: RemoteCatalogLatest) => void;
+    const pending = new Promise<RemoteCatalogLatest>(resolve => { finish = resolve; });
+    operations.inspectLatestRemoteCatalog.mockImplementation(() => pending);
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0}
+      oauthOperations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(oauthStatus("ready")) }} />);
+    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
+    expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.inspectLatestRemoteCatalog.mock.calls[0]![0].signal?.aborted).toBe(false);
+    finish({ sourceId: SOURCE, connectionId: CONNECTION, operation: catalog({ sourceId: SOURCE, connectionId: CONNECTION }) });
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    button(host, "Next").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("waits for admission plus the discovery budget without sending a second request", async () => {
+    const operations = remoteOperations(true);
+    let finish!: (value: RemoteCatalogOperation) => void;
+    operations.discoverRemoteCatalog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    vi.useFakeTimers();
+    button(host, "Discover tools").click();
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.discoverRemoteCatalog.mock.calls[0]![0].signal?.aborted).toBe(false);
+    expect(host.textContent).not.toContain("Request result unknown");
+    finish(catalog({ sourceId: SOURCE, connectionId: CONNECTION }));
+    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  test("can reconfirm an updated gateway with the same client identity", async () => {
+    const operations = remoteOperations(true);
+    const host = mountSetup(operations);
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    openDetails(host, "Connection options");
+    button(host, "Confirm gateway choice").click();
+    await vi.waitFor(() => expect(operations.saveRemoteClientSelection).toHaveBeenCalledTimes(1));
+    expect(operations.saveRemoteClientSelection).toHaveBeenCalledWith(expect.objectContaining({
+      snapshotId: SNAPSHOT, optionId: OPTION, expectedRevision: 1,
+    }));
+    await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
+    expect(operations.clearRemoteClientSelection).not.toHaveBeenCalled();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("keeps discovery progress inside its button without repeating the remote request", async () => {
+    const operations = remoteOperations(true);
+    let finish!: (value: RemoteCatalogOperation) => void;
+    operations.discoverRemoteCatalog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    const discover = button(host, "Discover tools");
+    discover.click(); discover.click();
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(discover.disabled).toBe(true);
+    expect(discover.getAttribute("aria-busy")).toBe("true");
+    expect(discover.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
+    expect(host.querySelectorAll('button[aria-busy="true"]')).toHaveLength(1);
+    finish(catalog({ sourceId: SOURCE, connectionId: CONNECTION }));
+    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    expect(host.querySelectorAll('button[aria-busy="true"]')).toHaveLength(0);
+  });
+
+  test("returning from browser sign-in advances the wizard using status reads only", async () => {
+    const operations = remoteOperations();
+    let signedIn = false;
+    const inspect = vi.fn().mockImplementation(async () => oauthStatus(signedIn ? "ready" : "authorizing"));
+    const prepare = vi.fn(), decide = vi.fn();
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0}
+      oauthOperations={{ inspectOAuthAuthorization: inspect, prepareOAuthSetup: prepare, decideOAuthSetup: decide }} />);
+    await vi.waitFor(() => expect(host.textContent).toContain("Sign-in in progress"));
+    expect(isStepVisible(host, "Sign-in")).toBe(true);
+    expect(isStepVisible(host, "Connection method")).toBe(false);
+    expect(isStepVisible(host, "Tools")).toBe(false);
+    expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
+    signedIn = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(prepare).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();
+    expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    button(host, "Next").click();
+    await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    button(host, "Previous").click();
+    expect(isStepVisible(host, "Connection method")).toBe(true);
+  });
+
+  test("successful local recovery advances only after the recovery action finishes", async () => {
+    let current = oauthStatus("outcome_unknown");
+    const recover = vi.fn().mockImplementation(async () => current = oauthStatus("ready"));
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={remoteOperations()} refreshRevision={0}
+      oauthOperations={{ inspectOAuthAuthorization: vi.fn().mockImplementation(async () => current), reconcileOAuth: recover }} />);
+    await vi.waitFor(() => expect(button(host, "Check sign-in result").disabled).toBe(false));
+    button(host, "Check sign-in result").click();
+    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  test("expired sign-in without approved refresh stays on the sign-in step", async () => {
+    const operations = remoteOperations();
+    const expired = { ...oauthStatus("ready"), expiresAtEpochMs: Date.now() - 1_000, refreshAvailable: false };
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0}
+      oauthOperations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(expired), prepareOAuthSetup: vi.fn() }} />);
+    await vi.waitFor(() => expect(host.textContent).toContain("Sign-in expired"));
+    expect(isStepVisible(host, "Sign-in")).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>(".remote-tools__steps li:nth-child(2) button")?.disabled).toBe(true);
+    expect(button(host, "Sign in again").closest("details")).toBeNull();
+    expect(operations.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("displays the credential-recipient disclosure and passes only the displayed review on explicit acceptance", async () => {
+    const operations = remoteOperations(true);
+    const recipient = {
+      schema_id: "agent.tool.static_mcp_recipient_review.v1" as const, schema_version: 1 as const,
+      authority_requirement_id: REQUIREMENT, acceptance_digest: `sha256:${"a".repeat(64)}`,
+      canonical_request_digest: `sha256:${"b".repeat(64)}`, trusted_rendering_digest: `sha256:${"c".repeat(64)}`,
+      fingerprint: "c".repeat(16), issued_at: new Date(Date.now() - 1000).toISOString(),
+      expires_at: new Date(Date.now() + 59000).toISOString(), rendering: '{"endpoint": "https://tools.example.test/mcp", "disclosure": "Synthetic exact review"}',
+    };
+    operations.reviewRemoteCatalogAccess.mockImplementation(async (scope) => ({
+      ...scope, requirementId: REQUIREMENT, clientId: "fixture.gateway", endpoint: "https://tools.example.test/mcp",
+      authenticationClass: "static_bearer", recipientReview: recipient, selectionRevision: 1, grantRevision: null,
+      grantStatus: "missing", callerPluginId: "ai.branespace.core.remote_tool_catalog_caller", capabilityName: "mcp.catalog.read",
+      riskClass: "high", authorityScopeDigest: `sha256:${"d".repeat(64)}`, providerId: "fixture.catalog",
+      providerPluginId: "fixture.provider", networkPolicyClass: "strict", dataEgressClass: "remote", expiresInSeconds: 60,
+    }));
+    const host = mountSetup(operations, customSource({ authenticationClass: "static_bearer" }));
+    await reviewActive(host);
+    expect(host.textContent).toContain("Response scans cannot guarantee confidentiality");
+    expect(host.querySelector("pre")?.textContent).toBe(recipient.rendering);
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    button(host, "Trust recipient and allow catalog access").click();
+    await vi.waitFor(() => expect(operations.authorizeRemoteCatalog).toHaveBeenCalledTimes(1));
+    expect(operations.authorizeRemoteCatalog.mock.calls[0]?.[0].recipientReview).toBe(recipient);
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("requires explicit connection, gateway, access and discovery choices", async () => {
+    const operations = remoteOperations();
+    const host = mountSetup(operations, pluginSource());
+    expect(select(host, "MCP connection").value).toBe("");
+    expect(operations.listRemoteClientOptions).not.toHaveBeenCalled();
+    change(select(host, "MCP connection"), CONNECTION);
+    await vi.waitFor(() => expect(select(host, "MCP gateway").options.length).toBe(2));
+    expect(select(host, "MCP gateway").value).toBe(OPTION);
+    expect(button(host, "Next").disabled).toBe(false);
+    expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
+    expect(isStepVisible(host, "Connection method")).toBe(true);
+    expect(isStepVisible(host, "Tools")).toBe(false);
+    button(host, "Next").click();
+    await vi.waitFor(() => expect(button(host, "Allow catalog access").disabled).toBe(false));
+    expect(isStepVisible(host, "Tools")).toBe(true);
+    expect(isStepVisible(host, "Connection method")).toBe(false);
+    expect(operations.saveRemoteClientSelection).toHaveBeenCalledWith(expect.objectContaining({
+      sourceId: "fixture.tools", connectionId: CONNECTION, snapshotId: SNAPSHOT, optionId: OPTION, expectedRevision: 0,
+    }));
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("https://tools.example.test/mcp");
+    expect(host.textContent).toContain("high");
+    button(host, "Allow catalog access").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Catalog access allowed"));
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    button(host, "Discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Catalog discovered"));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledWith(expect.objectContaining({ requirementId: REQUIREMENT, expectedGrantRevision: 1, expectedSelectionRevision: 1 }));
+    openDetails(host, "Saved setup");
+    button(host, "Refresh saved state").click();
+    await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  test("an unknown discovery stops new actions and an explicit retry keeps its key", async () => {
+    const operations = remoteOperations(true);
+    operations.discoverRemoteCatalog.mockRejectedValueOnce(new RemoteToolMutationError("outcome_unknown"))
+      .mockResolvedValueOnce(catalog({ sourceId: SOURCE, connectionId: CONNECTION }, { status: "dispatch_started", duplicate: true, catalogAvailable: false, expiresAtEpochMs: null }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    button(host, "Discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Request result unknown"));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    openDetails(host, "Saved setup");
+    button(host, "Refresh saved state").click();
+    await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(button(host, "Review catalog access").disabled).toBe(true));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(button(host, "Retry same request").disabled).toBe(false));
+    button(host, "Retry same request").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Discovery is unresolved"));
+    const first = operations.discoverRemoteCatalog.mock.calls[0]?.[0];
+    const second = operations.discoverRemoteCatalog.mock.calls[1]?.[0];
+    expect(second).toMatchObject({ idempotencyKey: first?.idempotencyKey, requirementId: first?.requirementId, expectedGrantRevision: first?.expectedGrantRevision });
+    await reviewActive(host);
+    expect(button(host, "Discover tools").disabled).toBe(true);
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  test("page recovery shows durable completion without claiming live catalog availability", async () => {
+    const operations = remoteOperations(true);
+    operations.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION,
+      operation: catalog({ sourceId: SOURCE, connectionId: CONNECTION }, { catalogAvailable: false }) });
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    expect(host.textContent).toContain("live contents are unavailable");
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("ignores a previous connection's late options and mutation response", async () => {
+    const operations = remoteOperations();
+    let finish: ((value: Awaited<ReturnType<RemoteToolOperations["saveRemoteClientSelection"]>>) => void) | undefined;
+    operations.saveRemoteClientSelection.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const [records, setRecords] = createSignal([connection()]);
+    const host = mount(() => <RemoteToolSetup source={customSource()} connections={records()} operations={operations} refreshRevision={0} />);
+    await vi.waitFor(() => expect(select(host, "MCP gateway").disabled).toBe(false));
+    change(select(host, "MCP gateway"), OPTION);
+    button(host, "Next").click();
+    await vi.waitFor(() => expect(operations.saveRemoteClientSelection).toHaveBeenCalledTimes(1));
+    setRecords([connection({ status: "disabled", updatedAt: "2026-09-07T10:01:00Z" })]);
+    finish?.({ selection: chosen({ sourceId: SOURCE, connectionId: CONNECTION }, true), duplicate: false });
+    await vi.waitFor(() => expect(host.textContent).toContain("Saved connection unavailable"));
+    expect(host.textContent).not.toContain("Gateway choice saved");
+    expect(button(host, "Next").disabled).toBe(true);
+
+    let resolveOptions!: (value: Awaited<ReturnType<RemoteToolOperations["listRemoteClientOptions"]>>) => void;
+    const deferred = new Promise<Awaited<ReturnType<RemoteToolOperations["listRemoteClientOptions"]>>>((resolve) => { resolveOptions = resolve; });
+    operations.listRemoteClientOptions.mockReturnValueOnce(deferred);
+    const otherHost = mountSetup(operations, pluginSource(), [connection(), connection({ connectionId: OTHER_CONNECTION, displayName: "Second account" })]);
+    change(select(otherHost, "MCP connection"), CONNECTION);
+    change(select(otherHost, "MCP connection"), OTHER_CONNECTION);
+    await vi.waitFor(() => expect(select(otherHost, "MCP gateway").disabled).toBe(false));
+    resolveOptions({ ...clientOptions({ sourceId: "fixture.tools", connectionId: CONNECTION }), options: [{ optionId: OPTION, clientId: "old.gateway", publicName: "Old gateway", providerPluginId: "fixture.provider" }] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(otherHost.textContent).not.toContain("Old gateway");
+  });
+
+  test("expired reviews disable authority actions without refreshing or dispatching", async () => {
+    vi.useFakeTimers();
+    const operations = remoteOperations(true);
+    const host = mountSetup(operations);
+    await vi.advanceTimersByTimeAsync(0);
+    button(host, "Next").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button(host, "Discover tools").disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(button(host, "Discover tools").disabled).toBe(true);
+    expect(host.textContent).toContain("This review expired");
+    expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(1);
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+});
+
+function mount(children: () => ReturnType<typeof RemoteToolSetup>) {
+  const host = document.createElement("div"); document.body.append(host);
+  DISPOSERS.push(render(children, host)); return host;
+}
+function mountSetup(operations: RemoteToolOperations, source = customSource(), connections = [connection()]) {
+  return mount(() => <RemoteToolSetup source={source} operations={operations} connections={connections} refreshRevision={0} />);
+}
+function button(host: HTMLElement, label: string): HTMLButtonElement {
+  const found = Array.from(host.querySelectorAll("button")).find((item) => item.textContent?.trim() === label &&
+    item.closest("[hidden]") === null && item.closest("details:not([open])") === null);
+  if (found === undefined) throw new Error(`Button not found: ${label}`); return found;
+}
+function select(host: HTMLElement, label: string): HTMLSelectElement {
+  const found = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+  if (found === null) throw new Error(`Select not found: ${label}`); return found;
+}
+function change(element: HTMLSelectElement, value: string) { element.value = value; element.dispatchEvent(new Event("change", { bubbles: true })); }
+async function reviewActive(host: HTMLElement) {
+  if (isStepVisible(host, "Connection method")) {
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    button(host, "Next").click();
+  } else {
+    await vi.waitFor(() => expect(button(host, "Review catalog access").disabled).toBe(false));
+    button(host, "Review catalog access").click();
+  }
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="Catalog access review"]')).not.toBeNull());
+}
+function isStepVisible(host: HTMLElement, name: string) {
+  return host.querySelector<HTMLElement>(`[aria-label="${name} step"]`)?.hidden === false;
+}
+function openDetails(host: HTMLElement, label: string) {
+  const details = Array.from(host.querySelectorAll("details")).find(item => item.querySelector("summary")?.textContent === label)!;
+  details.open = true;
+}
+function customSource(overrides: Partial<RemoteSource> = {}): RemoteSource {
+  return { sourceId: SOURCE, originClass: "custom_brane", publicName: "Fixture tools", state: "active", revision: 1,
+    connectionTypeId: "fixture.mcp", endpointSettingField: "endpoint", authenticationClass: "none", connectionId: CONNECTION, ownerPluginId: null, ...overrides };
+}
+function pluginSource(overrides: Partial<RemoteSource> = {}): RemoteSource {
+  return customSource({ sourceId: "fixture.tools", originClass: "plugin_facet", revision: null, connectionId: null, ownerPluginId: "fixture.connection", state: "declared", ...overrides });
+}
+function connection(overrides: Partial<ConnectionRecord> = {}): ConnectionRecord {
+  return { connectionId: CONNECTION, displayName: "Fixture account", connectionTypeId: "fixture.mcp", declaringPluginId: "fixture.connection",
+    connectionTypeDigest: `sha256:${"a".repeat(64)}`, status: "active", settings: { endpoint: "https://tools.example.test/mcp" }, secretRefs: {},
+    createdAt: "2026-09-07T10:00:00Z", updatedAt: "2026-09-07T10:00:00Z", disabledAt: null, deletedAt: null, ...overrides };
+}
+function oauthStatus(lifecycleState: OAuthAuthorizationStatus["lifecycleState"]): OAuthAuthorizationStatus {
+  return { connectionId: CONNECTION, authorizationId: OPERATION, lifecycleState, authorizationRevision: 1,
+    leaseGeneration: 1, operationId: OPERATION, operationStage: lifecycleState === "authorizing" ? "pending_callback" : "settled",
+    operationDeadlineEpochMs: Date.now() + 60_000, outcome: null, disconnectPending: false, generation: 1,
+    credentialRevision: 1, expiresAtEpochMs: Date.now() + 60_000, refreshAvailable: false };
+}
+function chosen(scope: RemoteTarget, selected: boolean): RemoteClientSelection {
+  return { ...scope, selectionId: selected ? OPTION : null, revision: selected ? 1 : 0, state: selected ? "selected" : "unselected",
+    clientId: selected ? "fixture.gateway" : null, providerPluginId: selected ? "fixture.provider" : null };
+}
+function clientOptions(scope: RemoteTarget, selected = false) {
+  return { ...scope, snapshotId: SNAPSHOT, sourcePublicName: "Fixture tools", authenticationClass: "none" as const, selectionRevision: selected ? 1 : 0,
+    expiresInSeconds: 60, options: [{ optionId: OPTION, clientId: "fixture.gateway", publicName: "Fixture gateway", providerPluginId: "fixture.provider" }] };
+}
+function catalog(scope: RemoteTarget, overrides: Partial<RemoteCatalogOperation> = {}): RemoteCatalogOperation {
+  return { ...scope, operationId: OPERATION, status: "observed", dispatchStatus: "started", diagnosticCode: null,
+    expiresAtEpochMs: Date.now() + 300_000, duplicate: false, catalogAvailable: true, ...overrides };
+}
+function remoteOperations(initiallySelected = false) {
+  let selected = initiallySelected;
+  let grant = initiallySelected;
+  let latest: RemoteCatalogOperation | null = null;
+  return {
+    listRemoteSources: vi.fn<RemoteToolOperations["listRemoteSources"]>().mockResolvedValue({ sources: [customSource()], limit: 50, returnedCount: 1, nextAfterSourceId: null }),
+    inspectRemoteSource: vi.fn<RemoteToolOperations["inspectRemoteSource"]>().mockResolvedValue(customSource()),
+    createRemoteSource: vi.fn<RemoteToolOperations["createRemoteSource"]>().mockResolvedValue({ source: customSource(), duplicate: false }),
+    updateRemoteSource: vi.fn<RemoteToolOperations["updateRemoteSource"]>().mockResolvedValue({ source: customSource(), duplicate: false }),
+    disableRemoteSource: vi.fn<RemoteToolOperations["disableRemoteSource"]>().mockResolvedValue({ source: customSource({ state: "disabled", revision: 2 }), duplicate: false }),
+    deleteRemoteSource: vi.fn<RemoteToolOperations["deleteRemoteSource"]>().mockResolvedValue({ source: customSource({ state: "deleted", revision: 2 }), duplicate: false }),
+    listRemoteClientOptions: vi.fn<RemoteToolOperations["listRemoteClientOptions"]>().mockImplementation(async (scope) => clientOptions(scope, selected)),
+    inspectRemoteClientSelection: vi.fn<RemoteToolOperations["inspectRemoteClientSelection"]>().mockImplementation(async (scope) => chosen(scope, selected)),
+    saveRemoteClientSelection: vi.fn<RemoteToolOperations["saveRemoteClientSelection"]>().mockImplementation(async (scope) => { selected = true; return { selection: chosen(scope, true), duplicate: false }; }),
+    clearRemoteClientSelection: vi.fn<RemoteToolOperations["clearRemoteClientSelection"]>(),
+    reviewRemoteCatalogAccess: vi.fn<RemoteToolOperations["reviewRemoteCatalogAccess"]>().mockImplementation(async (scope): Promise<RemoteCatalogAccess> => ({
+      ...scope, requirementId: REQUIREMENT, clientId: "fixture.gateway", endpoint: "https://tools.example.test/mcp", authenticationClass: "none", selectionRevision: 1,
+      grantRevision: grant ? 1 : null, grantStatus: grant ? "active" : "missing", callerPluginId: "ai.branespace.core.remote_tool_catalog_caller",
+      capabilityName: "mcp.catalog.read", riskClass: "high", authorityScopeDigest: `sha256:${"a".repeat(64)}`, providerId: "fixture.catalog", providerPluginId: "fixture.provider",
+      networkPolicyClass: "public_only", dataEgressClass: "catalog_only", expiresInSeconds: 60,
+    })),
+    authorizeRemoteCatalog: vi.fn<RemoteToolOperations["authorizeRemoteCatalog"]>().mockImplementation(async (scope) => { grant = true; return { ...scope, action: "authorize", duplicate: false }; }),
+    revokeRemoteCatalog: vi.fn<RemoteToolOperations["revokeRemoteCatalog"]>(),
+    discoverRemoteCatalog: vi.fn<RemoteToolOperations["discoverRemoteCatalog"]>().mockImplementation(async (scope) => { latest = catalog(scope); return latest; }),
+    inspectLatestRemoteCatalog: vi.fn<RemoteToolOperations["inspectLatestRemoteCatalog"]>().mockImplementation(async (scope) => ({ ...scope, operation: latest })),
+    inspectRemoteCatalogOperation: vi.fn<RemoteToolOperations["inspectRemoteCatalogOperation"]>(),
+  };
+}

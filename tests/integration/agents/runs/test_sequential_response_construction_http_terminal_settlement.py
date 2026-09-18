@@ -5,23 +5,23 @@ from collections.abc import Mapping
 from threading import Event, Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.cancellation import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
     SequentialCancellationResult,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
+    _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_command_metadata import (
+from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataState,
 )
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
     _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
-)
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
-    _SequentialAgentRunLiveCancellationControl,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResultState,

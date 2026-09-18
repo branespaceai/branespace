@@ -460,6 +460,9 @@ def _invoke_model_embedding(
             provider_error_reason=None,
             response_error=None,
         )
+    report_failure = embedding_invocation_events.capture_operational_failure(
+        prepared, request.purpose
+    )
     try:
         provider_result = _execute_model_embedding_provider(
             prepared=replace(
@@ -484,11 +487,18 @@ def _invoke_model_embedding(
         binding=current_binding,
     )
     terminal = _terminal_metadata(provider_result)
-    return _record_terminal_or_outcome_unknown(
+    result = _record_terminal_or_outcome_unknown(
         result=provider_result,
         context=event_context,
         **terminal,
     )
+    report_failure(
+        "outcome_unknown"
+        if result.provider_error_reason == MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON
+        else result.invocation_state,
+        result.provider_error_reason,
+    )
+    return result
 
 
 def _execute_model_embedding_provider(

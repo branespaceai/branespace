@@ -19,13 +19,13 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
     prepare_function_tool_cli_initial_run,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_sessions import function_tool_execution as turn_execution
-from branespace.app.services.agent_sessions.commands import (
+from branespace.app.services.agent_sessions.contracts.errors import (
     AgentSessionOutcomeUnknown,
-    AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime import function_tool_execution as turn_execution
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
 )

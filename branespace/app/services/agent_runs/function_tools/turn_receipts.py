@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.function_tools.receipts import (
     _receipt_page_from_rows,
 )
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
 )
 from branespace.bootstrap.home.paths import resolve_home

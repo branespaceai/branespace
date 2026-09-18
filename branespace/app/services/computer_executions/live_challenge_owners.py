@@ -527,7 +527,7 @@ def claim_live_computer_challenge_owner_transition(
         )
         if _response_construction_handoff is None:
             return custody
-        from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+        from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
             _deposit_live_computer_challenge_transition_from_source,
             _session_initialization_handoff_owns_live_transition,
         )
@@ -546,7 +546,7 @@ def claim_live_computer_challenge_owner_transition(
     except BaseException:
         if not deposited and custody is not None and _response_construction_handoff is not None:
             with suppress(BaseException):
-                from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+                from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
                     _session_initialization_handoff_owns_live_transition,
                 )
 

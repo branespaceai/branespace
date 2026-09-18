@@ -181,7 +181,9 @@ def plugin_sibling_import_offenders(root: Path) -> tuple[str, ...]:
     return tuple(offenders)
 
 
-def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
+def runtime_loading_symbol_references(
+    path: Path, *, allow_subprocess: bool = False
+) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     importlib_module_aliases: set[str] = set()
     import_module_aliases: set[str] = set()
@@ -205,7 +207,9 @@ def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
                 local_name = alias.asname or imported_root
                 if imported_root == "importlib":
                     importlib_module_aliases.add(local_name)
-                if imported_root in {"runpy", "subprocess"}:
+                if imported_root in {"runpy", "subprocess"} and not (
+                    allow_subprocess and imported_root == "subprocess"
+                ):
                     runtime_process_aliases[local_name] = imported_root
                     add_offender(
                         f"{display_path(path)} imports {imported_root} on line {node.lineno}"
@@ -220,7 +224,9 @@ def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
                     for alias in node.names
                     if alias.name == "import_module"
                 )
-            if imported_root in {"runpy", "subprocess"}:
+            if imported_root in {"runpy", "subprocess"} and not (
+                allow_subprocess and imported_root == "subprocess"
+            ):
                 add_offender(
                     f"{display_path(path)} imports from {node.module} on line {node.lineno}"
                 )

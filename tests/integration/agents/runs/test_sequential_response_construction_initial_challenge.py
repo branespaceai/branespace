@@ -13,30 +13,22 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_challenge_persistence as persistence,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_initial_challenge as challenge_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_initial_currentness as currentness_service,
-)
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
-    SEQUENTIAL_EXECUTION_CURRENT,
-    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
-    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
     SequentialBoundModelEffectCustody,
 )
-from branespace.app.services.agent_runs.sequential.preparation_surface import (
-    _LOCAL_CLI_SURFACE,
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    challenge as challenge_service,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge import (
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    challenge_persistence as persistence,
+)
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    currentness as currentness_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
     PreparedLocalCliSequentialResponseConstructionRun,
     SequentialRunResponseConstructionInitialChallengePreparationState,
     SequentialRunResponseConstructionInitialChallengeState,
@@ -45,17 +37,25 @@ from branespace.app.services.agent_runs.sequential.response_construction_initial
     _prepare_local_cli_sequential_run_response_construction_initial_challenge,
     _present_and_approve_local_cli_sequential_response_construction_run,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_currentness import (
+from branespace.app.services.agent_runs.sequential.construction.initial.currentness import (
     _capture_sequential_run_response_construction_initial_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preflight import (
+from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
+    _mint_prepared_sequential_run_response_construction_composition,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.preflight import (
     _resolve_sequential_response_construction_preflight,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_owner import (
-    _mint_prepared_sequential_run_response_construction_composition,
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+    SEQUENTIAL_EXECUTION_CURRENT,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
+    _LOCAL_CLI_SURFACE,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import (
     activate_plugin,
@@ -738,9 +738,7 @@ def _present(
             ),
         ),
         patch(
-            "branespace.app.services.agent_runs.sequential."
-            "response_construction_initial_challenge_presenter."
-            "open_local_computer_execution_controlling_terminal",
+            "branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter.open_local_computer_execution_controlling_terminal",
             return_value=terminal,
         ),
         patch.object(

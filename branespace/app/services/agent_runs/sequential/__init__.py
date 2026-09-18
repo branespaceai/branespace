@@ -1,6 +1,6 @@
 """Application composition for the ADR-123 sequential agent profile."""
 
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     LocalCliSequentialRunForegroundResult,
     LocalCliSequentialRunInitialOutcome,
     LocalCliSequentialRunInitialReason,
@@ -11,21 +11,10 @@ from branespace.app.services.agent_runs.sequential.foreground_execution import (
     invoke_prepared_memory_bound_local_cli_sequential_run,
     invoke_prepared_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
-    abandon_prepared_local_http_sequential_run,
-    apply_verified_web_local_http_sequential_run_decision,
-    classify_local_http_sequential_run_initial_approval,
-    consume_approved_local_http_sequential_run,
-    preflight_local_http_sequential_run_start,
-)
-from branespace.app.services.agent_runs.sequential.http_preparation import (
-    prepare_memory_bound_local_http_sequential_run,
-    prepare_memory_disabled_local_http_sequential_run,
-)
-from branespace.app.services.agent_runs.sequential.lifecycle import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SequentialMemoryRecallExecutor,
@@ -44,13 +33,24 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveSessionPredicate,
     SequentialMoveTerminalEvidence,
 )
-from branespace.app.services.agent_runs.sequential.preparation import (
+from branespace.app.services.agent_runs.sequential.http.owner.initial_challenge import (
+    abandon_prepared_local_http_sequential_run,
+    apply_verified_web_local_http_sequential_run_decision,
+    classify_local_http_sequential_run_initial_approval,
+    consume_approved_local_http_sequential_run,
+    preflight_local_http_sequential_run_start,
+)
+from branespace.app.services.agent_runs.sequential.http.owner.preparation import (
+    prepare_memory_bound_local_http_sequential_run,
+    prepare_memory_disabled_local_http_sequential_run,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
     prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
     present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.preparation_results import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     LocalCliSequentialRunPreparationReason,
     LocalCliSequentialRunPreparationResult,
     LocalHttpSequentialRunPreparationReason,

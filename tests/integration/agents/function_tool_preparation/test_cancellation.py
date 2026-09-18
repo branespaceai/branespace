@@ -12,8 +12,8 @@ from branespace.app.services.agent_runs.function_tools.host_session import (
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState

@@ -1,0 +1,304 @@
+"""Production operational projection over real canonical SQLite facts."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.server.features.operational_status import AppOperationalEndpoint
+from branespace.app.services.operational_failures.commands import (
+    record_observation,
+    service_for_connection,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    load_migrations,
+    run_migrations,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.operational_failures.reporting_health import (
+    mark_reporting_unavailable,
+)
+from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
+from branespace.kernel.domain.substrate.operational_failures import (
+    FailureEvidence,
+    FailureObservation,
+    OperationalStatusUnavailable,
+    RecoveryAction,
+)
+from tests.integration.operational.test_http_operational import AUTHORIZATION, STATUS, _client
+
+
+class OperationalStatusTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.baseline = Path(directory.name) / "baseline.sqlite3"
+        connection = connect_database(cls.baseline)
+        try:
+            run_migrations(connection, load_migrations())
+        finally:
+            connection.close()
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.path = database_path(self.home)
+        self.path.parent.mkdir()
+        shutil.copyfile(self.baseline, self.path)
+        self.connection = connect_database(self.path)
+        self.addCleanup(self.connection.close)
+        self.service, self.transactions, self.store = service_for_connection(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.action = RecoveryAction(
+            "retry_indexing",
+            "operational.recovery.indexing.v1",
+            "example.plugin",
+            "private-binding-reference",
+            "private-target-reference",
+            "retry_indexing",
+        )
+        self.observation = FailureObservation(
+            "private-problem-reference",
+            "example.plugin",
+            "relevance.projection.host_local.v1",
+            "private-corpus-reference",
+            "indexing_failed",
+            (FailureEvidence("job", "private-job-reference"),),
+            (self.action,),
+        )
+        self.proof = (FailureEvidence("event", "safe-proof-reference"),)
+
+    def endpoint(self):
+        return AppOperationalEndpoint(app_home=self.home)
+
+    def observe(self, observation=None):
+        with self.transactions.transaction() as scope:
+            return self.service.observe_failure(observation or self.observation, scope=scope)
+
+    def claim(self, failure, request_id="request-a"):
+        with self.transactions.transaction() as scope:
+            return self.service.request_recovery(
+                failure_id=failure.failure_id,
+                expected_revision=failure.revision,
+                action_id=self.action.action_id,
+                request_id=request_id,
+                operation_id="operation-a",
+                scope=scope,
+            )
+
+    def result(self, status, *, resolves=False):
+        with self.transactions.transaction() as scope:
+            return self.service.record_recovery_result(
+                request_id="request-a",
+                status=status,
+                evidence=self.proof,
+                scope=scope,
+                resolves=resolves,
+            )
+
+    def test_empty_status_and_paginated_active_counts_use_current_canonical_facts(self):
+        endpoint = self.endpoint()
+        empty = endpoint.status()
+        self.assertEqual(
+            (empty["mode"], empty["unresolved_count"], empty["failures"]), ("normal", 0, [])
+        )
+        failures = [
+            self.observe(replace(self.observation, problem_key=f"problem-{index}"))
+            for index in range(3)
+        ]
+        first = endpoint.status(limit=2)
+        second = endpoint.status(after=first["next_cursor"], limit=2)
+        self.assertEqual((first["mode"], first["unresolved_count"]), ("alternate", 3))
+        self.assertEqual(second["unresolved_count"], 3)
+        self.assertEqual(
+            [item["id"] for item in first["failures"] + second["failures"]],
+            sorted(item.failure_id for item in failures),
+        )
+        self.assertIsNone(second["next_cursor"])
+        for failure in failures:
+            with self.transactions.transaction() as scope:
+                self.service.resolve_failure(
+                    failure_id=failure.failure_id,
+                    expected_revision=failure.revision,
+                    evidence=self.proof,
+                    scope=scope,
+                )
+        self.assertEqual(endpoint.status()["mode"], "normal")
+        self.assertEqual(self.endpoint().status()["unresolved_count"], 0)
+
+    def test_refresh_and_history_are_readonly_and_skip_startup_audit_and_recovery(self):
+        failure = self.observe()
+        endpoint = self.endpoint()
+        before = self.path.read_bytes()
+        with (
+            patch.object(
+                SQLiteOperationalFailureStore,
+                "audit",
+                side_effect=AssertionError("refresh repeated startup audit"),
+            ),
+            patch.object(
+                endpoint.recovery, "recover", side_effect=AssertionError("read dispatched recovery")
+            ),
+        ):
+            for _ in range(2):
+                self.assertEqual(endpoint.status()["unresolved_count"], 1)
+                history = endpoint.history(failure_id=failure.failure_id)
+                self.assertEqual(len(history["items"]), 1)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_safe_projection_excludes_diagnostic_payload_and_private_source_coordinates(self):
+        failure = self.observe()
+        lifecycle = SQLitePluginLifecycleStore(self.connection)
+        lifecycle.install(
+            plugin_id="example.plugin",
+            name="private-provider-error-token",
+            version="1.0.0",
+            source_root="/private/provider-path",
+            manifest_path="/private/provider-path/plugin.json",
+        )
+        lifecycle.update_state(plugin_id="example.plugin", state=PluginLifecycleState.ENABLED)
+        endpoint = self.endpoint()
+        status = endpoint.status()
+        history = endpoint.history(failure_id=failure.failure_id)
+        serialized = json.dumps((status, history))
+        for secret in (
+            "private-provider-error-token",
+            "/private/provider-path",
+            "private-binding",
+            "private-target",
+            "private-corpus",
+            "private-job",
+            "private-problem",
+        ):
+            self.assertNotIn(secret, serialized)
+        row = status["failures"][0]
+        self.assertEqual(row["title"], "Related items unavailable")
+        self.assertIn("continue chatting", row["detail"])
+        command = next(action for action in row["actions"] if action["kind"] == "command")
+        self.assertFalse(command["available"])
+        self.assertIn("current runtime", command["unavailable_reason"])
+        self.assertEqual(
+            {action["kind"] for action in row["actions"]}, {"command", "settings", "plugin"}
+        )
+
+    def test_history_pages_keep_failed_recovery_and_final_resolution(self):
+        failure = self.observe()
+        self.claim(failure)
+        current = self.result("failed")
+        with self.transactions.transaction() as scope:
+            self.service.resolve_failure(
+                failure_id=failure.failure_id,
+                expected_revision=current.revision,
+                evidence=self.proof,
+                scope=scope,
+            )
+        endpoint = self.endpoint()
+        first = endpoint.history(failure_id=failure.failure_id, limit=2)
+        second = endpoint.history(
+            failure_id=failure.failure_id, after=first["next_cursor"], limit=2
+        )
+        self.assertEqual(
+            [item["kind"] for item in first["items"] + second["items"]],
+            ["observed", "recovery_requested", "recovery_result", "resolved"],
+        )
+        self.assertIn("Recovery failed", second["items"][0]["detail"])
+        self.assertIn("was resolved", second["items"][1]["detail"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(endpoint.status()["unresolved_count"], 0)
+
+    def test_pending_and_unknown_recovery_survive_restart_with_original_request_identity(self):
+        failure = self.observe()
+        self.assertIsNone(self.endpoint().status()["failures"][0]["pending_recovery"])
+        self.claim(failure)
+        for expected_state in ("recovering", "outcome_unknown"):
+            endpoint = self.endpoint()
+            before = self.events.list_events()
+            row = endpoint.status()["failures"][0]
+            self.assertEqual(row["status"], expected_state)
+            self.assertEqual(
+                row["pending_recovery"],
+                {
+                    "request_id": "request-a",
+                    "action_id": "retry_indexing",
+                    "expected_revision": failure.revision,
+                },
+            )
+            self.assertEqual(self.events.list_events(), before)
+            if expected_state == "recovering":
+                self.result("outcome_unknown")
+
+    def test_startup_audit_withholds_partial_projection_without_blocking_initialization(self):
+        failures = [
+            self.observe(replace(self.observation, problem_key=f"problem-{index}"))
+            for index in range(3)
+        ]
+        self.connection.execute(
+            "DELETE FROM operational_failures WHERE failure_id=?", (failures[0].failure_id,)
+        )
+        # The newest watermark and active existence probe still look current.
+        self.store.require_ready()
+        endpoint = self.endpoint()
+        with self.assertRaises(OperationalStatusUnavailable):
+            endpoint.status()
+        self.assertFalse((self.home / "operational-status-unavailable").exists())
+        with self.transactions.transaction():
+            self.store.rebuild()
+        with self.assertRaises(OperationalStatusUnavailable):
+            endpoint.status()
+        self.assertEqual(self.endpoint().status()["unresolved_count"], 3)
+
+    def test_reporting_failure_persists_only_negative_completeness_and_no_provider_prose(self):
+        before = self.events.list_events()
+        with patch(
+            "branespace.app.services.operational_failures.commands.service_for_connection",
+            side_effect=RuntimeError("private-provider-error-token"),
+        ):
+            self.assertIsNone(record_observation(self.home, self.observation))
+        marker = self.home / "operational-status-unavailable"
+        self.assertEqual(marker.read_bytes(), b"")
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.events.list_events(), before)
+        for _ in range(2):
+            with self.assertRaises(OperationalStatusUnavailable):
+                self.endpoint().status()
+        with self.transactions.transaction():
+            self.store.rebuild()
+        with self.assertRaises(OperationalStatusUnavailable):
+            self.endpoint().status()
+
+    def test_reporting_marker_withholds_http_normal_but_keeps_recorded_history_inspectable(self):
+        failure = self.observe()
+        endpoint = self.endpoint()
+        client = _client(endpoint)
+        status = client.get(STATUS, headers=AUTHORIZATION)
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["mode"], "alternate")
+        mark_reporting_unavailable(self.home)
+        unavailable = client.get(STATUS, headers=AUTHORIZATION)
+        self.assertEqual(unavailable.status_code, 503, unavailable.text)
+        self.assertEqual(unavailable.headers["cache-control"], "no-store")
+        self.assertNotIn("private", unavailable.text)
+        history = client.get(
+            f"/api/v1/operational-failures/{failure.failure_id}/history", headers=AUTHORIZATION
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(len(history.json()["items"]), 1)
+        self.assertEqual(history.headers["cache-control"], "no-store")
+
+    def test_missing_database_does_not_get_created_by_startup_or_status_reads(self):
+        missing = self.home / "missing-home"
+        endpoint = AppOperationalEndpoint(app_home=missing)
+        with self.assertRaises(OperationalStatusUnavailable):
+            endpoint.status()
+        self.assertFalse(missing.exists())

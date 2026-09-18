@@ -1,0 +1,1 @@
+"""Sequential memory implementation."""

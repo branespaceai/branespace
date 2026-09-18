@@ -15,13 +15,13 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     FunctionToolTurnContextOutcomeUnknown,
     FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (

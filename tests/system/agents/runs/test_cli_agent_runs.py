@@ -21,7 +21,7 @@ from branespace.app.services.agent_runs.core import (
     AgentRunInvocationResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path

@@ -10,8 +10,7 @@ from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, RLock, Thread
 
-from branespace.app.services.agent_runs.sequential import computer_resource_profile
-from branespace.app.services.agent_runs.sequential.computer_operation_approval import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalDenied,
@@ -19,17 +18,20 @@ from branespace.app.services.agent_runs.sequential.computer_operation_approval i
     SequentialComputerOperationApprovalOutcomeUnknown,
     SequentialComputerOperationApprovalOwnerIdentity,
 )
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.web_presenter import (
+    SequentialWebComputerOperationApprovalPresenter,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution import (
+    resource_profile as computer_resource_profile,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     _SequentialRunWebPresenterContext,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpOperationApprovalDecisionCommand,
     SequentialHttpOperationApprovalDecisionState,
     SequentialHttpOperationApprovalQueryState,
-)
-from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
-    SequentialWebComputerOperationApprovalPresenter,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,

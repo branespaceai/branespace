@@ -1,0 +1,328 @@
+import type {
+  PluginLifecycleMutationOptions,
+  PluginLifecycleMutationResult,
+  PluginLifecycleOperation,
+  PluginLifecycleOperations,
+  RuntimeReconciliation,
+} from "../../contracts/pluginLifecycle";
+import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { createSkillOperations } from "../agents/skillsClient";
+
+const MAX_RESPONSE_BYTES = 16_384;
+const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
+const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+export function createPluginLifecycleOperations(
+  client: TrustedRouteClient,
+): PluginLifecycleOperations {
+  return Object.freeze({
+    skills: createSkillOperations(client),
+    installPlugin: (options: PluginLifecycleMutationOptions) =>
+      mutatePlugin(client, "install", options),
+    enablePlugin: (options: PluginLifecycleMutationOptions) =>
+      mutatePlugin(client, "enable", options),
+    disablePlugin: (options: PluginLifecycleMutationOptions) =>
+      mutatePlugin(client, "disable", options),
+    activatePlugin: (options: PluginLifecycleMutationOptions) =>
+      mutatePlugin(client, "activate", options),
+  });
+}
+
+async function mutatePlugin(
+  client: TrustedRouteClient,
+  operation: PluginLifecycleOperation,
+  options: PluginLifecycleMutationOptions,
+): Promise<PluginLifecycleMutationResult> {
+  const pluginId = requirePluginId(options.plugin.pluginId);
+  const response = await client.post(
+    `/api/v1/plugins/${encodeURIComponent(pluginId)}/${operation}`,
+    {
+      body: {
+        expected_source_version: options.plugin.sourceVersion,
+        expected_source_manifest_digest: options.plugin.sourceManifestDigest,
+        expected_lifecycle_version: options.plugin.lifecycleVersion,
+        expected_lifecycle_state: options.plugin.lifecycleState,
+      },
+      signal: options.signal,
+      maxResponseBytes: MAX_RESPONSE_BYTES,
+    },
+  );
+  return parseMutationResult(response, operation, options.plugin);
+}
+
+function parseMutationResult(
+  value: unknown,
+  operation: PluginLifecycleOperation,
+  expectedPlugin: PluginLifecycleMutationOptions["plugin"],
+): PluginLifecycleMutationResult {
+  const record = requireRecord(value);
+  const pluginId = requirePluginId(record.plugin_id);
+  if (pluginId !== expectedPlugin.pluginId) {
+    throw new TypeError("Plugin lifecycle response identity is inconsistent.");
+  }
+
+  if (operation === "install") {
+    requireExactKeys(record, [
+      "plugin_id",
+      "name",
+      "version",
+      "state",
+      "enabled",
+      "already_installed",
+      "release_replaced",
+      "runtime_loaded",
+      "runtime_reconciliation",
+    ]);
+    requireString(record.name);
+    const version = requireString(record.version);
+    if (version !== expectedPlugin.sourceVersion) {
+      throw new TypeError("Plugin install source version is inconsistent.");
+    }
+    const state = requireString(record.state);
+    if (state !== "installed" || requireBoolean(record.enabled)) {
+      throw new TypeError("Plugin install response state is invalid.");
+    }
+    const alreadyInstalled = requireBoolean(record.already_installed);
+    const releaseReplaced = requireBoolean(record.release_replaced);
+    if (releaseReplaced && alreadyInstalled) {
+      throw new TypeError("Plugin install replacement state is inconsistent.");
+    }
+    if (
+      (expectedPlugin.installed && alreadyInstalled === releaseReplaced) ||
+      (!expectedPlugin.installed && (alreadyInstalled || releaseReplaced))
+    ) {
+      throw new TypeError("Plugin install response contradicts submitted state.");
+    }
+    if (requireBoolean(record.runtime_loaded)) {
+      throw new TypeError("Plugin install response runtime state is invalid.");
+    }
+    const runtimeReconciliation = requireRuntimeReconciliation(
+      record.runtime_reconciliation,
+    );
+    requireReconciliationCoherence(releaseReplaced, runtimeReconciliation);
+    return {
+      operation,
+      pluginId,
+      version,
+      state,
+      activated: null,
+      alreadyApplied: alreadyInstalled && !releaseReplaced,
+      manifestDigest: null,
+      runtimeArtifactRevision: null,
+      runtimeReconciliation,
+      failureCode: null,
+      failureDetail: null,
+    };
+  }
+
+  if (operation === "enable" || operation === "disable") {
+    requireExactKeys(record, [
+      "plugin_id",
+      "name",
+      "version",
+      "state",
+      "enabled",
+      "changed",
+      "runtime_reconciliation",
+    ]);
+    requireString(record.name);
+    const version = requireString(record.version);
+    if (version !== expectedPlugin.lifecycleVersion) {
+      throw new TypeError("Plugin lifecycle version is inconsistent.");
+    }
+    const enabled = requireBoolean(record.enabled);
+    const changed = requireBoolean(record.changed);
+    const state = requireString(record.state);
+    const targetState = operation === "enable" ? "enabled" : "disabled";
+    if (
+      (operation === "enable" && (!enabled || state !== "enabled")) ||
+      (operation === "disable" && (enabled || state !== "disabled"))
+    ) {
+      throw new TypeError("Plugin lifecycle response transition is inconsistent.");
+    }
+    if (
+      expectedPlugin.lifecycleState === null ||
+      changed !== (expectedPlugin.lifecycleState !== targetState)
+    ) {
+      throw new TypeError("Plugin lifecycle response change claim is inconsistent.");
+    }
+    const runtimeReconciliation = requireRuntimeReconciliation(
+      record.runtime_reconciliation,
+    );
+    requireReconciliationCoherence(changed, runtimeReconciliation);
+    return {
+      operation,
+      pluginId,
+      version,
+      state,
+      activated: null,
+      alreadyApplied: !changed,
+      manifestDigest: null,
+      runtimeArtifactRevision: null,
+      runtimeReconciliation,
+      failureCode: null,
+      failureDetail: null,
+    };
+  }
+
+  requireExactKeys(record, [
+    "plugin_id",
+    "name",
+    "version",
+    "activated",
+    "already_activated",
+    "event_appended",
+    "manifest_path",
+    "manifest_digest",
+    "runtime_artifact_revision",
+    "failure_code",
+    "failure_detail",
+    "runtime_reconciliation",
+  ]);
+  requireString(record.name);
+  const version = requireString(record.version);
+  const eventAppended = requireBoolean(record.event_appended);
+  const manifestPath = requireNullableString(record.manifest_path);
+  const activated = requireBoolean(record.activated);
+  const alreadyActivated = requireBoolean(record.already_activated);
+  const manifestDigest = requireNullableDigest(record.manifest_digest);
+  const runtimeArtifactRevision = requireNullableDigest(
+    record.runtime_artifact_revision,
+  );
+  const failureCode = requireNullableString(record.failure_code);
+  const failureDetail = requireNullableString(record.failure_detail);
+  if (version !== expectedPlugin.sourceVersion) {
+    throw new TypeError("Plugin activation source version is inconsistent.");
+  }
+  if (
+    manifestDigest !== null &&
+    manifestDigest !== expectedPlugin.sourceManifestDigest
+  ) {
+    throw new TypeError("Plugin activation source identity is inconsistent.");
+  }
+  if (activated && (manifestPath === null || manifestDigest === null)) {
+    throw new TypeError("Plugin activation identity is invalid.");
+  }
+  const runtimeReconciliation = requireRuntimeReconciliation(
+    record.runtime_reconciliation,
+  );
+  requireReconciliationCoherence(
+    activated && !alreadyActivated,
+    runtimeReconciliation,
+  );
+  if (
+    (failureCode === null) !== (failureDetail === null) ||
+    (activated &&
+      (failureCode !== null ||
+        failureDetail !== null ||
+        eventAppended === alreadyActivated)) ||
+    (!activated &&
+      (alreadyActivated ||
+        !eventAppended ||
+        failureCode === null ||
+        failureDetail === null ||
+        runtimeArtifactRevision !== null))
+  ) {
+    throw new TypeError("Plugin activation outcome is inconsistent.");
+  }
+  if (expectedPlugin.activated && (!activated || !alreadyActivated)) {
+    throw new TypeError("Plugin activation response contradicts submitted state.");
+  }
+  return {
+    operation,
+    pluginId,
+    version,
+    state: null,
+    activated,
+    alreadyApplied: alreadyActivated,
+    manifestDigest,
+    runtimeArtifactRevision,
+    runtimeReconciliation,
+    failureCode,
+    failureDetail,
+  };
+}
+
+function requireRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("Plugin lifecycle response is invalid.");
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireExactKeys(
+  record: Record<string, unknown>,
+  expected: readonly string[],
+): void {
+  const actual = Object.keys(record);
+  if (
+    actual.length !== expected.length ||
+    !expected.every((key) => Object.hasOwn(record, key))
+  ) {
+    throw new TypeError("Plugin lifecycle response shape is invalid.");
+  }
+}
+
+function requirePluginId(value: unknown): string {
+  const pluginId = requireString(value);
+  if (!PLUGIN_ID.test(pluginId)) {
+    throw new TypeError("Plugin lifecycle identity is invalid.");
+  }
+  return pluginId;
+}
+
+function requireString(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length < 1 ||
+    value.length > 2_048 ||
+    value !== value.trim() ||
+    value.includes("\0")
+  ) {
+    throw new TypeError("Plugin lifecycle response string is invalid.");
+  }
+  return value;
+}
+
+function requireNullableString(value: unknown): string | null {
+  return value === null ? null : requireString(value);
+}
+
+function requireNullableDigest(value: unknown): string | null {
+  if (value === null) return null;
+  const digest = requireString(value);
+  if (!DIGEST.test(digest)) {
+    throw new TypeError("Plugin activation digest is invalid.");
+  }
+  return digest;
+}
+
+function requireRuntimeReconciliation(value: unknown): RuntimeReconciliation {
+  switch (value) {
+    case "not_required":
+    case "managed_reconnect":
+    case "manual_development_restart":
+      return value;
+    default:
+      throw new TypeError("Plugin runtime reconciliation response is invalid.");
+  }
+}
+
+function requireReconciliationCoherence(
+  required: boolean,
+  reconciliation: RuntimeReconciliation,
+): void {
+  if (
+    (required && reconciliation === "not_required") ||
+    (!required && reconciliation !== "not_required")
+  ) {
+    throw new TypeError("Plugin runtime reconciliation response is inconsistent.");
+  }
+}
+
+function requireBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw new TypeError("Plugin lifecycle response boolean is invalid.");
+  }
+  return value;
+}

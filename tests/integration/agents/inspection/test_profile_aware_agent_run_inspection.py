@@ -20,14 +20,14 @@ from branespace.app.services.agent_runs.core.profile_inspection import (
     AgentRunInspectionProfileKind,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.sequential.currentness_prelaunch import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.launch_failure import (
+    terminalize_sequential_agent_worker_launch_failure,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (
     capture_sequential_agent_prelaunch_failure_currentness_custody,
 )
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
-)
-from branespace.app.services.agent_runs.sequential.launch_failure_terminalization import (
-    terminalize_sequential_agent_worker_launch_failure,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

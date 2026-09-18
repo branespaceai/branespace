@@ -11,14 +11,14 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     FunctionToolInitialConsentUnavailable,
     PreparedFunctionToolInitialConsent,
 )
-from branespace.app.services.agent_runs.sequential.consumption_authority import (
-    _memory_authority_expectations,
-)
-from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.challenge_initialization import (
     _capture_sequential_run_consumption_authority_snapshot,
     _SequentialConsumptionActivationExpectation,
     _SequentialConsumptionGrantExpectation,
     _SequentialRunConsumptionAuthoritySnapshot,
+)
+from branespace.app.services.agent_runs.sequential.preparation.session.consumption_authority import (
+    _memory_authority_expectations,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,

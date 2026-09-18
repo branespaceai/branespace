@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -13,10 +13,12 @@ from unittest.mock import patch
 from branespace.app.runtime.plugin_runtime_artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.agent_runs.memory_aware import outer_evidence
-from branespace.app.services.agent_runs.sequential import memory_currentness
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+)
+from branespace.app.services.agent_runs.sequential.memory.preparation import (
+    currentness as memory_currentness,
 )
 from branespace.app.services.memory.operation_authority import authority_checks
 from branespace.app.services.memory.operation_authority.authority_checks import (
@@ -34,7 +36,13 @@ from branespace.app.services.memory.operation_invocations.profile_pair_currentne
     _MemoryProfileCoordinationCurrentnessPhase,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.agents.sequential_runtime import sequential_runtime_fixture
 
 _OWNER = "_PreparedMemoryProfileCoordination"
@@ -88,6 +96,72 @@ class MemoryPairCurrentnessSnapshotTests(unittest.TestCase):
             run_id=proof._run_id,
             host_generation_id=proof._host_generation_id,
         )
+
+    def test_cold_and_retained_plan_reads_agree_after_each_real_grant_revocation(self):
+        with (
+            self.arranged() as proof,
+            closing(connect_database(database_path(proof._app_home))) as connection,
+        ):
+            service = ScopedPermissionGrantService(
+                grants=SQLiteScopedPermissionGrantStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            capabilities = []
+            for plan in (proof._recall_plan, proof._observe_plan):
+                snapshot = proof._execution_identity._snapshot_for_plan(plan)
+                self.assertIsNotNone(snapshot)
+                expectations = snapshot._expectations()
+                self.assertEqual(
+                    expectations, authority_checks._memory_plan_grant_expectations(plan)
+                )
+
+                def inspect(retained, *, snapshot=snapshot, plan=plan):
+                    return authority_checks._inspect_memory_plan_snapshot_authority(
+                        app_home=proof._app_home,
+                        snapshot=snapshot if retained else None,
+                        plan=plan,
+                    )
+
+                for grant, scope in expectations:
+                    capabilities.append(grant.capability_name)
+                    grant_fields = {
+                        "caller_plugin_id": grant.caller_plugin_id,
+                        "capability_name": grant.capability_name,
+                        "risk_class": grant.risk_class,
+                        "authority_scope_schema_id": grant.authority_scope_schema_id,
+                        "authority_scope_digest": grant.authority_scope_digest,
+                        "actor_id": None,
+                    }
+                    with (
+                        self.subTest(lane=type(plan).__name__, grant=grant.capability_name),
+                        patch.object(
+                            authority_checks,
+                            "_read_scoped_permission_grant_snapshot",
+                            wraps=authority_checks._read_scoped_permission_grant_snapshot,
+                        ) as reads,
+                    ):
+                        self.assertEqual(
+                            (inspect(False), inspect(True)),
+                            (_MemoryOperationAuthorityInspectionState.READY,) * 2,
+                        )
+                        revoked = service.revoke(**grant_fields)
+                        self.assertTrue(revoked.grant_found)
+                        self.assertFalse(revoked.already_revoked)
+                        self.assertEqual(
+                            (inspect(False), inspect(True)),
+                            (_MemoryOperationAuthorityInspectionState.DENIED,) * 2,
+                        )
+                        self.assertEqual(reads.call_count, 4)
+                        self.assertTrue(
+                            all(
+                                call.kwargs["grants"]
+                                == tuple(expected for expected, _ in expectations)
+                                for call in reads.call_args_list
+                            )
+                        )
+                        service.grant(**grant_fields, authority_scope=scope)
+            self.assertIn(MODEL_INFER_CAPABILITY_NAME, capabilities)
 
     def test_sealed_execution_join_reuses_full_pair_proof_and_rejects_replacements(self):
         with self.arranged() as proof:

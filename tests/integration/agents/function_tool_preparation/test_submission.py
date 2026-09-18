@@ -16,40 +16,42 @@ from branespace.app.services.agent_runs.function_tools.initial_authority import 
     capture_function_tool_initial_authority,
 )
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.agent_runs.sequential import http_initial_challenge as web_decision
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.http.owner import (
+    initial_challenge as web_decision,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions import submission
-from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
-from branespace.app.services.agent_sessions.commands import (
-    AgentSessionConflict,
-    AgentSessionError,
-    AgentSessionOutcomeUnknown,
-    AgentSessionService,
-    AgentSessionUnavailable,
-)
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
     prepare_function_tool_web_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.contracts.errors import (
+    AgentSessionConflict,
+    AgentSessionError,
+    AgentSessionOutcomeUnknown,
+    AgentSessionUnavailable,
+)
+from branespace.app.services.agent_sessions.lifecycle import submission
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.submission import (
+    submit_function_tool_cli_turn,
+    submit_function_tool_web_turn,
+)
+from branespace.app.services.agent_sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.agent_sessions.function_tool_web import (
+from branespace.app.services.agent_sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnUnavailable,
-)
-from branespace.app.services.agent_sessions.submission import (
-    submit_function_tool_cli_turn,
-    submit_function_tool_web_turn,
 )
 from branespace.app.services.agent_tools.function_tool_operation_approval import (
     FunctionToolOperationReview,
@@ -228,7 +230,7 @@ class FunctionToolHostedWebTurnTests(unittest.TestCase):
             return execute_function_tool_web_turn(custody, **options)
 
         with patch(
-            "branespace.app.services.agent_sessions.function_tool_web.execute_function_tool_web_turn",
+            "branespace.app.services.agent_sessions.runtime.function_tool_web.execute_function_tool_web_turn",
             side_effect=close_before_execution,
         ):
             receipt = self.hosted.decide_initial(

@@ -7,10 +7,10 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
 )
-from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
     SequentialMemoryChildAuthorityUnavailable,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.availability import (

@@ -17,11 +17,11 @@ from branespace.app.services.agent_runs.function_tools.cli_presenter import (
 from branespace.app.services.agent_runs.function_tools.rejections import (
     FunctionToolProposalRejections,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
-    SequentialMoveOutcomeUnknown,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
     validate_layout_for_identity,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolAdmissionError
 from branespace.app.services.agent_tools.function_tool_local_execution import (

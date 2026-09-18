@@ -53,45 +53,45 @@ def invoke_local_cli_sequential_response_construction(
     from branespace.app.cli.sequential.sequential_agent_run_runtime import (
         _SequentialRunLiveSigintControl,
     )
-    from branespace.app.services.agent_runs.sequential.foreground_execution import (
-        _open_sequential_agent_foreground_execution_owner,
-        create_sequential_agent_run_live_cancellation,
-    )
-    from branespace.app.services.agent_runs.sequential.preparation_surface import (
-        _LOCAL_CLI_SURFACE,
-    )
-    from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge import (
+    from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
         SequentialRunResponseConstructionInitialChallengePreparationState,
         SequentialRunResponseConstructionInitialChallengeState,
         _open_approved_sequential_response_construction_initial_challenge,
         _prepare_local_cli_sequential_run_response_construction_initial_challenge,
         _present_and_approve_local_cli_sequential_response_construction_run,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_local_cli_initialized_publication import (
+    from branespace.app.services.agent_runs.sequential.construction.local_cli.publication.initialization import (
         _claim_initialized_local_cli_sequential_response_construction_production_execution,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_local_cli_runtime_fence import (
+    from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
         _open_local_cli_sequential_response_construction_runtime_fence,
         _require_local_cli_sequential_response_construction_process_gates,
         _require_local_cli_sequential_response_construction_runtime_scope,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_preparation import (
+    from branespace.app.services.agent_runs.sequential.construction.preparation.attempt import (
+        _SequentialResponseConstructionPreparationAttemptOwner,
+    )
+    from branespace.app.services.agent_runs.sequential.construction.preparation.preparation import (
         SequentialRunResponseConstructionPreparationState,
         _prepare_sequential_run_response_construction,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_preparation_attempt import (
-        _SequentialResponseConstructionPreparationAttemptOwner,
-    )
-    from branespace.app.services.agent_runs.sequential.response_construction_production_execution import (
+    from branespace.app.services.agent_runs.sequential.construction.production.execution import (
         _execute_local_cli_sequential_response_construction_production_owner,
         _open_local_cli_sequential_response_construction_production_execution_owner,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+    from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
         SequentialResponseConstructionSessionInitializationHandoff,
         _settle_sequential_response_construction_session_cleanup,
     )
-    from branespace.app.services.agent_runs.sequential.response_construction_session_initialization import (
+    from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
         _initialize_approved_sequential_response_construction_agent_session,
+    )
+    from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+        _open_sequential_agent_foreground_execution_owner,
+        create_sequential_agent_run_live_cancellation,
+    )
+    from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
+        _LOCAL_CLI_SURFACE,
     )
     from branespace.app.services.computer_executions.process_gates import (
         ComputerExecutionProcessGates,
@@ -591,7 +591,7 @@ def _finish_preproduction_result(
     fence_scope: object,
     process_gates: object,
 ) -> int:
-    from branespace.app.services.agent_runs.sequential.response_construction_command_projection import (
+    from branespace.app.services.agent_runs.sequential.construction.production.command_projection import (
         project_sequential_response_construction_pre_lifecycle_result,
     )
 
@@ -625,8 +625,8 @@ def _retire_preproduction(
     fence_scope: object,
     process_gates: object,
 ) -> None:
-    from branespace.app.services.agent_runs.sequential import (
-        response_construction_local_cli_preproduction_abandonment as preproduction_abandonment,
+    from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+        prelaunch_abandonment as preproduction_abandonment,
     )
 
     _retry_true(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.services.agent_runs.sequential.preparation import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
     _CONVERSATION_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
     _GENERIC_SEQUENTIAL_REQUEST_PROFILE_FAMILY,
     _request_and_execution_profile,

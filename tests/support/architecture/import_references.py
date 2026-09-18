@@ -9,14 +9,10 @@ from tests.support.architecture.paths import (
     PACKAGE_ROOT,
 )
 
-SQLITE_DATABASE_CALL_MARKERS = (
-    ".execute(",
-    ".executemany(",
-    ".executescript(",
-)
+SQLITE_DATABASE_METHODS = frozenset({"execute", "executemany", "executescript"})
 
 SQLITE_SQL_LITERAL_PATTERN = re.compile(
-    r"^\s*(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|"
+    r"^\s*(?:SELECT\b(?=\s*\S)|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|"
     r"DROP\s+TABLE|PRAGMA|BEGIN\s+IMMEDIATE|COMMIT|ROLLBACK)\b",
     flags=re.MULTILINE,
 )
@@ -45,14 +41,159 @@ def path_is_relative_to(path: Path, root: Path) -> bool:
 
 
 def sqlite_boundary_reasons(source: str) -> tuple[str, ...]:
+    tree = ast.parse(source)
     reasons = []
-    if "import sqlite3" in source or "from sqlite3" in source:
+    if any(
+        isinstance(node, ast.Import)
+        and any(
+            alias.name == "sqlite3" or alias.name.startswith("sqlite3.") for alias in node.names
+        )
+        or isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and (node.module == "sqlite3" or node.module.startswith("sqlite3."))
+        for node in ast.walk(tree)
+    ):
         reasons.append("sqlite3 import")
-    if any(marker in source for marker in SQLITE_DATABASE_CALL_MARKERS):
+    provenance = _WorkerReceiverProvenance(tree)
+    if any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in SQLITE_DATABASE_METHODS
+        and not (node.func.attr == "execute" and provenance.proven(node.func.value))
+        for node in ast.walk(tree)
+    ):
         reasons.append("SQLite execution call")
     if sqlite_sql_literal_lines(source):
         reasons.append("SQL literal")
     return tuple(dict.fromkeys(reasons))
+
+
+class _WorkerReceiverProvenance:
+    """Recognize one reviewed non-SQL owner; unknown execute receivers still fail.
+
+    Only the exact imported worker factory, simple local aliases and all callers
+    of a non-escaping private helper can establish this provenance. Rebinding,
+    public parameters, dynamic arguments and cycles remain unproven. This is a
+    bounded architecture heuristic, not a general Python type or flow checker.
+    """
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
+        self.nodes = tuple(ast.walk(tree))
+        self.parents = {child: node for node in self.nodes for child in ast.iter_child_nodes(node)}
+        self.factories = {
+            alias.asname or alias.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.app.runtime.agent_run_worker"
+            for alias in node.names
+            if alias.name == "launch_agent_run_sequential_worker"
+        }
+        # A shadowed factory is deliberately not inferred, even in another scope.
+        self.factories.difference_update(
+            node.id if isinstance(node, ast.Name) else node.arg
+            for node in self.nodes
+            if isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Store)
+            or isinstance(node, ast.arg)
+        )
+        self.factories.difference_update(
+            node.name
+            for node in self.nodes
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        )
+        self.factories.difference_update(
+            alias.asname or alias.name.partition(".")[0]
+            for node in self.nodes
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for alias in node.names
+            if not (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "branespace.app.runtime.agent_run_worker"
+                and alias.name == "launch_agent_run_sequential_worker"
+            )
+        )
+
+    def _scope(self, node):
+        parent = self.parents.get(node)
+        while parent is not None and not isinstance(
+            parent, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            parent = self.parents.get(parent)
+        return parent
+
+    def proven(self, node, seen=frozenset()) -> bool:
+        if node in seen:
+            return False
+        seen = seen | {node}
+        if isinstance(node, ast.Call):
+            return isinstance(node.func, ast.Name) and node.func.id in self.factories
+        if not isinstance(node, ast.Name):
+            return False
+        scope = self._scope(node)
+        assignments = [
+            item
+            for item in self.nodes
+            if isinstance(item, ast.Name)
+            and item.id == node.id
+            and isinstance(item.ctx, ast.Store)
+            and self._scope(item) is scope
+        ]
+        parameters = (
+            (*scope.args.posonlyargs, *scope.args.args, *scope.args.kwonlyargs)
+            if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
+            else ()
+        )
+        if any(parameter.arg == node.id for parameter in parameters):
+            return not assignments and self._parameter_proven(scope, node.id, seen)
+        if not assignments:
+            return False
+        values = []
+        for assignment in assignments:
+            statement = self.parents[assignment]
+            if not isinstance(statement, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                return False
+            values.append(statement.value)
+        return all(self.proven(value, seen) for value in values)
+
+    def _parameter_proven(self, function, name, seen) -> bool:
+        if (
+            not function.name.startswith("_")
+            or function.decorator_list
+            or self._scope(function) is not self.tree
+            or sum(
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == function.name
+                for node in self.nodes
+            )
+            != 1
+        ):
+            return False
+        uses = [
+            node for node in self.nodes if isinstance(node, ast.Name) and node.id == function.name
+        ]
+        if not uses:
+            return False
+        positional = [
+            parameter.arg for parameter in (*function.args.posonlyargs, *function.args.args)
+        ]
+        for use in uses:
+            call = self.parents[use]
+            if (
+                not isinstance(call, ast.Call)
+                or call.func is not use
+                or any(isinstance(arg, ast.Starred) for arg in call.args)
+                or any(keyword.arg is None for keyword in call.keywords)
+            ):
+                return False
+            argument = next(
+                (keyword.value for keyword in call.keywords if keyword.arg == name), None
+            )
+            if argument is None and name in positional and positional.index(name) < len(call.args):
+                argument = call.args[positional.index(name)]
+            if argument is None or not self.proven(argument, seen):
+                return False
+        return True
 
 
 def sqlite_sql_literal_lines(source: str) -> tuple[int, ...]:

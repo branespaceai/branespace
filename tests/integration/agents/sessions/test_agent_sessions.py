@@ -29,10 +29,10 @@ from branespace.app.services.agent_sessions import (
     AgentSessionService,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     AgentSessionSequentialRunResult,
 )
 from branespace.app.services.artifacts import import_artifact
@@ -255,7 +255,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 )
 
                 with patch(
-                    "branespace.app.services.agent_sessions.commands."
+                    "branespace.app.services.agent_sessions.lifecycle.completion."
                     "_require_proven_sequential_completion"
                 ) as proof:
                     completed = service.complete_sequential_turn(
@@ -363,11 +363,11 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
 
                 with (
                     patch(
-                        "branespace.app.services.agent_sessions.commands."
+                        "branespace.app.services.agent_sessions.lifecycle.completion."
                         "_require_proven_sequential_completion"
                     ),
                     patch(
-                        "branespace.app.services.agent_sessions.commands."
+                        "branespace.app.services.agent_sessions.lifecycle.completion."
                         "SQLiteUnitOfWork.transaction",
                         side_effect=error_type("injected transaction uncertainty"),
                     ),
@@ -904,7 +904,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
             with patch(
-                "branespace.app.services.agent_sessions.commands.inspect_database",
+                "branespace.app.services.agent_sessions.lifecycle.commands.inspect_database",
                 wraps=inspect_database,
             ) as inspect:
                 service.list_sessions()
@@ -921,7 +921,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="artifact-create",
             )
             with patch(
-                "branespace.app.services.agent_sessions.commands."
+                "branespace.app.services.agent_sessions.lifecycle.submission."
                 "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
                 AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
             ):
@@ -1662,7 +1662,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 idempotency_key="legacy-history-create",
             )
             with patch(
-                "branespace.app.services.agent_sessions.commands."
+                "branespace.app.services.agent_sessions.lifecycle.submission."
                 "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
                 AGENT_SESSION_EXECUTION_PROFILE,
             ):

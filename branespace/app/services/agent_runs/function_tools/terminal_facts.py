@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from branespace.app.services.agent_runs.function_tools.currentness import FunctionToolRunCurrentness
-from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
+)
 from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )

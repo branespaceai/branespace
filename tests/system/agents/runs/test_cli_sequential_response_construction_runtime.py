@@ -18,19 +18,19 @@ from branespace.app.cli.main import main
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     _SequentialRunLiveSigintControl,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_local_cli_runtime_fence as runtime_fence_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_operation as operation_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_production_execution as production_service,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter import (
     LocalSequentialRunResponseConstructionInitialChallengePresenter,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
+from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime import (
+    fence as runtime_fence_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    operation as operation_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.production import (
+    execution as production_service,
+)
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
 )
 from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
@@ -366,8 +366,8 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
     def test_sigint_during_session_initialization_dispatches_once_after_live_publication(
         self,
     ) -> None:
-        from branespace.app.services.agent_runs.sequential import (
-            response_construction_session_initialization as session_initialization,
+        from branespace.app.services.agent_runs.sequential.construction.session import (
+            initialization as session_initialization,
         )
 
         with tempfile.TemporaryDirectory() as temporary:

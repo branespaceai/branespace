@@ -18,10 +18,32 @@ from tests.support.architecture.paths import (
     HTTP_FEATURES_ROOT,
     PACKAGE_ROOT,
     python_source_files,
+    write_temporary_source,
 )
 from tests.support.architecture.source_references import (
     text_symbol_references,
 )
+
+
+def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder: bool) -> bool:
+    """Admit only ADR-159's exact child facade import, not other service access."""
+
+    tree = ast.parse(source)
+    if allow_context_builder:
+        tree.body = [
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, ast.ImportFrom)
+                and node.level == 0
+                and node.module
+                == "branespace.app.services.agent_tools.function_tool_worker_context"
+                and len(node.names) == 1
+                and node.names[0].name == "_build_function_tool_worker_context"
+                and node.names[0].asname is None
+            )
+        ]
+    return "branespace.app.services" in ast.unparse(tree)
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
@@ -45,8 +67,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in (recipe_path, protocol_path, process_path, parent_path)
         )
+        for path in (recipe_path, protocol_path, process_path, parent_path):
+            self.assertFalse(
+                _worker_has_unadmitted_service_access(
+                    path.read_text(encoding="utf-8"), allow_context_builder=path == process_path
+                ),
+                str(path),
+            )
+        # ADR-159 adds a profile-specific child facade over the existing guarded
+        # transport. It has no service composition or persistence dependencies.
+        context_path = PACKAGE_ROOT / "app/services/agent_tools/function_tool_worker_context.py"
+        self.assertTrue(
+            all(
+                not imported.startswith("branespace.")
+                or imported.startswith("branespace.kernel.domain.")
+                or imports_forbidden_prefix(
+                    imported, ("branespace.app.runtime.agent_run_worker_context",)
+                )
+                for imported in imported_module_names(context_path)
+            )
+        )
         for forbidden in (
-            "branespace.app.services",
             "branespace.data_layer",
             "branespace.surfaces",
             "RuntimeRegistrationContext",
@@ -114,6 +155,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         runtime_init = (runtime_root / "__init__.py").read_text(encoding="utf-8")
         self.assertNotIn("agent_run_worker", runtime_init)
+
+    def test_worker_context_import_admission_does_not_admit_other_service_access(self) -> None:
+        admitted = (
+            "from branespace.app.services.agent_tools.function_tool_worker_context "
+            "import _build_function_tool_worker_context\n"
+        )
+        self.assertFalse(
+            _worker_has_unadmitted_service_access(admitted, allow_context_builder=True)
+        )
+        self.assertTrue(
+            _worker_has_unadmitted_service_access(admitted, allow_context_builder=False)
+        )
+        for source in (
+            admitted.replace("_build_function_tool_worker_context", "other_service"),
+            admitted.replace("function_tool_worker_context", "function_tool_preparation"),
+            admitted + "import branespace.app.services.plugin_runtime.loader\n",
+            admitted + '__import__("branespace.app.services.plugin_runtime.loader")\n',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(
+                    _worker_has_unadmitted_service_access(source, allow_context_builder=True)
+                )
 
     def test_activation_paths_do_not_populate_active_capability_registry_or_load_runtime(
         self,
@@ -189,15 +252,54 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/runtime/agent_run_worker_protocol.py"),
             Path("app/runtime/agent_run_worker_recipe.py"),
         }
+        allowed_subprocess_paths = {
+            # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
+            Path("app/runtime/web_shell_supervisor.py"),
+            # ADR-160: bounded old-owner liveness evidence before credential closure.
+            Path("app/runtime/oauth_writer_owner.py"),
+        }
         offenders = []
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
             if relative_path.parts[:3] == allowed_prefix or relative_path in allowed_runtime_paths:
                 continue
-            offenders.extend(runtime_loading_symbol_references(path))
+            offenders.extend(
+                runtime_loading_symbol_references(
+                    path, allow_subprocess=relative_path in allowed_subprocess_paths
+                )
+            )
 
         self.assertEqual(offenders, [])
+
+    def test_subprocess_custody_admission_retains_dynamic_runtime_loading_guard(self) -> None:
+        process_source = (
+            "import subprocess as child\n"
+            "from subprocess import run as launch\n"
+            "child.Popen(command)\n"
+            "launch(command)\n"
+        )
+        process_path = write_temporary_source(process_source)
+        self.assertTrue(runtime_loading_symbol_references(process_path))
+        self.assertEqual(runtime_loading_symbol_references(process_path, allow_subprocess=True), ())
+        for source, expected in (
+            (
+                'import importlib as loader\nloader.import_module("plugin")\n',
+                "importlib.import_module",
+            ),
+            (
+                'from importlib import import_module as load\nload("plugin")\n',
+                "importlib.import_module",
+            ),
+            ('__import__("plugin")\n', "__import__"),
+            ('import runpy as runner\nrunner.run_module("plugin")\n', "runpy"),
+            ('from runpy import run_path as execute\nexecute("plugin.py")\n', "runpy"),
+        ):
+            with self.subTest(source=source):
+                offenders = runtime_loading_symbol_references(
+                    write_temporary_source(process_source + source), allow_subprocess=True
+                )
+                self.assertTrue(any(expected in offender for offender in offenders), offenders)
 
     def test_provider_handler_callables_stay_confined_to_app_plugin_runtime_service(
         self,
@@ -205,14 +307,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_prefix = ("app", "services", "plugin_runtime")
         allowed_paths = {
             Path("app/services/capabilities/invocations/queries.py"),
+            # ADR-016: exact handler selection within the existing invocation owner.
+            Path("app/services/capabilities/invocations/handler_selection.py"),
             # ADR-116 derives and revalidates the dedicated agent/model binding here.
             Path("app") / "services" / "agent_runs" / "core" / "bindings.py",
             Path("app/services/agent_runs/memory_aware/outer_evidence.py"),
             Path("app/services/agent_runs/memory_aware/outer_evidence_values.py"),
             # ADR-123 rejects an ordinary handler through one exact host-custody seam.
-            Path("app/services/agent_runs/sequential/host_custody.py"),
+            Path("app/services/agent_runs/sequential/execution/host/custody.py"),
             # ADR-125 seals one exact selected-v2 handler during private preflight.
-            Path("app/services/agent_runs/sequential/response_construction_preflight.py"),
+            Path("app/services/agent_runs/sequential/construction/preparation/preflight.py"),
             # ADR-124 binds and revalidates exact handlers in private flow custody.
             Path("app/services/construction_flows/operator_bindings.py"),
             Path("app/services/construction_flows/operator_evidence.py"),
@@ -230,6 +334,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-159's immutable Profile metadata preserves mounted handler
             # identity as opaque custody; this owner does not invoke handlers.
             Path("app/services/agent_tools/function_tool_profile_snapshot.py"),
+            # ADR-156/161: sealed, authority-affine Relevance invocation and currentness.
+            Path("app/services/relevance/invocations.py"),
+            Path("app/services/relevance/routes.py"),
+            # ADR-159: exact finite Profile preparation, current selection and invocation.
+            Path("app/services/agent_tools/function_tool_model_preparation.py"),
+            Path("app/services/agent_tools/function_tool_admission.py"),
+            Path("app/services/agent_tools/function_tool_preparation.py"),
+            Path("app/services/agent_tools/bound_invocations.py"),
+            Path("app/services/agent_tools/provider_options.py"),
+            # ADR-159: prepared MCP catalog metadata retains exact opaque handler custody.
+            Path("app/services/connections/remote_catalog_bindings.py"),
+            # ADR-121/159: detached Recall/Observe configuration preserves opaque identity.
+            Path("app/services/memory/operation_authority/prepared_pair_snapshot.py"),
         }
         forbidden_symbols = (
             "ProviderHandlerReference",

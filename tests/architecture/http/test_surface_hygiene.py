@@ -52,6 +52,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
+            ("features/agent_runs/defaults_routes.py", "", "put"): 1,
+            ("features/feedback/routes.py", "/inspect", "post"): 1,
+            ("features/feedback/routes.py", "/assessments", "post"): 1,
+            ("features/memory/routes.py", "/preview", "post"): 1,
+            ("features/plugin_management/skills_routes.py", "", "post"): 1,
+            (
+                "features/operational/routes.py",
+                "/operational-failures/{failure_id}/actions",
+                "post",
+            ): 1,
             (
                 "features/artifacts/routes.py",
                 "/artifact-imports",
@@ -571,7 +581,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            217,
+            229,
         )
         self.assertEqual(
             tuple(

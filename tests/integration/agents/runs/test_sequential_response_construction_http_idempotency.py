@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SEQUENTIAL_HTTP_START_COMMAND_NAME,
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.sequential.http_command_idempotency impo
     SequentialHttpIdempotencyValidationError,
     SequentialHttpStartFreshOutcome,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.construction.idempotency import (
     SequentialHttpConstructionIdempotencyReservationEvidence,
     SequentialHttpConstructionIdempotencyTerminalEvidence,
     _canonical_timestamp,
@@ -128,8 +128,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(home=home)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.reserve_command_idempotency",
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.reserve_command_idempotency",
                     side_effect=CommandIdempotencyCommandError(
                         "PRIVATE_PATH_CANARY /private/database.sqlite3"
                     ),
@@ -156,8 +155,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             coordinator = SequentialHttpIdempotencyCoordinator(home=home)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.reserve_command_idempotency",
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.reserve_command_idempotency",
                     return_value=object(),
                 ),
                 self.assertRaises(SequentialHttpIdempotencyUnavailableError) as captured,
@@ -227,8 +225,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 now=NOW,
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential."
-                "http_response_construction_idempotency.read_command_idempotency",
+                "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency",
                 wraps=read_command_idempotency,
             ) as strict_read:
                 evidence = coordinator.claim_construction_start_release(
@@ -356,13 +353,11 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.complete_command_idempotency",
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.complete_command_idempotency",
                     side_effect=commit_then_raise,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.read_command_idempotency",
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency",
                 ) as strict_read,
             ):
                 uncertain = coordinator.claim_construction_start_release(
@@ -372,8 +367,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             persisted = read_record(home, reservation)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.fail_command_idempotency"
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.fail_command_idempotency"
                 ) as fail,
                 self.assertRaises(SequentialHttpIdempotencyValidationError),
             ):
@@ -401,8 +395,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 now=NOW,
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential."
-                "http_response_construction_idempotency.read_command_idempotency",
+                "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency",
                 side_effect=CommandIdempotencyCommandError("private read path"),
             ):
                 uncertain = coordinator.claim_construction_start_release(
@@ -452,8 +445,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                     side_effect = read_then_drift
 
                 with patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    f"http_response_construction_idempotency.{target}",
+                    f"branespace.app.services.agent_runs.sequential.http.construction.idempotency.{target}",
                     side_effect=side_effect,
                 ):
                     uncertain = coordinator.claim_construction_start_release(
@@ -563,8 +555,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.complete_command_idempotency"
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.complete_command_idempotency"
                 ) as complete,
                 self.assertRaisesRegex(
                     SequentialHttpIdempotencyValidationError,
@@ -591,8 +582,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
             forged = object.__new__(SequentialHttpConstructionIdempotencyReservationEvidence)
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.complete_command_idempotency"
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.complete_command_idempotency"
                 ) as complete,
                 self.assertRaisesRegex(
                     SequentialHttpIdempotencyValidationError,
@@ -618,8 +608,7 @@ class SequentialResponseConstructionHttpIdempotencyTests(unittest.TestCase):
                 now=NOW,
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential."
-                "http_response_construction_idempotency.read_command_idempotency"
+                "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency"
             ) as v2_read:
                 evidence = coordinator.finalize_start(
                     reservation=reservation,

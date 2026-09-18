@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.architecture.boundary_references import (
     ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
@@ -24,6 +25,7 @@ from tests.support.architecture.http_routes import (
     registered_http_route_path_methods,
 )
 from tests.support.architecture.import_references import (
+    ImportReference,
     import_references_with_package_context,
     imported_module_names,
     imports_forbidden_prefix,
@@ -198,10 +200,22 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         offenders = []
 
         for path in self._connection_lifecycle_and_cli_paths():
+            forbidden_prefixes = ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES
+            # ADR-159/160: this exact catalog comparison owner may load and
+            # revalidate the registered runtime. SDKs and dynamic loaders stay
+            # forbidden here, and inert connection CRUD retains the full guard.
+            if path == (
+                PACKAGE_ROOT / "app/services/connections/remote_catalog_runtime_observation.py"
+            ):
+                forbidden_prefixes = tuple(
+                    prefix
+                    for prefix in forbidden_prefixes
+                    if prefix != "branespace.app.services.plugin_runtime"
+                )
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix(
                     reference.module_name,
-                    ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES,
+                    forbidden_prefixes,
                 ):
                     offenders.append(
                         f"{display_path(path)} imports "
@@ -210,6 +224,20 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
+
+    def test_catalog_observation_runtime_allowance_still_rejects_sdk_and_loaders(self) -> None:
+        path = PACKAGE_ROOT / "app/services/connections/remote_catalog_runtime_observation.py"
+        for module in ("openai", "subprocess", "importlib", "runpy"):
+            with (
+                self.subTest(module=module),
+                patch.object(self, "_connection_lifecycle_and_cli_paths", return_value=(path,)),
+                patch(
+                    __name__ + ".import_references_with_package_context",
+                    return_value=(ImportReference(module, 1),),
+                ),
+                self.assertRaises(AssertionError),
+            ):
+                self.test_connection_lifecycle_paths_remain_provider_runtime_loader_and_sdk_inert()
 
     def test_connection_lifecycle_does_not_add_mutating_http_connection_routes(
         self,
@@ -356,18 +384,21 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
         # admitted elsewhere in the Shell.
         onboarding_route_literal = "/api/v1/connections/onboard"
         onboarding_bridge_paths = {
-            SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.ts",
-            SHELL_WEB_SRC_ROOT / "bridge" / "onboardingClient.test.ts",
-            SHELL_WEB_SRC_ROOT / "bridge" / "connectionClient.ts",
-            SHELL_WEB_SRC_ROOT / "bridge" / "connectionClient.test.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "onboarding" / "onboardingClient.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "onboarding" / "onboardingClient.test.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "connections" / "connectionClient.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "connections" / "connectionClient.test.ts",
         }
         default_credential_route_literals = (
             "/api/v1/connections/default-credential-status",
             "/api/v1/connections/default-credential",
         )
         default_credential_bridge_paths = {
-            SHELL_WEB_SRC_ROOT / "bridge" / "defaultConnectionCredentialClient.ts",
-            SHELL_WEB_SRC_ROOT / "bridge" / "defaultConnectionCredentialClient.test.ts",
+            SHELL_WEB_SRC_ROOT / "bridge" / "connections" / "defaultConnectionCredentialClient.ts",
+            SHELL_WEB_SRC_ROOT
+            / "bridge"
+            / "connections"
+            / "defaultConnectionCredentialClient.test.ts",
         }
 
         for path in (*http_paths, *server_paths):

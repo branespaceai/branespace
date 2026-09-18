@@ -8,7 +8,7 @@ vi.mock("./trustedShellBootstrap", () => ({
   bootstrapShellSession: mocks.bootstrapShellSession,
 }));
 
-vi.mock("../host/App", () => ({
+vi.mock("../host/app/App", () => ({
   App: (props: { bootstrap: { readonly state: string } }) => (
     <div data-shell-application="">{props.bootstrap.state}</div>
   ),

@@ -7,13 +7,15 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_sessions import commands as session_commands
-from branespace.app.services.agent_sessions.commands import AgentSessionUnavailable
+from branespace.app.services.agent_sessions.context import history
+from branespace.app.services.agent_sessions.contracts.errors import AgentSessionUnavailable
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     CompletedConversationTurnCandidate,
     SQLiteAgentSessionTurnStore,
 )
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
@@ -220,7 +222,7 @@ class ConversationHistorySelectionLimitTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_commands,
+                    history,
                     "AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT",
                     pair_object_bytes - 1,
                 ),
@@ -360,14 +362,15 @@ def _materialize(
 ):
     with (
         patch.object(
-            session_commands,
+            history,
             "_require_completed_history_candidate_graph",
         ),
         closing(sqlite3.connect(":memory:")) as connection,
     ):
-        return session_commands._materialize_bounded_conversation_history(
-            connection,
-            app_home=root,
+        return history._materialize_bounded_conversation_history(
+            branes=SQLiteBraneStore(connection),
+            relations=SQLiteRelationStore(connection),
+            objects=LocalObjectStore(root=root / "objects"),
             conversation_id="conversation-under-test",
             candidates=candidates,
         )

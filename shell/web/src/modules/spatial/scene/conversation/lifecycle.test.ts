@@ -1,0 +1,539 @@
+import * as THREE from "three";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { DomAnchorProvider } from "../geometry/domAnchorProvider";
+import { SpatialConversation } from "./spatialConversation";
+import { stepCriticalScalar, stepCriticalVector } from "./motion";
+import {
+  mountConversation,
+  dragPointer,
+  pointerEvent,
+  drainConversation,
+  projectedCardBounds,
+  mockRect,
+  rect,
+} from "./fixtures.test.fixture";
+
+describe("spatial conversation lifecycle", () => {
+  test("recognizes only retained semantic primary cards", () => {
+    const { conversation, items } = mountConversation(2, 960, 640);
+    try {
+      expect(conversation.hasPrimary(items[0]!.id)).toBe(true);
+      expect(conversation.hasPrimary("satellite-only")).toBe(false);
+      conversation.sync([
+        { ...items[1]!, semanticAnchor: false },
+      ], []);
+      expect(conversation.hasPrimary(items[0]!.id)).toBe(false);
+      expect(conversation.hasPrimary(items[1]!.id)).toBe(false);
+    } finally {
+      conversation.dispose();
+    }
+  });
+
+  test("converges monotonically without idle oscillation and then stops", () => {
+    let value = 0;
+    let velocity = 0;
+    let moving = true;
+    let previous = value;
+    let frames = 0;
+
+    while (moving && frames < 300) {
+      const next = stepCriticalScalar(value, velocity, 10, 9, 1 / 60);
+      value = next.value;
+      velocity = next.velocity;
+      moving = next.moving;
+      expect(value).toBeGreaterThanOrEqual(previous);
+      expect(value).toBeLessThanOrEqual(10);
+      previous = value;
+      frames += 1;
+    }
+
+    expect(frames).toBeLessThan(300);
+    expect(value).toBe(10);
+    expect(velocity).toBe(0);
+    expect(stepCriticalScalar(value, velocity, 10, 9, 1 / 60).moving).toBe(false);
+  });
+
+  test("uses standard pointer and touch semantics and settles after real camera input", () => {
+    const mounted = mountConversation(8, 960, 640);
+    const { camera, controlsElement, conversation } = mounted;
+
+    expect(conversation.controls.autoRotate).toBe(false);
+    expect(conversation.controls.enableDamping).toBe(true);
+    expect(conversation.controls.dampingFactor).toBeGreaterThan(0.1);
+    expect(conversation.controls.mouseButtons).toEqual({
+      LEFT: THREE.MOUSE.ROTATE,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    });
+    expect(conversation.controls.touches).toEqual({
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    });
+
+    const orbitStart = camera.position.clone();
+    const orbitTarget = conversation.controls.target.clone();
+    dragPointer(controlsElement, 0, [480, 320], [610, 365]);
+    expect(camera.position.distanceTo(orbitStart)).toBeGreaterThan(0.1);
+    expect(conversation.controls.target.distanceTo(orbitTarget)).toBeLessThan(1e-8);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+
+    const settledOrbit = camera.position.clone();
+    for (let frame = 0; frame < 12; frame += 1) {
+      expect(conversation.update(1 / 60)).toBe(false);
+      expect(camera.position.distanceTo(settledOrbit)).toBeLessThan(1e-10);
+    }
+
+    const panStart = conversation.controls.target.clone();
+    const distanceBeforePan = camera.position.distanceTo(panStart);
+    dragPointer(controlsElement, 2, [480, 320], [550, 270]);
+    expect(conversation.controls.target.distanceTo(panStart)).toBeGreaterThan(0.05);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+    expect(
+      camera.position.distanceTo(conversation.controls.target),
+    ).toBeCloseTo(distanceBeforePan, 5);
+
+    const distanceBeforeZoom = camera.position.distanceTo(
+      conversation.controls.target,
+    );
+    controlsElement.dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        clientX: 480,
+        clientY: 320,
+        deltaY: -120,
+      }),
+    );
+    expect(
+      camera.position.distanceTo(conversation.controls.target),
+    ).toBeLessThan(distanceBeforeZoom);
+    expect(drainConversation(conversation)).toBeLessThan(120);
+
+    conversation.dispose();
+  });
+
+  test("starts a gentle idle orbit after ten seconds and pauses it for activity or source focus", () => {
+    vi.useFakeTimers();
+    try {
+      const { controlsElement, conversation } = mountConversation(4, 960, 640);
+
+      expect(conversation.controls.autoRotate).toBe(false);
+      expect(conversation.controls.autoRotateSpeed).toBe(0.5);
+      vi.advanceTimersByTime(9_999);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      controlsElement.dispatchEvent(pointerEvent(
+        "pointermove",
+        0,
+        [520, 330],
+      ));
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(9_999);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      conversation.setIdleOrbitSuppressed(true);
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+      conversation.setIdleOrbitSuppressed(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(true);
+
+      conversation.setMode("reader");
+      expect(conversation.controls.autoRotate).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+      conversation.dispose();
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("keeps DOM-card pointer activation out of OrbitControls", () => {
+    const onPrimarySelect = vi.fn();
+    const { controlsElement, conversation, items } = mountConversation(
+      1,
+      960,
+      640,
+      { onPrimarySelect },
+    );
+    const card = items[0]!.cardElement;
+    controlsElement.append(card);
+    const onControlsPointerDown = vi.fn();
+    controlsElement.addEventListener("pointerdown", onControlsPointerDown);
+
+    card.dispatchEvent(pointerEvent("pointerdown", 0, [480, 320]));
+    expect(onControlsPointerDown).not.toHaveBeenCalled();
+    card.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    }));
+    card.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      detail: 0,
+    }));
+    expect(onPrimarySelect).toHaveBeenNthCalledWith(1, items[0]!.id, undefined);
+    expect(onPrimarySelect).toHaveBeenNthCalledWith(2, items[0]!.id, undefined);
+
+    dragPointer(controlsElement, 0, [480, 320], [520, 340]);
+    expect(onControlsPointerDown).toHaveBeenCalledOnce();
+
+    conversation.sync([], []);
+    controlsElement.append(card);
+    dragPointer(card, 0, [480, 320], [520, 340]);
+    expect(onControlsPointerDown).toHaveBeenCalledTimes(2);
+
+    conversation.dispose();
+  });
+
+  test("returns focus to the host when a focused card leaves the projection", () => {
+    const fallback = document.createElement("h3");
+    fallback.tabIndex = -1;
+    document.body.append(fallback);
+    const onFocusedCardRemoved = vi.fn(() => fallback.focus());
+    const { conversation, items } = mountConversation(1, 960, 640, {
+      onFocusedCardRemoved,
+    });
+    const card = items[0]!.cardElement;
+    document.body.append(card);
+    card.tabIndex = 0;
+    card.focus();
+    expect(document.activeElement).toBe(card);
+
+    conversation.sync([], []);
+
+    expect(onFocusedCardRemoved).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(fallback);
+    conversation.dispose();
+  });
+
+  test("removes camera inertia when reduced motion is requested", () => {
+    vi.useFakeTimers();
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    const media = {
+      matches: true,
+      addEventListener: (
+        _type: string,
+        listener: (event: MediaQueryListEvent) => void,
+      ) => listeners.add(listener),
+      removeEventListener: (
+        _type: string,
+        listener: (event: MediaQueryListEvent) => void,
+      ) => listeners.delete(listener),
+    } as unknown as MediaQueryList;
+    vi.stubGlobal("matchMedia", vi.fn(() => media));
+
+    try {
+      const mounted = mountConversation(6, 900, 600);
+      const { controlsElement, conversation } = mounted;
+      expect(conversation.controls.enableDamping).toBe(false);
+      vi.advanceTimersByTime(10_000);
+      expect(conversation.controls.autoRotate).toBe(false);
+
+      dragPointer(controlsElement, 0, [450, 300], [560, 340]);
+      expect(conversation.update(1 / 60, true)).toBe(false);
+      expect(conversation.update(1 / 60, true)).toBe(false);
+
+      conversation.dispose();
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("snaps all vector axes for reduced motion", () => {
+    const value = new THREE.Vector3(-4, 7, 2);
+    const velocity = new THREE.Vector3(2, -3, 1);
+    const target = new THREE.Vector3(1, 2, -8);
+
+    const moving = stepCriticalVector(value, velocity, target, 9, 1 / 60, true);
+
+    expect(moving).toBe(false);
+    expect(value.toArray()).toEqual(target.toArray());
+    expect(velocity.toArray()).toEqual([0, 0, 0]);
+  });
+
+  test("gives CSS3D ownership of card transforms and restores the DOM", () => {
+    const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -8);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const controlsElement = document.createElement("div");
+    const host = document.createElement("div");
+    const canvas = document.createElement("canvas");
+    const originalParent = document.createElement("div");
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    originalParent.append(card);
+    document.body.append(controlsElement, host, canvas, originalParent, message);
+    mockRect(controlsElement, rect(0, 0, 800, 600));
+    mockRect(host, rect(0, 0, 800, 600));
+    mockRect(canvas, rect(0, 0, 800, 600));
+    mockRect(message, rect(460, 170, 260, 90));
+    mockRect(card, rect(300, 220, 190, 96));
+    Object.defineProperty(card, "offsetWidth", { configurable: true, value: 190 });
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const conversation = new SpatialConversation(
+      host,
+      camera,
+      controlsElement,
+      coordinates,
+      { onInvalidate() {} },
+    );
+    const item = {
+      id: "message",
+      role: "assistant" as const,
+      element: message,
+      cardElement: card,
+    };
+
+    conversation.sync([item], coordinates.createSeeds([item], controlsElement));
+    conversation.resize(800, 600);
+    conversation.setMode("helix");
+    conversation.update(1 / 60, true);
+    conversation.render();
+
+    expect(conversation.controls.enablePan).toBe(true);
+    expect(conversation.controls.enableRotate).toBe(true);
+    expect(conversation.controls.enableZoom).toBe(true);
+    expect(card.style.transform).toContain("matrix3d(");
+    expect(card.style.transform).not.toContain("var(");
+    expect(card.parentElement).not.toBe(originalParent);
+
+    conversation.dispose();
+    expect(card.parentElement).toBe(originalParent);
+    document.body.replaceChildren();
+  });
+
+  test("uses the latest reader geometry and springs the camera into spatial mode", () => {
+    const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 120);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const controlsElement = document.createElement("div");
+    const host = document.createElement("div");
+    const canvas = document.createElement("canvas");
+    const reader = document.createElement("main");
+    const message = document.createElement("article");
+    const card = document.createElement("button");
+    reader.append(message);
+    document.body.append(controlsElement, host, canvas, reader, card);
+    for (const element of [controlsElement, host, canvas]) {
+      mockRect(element, rect(0, 0, 800, 600));
+    }
+    mockRect(reader, rect(0, 0, 400, 600));
+    Object.defineProperties(controlsElement, {
+      clientWidth: { configurable: true, value: 800 },
+      clientHeight: { configurable: true, value: 600 },
+    });
+    Object.defineProperties(card, {
+      offsetWidth: { configurable: true, value: 190 },
+      offsetHeight: { configurable: true, value: 100 },
+    });
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const conversation = new SpatialConversation(
+      host,
+      camera,
+      controlsElement,
+      coordinates,
+      { onInvalidate() {} },
+    );
+    const item = {
+      id: "stable-message",
+      role: "assistant" as const,
+      element: message,
+      cardElement: card,
+    };
+    const staleRect = rect(32, 72, 180, 84);
+    // The source is deliberately partly below the reader viewport: spatial
+    // entry must preserve its actual box instead of clamping it inward.
+    const freshRect = rect(116, 540, 236, 108);
+
+    conversation.sync([item], [{
+      id: item.id,
+      role: item.role,
+      rect: staleRect,
+      readerRect: reader.getBoundingClientRect(),
+      visible: true,
+    }]);
+    conversation.resize(800, 600);
+    conversation.setSpatialLayout(
+      new Map([[item.id, new THREE.Vector3(9, 4, -18)]]),
+    );
+    conversation.setReaderSeeds([{
+      id: item.id,
+      role: item.role,
+      rect: freshRect,
+      readerRect: reader.getBoundingClientRect(),
+      visible: true,
+    }]);
+    const expectedEntry = coordinates.screenToWorldAtZ(
+      freshRect.left + freshRect.width * 0.5,
+      freshRect.top + freshRect.height * 0.5,
+      coordinates.worldZ,
+    );
+    const readerCamera = camera.position.clone();
+    const object = conversation.scene.getObjectByName(
+      `spatial-primary:${item.id}`,
+    ) as THREE.Object3D;
+    object.quaternion.setFromEuler(new THREE.Euler(0.35, -0.2, 0.1));
+
+    conversation.setMode("helix");
+
+    expect(object.position.distanceTo(expectedEntry)).toBeLessThan(1e-8);
+    expect(object.scale.x).toBeCloseTo(
+      coordinates.worldPerPixelAtZ(coordinates.worldZ) *
+        freshRect.width / card.offsetWidth,
+      8,
+    );
+    expect(object.scale.y).toBeCloseTo(
+      coordinates.worldPerPixelAtZ(coordinates.worldZ) *
+        freshRect.height / card.offsetHeight,
+      8,
+    );
+    expect(object.scale.x).not.toBeCloseTo(object.scale.y, 3);
+    const projectedEntry = projectedCardBounds(
+      object,
+      card.offsetWidth,
+      card.offsetHeight,
+      camera,
+      rect(0, 0, 800, 600),
+    );
+    expect(projectedEntry.left).toBeCloseTo(freshRect.left, 6);
+    expect(projectedEntry.top).toBeCloseTo(freshRect.top, 6);
+    expect(projectedEntry.width).toBeCloseTo(freshRect.width, 6);
+    expect(projectedEntry.height).toBeCloseTo(freshRect.height, 6);
+    expect(
+      Math.abs(
+        object.quaternion.dot(
+          camera.getWorldQuaternion(new THREE.Quaternion()),
+        ),
+      ),
+    ).toBeCloseTo(1, 8);
+    expect(camera.position.distanceTo(readerCamera)).toBeLessThan(1e-10);
+
+    expect(conversation.update(1 / 60)).toBe(true);
+    expect(camera.position.distanceTo(readerCamera)).toBeGreaterThan(0);
+
+    conversation.dispose();
+  });
+
+  test("uses meaningful deterministic depth and continuously shares the live camera orientation", () => {
+    const camera = new THREE.PerspectiveCamera(48, 4 / 3, 0.1, 100);
+    camera.position.set(0, 0, 4);
+    camera.lookAt(0, 0, -9);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const controlsElement = document.createElement("div");
+    const host = document.createElement("div");
+    const canvas = document.createElement("canvas");
+    const reader = document.createElement("div");
+    document.body.append(controlsElement, host, canvas, reader);
+    for (const element of [controlsElement, host, canvas, reader]) {
+      mockRect(element, rect(0, 0, 960, 640));
+    }
+    const coordinates = new DomAnchorProvider(camera, canvas);
+    const conversation = new SpatialConversation(
+      host,
+      camera,
+      controlsElement,
+      coordinates,
+      { onInvalidate() {} },
+    );
+    const items = ["one", "two", "three", "four"].map((id, index) => {
+      const element = document.createElement("article");
+      const cardElement = document.createElement("button");
+      reader.append(element, cardElement);
+      mockRect(element, rect(520, 90 + index * 110, 280, 88));
+      mockRect(cardElement, rect(360, 220, 190, 96));
+      Object.defineProperty(cardElement, "offsetWidth", {
+        configurable: true,
+        value: 190,
+      });
+      return {
+        id,
+        role: index % 2 === 0 ? "user" as const : "assistant" as const,
+        element,
+        cardElement,
+      };
+    });
+
+    conversation.sync(items, coordinates.createSeeds(items, reader));
+    conversation.resize(960, 640);
+    conversation.setMode("helix");
+    conversation.update(1 / 60, true);
+
+    const objects = items.map((item) =>
+      conversation.scene.getObjectByName(`spatial-primary:${item.id}`) as THREE.Object3D
+    );
+    const depth = objects.map((object) => object.position.z);
+    expect(Math.max(...depth) - Math.min(...depth)).toBeGreaterThan(4);
+    const originalQuaternion = objects[0]!.quaternion.clone();
+
+    camera.position.set(10, 3, -1);
+    camera.lookAt(0, 0, -9);
+    camera.updateMatrixWorld();
+    conversation.update(1 / 60, true);
+
+    expect(objects[0]!.quaternion.angleTo(originalQuaternion)).toBeGreaterThan(0.05);
+    const objectForward = new THREE.Vector3(0, 0, 1)
+      .applyQuaternion(objects[0]!.quaternion)
+      .normalize();
+    const cameraForward = new THREE.Vector3(0, 0, 1)
+      .applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()))
+      .normalize();
+    expect(objectForward.dot(cameraForward)).toBeGreaterThan(0.999);
+
+    conversation.dispose();
+    document.body.replaceChildren();
+  });
+
+  test("keeps every resolved primary endpoint prominent during relation focus", () => {
+    const mounted = mountConversation(4, 960, 640);
+    const { conversation, items } = mounted;
+    conversation.setInteraction({
+      hoveredPrimaryId: items[1]!.id,
+      focusActive: true,
+      emphasizedPrimaryIds: new Set([items[1]!.id, items[3]!.id]),
+    });
+    conversation.update(1 / 60, true);
+
+    expect(items[0]!.cardElement.style.opacity).toBe("0.16");
+    expect(items[1]!.cardElement.style.opacity).toBe("1");
+    expect(items[2]!.cardElement.style.opacity).toBe("0.16");
+    expect(items[3]!.cardElement.style.opacity).toBe("1");
+    expect(items[1]!.cardElement.classList.contains("spatial-card--preview")).toBe(true);
+
+    conversation.setInteraction({
+      hoveredPrimaryId: items[1]!.id,
+      selectedPrimaryId: items[3]!.id,
+      focusActive: true,
+      emphasizedPrimaryIds: new Set([items[1]!.id, items[3]!.id]),
+    });
+    conversation.update(1 / 60, true);
+    expect(items[1]!.cardElement.classList.contains("spatial-card--preview")).toBe(true);
+    expect(items[3]!.cardElement.classList.contains("spatial-card--selected")).toBe(true);
+
+    conversation.setInteraction({});
+    conversation.update(1 / 60, true);
+    expect(items.every((item) => item.cardElement.style.opacity === "1")).toBe(true);
+
+    conversation.dispose();
+  });
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});

@@ -12,7 +12,13 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
+
+from branespace.app.services.operational_failures.fallback import (
+    capture_lifecycle_failures,
+    report_lifecycle_delivery,
+)
 
 from .dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
@@ -178,12 +184,14 @@ def count_hook_results(
 async def deliver_app_lifecycle_ready(
     loading_result: AppLifecycleLoadingSnapshot,
     *,
+    home: Path | None = None,
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
     per_hook_timeout_seconds: float = APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS,
     total_timeout_seconds: float = APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS,
 ) -> AppLifecycleSignalDeliveryResult:
     return await deliver_app_lifecycle_signal(
         signal_name=APP_LIFECYCLE_READY_SIGNAL,
+        home=home,
         descriptors=loading_result.app_lifecycle_hooks,
         handlers=loading_result.app_lifecycle_hook_handlers,
         observation_recorder=observation_recorder,
@@ -194,6 +202,7 @@ async def deliver_app_lifecycle_ready(
 
 async def deliver_app_lifecycle_signal(
     *,
+    home: Path | None = None,
     signal_name: str,
     descriptors: Iterable[AppLifecycleHookDescriptor],
     handlers: Iterable[AppLifecycleHookHandlerReference],
@@ -222,6 +231,7 @@ async def deliver_app_lifecycle_signal(
         if handler.signal_name == signal_name
     }
     results: list[AppLifecycleHookDeliveryResult] = []
+    previous_failures = capture_lifecycle_failures(home, descriptors)
     loop = asyncio.get_running_loop()
     delivery_deadline = loop.time() + total_timeout_seconds
     for descriptor in descriptors:
@@ -310,6 +320,7 @@ async def deliver_app_lifecycle_signal(
                     "app lifecycle hook failed.",
                 )
             )
+    report_lifecycle_delivery(home, results, previous_failures)
     return AppLifecycleSignalDeliveryResult(
         signal_name=signal_name,
         hook_results=tuple(results),

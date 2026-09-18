@@ -7,18 +7,18 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.agent_runs.sequential.memory_callback_adr121 as memory_adr121
-from branespace.app.services.agent_runs.sequential.cancellation import (
-    SequentialCancellationResult,
-)
-from branespace.app.services.agent_runs.sequential.coordinator import (
+import branespace.app.services.agent_runs.sequential.memory.execution.callback_adr121 as memory_adr121
+from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+    SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

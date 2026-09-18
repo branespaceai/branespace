@@ -4,6 +4,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.architecture.http_routes import registered_http_route_path_methods
 from tests.support.architecture.import_references import (
@@ -20,7 +21,10 @@ from tests.support.architecture.paths import (
 from tests.support.architecture.provider_snapshot_references import (
     provider_private_reference_offenders,
 )
-from tests.support.architecture.web_shell import shell_web_source_map
+from tests.support.architecture.web_shell import (
+    shell_web_source_map,
+    source_without_governed_model_projection_symbols,
+)
 
 
 class ModelInferenceArchitectureTests(unittest.TestCase):
@@ -104,16 +108,49 @@ class ModelInferenceArchitectureTests(unittest.TestCase):
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
-            if relative_path in {
-                "bridge/agenticClient.ts",
-                "bridge/agenticProfileProjections.ts",
-            }:
-                source = source.replace("MODEL_INFER_CAPABILITY", "GENERIC_CAPABILITY")
+            source = source_without_governed_model_projection_symbols(relative_path, source)
             normalized_source = source.casefold()
             if any(term.casefold() in normalized_source for term in web_shell_terms):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
 
         self.assertEqual(offenders, [])
+
+    def test_model_inference_projection_allowances_keep_forbidden_surfaces_visible(self) -> None:
+        projection = "bridge/agents/agentRunProjections.ts"
+        grants = "bridge/functionTools/authority/functionToolGrantResponses.ts"
+        admitted = {
+            projection: 'const MODEL_INFER_CAPABILITY = "model.infer";',
+            grants: 'if (item.effectClass !== "model_inference") invalid();',
+        }
+        forbidden = (
+            (projection, 'fetch("/api/v1/model-infer");'),
+            (projection, 'fetch("/api/v1/MODEL_INFER_CAPABILITY");'),
+            (projection, "invokeModelInference();"),
+            (projection, "const MODEL_INFER_CAPABILITY_ROUTE = 1;"),
+            (grants, 'fetch("/api/v1/model_inference");'),
+            (grants, 'const route = "model_inference";'),
+            (projection, "const $MODEL_INFER_CAPABILITY = 1;"),
+            (projection, "const MODEL_INFER_CAPABILITY$ = 1;"),
+            (grants, 'if (other.item.effectClass !== "model_inference") invalid();'),
+            ("bridge/unadmitted.ts", admitted[projection]),
+            ("bridge/unadmitted.ts", admitted[grants]),
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch(f"{__name__}.HTTP_SURFACE_ROOT", Path(tmpdir)),
+        ):
+            with patch(f"{__name__}.shell_web_source_map", return_value=admitted):
+                self.test_model_inference_does_not_add_a_direct_http_or_web_shell_surface()
+            for relative_path, source in forbidden:
+                with (
+                    self.subTest(path=relative_path, source=source),
+                    patch(
+                        f"{__name__}.shell_web_source_map",
+                        return_value={relative_path: source},
+                    ),
+                    self.assertRaises(AssertionError),
+                ):
+                    self.test_model_inference_does_not_add_a_direct_http_or_web_shell_surface()
 
 
 class FirstPartyProviderBoundaryArchitectureTests(unittest.TestCase):

@@ -14,8 +14,8 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_sessions import function_tool_preparation as roles_module
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime import function_tool_preparation as roles_module
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesUnavailable,
     prepare_function_tool_cli_roles,
     prepare_function_tool_web_roles,

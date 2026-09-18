@@ -18,14 +18,14 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
-    SequentialMoveOutcomeUnknown,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentModelLayoutReference,
     SequentialAgentResolvedModelLayout,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agent_tools.function_tool_admission import (
     FunctionToolLeafScope,

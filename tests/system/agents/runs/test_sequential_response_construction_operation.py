@@ -19,43 +19,43 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     _execute_local_cli_sequential_response_construction,
 )
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_operation as operation_module,
+from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
+    _open_local_cli_sequential_response_construction_runtime_fence,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_source as source_module,
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    operation as operation_module,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_results import (
-    SequentialAgentRunExecutionResult,
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    source as source_module,
 )
-from branespace.app.services.agent_runs.sequential.execution_command_projection import (
-    _SequentialExecutionStrictReadbackEvidence,
+from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
+    SequentialResponseConstructionOperationUnavailable,
+    _prepare_local_http_sequential_response_construction_operation,
+    _prepare_sequential_response_construction_operation,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
-    _open_sequential_agent_foreground_execution_owner,
+from branespace.app.services.agent_runs.sequential.construction.operation.source import (
+    SequentialResponseConstructionSourceUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_consumed_live import (
+from branespace.app.services.agent_runs.sequential.construction.preparation.preflight import (
+    _resolve_sequential_response_construction_preflight,
+)
+from branespace.app.services.agent_runs.sequential.construction.production.execution import (
+    _open_local_cli_sequential_response_construction_production_execution_owner,
+)
+from branespace.app.services.agent_runs.sequential.construction.session.consumed_live import (
     SequentialRunResponseConstructionConsumedLiveCustody,
     _SequentialRunResponseConstructionOperationFacts,
     _SequentialRunResponseConstructionOperationSeal,
     _SequentialRunResponseConstructionPlanSeal,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_local_cli_runtime_fence import (
-    _open_local_cli_sequential_response_construction_runtime_fence,
+from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+    SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_operation import (
-    SequentialResponseConstructionOperationUnavailable,
-    _prepare_local_http_sequential_response_construction_operation,
-    _prepare_sequential_response_construction_operation,
+from branespace.app.services.agent_runs.sequential.execution.foreground.command_projection import (
+    _SequentialExecutionStrictReadbackEvidence,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preflight import (
-    _resolve_sequential_response_construction_preflight,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_production_execution import (
-    _open_local_cli_sequential_response_construction_production_execution_owner,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_source import (
-    SequentialResponseConstructionSourceUnavailable,
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+    _open_sequential_agent_foreground_execution_owner,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,

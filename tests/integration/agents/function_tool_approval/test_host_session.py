@@ -19,7 +19,7 @@ from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnav
 from branespace.app.services.agent_runs.function_tools.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.host_session_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
     _create_host_callbacks_freeze_proof,
 )

@@ -39,7 +39,7 @@ def run_owner(
 
     import tests.support.agents.sequential_runtime as runtime_fixtures
     from branespace.app.runtime.computer_host import ComputerHostFacts
-    from branespace.app.services.agent_runs.sequential.coordinator import (
+    from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
         SequentialAgentRunCoordinator,
     )
     from branespace.app.services.plugin_runtime import computer_mount_state
@@ -167,16 +167,16 @@ def inspect_after_restart(
 ) -> Mapping[str, Any]:
     """Inspect the killed owner's durable prefix without any effect-bearing port."""
 
-    from branespace.app.services.agent_runs.sequential.computer_operation_inspection import (
+    from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.inspection import (
         SequentialRunComputerOperationInspector,
     )
-    from branespace.app.services.agent_runs.sequential.inspection import (
-        SequentialAgentRunInspector,
-    )
-    from branespace.app.services.agent_runs.sequential.sqlite_computer_operation_inspection import (
+    from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
         SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
     )
-    from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+    from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+        SequentialAgentRunInspector,
+    )
+    from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
         SQLiteSequentialInspectionSnapshotReader,
     )
     from branespace.data_layer.sqlite.database.manager import database_path

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import ast
 import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.architecture.import_references import (
     import_references,
@@ -32,7 +34,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # The private coordinator cross-checks the selected child against that host.
             Path("app") / "services" / "agent_runs" / "memory_aware" / "coordinator.py",
             # ADR-123 confines all sequential raw host access to one private custody seam.
-            Path("app/services/agent_runs/sequential/host_custody.py"),
+            Path("app/services/agent_runs/sequential/execution/host/custody.py"),
             # ADR-124 seals construction operators to one exact mounted host generation.
             Path("app/services/construction_flows/runtime_fence.py"),
             Path("app/services/memory/provider_databases/queries.py"),
@@ -56,6 +58,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-121 validates the host before one synchronous Job attempt.
             Path("app/services/memory/revectorizations/runner.py"),
         }
+        # These owners inspect the exact mounted result; they do not obtain raw
+        # host identities or identity-matcher access.
+        loading_result_paths = {
+            # ADR-156: authority-affine query preparation, routing and currentness.
+            Path("app/services/relevance/invocations.py"),
+            Path("app/services/relevance/authority_local_readiness.py"),
+            Path("app/services/relevance/preparation.py"),
+            # ADR-161: host maintenance generation, planner and provider currentness.
+            Path("app/services/relevance/host_projection_maintenance.py"),
+            Path("app/services/relevance/host_projection_planning.py"),
+            Path("app/services/relevance/production.py"),
+            # ADR-154: exact external-record provider route sealing and revalidation.
+            Path("app/services/domain_records/external_authority.py"),
+            # ADR-159: saved finite Profile configuration, with live mounted custody.
+            Path("app/services/sequential_agent_run_composition_presets/function_tools.py"),
+            Path("app/services/sequential_agent_run_composition_presets/function_tool_choices.py"),
+            Path("app/services/agent_tools/function_tool_model_preparation.py"),
+            Path("app/services/agent_tools/function_tool_profile_preparation.py"),
+            Path("app/services/agent_tools/function_tool_options.py"),
+            Path("app/services/agent_tools/function_tool_agent_preparation.py"),
+            # ADR-148/159: exact native tool binding, options and invocation authority.
+            Path("app/services/agent_tools/bound_invocations.py"),
+            Path("app/services/agent_tools/provider_options.py"),
+            # ADR-160: current OAuth provider/package/authorization joins before effects.
+            Path("app/services/authorizations/resource_authorization.py"),
+            Path("app/services/authorizations/client_setup.py"),
+            Path("app/services/authorizations/refresh_attempt.py"),
+            Path("app/services/authorizations/registration_selections.py"),
+            Path("app/services/authorizations/discovery_attempt.py"),
+            Path("app/services/authorizations/client_registrations.py"),
+            # ADR-159/160: command-local MCP catalog and authorization observations.
+            Path("app/services/connections/remote_catalog_authority.py"),
+            Path("app/services/connections/remote_client_options.py"),
+            Path("app/services/connections/remote_catalog_runtime_observation.py"),
+            Path("app/services/connections/remote_sources.py"),
+            # ADR-016/118, amended by ADR-159: exact mounted generation invalidation.
+            Path("app/services/plugin_runtime/mounted_currentness.py"),
+        }
         offenders = []
 
         for path in python_source_files():
@@ -68,32 +108,75 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     (
                         "_MountedPluginRuntimeHostIdentity",
                         "_matches_host_identity",
-                        "loading_result_for_host",
+                    )
+                    + (
+                        ()
+                        if relative_path in loading_result_paths
+                        else ("loading_result_for_host",)
                     ),
                 )
             )
 
         self.assertEqual(offenders, [])
 
+    def test_runtime_observation_catalog_does_not_admit_raw_identity_access(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for relative_path, source, admitted in (
+                ("app/services/relevance/invocations.py", "loading_result_for_host", True),
+                (
+                    "app/services/relevance/invocations.py",
+                    "_MountedPluginRuntimeHostIdentity",
+                    False,
+                ),
+                ("app/services/relevance/invocations.py", "_matches_host_identity", False),
+                ("app/services/unadmitted.py", "loading_result_for_host", False),
+            ):
+                path = root / relative_path
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+                with (
+                    self.subTest(path=relative_path, source=source),
+                    patch(f"{__name__}.PACKAGE_ROOT", root),
+                    patch(f"{__name__}.python_source_files", return_value=(path,)),
+                ):
+                    if admitted:
+                        self.test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody()
+                    else:
+                        with self.assertRaises(AssertionError):
+                            self.test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody()
+
 
 class MountedComputerResourcesArchitectureTests(unittest.TestCase):
     def test_verified_snapshot_importer_is_runtime_owned_and_feature_neutral(self) -> None:
         importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugin_runtime_snapshot_imports.py"
+        cache_path = importer_path.with_name("plugin_runtime_code_cache.py")
         branespace_imports = {
             reference.module_name
             for reference in import_references_with_package_context(importer_path, PACKAGE_ROOT)
             if reference.module_name.startswith("branespace.")
         }
 
+        # ADR-118's verified snapshot compiler may reuse immutable compiled code;
+        # the cache has no Branespace dependency, live module or provider owner.
+        allowed_modules = (
+            "branespace.app.runtime.plugin_runtime_artifacts",
+            "branespace.app.runtime.plugin_runtime_code_cache",
+        )
         self.assertTrue(branespace_imports)
         self.assertTrue(
             all(
-                imported == "branespace.app.runtime.plugin_runtime_artifacts"
-                or imported.startswith("branespace.app.runtime.plugin_runtime_artifacts.")
+                imports_forbidden_prefix(imported, allowed_modules)
                 for imported in branespace_imports
             )
         )
-        source = importer_path.read_text(encoding="utf-8")
+        self.assertFalse(
+            any(
+                reference.module_name.startswith("branespace.")
+                for reference in import_references_with_package_context(cache_path, PACKAGE_ROOT)
+            )
+        )
+        source = importer_path.read_text(encoding="utf-8") + cache_path.read_text(encoding="utf-8")
         for forbidden in (
             "computer.execute",
             "ComputerSupervisor",
@@ -184,6 +267,8 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.kernel.domain.computer.resources.resource_descriptors",
             "branespace.kernel.domain.computer.resources.resource_primitives",
             "branespace.kernel.domain.computer.resources.resource_sealing",
+            # ADR-163: stable logical selection identity, without invocation authority.
+            "branespace.kernel.domain.computer.resources.resource_selections",
         )
         branespace_imports = {
             reference.module_name
@@ -489,6 +574,8 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.agents.sequential_run_challenges",
             "branespace.kernel.domain.agents.sequential_response_construction_challenge_states",
             "branespace.kernel.domain.agents.sequential_session_metadata",
+            # ADR-122/123: shared quarantine checks exact recorded Job/intent lineage.
+            "branespace.kernel.domain.agents.sequential_recorded_job_metadata",
             "branespace.kernel.domain.computer.executions.execution_fact_primitives",
             "branespace.kernel.domain.computer.executions.execution_intent_facts",
             "branespace.kernel.domain.computer.executions.execution_operations",
@@ -497,6 +584,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.computer.executions.supervised_challenges",
             "branespace.kernel.domain.computer.executions.supervision_primitives",
             "branespace.kernel.domain.substrate.events",
+            "branespace.kernel.domain.extensions.runtime",
             "branespace.kernel.ports.computer_executions",
             "branespace.kernel.ports.sequential_run_challenges",
             "branespace.kernel.ports.transactions",

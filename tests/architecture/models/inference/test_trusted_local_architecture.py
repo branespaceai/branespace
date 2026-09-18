@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import tokenize
 import unittest
+from io import StringIO
 from pathlib import Path
 
 from tests.support.architecture.http_routes import (
@@ -19,6 +21,7 @@ from tests.support.architecture.python_ast import (
 )
 from tests.support.architecture.web_shell import (
     shell_web_source_map,
+    source_without_governed_model_projection_symbols,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -72,15 +75,152 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
     ),
 )
 
+# These later Accepted owners use canonical conversation identities, not model
+# invocation storage. Admission is exact by file and term; sibling modules and
+# every model default/catalog/content-store term remain subject to this guard.
+_GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
+    # ADR-159: accepted turns, exact Run consent, and remembered operation consent.
+    Path("branespace/app/cli/sequential/function_tool_run.py"): {"conversation_id"},
+    Path("branespace/app/services/agent_tools/function_tool_operation_approval.py"): {
+        "conversation_id"
+    },
+    Path("branespace/app/services/agent_tools/function_tool_remembered_consent.py"): {
+        "conversation_id"
+    },
+    Path("branespace/app/services/agent_tools/remembered_consent_management.py"): {
+        "conversation_id"
+    },
+    Path("branespace/data_layer/sqlite/agent_run_delegations/function_tool_inspection.py"): {
+        "conversation_id"
+    },
+    Path("branespace/data_layer/sqlite/agent_run_delegations/remembered_approvals.py"): {
+        "conversation_id"
+    },
+    Path("branespace/kernel/domain/agent_tools/initial_consent.py"): {"conversation_id"},
+    Path("branespace/kernel/domain/agent_tools/remembered_approvals.py"): {"conversation_id"},
+    Path("plugins/core.agent_runtime/plugin.json"): {"conversation_id"},
+    # ADR-147: conversation-specific initiation and immutable accepted limits.
+    Path("branespace/kernel/domain/agents/sequential_run_challenge_primitives.py"): {
+        "conversation_id"
+    },
+    Path("branespace/kernel/domain/agents/session_run_limits.py"): _CONVERSATION_IDENTITY_TERMS,
+    # ADR-143: canonical conversation deletion and shared-content custody.
+    Path("branespace/data_layer/sqlite/conversation_agent_deletions/store.py"): (
+        _CONVERSATION_IDENTITY_TERMS
+    ),
+    # ADR-156/161/166: canonical message relevance, source validation, and feedback.
+    Path("branespace/app/server/features/spatial_semantic_neighborhoods/relevance.py"): (
+        _CONVERSATION_IDENTITY_TERMS
+    ),
+    Path("branespace/app/services/feedback/commands.py"): _CONVERSATION_IDENTITY_TERMS,
+    Path("branespace/app/services/relevance/canonical_sources.py"): {"conversation_id"},
+    Path("branespace/app/services/relevance/focus_preparation.py"): {"conversation_id"},
+    Path("branespace/app/services/relevance/query_sources.py"): {"message_id"},
+    Path("branespace/data_layer/sqlite/relevance_projections/message_source.py"): (
+        _CONVERSATION_IDENTITY_TERMS
+    ),
+    # ADR-151/155: bounded record ranking against exact conversation messages.
+    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries.py"): {
+        "message_id"
+    },
+    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"): {
+        "message_id"
+    },
+}
+
+_SPATIAL_RANK_PROVIDER_CONSTANTS = {
+    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries.py"): (
+        "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID"
+    ),
+    Path("branespace/app/services/spatial_semantic_record_neighborhoods/queries_v2.py"): (
+        "SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID"
+    ),
+}
+
 
 def _is_governed_model_inference_scan_reference(relative: Path, term: str) -> bool:
-    return any(
+    return term in _GOVERNED_MODEL_INFERENCE_SCAN_FILES.get(relative, ()) or any(
         term in admitted_terms and relative.parts[: len(prefix)] == prefix
         for prefix, admitted_terms in _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES
     )
 
 
+def _forbidden_model_inference_terms(
+    relative: Path, source: str, forbidden_terms: tuple[str, ...]
+) -> tuple[str, ...]:
+    if (constant := _SPATIAL_RANK_PROVIDER_CONSTANTS.get(relative)) is not None:
+        # The ADR-151/155 ranking provider is not a global model default. Keep
+        # arbitrary default_provider_id references in these same files forbidden.
+        source = tokenize.untokenize(
+            (
+                token.type,
+                "RANK_PROVIDER"
+                if token.type == tokenize.NAME and token.string == constant
+                else token.string,
+            )
+            for token in tokenize.generate_tokens(StringIO(source).readline)
+        )
+    text = source.casefold()
+    return tuple(
+        term
+        for term in forbidden_terms
+        if term in text and not _is_governed_model_inference_scan_reference(relative, term)
+    )
+
+
 class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
+    def test_governed_identity_references_do_not_admit_model_defaults_or_stores(self) -> None:
+        model_terms = (
+            "default_provider_id",
+            "default_model_id",
+            "provider_default",
+            "model_catalog",
+            "prompt_store",
+            "output_store",
+        )
+        identity_terms = tuple(sorted(_CONVERSATION_IDENTITY_TERMS))
+        for relative, admitted_terms in _GOVERNED_MODEL_INFERENCE_SCAN_FILES.items():
+            with self.subTest(path=relative):
+                source = "\n".join(f"{term} = None" for term in admitted_terms)
+                self.assertEqual(
+                    _forbidden_model_inference_terms(relative, source, identity_terms), ()
+                )
+                self.assertEqual(
+                    _forbidden_model_inference_terms(
+                        relative,
+                        source + "\n" + "\n".join(f"{term} = None" for term in model_terms),
+                        model_terms,
+                    ),
+                    model_terms,
+                )
+
+        for relative in (
+            Path("branespace/app/services/models/inference/commands.py"),
+            Path("branespace/app/services/agent_tools/unadmitted.py"),
+            Path("branespace/app/cli/sequential/unadmitted.py"),
+        ):
+            with self.subTest(unadmitted_path=relative):
+                self.assertEqual(
+                    _forbidden_model_inference_terms(
+                        relative, "conversation_id = message_id", identity_terms
+                    ),
+                    identity_terms,
+                )
+
+        for relative, constant in _SPATIAL_RANK_PROVIDER_CONSTANTS.items():
+            with self.subTest(spatial_path=relative):
+                self.assertEqual(
+                    _forbidden_model_inference_terms(
+                        relative, f"provider_id = {constant}", model_terms
+                    ),
+                    (),
+                )
+                for source in (f'provider_id = "{constant}"', f"provider_id = {constant}_OTHER"):
+                    self.assertEqual(
+                        _forbidden_model_inference_terms(relative, source, model_terms),
+                        ("default_provider_id",),
+                    )
+
     def test_model_inference_cli_does_not_accept_raw_payload_or_defaults(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py"
         source = cli_path.read_text(encoding="utf-8")
@@ -182,15 +322,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
-            if relative_path in {
-                "bridge/agenticClient.ts",
-                "bridge/agenticProfileProjections.ts",
-            }:
-                # ADR-127 and the bounded ADR-040/079/116 amendments admit the
-                # Agent Run bridge and its strict projection parser. Neutralize
-                # only their exact capability constant names; direct
-                # model-infer route strings remain forbidden.
-                source = source.replace("MODEL_INFER_CAPABILITY", "GENERIC_CAPABILITY")
+            source = source_without_governed_model_projection_symbols(relative_path, source)
             normalized_source = source.casefold()
             if any(term.casefold() in normalized_source for term in web_shell_terms):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
@@ -244,12 +376,8 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                         "Perform one bounded provider-account model catalog read.",
                         "Perform one bounded provider-account listing read.",
                     )
-                text = source.casefold()
-                for term in forbidden_terms:
-                    if _is_governed_model_inference_scan_reference(relative, term):
-                        continue
-                    if term in text:
-                        offenders.append(f"{relative} contains {term}")
+                for term in _forbidden_model_inference_terms(relative, source, forbidden_terms):
+                    offenders.append(f"{relative} contains {term}")
 
         self.assertEqual(offenders, [])
 
@@ -498,8 +626,8 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         self.assertEqual(
             observed_shell_files,
             [
-                "shell/web/src/bridge/agenticClient.ts",
-                "shell/web/src/bridge/agenticProfileProjections.ts",
+                "shell/web/src/bridge/agents/agenticClient.ts",
+                "shell/web/src/bridge/agents/agenticProfileProjections.ts",
             ],
         )
         request_schema = (HTTP_SURFACE_ROOT / "features" / "agent_runs" / "schemas.py").read_text(
@@ -579,11 +707,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                         "Perform one bounded provider-account model catalog read.",
                         "Perform one bounded provider-account listing read.",
                     )
-                text = source.casefold()
-                for term in forbidden_terms:
-                    if _is_governed_model_inference_scan_reference(relative, term):
-                        continue
-                    if term in text:
-                        offenders.append(f"{relative} contains {term}")
+                for term in _forbidden_model_inference_terms(relative, source, forbidden_terms):
+                    offenders.append(f"{relative} contains {term}")
 
         self.assertEqual(offenders, [])

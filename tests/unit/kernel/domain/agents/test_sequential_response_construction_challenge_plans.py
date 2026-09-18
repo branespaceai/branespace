@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     TRUSTED_SEQUENTIAL_RUN_WARNING,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (

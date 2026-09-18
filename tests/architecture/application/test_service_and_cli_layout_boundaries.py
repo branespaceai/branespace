@@ -31,7 +31,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sequential_execution_preparation_uses_exact_provenance_seams(
         self,
     ) -> None:
-        preparation_module = "branespace.app.services.agent_runs.sequential.coordinator_preparation"
+        preparation_module = (
+            "branespace.app.services.agent_runs.sequential.execution.coordinator.preparation"
+        )
         production_seam = "_prepare_consumed_live_sequential_agent_run_execution"
         fixture_seam = "_prepare_preconsent_sequential_agent_run_execution_for_repository_test"
         shared_minter = "_mint_sequential_agent_run_execution_from_validated_composition"
@@ -75,11 +77,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     callers[called_name].add(relative_path)
 
         production_bridge = {
-            "branespace/app/services/agent_runs/sequential/production_execution_preparation.py"
+            "branespace/app/services/agent_runs/sequential/execution/coordinator/production_preparation.py"
         }
         fixture_adapter = {"tests/support/agents/sequential_execution_preparation.py"}
         preparation_owner = {
-            "branespace/app/services/agent_runs/sequential/coordinator_preparation.py"
+            "branespace/app/services/agent_runs/sequential/execution/coordinator/preparation.py"
         }
 
         self.assertEqual(importers[production_seam], production_bridge)
@@ -92,7 +94,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(callers[shared_minter], preparation_owner)
 
         preparation_path = PACKAGE_ROOT / (
-            "app/services/agent_runs/sequential/coordinator_preparation.py"
+            "app/services/agent_runs/sequential/execution/coordinator/preparation.py"
         )
         preparation_tree = ast.parse(preparation_path.read_text(encoding="utf-8"))
         defined_functions = {
@@ -107,14 +109,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         protected = {
-            "branespace.app.services.agent_runs.sequential.coordinator": {
+            "branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator": {
                 "SequentialAgentRunCoordinator",
             },
-            ("branespace.app.services.agent_runs.sequential.production_execution_preparation"): {
+            (
+                "branespace.app.services.agent_runs.sequential.execution.coordinator.production_preparation"
+            ): {
                 "_claim_consumed_sequential_run_for_worker_launch",
                 "_launch_and_prepare_sequential_agent_run_execution",
             },
-            "branespace.app.services.agent_runs.sequential.live_cancellation": {
+            "branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation": {
                 "_create_sequential_agent_live_cancellation_control_slot",
             },
         }
@@ -144,7 +148,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if called_name in callers:
                     callers[called_name].add(relative_path)
 
-        facade = {"branespace/app/services/agent_runs/sequential/foreground_execution.py"}
+        facade = {"branespace/app/services/agent_runs/sequential/execution/foreground/execution.py"}
         self.assertTrue(all(paths == facade for paths in importers.values()))
         self.assertTrue(all(paths == facade for paths in callers.values()))
 
@@ -202,6 +206,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "function_tool_profile_snapshot.py",
                 "function_tool_protocol.py",
                 "function_tool_remembered_consent.py",
+                "function_tool_selection.py",
                 "function_tool_worker_context.py",
                 "profile_preparation_changes.py",
                 "profile_preparation_index.py",
@@ -221,6 +226,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "callback_attempt.py",
                 "ceremony_effect_admission.py",
                 "client_registrations.py",
+                "client_setup.py",
+                "client_setup_effect.py",
                 "commands.py",
                 "credential_custody.py",
                 "disconnect_attempt.py",
@@ -238,6 +245,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "registration_selections.py",
                 "resource_authorization.py",
                 "source_admission.py",
+                "source_observation.py",
                 "token_attempt.py",
                 "token_custody.py",
                 "web_setup.py",
@@ -284,20 +292,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         allowed_modules_by_package = {
-            Path("app/services/agent_sessions"): {
-                "activity.py",
-                "corpus_revision.py",
-                "function_tool_context.py",
-                "function_tool_execution.py",
-                "function_tool_preparation.py",
-                "function_tool_run_binding.py",
-                "function_tool_web.py",
-                "operation_workspace.py",
-                "provider_failures.py",
-                "sequential_completion.py",
-                "sequential_runtime.py",
-                "submission.py",
-                "turn_context.py",
+            Path("app/services/operational_failures"): {
+                "fallback.py",
+                "recovery.py",
+                "relevance.py",
+                "uncertainty.py",
             },
             Path("app/services/artifacts"): {
                 "http_commands.py",
@@ -368,6 +367,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "remote_catalog_context.py",
                 "remote_catalog_credentials.py",
                 "remote_catalog_discovery.py",
+                "remote_catalog_runtime_observation.py",
                 "remote_client_options.py",
                 "remote_network_policy.py",
                 "remote_recipient_review.py",
@@ -430,6 +430,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "lifecycle.py",
                 "model_embedding_artifact_facets.py",
                 "mount.py",
+                "mounted_currentness.py",
                 "onboarding_expansion.py",
                 "provider_registration_views.py",
                 "publication_metadata.py",
@@ -498,6 +499,56 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for module_name in sorted(module_names - package_allowed_modules):
                 unexpected_modules.append(f"{relative_package}/{module_name}")
 
+        session_root = service_root / "agent_sessions"
+        session_leaves = {
+            "contracts": {"dtos.py", "errors.py"},
+            "lifecycle": {
+                "commands.py",
+                "command_support.py",
+                "completion.py",
+                "completion_graph.py",
+                "session_mutations.py",
+                "submission.py",
+                "sequential_completion.py",
+                "turn_state.py",
+            },
+            "context": {
+                "history.py",
+                "turn_context.py",
+                "operation_workspace.py",
+                "function_tool_context.py",
+                "artifact_graph.py",
+                "model_lineage.py",
+                "preset_selection.py",
+            },
+            "runtime": {
+                "function_tool_execution.py",
+                "function_tool_preparation.py",
+                "function_tool_run_binding.py",
+                "function_tool_web.py",
+                "sequential_runtime.py",
+            },
+            "projections": {
+                "activity.py",
+                "corpus_revision.py",
+                "provider_failures.py",
+                "queries.py",
+            },
+        }
+        self.assertEqual(
+            {
+                path.name
+                for path in session_root.iterdir()
+                if path.is_dir() and path.name != "__pycache__"
+            },
+            set(session_leaves),
+        )
+        for leaf, module_names in session_leaves.items():
+            self.assertEqual(
+                {path.name for path in (session_root / leaf).glob("*.py")},
+                {"__init__.py"} | module_names,
+            )
+
         memory_root = service_root / "memory"
         expected_memory_subagendas = {
             "management",
@@ -543,6 +594,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "caller_runtime_bridge.py",
                 "caller_seals.py",
                 "invocation_events.py",
+                "prepared_pair_snapshot.py",
                 "queries.py",
             },
             Path("operation_coordination"): {"__init__.py"},
@@ -789,7 +841,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "plugins",
         )
         offenders = []
-        for path in (PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"):
+        dto_paths = {
+            *(PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"),
+            PACKAGE_ROOT / "app/services/agent_sessions/contracts/dtos.py",
+        }
+        for path in sorted(dto_paths):
             for imported_name in imported_module_names(path):
                 # Transport-neutral DTOs may name kernel domain contracts.
                 if imports_forbidden_prefix(imported_name, ("branespace.kernel.domain",)):
@@ -804,6 +860,30 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 
         self.assertEqual(offenders, [])
+
+    def test_agent_session_history_has_explicit_reads_and_no_transaction_owner(self) -> None:
+        path = PACKAGE_ROOT / "app/services/agent_sessions/context/history.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+        materializer = functions["_materialize_bounded_conversation_history"]
+        self.assertEqual(materializer.args.args, [])
+        self.assertEqual(
+            [argument.arg for argument in materializer.args.kwonlyargs],
+            ["branes", "relations", "objects", "conversation_id", "candidates"],
+        )
+        forbidden_imports = (
+            "branespace.app.services.agent_sessions.lifecycle",
+            "branespace.app.services.agent_sessions.runtime",
+            "branespace.data_layer.sqlite.database",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.transactions",
+        )
+        self.assertFalse(
+            any(
+                imports_forbidden_prefix(name, forbidden_imports)
+                for name in imported_module_names(path)
+            )
+        )
 
     def test_app_services_do_not_import_surfaces_server_or_cli(self) -> None:
         forbidden_prefixes = (

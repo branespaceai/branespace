@@ -10,9 +10,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.function_tools import initial_preparation
-from branespace.app.services.agent_runs.sequential import http_initial_challenge as web_decision
-from branespace.app.services.agent_sessions import function_tool_execution as execution
-from branespace.app.services.agent_sessions import function_tool_web as web
+from branespace.app.services.agent_runs.sequential.http.owner import (
+    initial_challenge as web_decision,
+)
+from branespace.app.services.agent_sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agent_sessions.runtime import function_tool_web as web
 from branespace.app.services.agent_tools import function_tool_profile_preparation as profiles
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.connections import remote_catalog_bindings as remote

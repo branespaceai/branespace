@@ -26,11 +26,13 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.sequential import http_initial_challenge as web_decision
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.http.owner import (
+    initial_challenge as web_decision,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     prepare_function_tool_web_turn,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
@@ -296,8 +298,7 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
         with (
             patch(_PRESENTER, side_effect=approve_after_expiry),
             patch(
-                "branespace.app.services.agent_runs.sequential.initial_challenge_persistence."
-                "_transaction_utc_timestamp",
+                "branespace.app.services.agent_runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
                 side_effect=lambda _connection: clock[0],
             ),
         ):

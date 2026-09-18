@@ -8,14 +8,28 @@ from pathlib import Path
 
 from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
 from branespace.data_layer.sqlite.database.manager import DatabaseSessionFactory
+from branespace.data_layer.sqlite.relevance_projections.store import (
+    SQLiteRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState,
+)
+from branespace.kernel.ports.relevance_projections import RelevanceHostProjectionCoordinationRecord
 from branespace.kernel.ports.secrets import SecretVault
 
 from .host_projection_contracts import (
     RelevanceHostProjectionEmbeddingPreplanResolver,
+    RelevanceHostProjectionMaintenanceAttempt,
+    RelevanceHostProjectionMaintenanceState,
+    RelevanceHostProjectionMaintenanceUnavailable,
+    RelevanceHostProjectionPermissionUnavailable,
     RelevanceHostProjectionProviderPlanCompleter,
+    RelevanceHostProjectionRouteDrifted,
+    _attempt,
 )
 from .host_projection_maintenance import (
-    RelevanceHostProjectionMaintenanceAttempt,
     RelevanceHostProjectionMaintenanceService,
     RelevanceHostProjectionReconciliation,
 )
@@ -42,6 +56,11 @@ class RelevanceHostProjectionMaintenanceRuntime:
     def start(self) -> None:
         """Start startup reconciliation and bounded background polling."""
 
+        from branespace.app.services.operational_failures.relevance import (
+            reconcile_existing_indexing_failures,
+        )
+
+        reconcile_existing_indexing_failures(self.service)
         self.worker.start()
 
     def stop(self, *, timeout_seconds: float = 5.0) -> None:
@@ -107,3 +126,191 @@ __all__ = (
     "RelevanceHostProjectionMaintenanceRuntime",
     "create_relevance_host_projection_maintenance_runtime",
 )
+
+
+class RelevanceExactRecoveryUnavailable(RelevanceHostProjectionMaintenanceUnavailable):
+    """The observed exact recovery target no longer authorizes an attempt."""
+
+
+@dataclass(frozen=True, slots=True)
+class RelevanceExactRecoveryTarget:
+    job_id: str
+    authorization_digest: str
+    acquisition_generation: int
+
+    def require_record(self, store) -> RelevanceHostProjectionCoordinationRecord:
+        record = store.get(self.job_id)
+        if (
+            record is None
+            or record.authorization_digest != self.authorization_digest
+            or type(self.acquisition_generation) is not int
+            or record.acquisition_generation != self.acquisition_generation
+            or record.lifecycle_state
+            not in {
+                RelevanceHostProjectionLifecycleState.ACTIVE,
+                RelevanceHostProjectionLifecycleState.PROMOTION_RESERVED,
+                RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
+            }
+        ):
+            raise RelevanceExactRecoveryUnavailable("indexing recovery target changed")
+        return record
+
+
+def require_current_recovery_target(owner, record) -> None:
+    """Recheck mounted binding and live grants before acquiring this exact Job."""
+    try:
+        if record.inflight_operation is not None:
+            owner._planner.prepare_recovery_for_record(record)
+        else:
+            owner._planner.prepare_for_record(
+                record, require_maintenance_authorization=owner._require_authorization
+            )
+    except Exception as exc:
+        raise RelevanceExactRecoveryUnavailable("indexing recovery is unavailable") from exc
+
+
+def run_maintenance_attempt(
+    owner: RelevanceHostProjectionMaintenanceService,
+    *,
+    target: RelevanceExactRecoveryTarget | None = None,
+) -> RelevanceHostProjectionMaintenanceAttempt:
+    from branespace.app.services.operational_failures.relevance import (
+        capture_active_failure,
+        report_maintenance_attempt,
+    )
+
+    try:
+        with owner._database_sessions.existing() as connection:
+            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+            if target is None:
+                records = store.list_recoverable(limit=1)
+                if not records:
+                    return _attempt(
+                        RelevanceHostProjectionMaintenanceState.IDLE,
+                        "relevance.maintenance.idle",
+                    )
+                record = records[0]
+            else:
+                record = target.require_record(store)
+    except RelevanceExactRecoveryUnavailable:
+        raise
+    except Exception:
+        attempt = _attempt(
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            "relevance.maintenance.retry",
+            more_work=True,
+        )
+        report_maintenance_attempt(owner, attempt)
+        return attempt
+    captured = capture_active_failure(owner, record)
+    attempt = _drive_maintenance_attempt(owner, record, exact=target is not None)
+    report_maintenance_attempt(owner, attempt, captured=captured)
+    return attempt
+
+
+def _drive_maintenance_attempt(owner, record, *, exact: bool):
+    try:
+        if record.lifecycle_state is RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN:
+            return _attempt(
+                RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN,
+                "relevance.maintenance.embedding_effect_outcome_unknown",
+                record,
+                more_work=False,
+            )
+        with owner._database_sessions.existing() as connection:
+            runtime = SQLiteRuntimeStore(connection)
+            job = runtime.get_job(record.job_id)
+            if job is None:
+                raise RelevanceHostProjectionMaintenanceUnavailable(
+                    "relevance projection Job disappeared"
+                )
+            if record.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED:
+                owner._job_custody.terminalize_job(record.job_id, JobState.COMPLETED)
+                return _attempt(
+                    RelevanceHostProjectionMaintenanceState.PROMOTED,
+                    "relevance.maintenance.job_completed",
+                    record,
+                )
+            if record.lifecycle_state is RelevanceHostProjectionLifecycleState.INVALIDATED:
+                terminal = (
+                    JobState.COMPLETED
+                    if record.promotion is not None and record.promotion.promoted_at is not None
+                    else JobState.FAILED
+                )
+                owner._job_custody.terminalize_job(record.job_id, terminal)
+                return _attempt(
+                    RelevanceHostProjectionMaintenanceState.INVALIDATED,
+                    "relevance.maintenance.job_terminalized",
+                    record,
+                )
+        if exact:
+            require_current_recovery_target(owner, record)
+        authority_scope = None
+        if record.inflight_operation is None:
+            try:
+                authority_scope = owner._authority_scope_for_record(record)
+            except RelevanceHostProjectionPermissionUnavailable:
+                return _attempt(
+                    RelevanceHostProjectionMaintenanceState.RETRY,
+                    "relevance.maintenance.permission_registry_unavailable",
+                    record,
+                    more_work=False,
+                )
+            if authority_scope is None:
+                invalidated = owner._job_custody.invalidate_if_maintenance_unauthorized(
+                    record=record,
+                    now=owner._now(),
+                )
+                if invalidated is None:
+                    return _attempt(
+                        RelevanceHostProjectionMaintenanceState.RETRY,
+                        "relevance.maintenance.permission_changed",
+                        record,
+                        more_work=True,
+                    )
+                return _attempt(
+                    RelevanceHostProjectionMaintenanceState.INVALIDATED,
+                    "relevance.maintenance.permission_revoked",
+                    invalidated,
+                    more_work=True,
+                )
+        acquired = owner._acquire_job(
+            record=record,
+            authority_scope=authority_scope,
+            now=owner._now(),
+        )
+        record = acquired
+        with owner._database_sessions.existing() as connection:
+            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+            return owner._drive_acquired(store=store, record=acquired)
+    except RelevanceExactRecoveryUnavailable:
+        raise
+    except RelevanceHostProjectionPermissionUnavailable:
+        return _attempt(
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            "relevance.maintenance.permission_registry_unavailable",
+            record,
+            more_work=False,
+        )
+    except RelevanceHostProjectionRouteDrifted:
+        if record is None:
+            return _attempt(
+                RelevanceHostProjectionMaintenanceState.RETRY,
+                "relevance.maintenance.route_drift_retry",
+                more_work=True,
+            )
+        return owner._invalidate_record(
+            record=record, reason_code="relevance.maintenance.route_drifted"
+        )
+    except Exception:
+        if record is not None and record.inflight_operation is not None:
+            return owner._invalidate_record(
+                record=record,
+                reason_code="relevance.maintenance.embedding_effect_outcome_unknown",
+            )
+        return _attempt(
+            RelevanceHostProjectionMaintenanceState.RETRY,
+            "relevance.maintenance.retry",
+            record,
+            more_work=True,
+        )

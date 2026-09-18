@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,8 +18,8 @@ from tools.test_tiers import (
     TestTierManifest,
     TestTierManifestError,
     TestTierStructure,
+    load_test_inventory,
     load_test_tier_manifest,
-    module_map_digest,
     test_id_digest,
     validate_manifest_structure,
     validate_test_id_inventory,
@@ -41,16 +40,14 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             "Repository architecture policy failures:\n" + format_findings(report.errors),
         )
 
+    def test_test_tier_manifest_covers_current_inventory(self) -> None:
         manifest = load_test_tier_manifest()
         structure = validate_manifest_structure(PROJECT_ROOT, manifest)
-        self.assertEqual(len(structure.assignments), 983)
-        self.assertEqual(
-            Counter(structure.assignments.values()),
-            {"unit": 219, "contract": 88, "architecture": 52, "integration": 538, "system": 86},
-        )
-        self.assertEqual(
-            module_map_digest(structure.assignments),
-            "95b92b87ea5222ee1a22b53c6c391816dc384b162bf2dd1421ba14b6bd356880",
+        inventory = load_test_inventory(structure.assignments)
+        validate_test_id_inventory(
+            manifest,
+            structure,
+            inventory.test_ids,
         )
         self.assertEqual(
             structure.fast_support,
@@ -59,43 +56,10 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 "tests.support.models.inference_contract_vectors": "contract",
             },
         )
-        self.assertEqual(manifest.test_count, 9130)
-        self.assertEqual(
-            manifest.test_id_sha256,
-            "2f0d1dc23a3e1100730c2b23a93104875f4d0d0253b9912c18581468ede84adb",
-        )
         self.assertEqual(
             manifest.live_test_id,
             "tests.integration.models.providers.test_ollama_embedding_provider_runtime."
             "OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b",
-        )
-        self.assertEqual(
-            {
-                lane: (expectation.test_count, expectation.test_id_sha256)
-                for lane, expectation in manifest.lanes
-            },
-            {
-                "unit": (2095, "4de413c1e52ad0c105fb2aeae2011cc39be1c23517b07a974d3f6c351c14f5fb"),
-                "contract": (
-                    842,
-                    "8e3cca65fb71aefa87131093a0890c3cfc8827fc466c7120a2d5a2f519f5d6da",
-                ),
-                "architecture": (
-                    444,
-                    "64c00626066555818816cebd3c68a621242e0bb74fa39dd6c24992fb89b48af8",
-                ),
-                "fast": (3381, "d52d29511859777aad1d30f06c81329267daaddbcf2c424dddf4eab287f53a14"),
-                "integration": (
-                    4994,
-                    "ef13b1ceb49643aa273e3a2035f189f90048bd327f4b39529e60ed301f10300e",
-                ),
-                "system": (754, "64ecf6bab513401ce696a892e4738f76ce2b6e222dec8890cd08883b87e6f0ca"),
-                "extended": (
-                    5748,
-                    "b58b0e06803e2a297f1260d02a953dec202971304bf632eeebb0578ce52b7cd0",
-                ),
-                "live": (1, "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24aef"),
-            },
         )
 
         first_assignment = manifest.modules[0]
@@ -151,6 +115,7 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
             with self.assertRaises(TestTierManifestError):
                 validate_manifest_structure(PROJECT_ROOT, invalid_manifest)
 
+    def test_test_tier_partition_rejects_inventory_drift(self) -> None:
         synthetic_ids = (
             "tests.architecture.synthetic.test_architecture.Case.test_architecture",
             "tests.contract.synthetic.test_contract.Case.test_contract",
@@ -276,6 +241,21 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 synthetic_ids,
             )
 
+        stale_lane_declarations[unit_lane_index] = (
+            "unit",
+            LaneExpectation(test_count=1, test_id_sha256="0" * 64),
+        )
+        with self.assertRaises(TestTierManifestError):
+            validate_test_id_inventory(
+                replace(
+                    synthetic_manifest,
+                    lanes=tuple(stale_lane_declarations),
+                ),
+                synthetic_structure,
+                synthetic_ids,
+            )
+
+    def test_plugin_runtime_import_boundary_rejects_private_core_imports(self) -> None:
         with TemporaryDirectory() as directory:
             synthetic_root = Path(directory)
             plugin_root = synthetic_root / "plugin"
@@ -363,19 +343,6 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                 ),
             ),
         )
-        stale_lane_declarations[unit_lane_index] = (
-            "unit",
-            LaneExpectation(test_count=1, test_id_sha256="0" * 64),
-        )
-        with self.assertRaises(TestTierManifestError):
-            validate_test_id_inventory(
-                replace(
-                    synthetic_manifest,
-                    lanes=tuple(stale_lane_declarations),
-                ),
-                synthetic_structure,
-                synthetic_ids,
-            )
 
 
 if __name__ == "__main__":

@@ -13,23 +13,23 @@ from branespace.app.services.agent_runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.preparation_results import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
 )
-from branespace.app.services.agent_runs.sequential.preparation_surface import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
     _local_http_surface,
     _resolve_presenter_session,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
@@ -125,7 +125,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
         )
         self.quarantine_snapshot = patch(
-            "branespace.app.services.agent_sessions.sequential_runtime."
+            "branespace.app.services.agent_sessions.runtime.sequential_runtime."
             "durable_quarantined_computer_resource_lock_ids",
             return_value=(),
         )
@@ -191,10 +191,13 @@ class SequentialPresenterBindingTests(unittest.TestCase):
         custody = _CapturePreparationCustody()
         self.runner._challenge_custody = custody
         claimed = _claimed_turn()
-        with TemporaryDirectory() as temporary_directory, patch.object(
-            self.runner,
-            "_current_preset",
-            return_value=SimpleNamespace(document=_preset_document_v5()),
+        with (
+            TemporaryDirectory() as temporary_directory,
+            patch.object(
+                self.runner,
+                "_current_preset",
+                return_value=SimpleNamespace(document=_preset_document_v5()),
+            ),
         ):
             self.runner.invoke(
                 claimed=claimed,
@@ -569,7 +572,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             with (
                 patch.object(self.runner, "_current_preset", return_value=preset),
                 patch(
-                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
                     "resolve_legacy_v4_computer_selection_from_managed_lineage",
                     return_value=COMPUTER_SELECTION_ID,
                 ) as resolve_lineage,
@@ -616,7 +619,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             with (
                 patch.object(self.runner, "_current_preset", return_value=preset),
                 patch(
-                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
                     "resolve_legacy_v4_computer_selection_from_managed_lineage",
                     side_effect=LegacyV4ComputerSelectionLineageUnavailable(
                         "legacy v4 computer selection lineage is unavailable."
@@ -666,12 +669,12 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 )
             with (
                 patch(
-                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
                     "SQLiteAgentSessionTurnStore",
                     return_value=SimpleNamespace(get=lambda _turn_id: claimed),
                 ),
                 patch(
-                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
                     "SQLiteSequentialAgentRunCompositionPresetStore",
                     return_value=SimpleNamespace(get=lambda _preset_id: preset),
                 ),

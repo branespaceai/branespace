@@ -1,22 +1,4 @@
-from .activity import (
-    AgentSessionActivityError,
-    AgentSessionActivityHub,
-    AgentSessionActivityItem,
-)
-from .commands import (
-    AgentSessionBusy,
-    AgentSessionConflict,
-    AgentSessionError,
-    AgentSessionNotFound,
-    AgentSessionOutcomeUnknown,
-    AgentSessionService,
-    AgentSessionUnavailable,
-)
-from .corpus_revision import (
-    AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
-    read_agent_session_corpus_revision,
-)
-from .dtos import (
+from .contracts.dtos import (
     AgentSessionCreateResult,
     AgentSessionDeletionResult,
     AgentSessionMutationResult,
@@ -29,7 +11,25 @@ from .dtos import (
     AgentSessionTurnView,
     AgentSessionView,
 )
-from .provider_failures import (
+from .contracts.errors import (
+    AgentSessionBusy,
+    AgentSessionConflict,
+    AgentSessionError,
+    AgentSessionNotFound,
+    AgentSessionOutcomeUnknown,
+    AgentSessionUnavailable,
+)
+from .lifecycle.commands import AgentSessionService
+from .projections.activity import (
+    AgentSessionActivityError,
+    AgentSessionActivityHub,
+    AgentSessionActivityItem,
+)
+from .projections.corpus_revision import (
+    AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
+    read_agent_session_corpus_revision,
+)
+from .projections.provider_failures import (
     AgentSessionProviderFailureCodeReader,
     provider_failure_code_from_validated_agent_run_facts,
     read_agent_session_turn_provider_failure_code,

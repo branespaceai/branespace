@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repository source, package-shape, and production plugin import policy guard."""
+"""Source, strict owned-directory, legacy Python-package, and plugin policy guard."""
 
 from __future__ import annotations
 
@@ -14,6 +14,12 @@ from datetime import date, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 
+if __package__ in (None, ""):
+    from repository_paths import OwnedDirectory, inspect_owned_directories
+else:
+    from .repository_paths import OwnedDirectory, inspect_owned_directories
+
+OWNED_DIRECTORY_ENTRY_LIMIT: Final = 15
 SOURCE_SUFFIXES: Final = frozenset(
     {
         ".cjs",
@@ -30,6 +36,8 @@ SOURCE_SUFFIXES: Final = frozenset(
         ".tsx",
     }
 )
+# Mixing conventions only: both files still count toward the strict entry limit.
+# __init__ marks a Python package; __main__ is its established module entrypoint.
 STRUCTURAL_PYTHON_MODULES: Final = frozenset({"__init__.py", "__main__.py"})
 PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
     {
@@ -139,6 +147,7 @@ class Finding:
 class ArchitectureReport:
     sources: tuple[SourceFile, ...]
     packages: tuple[PythonPackage, ...]
+    directories: tuple[OwnedDirectory, ...]
     errors: tuple[Finding, ...]
     warnings: tuple[Finding, ...]
 
@@ -548,6 +557,7 @@ def evaluate_architecture(
     current_date = today or date.today()
     sources, inspection_errors = inspect_sources(project_root, owned_paths)
     packages = inspect_python_packages(owned_paths)
+    directories = inspect_owned_directories(owned_paths)
     source_by_path = {source.path: source for source in sources}
     package_by_path = {package.path: package for package in packages}
     errors = [
@@ -556,6 +566,32 @@ def evaluate_architecture(
     ]
     warnings: list[Finding] = []
     valid_exception_keys: set[tuple[str, str]] = set()
+
+    # Legacy Python-package budgets keep their original counting semantics.
+    # They grant no waiver of this strict all-owned-files directory policy.
+    for directory in directories:
+        if directory.entry_count > OWNED_DIRECTORY_ENTRY_LIMIT:
+            errors.append(
+                Finding(
+                    "error",
+                    "directory_entries",
+                    directory.path,
+                    f"{directory.entry_count} owned immediate entries exceed the strict "
+                    f"{OWNED_DIRECTORY_ENTRY_LIMIT}-entry limit; Python-package budgets do not apply",
+                )
+            )
+        ordinary_files = set(directory.files) - STRUCTURAL_PYTHON_MODULES
+        if ordinary_files and directory.directories:
+            errors.append(
+                Finding(
+                    "error",
+                    "directory_shape",
+                    directory.path,
+                    f"directory mixes {len(ordinary_files)} ordinary owned file(s) and "
+                    f"{len(directory.directories)} child directories; metadata conventions "
+                    "require exact policy review, not automatic exclusion",
+                )
+            )
 
     for entry in exceptions:
         entry_errors = _validate_exception_against_repository(
@@ -629,7 +665,7 @@ def evaluate_architecture(
                     "warning",
                     "package_shape",
                     package.path,
-                    "package mixes direct modules and child packages",
+                    "legacy Python-package check: direct modules coexist with child packages",
                 )
             )
             errors.append(
@@ -637,13 +673,14 @@ def evaluate_architecture(
                     "error",
                     "package_shape",
                     package.path,
-                    "mixed hub/leaf package is forbidden",
+                    "legacy Python-package check: mixed hub/leaf package is forbidden",
                 )
             )
 
     return ArchitectureReport(
         sources=sources,
         packages=packages,
+        directories=directories,
         errors=tuple(sorted(set(errors))),
         warnings=tuple(sorted(set(warnings))),
     )
@@ -877,7 +914,7 @@ def _build_parser() -> argparse.ArgumentParser:
     action.add_argument(
         "--emit-candidates",
         action="store_true",
-        help="print a fresh exception candidate ledger without writing it",
+        help="print source/Python-package exception candidates; strict directories remain unwaived",
     )
     return parser
 
@@ -908,10 +945,16 @@ def main(argv: list[str] | None = None) -> int:
         print(format_findings(report.warnings), file=sys.stderr)
     if report.errors:
         print(format_findings(report.errors), file=sys.stderr)
+        print(
+            f"Architecture policy failed: {len(report.directories)} Git-owned directories checked "
+            "under strict entry/shape rules; legacy Python-package budgets are separate.",
+            file=sys.stderr,
+        )
         return 1
     print(
         "Architecture policy passed: "
-        f"{len(report.sources)} source files, {len(report.packages)} Python packages, "
+        f"{len(report.sources)} source files, {len(report.directories)} Git-owned directories, "
+        f"{len(report.packages)} legacy Python packages, "
         f"{len(report.warnings)} warning(s)."
     )
     return 0

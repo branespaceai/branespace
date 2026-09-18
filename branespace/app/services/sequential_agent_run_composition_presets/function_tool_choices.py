@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.composition_options import (
+from branespace.app.services.agent_runs.sequential.inspection.options import (
     _agent_witness,
     _computer_options,
 )

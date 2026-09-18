@@ -6,11 +6,13 @@ from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.agent_runs.sequential import execution_command_projection as subject
-from branespace.app.services.agent_runs.sequential.coordinator_results import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.execution.foreground import (
+    command_projection as subject,
+)
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (

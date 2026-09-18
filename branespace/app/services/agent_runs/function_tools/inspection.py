@@ -6,18 +6,18 @@ from branespace.app.services.agent_runs.function_tools.receipts import _receipt_
 from branespace.app.services.agent_runs.function_tools.turn_facts import (
     function_tool_run_turn_summary,
 )
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.delegation_integrity import (
+    inspection_sequential_delegation_revision_is_consistent,
+)
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialMovePrefixSummary,
     _terminal_shape,
     _validate_closure,
     _validate_success_trace,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     _move_evidence,
-)
-from branespace.app.services.agent_runs.sequential.terminal_delegation_integrity import (
-    inspection_sequential_delegation_revision_is_consistent,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (

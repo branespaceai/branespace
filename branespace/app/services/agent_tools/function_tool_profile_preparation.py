@@ -18,18 +18,18 @@ from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,
 )
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
-    _facet_identity,
-    _sequential_binding_matches_direct,
-)
-from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
     prepare_sequential_native_tool,
 )
-from branespace.app.services.agent_runs.sequential.preparation import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+    _facet_identity,
+    _sequential_binding_matches_direct,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
     _memory_disabled_binding_fields,
 )
 from branespace.app.services.agent_tools.function_tool_agent_preparation import (
@@ -234,7 +234,7 @@ class PreparedFunctionToolProfile:
             operation._run_while_active(lambda: self._binding(computer, memory, expected=binding))
 
     def _binding(self, computer, memory, *, expected=None):
-        from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+        from branespace.app.services.agent_runs.sequential.memory.preparation.bound_preparation import (
             _SequentialBoundMemoryPreparation,
         )
 
@@ -449,7 +449,7 @@ class _UncachedProfileMetadata(NamedTuple):
         return values
 
     def require_matches(self, *values):
-        from branespace.app.services.agent_runs.sequential.memory_outer_values import (
+        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_values import (
             _worker_recipe_identity,
         )
 

@@ -13,22 +13,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.response_construction_initial_memory_owner import (
+from branespace.app.services.agent_runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryInitialOwner,
     SequentialResponseConstructionBoundMemoryRunCustody,
     _mint_sequential_response_construction_bound_memory_initial_owner,
     _require_sequential_response_construction_initial_memory_owner_mode,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_memory_runtime_handoff import (
+from branespace.app.services.agent_runs.sequential.construction.memory.runtime_handoff import (
     _open_sequential_response_construction_memory_runtime_handoff,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.data_layer.sqlite.database.manager import (

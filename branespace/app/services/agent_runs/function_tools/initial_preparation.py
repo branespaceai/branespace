@@ -21,19 +21,21 @@ from branespace.app.services.agent_runs.function_tools.construction_preparation 
 from branespace.app.services.agent_runs.function_tools.delegation_preparation import (
     prepare_function_tool_delegations,
 )
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
-from branespace.app.services.agent_runs.sequential.initial_composition import (
-    _require_initial_composition,
-)
-from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
-    SequentialBoundMemoryInitialOwner,
-)
-from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.bound_preparation import (
     _SequentialBoundMemoryPreparation,
 )
-from branespace.app.services.agent_runs.sequential.preparation import _contextual_artifact_inputs
+from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
+    SequentialBoundMemoryInitialOwner,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.composition import (
+    _require_initial_composition,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.preparation import (
+    _contextual_artifact_inputs,
+)
 from branespace.app.services.agent_tools.function_tool_execution_facts import (
     FunctionToolExecutionFacts,
     admit_function_tool_execution_facts,
@@ -77,7 +79,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 _UNAVAILABLE = "function_tool_initial_consent_unavailable"
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_sessions.operation_workspace import (
+    from branespace.app.services.agent_sessions.context.operation_workspace import (
         AgentSessionOperationWorkspace,
     )
 

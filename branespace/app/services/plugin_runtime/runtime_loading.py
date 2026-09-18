@@ -16,6 +16,10 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.app.services.operational_failures.fallback import (
+    capture_runtime_failure,
+    report_runtime_loading,
+)
 from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
     lifecycle_records_for_home,
@@ -173,6 +177,7 @@ def load_plugin_runtime_providers(
     activated_by_plugin_id = {record.plugin_id: record for record in activated_plugins}
     plugin_results: list[PluginRuntimeLoadResult] = []
     contributions: list[RuntimeContribution] = []
+    previous_failures = {}
 
     for source_record in discovery.records:
         if included is not None and source_record.manifest.id not in included:
@@ -188,6 +193,9 @@ def load_plugin_runtime_providers(
             )
             continue
 
+        previous_failures[activated.plugin_id] = capture_runtime_failure(
+            app_home, activated.plugin_id
+        )
         (
             plugin_result,
             active_plugin,
@@ -275,6 +283,7 @@ def load_plugin_runtime_providers(
         active_plugins=active_plugins,
         contributions=contributions,
     )
+    report_runtime_loading(app_home, plugin_results, activated_by_plugin_id, previous_failures)
     loaded_plugin_ids = {
         result.plugin_id
         for result in plugin_results

@@ -4,7 +4,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (

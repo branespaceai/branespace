@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from threading import RLock, current_thread
 
-from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
     SequentialBoundMemoryRunCustody,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionCustody,
 )
-from branespace.app.services.agent_sessions.function_tool_run_binding import (
+from branespace.app.services.agent_sessions.runtime.function_tool_run_binding import (
     read_bound_function_tool_turn,
 )
 from branespace.kernel.domain.agents.sequential_worker_contracts import (

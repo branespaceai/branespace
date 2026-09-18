@@ -4,15 +4,15 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_initial_challenge_presenter as presenter_module,
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    challenge_presenter as presenter_module,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
-    render_sequential_run_initial_challenge,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter import (
     LocalSequentialRunResponseConstructionInitialChallengePresenter,
     render_sequential_run_response_construction_initial_challenge,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
+    render_sequential_run_initial_challenge,
 )
 from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_TEXT,

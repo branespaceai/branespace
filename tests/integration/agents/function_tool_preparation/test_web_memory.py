@@ -10,14 +10,14 @@ from unittest.mock import Mock, patch
 
 from branespace.app.runtime import plugin_sources
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
 )
-from branespace.app.services.agent_runs.sequential.memory_currentness import (
-    SequentialADR121MemoryPairCurrentness,
-)
-from branespace.app.services.agent_runs.sequential.memory_observation import (
+from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.memory.preparation.currentness import (
+    SequentialADR121MemoryPairCurrentness,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
     _MemoryProfileCallerExecutionIdentity,

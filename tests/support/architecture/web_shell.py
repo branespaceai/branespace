@@ -17,11 +17,11 @@ SHELL_WEB_PACKAGE_JSON = SHELL_WEB_ROOT / "package.json"
 
 ADR_010_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
-        "bridge/permissionPromptabilityClient.ts",
-        "bridge/trustedShellSession.ts",
+        "bridge/permissions/permissionPromptabilityClient.ts",
+        "bridge/authority/trustedShellSession.ts",
         "contracts/permissionPromptability.ts",
-        "host/PermissionPromptabilityPanel.tsx",
-        "host/ShellRoot.tsx",
+        "host/permissions/PermissionPromptabilityPanel.tsx",
+        "host/app/ShellRoot.tsx",
         "styles/diagnostics.css",
     }
 )
@@ -30,15 +30,15 @@ WEB_SHELL_PERMISSION_RECOVERY_ROUTE = "/api/v1/permission-recovery/system-gate"
 
 ADR_040_WEB_SHELL_RECOVERY_FILES = frozenset(
     {
-        "bridge/permissionRecoveryClient.ts",
-        "bridge/trustedShellSession.ts",
+        "bridge/permissions/permissionRecoveryClient.ts",
+        "bridge/authority/trustedShellSession.ts",
         "contracts/permissionRecovery.ts",
-        "host/PermissionPromptabilityPanel.tsx",
+        "host/permissions/PermissionPromptabilityPanel.tsx",
         "styles/diagnostics.css",
     }
 )
 
-ADR_040_INTERACTION_TEST = "host/PermissionPromptabilityPanel.interaction.test.tsx"
+ADR_040_INTERACTION_TEST = "host/permissions/PermissionPromptabilityPanel.interaction.test.tsx"
 
 
 def shell_web_source_map(*, include_tests: bool = False) -> dict[str, str]:
@@ -52,6 +52,36 @@ def shell_web_source_map(*, include_tests: bool = False) -> dict[str, str]:
 
 def shell_web_is_test_source(path: Path) -> bool:
     return ".test." in path.name or ".spec." in path.name
+
+
+def source_without_governed_model_projection_symbols(relative_path: str, source: str) -> str:
+    """Keep ADR-127/159 metadata validation distinct from a direct model surface."""
+    capability_projections = {
+        "bridge/agents/agentRunProjections.ts",
+        "bridge/agents/agenticProfileProjections.ts",
+    }
+    grant_projection = "bridge/functionTools/authority/functionToolGrantResponses.ts"
+    if relative_path not in capability_projections and relative_path != grant_projection:
+        return source
+
+    # Preserve literals (including transport paths) and comments before code tokens.
+    # ADR-127 permits the exact capability discriminator; ADR-159 permits the
+    # closed effect-class comparison in its grant-response validator only.
+    pattern = re.compile(
+        r"""(?P<literal>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"""
+        r"|//[^\n]*|/\*[\s\S]*?\*/)"
+        r"|(?P<capability>(?<![\w$])MODEL_INFER_CAPABILITY(?![\w$]))"
+        r"""|(?P<effect>(?<![\w$.])item\.effectClass\s*!==\s*(?P<quote>["'])model_inference(?P=quote))"""
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        if match.group("capability") and relative_path in capability_projections:
+            return "GENERIC_CAPABILITY"
+        if match.group("effect") and relative_path == grant_projection:
+            return match.group().replace("model_inference", "registered_effect")
+        return match.group()
+
+    return pattern.sub(replace, source)
 
 
 def shell_web_required_source(sources: Mapping[str, str], relative_path: str) -> str:
@@ -86,12 +116,18 @@ def shell_web_files_containing_header_key(
     sources: Mapping[str, str],
     header_name: str,
 ) -> tuple[str, ...]:
+    # Header construction/access patterns, not an arbitrary DTO enum literal.
+    # Retained literal keys remain conservative candidates for dynamic headers.
+    quoted_name = rf"[\"']{re.escape(header_name)}[\"']"
     header_pattern = re.compile(
         rf"(?:"
-        rf"[\"']{re.escape(header_name)}[\"']"
+        rf"{quoted_name}\s*:"
         rf"|\b{re.escape(header_name)}\s*:"
-        rf"|headers\.(?:set|append)\(\s*[\"']{re.escape(header_name)}[\"']"
-        rf"|new\s+Headers\s*\([^)]*[\"']{re.escape(header_name)}[\"']"
+        rf"|\[\s*{quoted_name}\s*\]"
+        rf"|\.\s*(?:set|append|get|has|delete)\s*\(\s*{quoted_name}"
+        rf"|new\s+Headers\s*\([^)]*{quoted_name}"
+        rf"|\bheaders\s*:\s*\[\s*\[\s*{quoted_name}"
+        rf"|\b(?:const|let|var)\s+[A-Za-z_$][\w$]*(?:\s*:[^=;]+)?\s*=\s*{quoted_name}"
         rf")",
         flags=re.IGNORECASE,
     )
@@ -118,4 +154,33 @@ def shell_web_function_option_names(source: str, function_name: str) -> frozense
             r"\b(?P<name>[A-Za-z][A-Za-z0-9_]*)\??\s*:",
             match.group("options"),
         )
+    )
+
+
+def shell_web_permission_control_is_present(source: str) -> bool:
+    """Detect permission controls without treating every retry as permission recovery."""
+    actions = r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b"
+    permission = r"\bpermission(?:s)?\b"
+    patterns = (
+        r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\([^)]*"
+        r"\b(?:permission|grant|revoke|approval|approve|recover|recovery)\b",
+        r"\b(?:grant|revoke|approve|recover|retry|replay)Permission\b",
+        r"\bpermission(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b",
+        r"\bpermission-(?:grants?|recovery|approvals?)\s+"
+        r"(?:grant|revoke|approve|recover|retry|replay)\b",
+    )
+    if any(re.search(pattern, source, re.IGNORECASE | re.DOTALL) for pattern in patterns):
+        return True
+    # UI action words are meaningful here only within the same permission control.
+    controls = (
+        r"<(?:button|input|select|textarea)\b[^>]*>",
+        r"<button\b[^>]*>(?:(?!</button>).)*?</button>",
+        r"\b(?:aria-label|title)\s*=\s*(?:\{\s*)?[\"'][^\"']*[\"']",
+        r"\bonClick\s*=\s*\{[^}]*\}",
+    )
+    return any(
+        re.search(actions, match.group(), re.IGNORECASE)
+        and re.search(permission, match.group(), re.IGNORECASE)
+        for pattern in controls
+        for match in re.finditer(pattern, source, re.IGNORECASE | re.DOTALL)
     )

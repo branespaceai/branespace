@@ -11,13 +11,13 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     LocalCliSequentialResponseConstructionCompletionState,
     _execute_local_cli_sequential_response_construction,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_source as source_module,
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    source as source_module,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_operation import (
+from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
     _prepare_sequential_response_construction_operation,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_production_execution import (
+from branespace.app.services.agent_runs.sequential.construction.production.execution import (
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (

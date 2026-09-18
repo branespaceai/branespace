@@ -64,6 +64,7 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingCommand,
     OnboardingReader,
 )
+from branespace.surfaces.http.features.operational.contracts import OperationalEndpoint
 from branespace.surfaces.http.features.permissions.contracts import (
     PermissionDecisionReader,
     PermissionGrantAuditReader,
@@ -168,6 +169,7 @@ class HttpServices:
     object_store_reader: ObjectStoreReader | None = None
     onboarding_reader: OnboardingReader | None = None
     onboarding_command: OnboardingCommand | None = None
+    operational_endpoint: OperationalEndpoint | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
     permission_promptability_reader: PermissionPromptabilityReader | None = None
     permission_recovery_command: PermissionRecoveryCommand | None = None

@@ -193,3 +193,24 @@ def _require_row_identity(
         raise RelevanceHostProjectionValidationError(
             "durable host relevance projection identity columns do not match authorization."
         )
+
+
+def list_unresolved_operational_records(
+    connection: sqlite3.Connection, *, after_job_id: str = "", limit: int = 100
+) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]:
+    """Only exact unresolved operation facts; never infer failures from queued work."""
+    if type(after_job_id) is not str or type(limit) is not int or not 1 <= limit <= 100:
+        raise RelevanceHostProjectionValidationError("operational reconciliation page is invalid")
+    rows = connection.execute(
+        f"""
+        SELECT {COLUMNS}
+        FROM relevance_host_projection_coordination
+        WHERE job_id > ?
+            AND (lifecycle_state = 'outcome_unknown'
+                 OR (lifecycle_state = 'active' AND inflight_operation_id IS NOT NULL))
+        ORDER BY job_id
+        LIMIT ?
+        """,
+        (after_job_id, limit),
+    ).fetchall()
+    return tuple(record_from_row(row) for row in rows)

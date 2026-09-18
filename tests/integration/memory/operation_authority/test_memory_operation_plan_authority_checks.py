@@ -66,6 +66,10 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
                 retention.authority_scope.payload,
                 document_embedding.authority_scope.payload,
             )
+            self.assertEqual(
+                authority_checks._memory_plan_grant_expectations(observe_plan),
+                tuple(zip(_observe_grants(observe_plan), observe_scopes, strict=True)),
+            )
 
             with mock.patch.object(
                 authority_checks,
@@ -101,6 +105,10 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             recall_scopes = (
                 recall_participant.authority_scope.payload,
                 query_embedding.authority_scope.payload,
+            )
+            self.assertEqual(
+                authority_checks._memory_plan_grant_expectations(recall_plan),
+                tuple(zip(_recall_grants(recall_plan), recall_scopes, strict=True)),
             )
 
             with mock.patch.object(
@@ -140,6 +148,8 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             )
             zero_observe_plan = plan_fixtures._prepare_observe_plan(fixture, ())
             zero_recall_plan = plan_fixtures._prepare_recall_plan(fixture, ())
+            for plan in (no_persistence_plan, zero_observe_plan, zero_recall_plan):
+                self.assertEqual(authority_checks._memory_plan_grant_expectations(plan), ())
 
             with mock.patch.object(
                 authority_checks,
@@ -165,6 +175,51 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
                 (_MemoryOperationAuthorityInspectionState.READY,) * 3,
             )
             read_snapshot.assert_not_called()
+            self.assertEqual(plan_fixtures._total_calls(fixture), 0)
+
+    def test_wrong_lane_and_foreign_participants_fail_before_grant_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture, _ = _build_dependency_fixture(Path(tmpdir))
+            observe_selection, recall_selection = _dependent_selections(fixture)
+            observe_plan = plan_fixtures._prepare_observe_plan(
+                fixture, (_admitted(observe_selection),)
+            )
+            recall_plan = plan_fixtures._prepare_recall_plan(
+                fixture, (_admitted(recall_selection),)
+            )
+            touched = []
+
+            class ForeignParticipant:
+                def __post_init__(self):
+                    touched.append("foreign participant validation")
+
+            for inspector, plan, wrong_lane in (
+                (_inspect_memory_observe_plan_authority, observe_plan, recall_plan),
+                (_inspect_memory_recall_plan_authority, recall_plan, observe_plan),
+            ):
+                with (
+                    self.subTest(lane=type(plan).__name__),
+                    mock.patch.object(
+                        authority_checks, "_read_scoped_permission_grant_snapshot"
+                    ) as read_snapshot,
+                ):
+                    self.assertIs(
+                        inspector(app_home=fixture.app_home, plan=wrong_lane),
+                        _MemoryOperationAuthorityInspectionState.UNAVAILABLE,
+                    )
+                    original = plan.participants
+                    try:
+                        object.__setattr__(plan, "participants", (ForeignParticipant(),))
+                        self.assertIs(
+                            inspector(app_home=fixture.app_home, plan=plan),
+                            _MemoryOperationAuthorityInspectionState.UNAVAILABLE,
+                        )
+                        with self.assertRaises(plan_fixtures.MemoryOperationPlanError):
+                            authority_checks._memory_plan_grant_expectations(plan)
+                    finally:
+                        object.__setattr__(plan, "participants", original)
+                    read_snapshot.assert_not_called()
+            self.assertEqual(touched, [])
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_denial_unavailability_and_corruption_precedence_are_closed(self) -> None:

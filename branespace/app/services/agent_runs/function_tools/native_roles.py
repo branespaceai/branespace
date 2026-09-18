@@ -2,28 +2,30 @@
 
 from dataclasses import dataclass
 
-from branespace.app.services.agent_runs.sequential.coordinator_computer import (
+from branespace.app.services.agent_runs.sequential.callbacks.native.callback import (
+    SequentialImageGenerationCallback,
+    SequentialNativeToolCallbackIdentity,
+    SequentialWebSearchCallback,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.native.custody import (
+    SequentialImageDraftCustody,
+    SequentialNativeToolEffectCustody,
+)
+from branespace.app.services.agent_runs.sequential.execution.coordinator.computer import (
     _compose_sequential_computer_callback,
 )
-from branespace.app.services.agent_runs.sequential.host_session_values import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_values import (
     _image_generation_request,
     _image_generation_result,
     _web_search_request,
     _web_search_result,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
-)
-from branespace.app.services.agent_runs.sequential.native_tool_callback import (
-    SequentialImageDraftCustody,
-    SequentialImageGenerationCallback,
-    SequentialNativeToolCallbackIdentity,
-    SequentialNativeToolEffectCustody,
-    SequentialWebSearchCallback,
 )
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
@@ -128,7 +130,7 @@ class FunctionToolNativeRoles:
             )
 
     def compose_memory(self, *, original_input):
-        from branespace.app.services.agent_runs.sequential.coordinator import (
+        from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
             _memory_callback,
             _observation,
         )

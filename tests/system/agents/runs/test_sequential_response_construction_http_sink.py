@@ -4,55 +4,53 @@ import json
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    http_response_construction_sink as sink_module,
+from branespace.app.services.agent_runs.sequential.construction.local_http.destination import (
+    _open_local_http_response_construction_destination,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_source as source_module,
+from branespace.app.services.agent_runs.sequential.construction.local_http.production import (
+    ProductionSequentialHttpResponseConstructionExecutor,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    source as source_module,
+)
+from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
+    _prepare_local_http_sequential_response_construction_operation,
+)
+from branespace.app.services.agent_runs.sequential.construction.operation.validation import (
+    _http_operation_input,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_idempotency_gates import (
+from branespace.app.services.agent_runs.sequential.http.challenge.idempotency_gates import (
     _new_response_construction_start_preflight,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
-    _TerminalSettlement,
-)
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
-    SequentialHttpConsumedRunIdentity,
-)
-from branespace.app.services.agent_runs.sequential.http_response_construction_handoff import (
+from branespace.app.services.agent_runs.sequential.http.construction import sink as sink_module
+from branespace.app.services.agent_runs.sequential.http.construction.handoff import (
     SequentialHttpResponseConstructionHandoffUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_release_custody import (
+from branespace.app.services.agent_runs.sequential.http.construction.release_custody import (
     _SequentialHttpResponseConstructionStartReleaseCustody,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_sink import (
+from branespace.app.services.agent_runs.sequential.http.construction.sink import (
     SequentialHttpResponseConstructionSinkUnavailable,
     _execute_local_http_sequential_response_construction_operation,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
+from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,
     _open_sequential_http_response_construction_response_destination,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_local_http_destination import (
-    _open_local_http_response_construction_destination,
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+    _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_local_http_production import (
-    ProductionSequentialHttpResponseConstructionExecutor,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_operation import (
-    _prepare_local_http_sequential_response_construction_operation,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_operation_validation import (
-    _http_operation_input,
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+    SequentialHttpConsumedRunIdentity,
 )
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.sequential_http_idempotency import (
@@ -237,8 +235,7 @@ class SequentialResponseConstructionHttpSinkTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "http_response_construction_idempotency.read_command_idempotency",
+                    "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency",
                     side_effect=RuntimeError(PRIVATE_CANARY),
                 ),
                 patch.object(

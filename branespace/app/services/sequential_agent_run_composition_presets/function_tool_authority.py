@@ -16,10 +16,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event, current_thread
 
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
     PreparedFunctionToolRunRoles,
 )
@@ -686,7 +686,7 @@ class FunctionToolProfileAuthority:
         return tuple(requirements)
 
     def _read_memory_children(self):
-        from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+        from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
             prepare_sequential_memory_child_authority,
         )
 

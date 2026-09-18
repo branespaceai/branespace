@@ -18,10 +18,10 @@ from branespace.app.cli.sequential import function_tool_run as tool_cli
 from branespace.app.services.agent_runs.function_tools.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
 from tests.integration.agents.function_tool_approval import test_remote_worker as tool_worker
@@ -337,7 +337,7 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
             )
             for module in (
                 "branespace.app.cli.sequential.function_tool_run",
-                "branespace.app.services.agent_runs.sequential.initial_challenge_presenter",
+                "branespace.app.services.agent_runs.sequential.preparation.initial.preparation.initial.initial_challenge_presenter",
                 "branespace.app.services.agent_runs.function_tools.cli_presenter",
             ):
                 effects.enter_context(

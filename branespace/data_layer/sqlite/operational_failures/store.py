@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.events.store import event_from_row
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.operational_failures import (
+    OPERATIONAL_FAILURE_EVENT_TYPES,
+    OPERATIONAL_FAILURE_SOURCE,
+    OperationalFailure,
+    OperationalStatusUnavailable,
+    RecoveryRequest,
+    identity,
+)
+from branespace.kernel.services.status.operational import (
+    failure_from_event,
+    project_failure_links,
+)
+
+
+class SQLiteOperationalFailureStore:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def require_ready(self) -> None:
+        """Use indexed watermark/existence probes, never scan history on status reads."""
+        try:
+            row = self._connection.execute(
+                """SELECT p.*,
+                    (SELECT COALESCE(MAX(sequence),0) FROM events
+                        WHERE source='kernel.operational_failures') AS canonical_sequence,
+                    EXISTS(SELECT 1 FROM operational_failures f
+                        WHERE f.event_sequence=p.event_sequence) AS latest_present,
+                    EXISTS(SELECT 1 FROM operational_failures WHERE active=1) AS active_present
+                   FROM operational_failure_projection p WHERE singleton=1"""
+            ).fetchone()
+            if (
+                row is None
+                or row["event_sequence"] != row["canonical_sequence"]
+                or (row["event_sequence"] > 0 and not row["latest_present"])
+                or bool(row["active_count"]) != bool(row["active_present"])
+            ):
+                raise OperationalStatusUnavailable("operational status projection is incomplete")
+        except sqlite3.Error as exc:
+            raise OperationalStatusUnavailable(
+                "operational status projection is unavailable"
+            ) from exc
+
+    def audit(self) -> None:
+        """Explicit startup/rebuild completeness check, excluded from status and prompt reads."""
+        self.require_ready()
+        row = self._connection.execute(
+            """SELECT p.*,
+                (SELECT COUNT(*) FROM operational_failures) AS actual_episodes,
+                (SELECT COUNT(*) FROM operational_failures WHERE active=1) AS actual_active,
+                (SELECT COUNT(*) FROM operational_failure_observations) AS actual_observations,
+                (SELECT COUNT(*) FROM operational_failure_requests) AS actual_requests
+               FROM operational_failure_projection p WHERE singleton=1"""
+        ).fetchone()
+        if any(
+            row[left] != row[right]
+            for left, right in (
+                ("episode_count", "actual_episodes"),
+                ("active_count", "actual_active"),
+                ("observation_count", "actual_observations"),
+                ("request_count", "actual_requests"),
+            )
+        ):
+            raise OperationalStatusUnavailable("operational status projection is incomplete")
+
+    def get(self, failure_id: str) -> OperationalFailure | None:
+        identity(failure_id)
+        row = self._connection.execute(
+            "SELECT payload_json FROM operational_failures WHERE failure_id=?",
+            (failure_id,),
+        ).fetchone()
+        return None if row is None else self._decode(row["payload_json"])
+
+    def get_active(self, problem_key: str) -> OperationalFailure | None:
+        identity(problem_key)
+        row = self._connection.execute(
+            "SELECT payload_json FROM operational_failures WHERE problem_key=? AND active=1",
+            (problem_key,),
+        ).fetchone()
+        return None if row is None else self._decode(row["payload_json"])
+
+    def latest(self, problem_key: str) -> OperationalFailure | None:
+        identity(problem_key)
+        row = self._connection.execute(
+            "SELECT payload_json FROM operational_failures WHERE problem_key=? "
+            "ORDER BY event_sequence DESC LIMIT 1",
+            (problem_key,),
+        ).fetchone()
+        return None if row is None else self._decode(row["payload_json"])
+
+    def observation_receipt(self, receipt_id: str) -> OperationalFailure | None:
+        row = self._connection.execute(
+            "SELECT payload_json FROM operational_failure_observations WHERE receipt_id=?",
+            (receipt_id,),
+        ).fetchone()
+        return None if row is None else self._decode(row["payload_json"])
+
+    def request(self, request_id: str) -> RecoveryRequest | None:
+        row = self._connection.execute(
+            "SELECT payload_json FROM operational_failure_requests WHERE request_id=?",
+            (request_id,),
+        ).fetchone()
+        try:
+            return (
+                None
+                if row is None
+                else RecoveryRequest.from_payload(json.loads(row["payload_json"]))
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            raise OperationalStatusUnavailable(
+                "operational recovery projection is invalid"
+            ) from exc
+
+    def active_count(self) -> int:
+        self.require_ready()
+        return self._connection.execute(
+            "SELECT active_count FROM operational_failure_projection WHERE singleton=1",
+        ).fetchone()[0]
+
+    def list_active(self, *, limit: int = 50, after: str = "") -> tuple[OperationalFailure, ...]:
+        self.require_ready()
+        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not str:
+            raise ValueError("operational failure page is invalid")
+        if after:
+            identity(after)
+        rows = self._connection.execute(
+            "SELECT payload_json FROM operational_failures WHERE active=1 AND failure_id>? "
+            "ORDER BY failure_id LIMIT ?",
+            (after, limit),
+        ).fetchall()
+        return tuple(self._decode(row["payload_json"]) for row in rows)
+
+    def history(self, failure_id: str, *, limit: int = 50, after: int = 0) -> tuple[Event, ...]:
+        identity(failure_id)
+        if type(limit) is not int or not 1 <= limit <= 256 or type(after) is not int or after < 0:
+            raise ValueError("operational failure history page is invalid")
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE source='kernel.operational_failures' "
+            "AND json_extract(payload_json,'$.failure_id')=? AND sequence>? "
+            "ORDER BY sequence LIMIT ?",
+            (failure_id, after, limit),
+        ).fetchall()
+        return tuple(event_from_row(row) for row in rows)
+
+    def put(
+        self,
+        failure: OperationalFailure,
+        *,
+        event: Event,
+        request: RecoveryRequest | None,
+        receipt_id: str | None,
+    ) -> None:
+        if not self._connection.in_transaction:
+            raise ValueError("operational projection requires a transaction")
+        previous = self.get(failure.failure_id)
+        previous_request = None if request is None else self.request(request.request_id)
+        payload = _encode(failure.payload())
+        self._connection.execute(
+            """INSERT INTO operational_failures
+                 (failure_id,problem_key,active,revision,event_sequence,payload_json)
+               VALUES (?,?,?,?,?,?) ON CONFLICT(failure_id) DO UPDATE SET
+                 active=excluded.active,revision=excluded.revision,
+                 event_sequence=excluded.event_sequence,payload_json=excluded.payload_json""",
+            (
+                failure.failure_id,
+                failure.problem_key,
+                int(failure.active),
+                failure.revision,
+                failure.event_sequence,
+                payload,
+            ),
+        )
+        if receipt_id is not None:
+            self._connection.execute(
+                "INSERT INTO operational_failure_observations VALUES (?,?,?)",
+                (receipt_id, event.sequence, payload),
+            )
+        if request is not None:
+            self._connection.execute(
+                """INSERT INTO operational_failure_requests VALUES (?,?,?,?)
+                   ON CONFLICT(request_id) DO UPDATE SET
+                       event_sequence=excluded.event_sequence,payload_json=excluded.payload_json""",
+                (
+                    request.request_id,
+                    request.failure_id,
+                    event.sequence,
+                    _encode(request.payload()),
+                ),
+            )
+        self._connection.execute(
+            """UPDATE operational_failure_projection SET event_sequence=?,
+               episode_count=episode_count+?, active_count=active_count+?,
+               observation_count=observation_count+?, request_count=request_count+?
+               WHERE singleton=1""",
+            (
+                event.sequence,
+                int(previous is None),
+                int(failure.active) - (0 if previous is None else int(previous.active)),
+                int(receipt_id is not None),
+                int(request is not None and previous_request is None),
+            ),
+        )
+
+    def rebuild(self, events: tuple[Event, ...] | None = None) -> None:
+        """Rebuild only from validated canonical facts inside one explicit transaction."""
+        if not self._connection.in_transaction:
+            raise ValueError("operational projection rebuild requires a transaction")
+        if events is None:
+            rows = self._connection.execute(
+                "SELECT * FROM events WHERE source='kernel.operational_failures' ORDER BY sequence",
+            ).fetchall()
+            events = tuple(event_from_row(row) for row in rows)
+        self._connection.execute("DELETE FROM operational_failure_requests")
+        self._connection.execute("DELETE FROM operational_failure_observations")
+        self._connection.execute("DELETE FROM operational_failures")
+        self._connection.execute("DELETE FROM operational_failure_projection")
+        self._connection.execute("INSERT INTO operational_failure_projection(singleton) VALUES(1)")
+        branes = SQLiteBraneStore(self._connection)
+        relations = SQLiteRelationStore(self._connection)
+        last_sequence = 0
+        for event in events:
+            if event.source != OPERATIONAL_FAILURE_SOURCE:
+                continue
+            if (
+                event.event_type not in OPERATIONAL_FAILURE_EVENT_TYPES
+                or event.sequence <= last_sequence
+            ):
+                raise ValueError("operational canonical history is invalid")
+            current = self.get(event.payload["failure_id"])
+            failure = failure_from_event(event, current)
+            project_failure_links(event, failure, branes, relations)
+            request = event.payload["request"]
+            self.put(
+                failure,
+                event=event,
+                request=None if request is None else RecoveryRequest.from_payload(request),
+                receipt_id=event.payload["receipt_id"],
+            )
+            last_sequence = event.sequence
+        self.audit()
+
+    @staticmethod
+    def _decode(payload: str) -> OperationalFailure:
+        try:
+            return OperationalFailure.from_payload(json.loads(payload))
+        except (TypeError, ValueError, KeyError) as exc:
+            raise OperationalStatusUnavailable("operational failure projection is invalid") from exc
+
+
+def _encode(payload: dict) -> str:
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))

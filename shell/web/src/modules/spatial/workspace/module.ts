@@ -1,0 +1,684 @@
+import type {
+  Disposable,
+  ExtensionMountContext,
+  FrontendContributionModule,
+  FrontendModuleRuntime,
+} from "../../../composition/contracts";
+import type { FeedbackSubject } from "../../../contracts/feedback";
+import {
+  AGENTIC_SPATIAL_EXTENSION_TARGET,
+  SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID,
+  type AgenticSpatialSurfaceV3,
+  type SpatialSemanticItem,
+  type SpatialSemanticNeighborhood,
+  type SpatialSemanticNeighborhoodFreshness,
+  type SpatialSemanticNeighborhoodNode
+} from "../../../contracts/spatial";
+import { SpatialPresentationMedia } from "../media/presentationMedia";
+import type { SpatialMediaTarget } from "../media/types";
+import { feedbackControls } from "../records/feedbackControls";
+import type { SpatialRendererInteraction } from "../scene/renderer/contracts";
+import { SpatialCards } from "../presentation/cards";
+import { SpatialChrome } from "../presentation/chrome";
+import { cancelFrame, requestFrame } from "../presentation/dom";
+import { SpatialPerspective } from "../presentation/perspective";
+import { type SpatialViewProjection } from "../presentation/projection";
+import { SpatialReaderLayout } from "../presentation/readerLayout";
+import { rendererProjection } from "../presentation/rendererProjection";
+import "../records/domain-records.css";
+import { SpatialRecordNeighborhood, type RecordNeighborhoodChange } from "../records/neighborhood";
+import type { SpatialModuleOptions } from "./options";
+import "./spatial.css";
+import {
+  requireSpatialSurface,
+  semanticLineageSourceBraneIds,
+  validateItems,
+  validateNeighborhood,
+  validateNeighborhoodFreshness
+} from "./validation";
+
+export function createSpatialModule(
+  options: SpatialModuleOptions = {}
+): FrontendContributionModule {
+  return {
+    apiVersion: 1,
+    activate(context): FrontendModuleRuntime {
+      context.extensions.contribute<AgenticSpatialSurfaceV3>({
+        id: "ai.branespace.shell.spatial.agentic-surface",
+        target: AGENTIC_SPATIAL_EXTENSION_TARGET,
+        priority: 100,
+        mount(container, extensionContext) {
+          const surface = requireSpatialSurface(extensionContext.getSnapshot());
+          const controller = new SpatialFallbackController(
+            container,
+            surface,
+            extensionContext,
+            options
+          );
+          controller.mount();
+          return controller;
+        },
+      });
+      return {
+        createView() {
+          throw new Error(
+            "Spatial presentation enhances eligible views and has no standalone view."
+          );
+        },
+        dispose() { },
+      };
+    },
+  };
+}
+const READER_INTERACTIVE_SELECTOR = "a[href], button, input, select, textarea, summary, [role='button'], [role='link'], [contenteditable='true'], [tabindex]:not([tabindex='-1'])";
+class SpatialFallbackController implements Disposable {
+  readonly #abort = new AbortController();
+  readonly #surfaceSubscription: Disposable;
+  readonly chrome: SpatialChrome;
+  readonly #cards: SpatialCards;
+  readonly #reader: SpatialReaderLayout;
+  readonly #perspective: SpatialPerspective;
+  readonly #records: SpatialRecordNeighborhood;
+  readonly #presentationMedia: SpatialPresentationMedia;
+  #itemById = new Map<string, SpatialSemanticItem>();
+  #satelliteById = new Map<string, SpatialSemanticNeighborhoodNode>();
+  #items: readonly SpatialSemanticItem[] = [];
+  #itemProjectionAvailable = false;
+  #neighborhood: SpatialSemanticNeighborhood | null = null;
+  #neighborhoodProjectionAvailable = false;
+  #neighborhoodFreshness: SpatialSemanticNeighborhoodFreshness = "unavailable";
+  #selectedId: string | undefined;
+  #hoveredId: string | undefined;
+  #selectedSatelliteId: string | undefined;
+  #hoveredSatelliteId: string | undefined;
+  #semanticNavigationSequence = 0;
+  #layoutFrame: number | undefined;
+  #resizeObserver: ResizeObserver | undefined;
+  #disposed = false;
+
+  constructor(
+    readonly container: HTMLElement,
+    readonly surface: AgenticSpatialSurfaceV3,
+    readonly context: ExtensionMountContext<AgenticSpatialSurfaceV3>,
+    readonly options: SpatialModuleOptions
+  ) {
+    this.chrome = new SpatialChrome(container, this.#abort.signal, () => {
+      surface.refreshSemanticNeighborhood?.();
+      this.#records.invalidateDomainRecordProjection();
+    }, () => this.scheduleLayout());
+    this.#records = new SpatialRecordNeighborhood(
+      options,
+      (change) => this.recordProjectionChanged(change)
+    );
+    this.#presentationMedia = new SpatialPresentationMedia(
+      (request) => surface.resolveMessagePresentation(request),
+      () => {
+        this.rebuildCards();
+        this.syncRendererProjection();
+        this.scheduleLayout();
+      }
+    );
+    this.#cards = new SpatialCards(this.chrome, this.#presentationMedia, this.#abort.signal, {
+      isFullSpatial: () => this.#perspective.fullSpatial,
+      isAccelerated: () => this.#perspective.accelerated,
+      createFeedbackControls: (id) => this.createFeedbackControls(id),
+      previewSatellite: (id) => this.previewSatellite(id),
+      selectSatellite: (id) => this.selectSatellite(id),
+      selectDomainRecord: (id, trigger) => this.selectDomainRecord(id, trigger),
+      preview: (id) => this.preview(id),
+      clearPreview: (id) => this.clearPreview(id),
+      toggleSelection: (id) => this.toggleSelection(id),
+      syncRendererInteraction: () => this.syncRendererInteraction(),
+    });
+    this.#reader = new SpatialReaderLayout(this.chrome, this.#cards, surface, {
+      hasMessageContinuation: () => this.hasMessageContinuation(),
+      hasDomainRecordContinuation: () => this.#records.hasDomainRecordContinuation(),
+      loadMessages: () => surface.loadMoreSemanticNeighborhood!(),
+      loadMoreDomainRecordNeighborhood: () => this.#records.loadMoreDomainRecordNeighborhood(),
+    }, () => this.scheduleLayout(), this.#abort.signal);
+    this.#perspective = new SpatialPerspective(this.chrome, surface, {
+      satelliteExists: (id) => this.#satelliteById.has(id) || this.#records.targets.has(id),
+      clearPrimaryHover: () => {
+        if (this.#hoveredId !== undefined)
+          this.clearPreview(this.#hoveredId);
+      },
+      preview: (id) => this.preview(id),
+      selectPrimary: (id) => this.selectPrimary(id),
+      previewSatellite: (id) => this.previewSatellite(id),
+      selectSatellite: (id) => this.selectSatellite(id),
+      clearHover: () => {
+        this.#hoveredId = undefined;
+        this.#hoveredSatelliteId = undefined;
+      },
+      hasSelection: () => this.#selectedId !== undefined || this.#selectedSatelliteId !== undefined,
+      clearSelection: () => this.clearSelection(),
+      primaryItems: () => this.#items,
+      primaryCard: (id) => this.#cards.primary.get(id),
+      setCardsHidden: (hidden) => this.#cards.setCardsHidden(hidden),
+      renderInspector: () => this.renderInspector(),
+      updateStatus: () => this.updateStatus(),
+      scheduleLayout: () => this.scheduleLayout(),
+      hideReaderSemanticFallback: () => this.#reader.hideReaderSemanticFallback(),
+    });
+    this.#surfaceSubscription = surface.subscribe(() => this.refresh());
+  }
+
+  mount(): void {
+    if (this.context.abortSignal.aborted) {
+      this.dispose();
+      return;
+    }
+    this.chrome.mount();
+    this.#records.mount(this.chrome.toolbar, this.chrome.root);
+    this.ensureDomainRecordCatalog();
+    this.#perspective.mount(this.#abort.signal);
+    const signal = this.#abort.signal;
+    this.chrome.relevancePermissions.addEventListener(
+      "click",
+      () => this.options.onOpenRelevancePermissions?.(),
+      { signal }
+    );
+    this.surface.readerRoot.addEventListener("scroll", () => {
+      this.#perspective.refreshAnchors();
+      this.scheduleLayout();
+    }, { signal, passive: true });
+    window.addEventListener("resize", () => this.scheduleLayout(), { signal, passive: true });
+    this.context.abortSignal.addEventListener(
+      "abort",
+      () => this.dispose(),
+      {
+        once: true,
+        signal
+      }
+    );
+    if (typeof ResizeObserver !== "undefined") {
+      this.#resizeObserver = new ResizeObserver(() => this.scheduleLayout());
+      this.#resizeObserver.observe(this.chrome.root);
+      this.#resizeObserver.observe(this.surface.readerRoot);
+      this.#resizeObserver.observe(this.surface.composerRoot);
+    }
+    this.refresh();
+  }
+
+  dispose(): void {
+    if (this.#disposed)
+      return;
+    this.#disposed = true;
+    this.#perspective.dispose();
+    this.#abort.abort();
+    this.#presentationMedia.dispose();
+    this.#records.dispose();
+    this.#reader.dispose();
+    this.#surfaceSubscription.dispose();
+    this.#resizeObserver?.disconnect();
+    if (this.#layoutFrame !== undefined) {
+      cancelFrame(this.#layoutFrame);
+      this.#layoutFrame = undefined;
+    }
+    this.#itemById.clear();
+    this.#satelliteById.clear();
+    this.#cards.dispose();
+    this.chrome.root.remove();
+  }
+
+  private snapshot(): SpatialViewProjection {
+    return {
+      items: this.#items,
+      itemById: this.#itemById,
+      satelliteById: this.#satelliteById,
+      neighborhood: this.#neighborhood,
+      neighborhoodFreshness: this.#neighborhoodFreshness,
+      itemProjectionAvailable: this.#itemProjectionAvailable,
+      neighborhoodProjectionAvailable: this.#neighborhoodProjectionAvailable,
+      domainRecordTargetById: new Map(this.#records.targets),
+      domainRecordNeighborhood: this.#records.neighborhood,
+      domainRecordFreshness: this.#records.freshness,
+      domainRecordRelevanceState: this.#records.relevanceState
+    };
+  }
+
+  private interaction(): SpatialRendererInteraction {
+    return {
+      hoveredPrimaryId: this.#hoveredId,
+      selectedPrimaryId: this.#selectedId,
+      hoveredSatelliteId: this.#hoveredSatelliteId,
+      selectedSatelliteId: this.#selectedSatelliteId
+    };
+  }
+
+  private ensureDomainRecordCatalog(): void {
+    this.#records.sync({
+      focus: this.surface.getSemanticFocus?.(),
+      neighborhood: this.#neighborhood,
+      neighborhoodFreshness: this.#neighborhoodFreshness,
+      items: this.#items
+    });
+  }
+
+  private recordProjectionChanged(change: RecordNeighborhoodChange): void {
+    if (this.#disposed)
+      return;
+    this.chrome.root.dataset.domainRecordProjectionState = this.#records.freshness;
+    this.chrome.root.dataset.domainRecordRelevanceState = this.#records.relevanceState;
+    if (change === "result") {
+      this.refresh();
+    } else if (change === "catalog") {
+      this.rebuildCards();
+    } else if (change === "status") {
+      this.updateStatus();
+    } else {
+      this.rebuildCards();
+      this.renderInspector();
+      this.syncRendererProjection();
+      this.syncRendererInteraction();
+      this.updateStatus();
+      this.scheduleLayout();
+    }
+  }
+
+  private rebuildCards(): void { this.#cards.sync(this.snapshot()); }
+
+  private renderInspector(): void { this.#cards.renderInspector(this.interaction()); }
+
+  private updateCardStates(): void { this.#cards.updateCardStates(this.interaction()); }
+
+  private syncRendererProjection(): void {
+    this.#perspective.syncProjection(
+      rendererProjection(
+        this.snapshot(),
+        this.surface,
+        this.#cards,
+        this.#presentationMedia
+      )
+    );
+  }
+
+  private syncRendererInteraction(): void { this.#perspective.syncInteraction(this.interaction()); }
+
+  private updateStatus(): void {
+    this.chrome.updateStatus(
+      this.snapshot(),
+      this.#perspective.state,
+      this.#perspective.fullSpatial,
+      this.surface.getSemanticFocus !== undefined && this.surface.getSemanticFocus() === undefined,
+      this.surface.getSemanticNeighborhoodProblem?.(),
+      this.surface.refreshSemanticNeighborhood !== undefined || this.options.semanticRecords?.() !== undefined
+    );
+  }
+
+  private scheduleLayout(): void {
+    if (this.#disposed || this.#layoutFrame !== undefined)
+      return;
+    this.#layoutFrame = requestFrame(() => {
+      this.#layoutFrame = undefined;
+      this.#perspective.layout();
+      this.#reader.layout(this.snapshot(), this.#perspective.fullSpatial);
+    });
+  }
+
+  private refresh(): void {
+    if (this.#disposed) {
+      return;
+    }
+    const previousFreshness = this.#neighborhoodFreshness;
+    try {
+      this.#neighborhood = validateNeighborhood(this.surface.getSemanticNeighborhood());
+      this.#neighborhoodFreshness = validateNeighborhoodFreshness(
+        this.surface.getSemanticNeighborhoodFreshness(),
+        this.#neighborhood
+      );
+      this.#neighborhoodProjectionAvailable = true;
+    }
+    catch {
+      this.#neighborhood = null;
+      this.#neighborhoodFreshness = "unavailable";
+      this.#neighborhoodProjectionAvailable = false;
+    }
+    let items: readonly SpatialSemanticItem[];
+    try {
+      items = validateItems(
+        this.surface.getItems(
+          semanticLineageSourceBraneIds(
+            this.#neighborhoodFreshness === "current"
+              ? this.#neighborhood
+              : null,
+            this.#records.freshness === "current"
+              ? this.#records.neighborhood
+              : null
+          )
+        )
+      );
+      this.#itemProjectionAvailable = true;
+    }
+    catch {
+      items = [];
+      this.#itemProjectionAvailable = false;
+    }
+    this.#items = items;
+    this.chrome.root.dataset.semanticProjectionState =
+      this.#itemProjectionAvailable && this.#neighborhoodProjectionAvailable
+        ? this.#neighborhoodFreshness
+        : "unavailable";
+    this.chrome.root.dataset.domainRecordProjectionState = this.#records.freshness;
+    this.chrome.root.dataset.domainRecordRelevanceState =
+      this.#records.relevanceState;
+    this.#itemById = new Map();
+    for (const item of items) {
+      this.#itemById.set(item.id, item);
+    }
+    this.observeReaderGeometry();
+    if (this.#selectedId !== undefined && !this.#itemById.has(this.#selectedId)) {
+      this.#selectedId = undefined;
+    }
+    if (this.#hoveredId !== undefined && !this.#itemById.has(this.#hoveredId)) {
+      this.#hoveredId = undefined;
+    }
+    this.rebuildSatelliteIndex();
+    this.syncMessageMedia();
+    this.#records.rebuildDomainRecordIndex();
+    if (this.#selectedSatelliteId !== undefined &&
+      !this.satelliteIsCurrent(this.#selectedSatelliteId)) {
+      this.#selectedSatelliteId = undefined;
+    }
+    if (this.#hoveredSatelliteId !== undefined &&
+      !this.satelliteIsCurrent(this.#hoveredSatelliteId)) {
+      this.#hoveredSatelliteId = undefined;
+    }
+    this.rebuildCards();
+    this.renderInspector();
+    this.syncRendererProjection();
+    this.syncRendererInteraction();
+    this.updateStatus();
+    this.announceNeighborhoodFreshness(previousFreshness);
+    this.scheduleLayout();
+    this.ensureDomainRecordCatalog();
+  }
+
+  private observeReaderGeometry(): void {
+    const observer = this.#resizeObserver;
+    if (observer === undefined)
+      return;
+    for (const item of this.#items)
+      observer.observe(item.element);
+    for (const control of this.surface.readerRoot.querySelectorAll<HTMLElement>(READER_INTERACTIVE_SELECTOR)) {
+      observer.observe(control);
+    }
+  }
+
+  private rebuildSatelliteIndex(): void {
+    this.#satelliteById = new Map();
+    const neighborhood = this.#neighborhood;
+    if (neighborhood === null) {
+      return;
+    }
+    const nodeById = new Map(neighborhood.nodes.map((node) => [node.braneId, node]));
+    for (const edge of neighborhood.edges) {
+      const target = nodeById.get(edge.targetBraneId);
+      if (target !== undefined && !target.isFocus) {
+        this.#satelliteById.set(target.braneId, target);
+      }
+    }
+  }
+  /**
+   * Joins only the exact message targets already admitted to this disposable
+   * projection. Agentic retains Core custody; Spatial owns only bounded local
+   * thumbnail URLs and releases them as soon as the target or watermark leaves
+   * the live projection.
+   */
+
+  private syncMessageMedia(): void {
+    const desired: SpatialMediaTarget[] = [];
+    if (this.#neighborhoodFreshness === "current" &&
+      this.#neighborhood !== null) {
+      for (const node of this.#satelliteById.values()) {
+        const mediaTarget = {
+          target: {
+            sessionId: node.sessionId,
+            turnId: node.turnId,
+            messageBraneId: node.braneId,
+          },
+          sourceWatermark: this.#neighborhood.sourceWatermark,
+        } satisfies SpatialMediaTarget;
+        desired.push(mediaTarget);
+      }
+    }
+    // Related reader particles are visible before spatial entry. Prioritize
+    // them, then the newest current-session message particles.
+    for (const item of [...this.#items].reverse()) {
+      if (item.target === undefined)
+        continue;
+      const mediaTarget = {
+        target: item.target,
+        sourceRevision: item.sourceRevision,
+      } satisfies SpatialMediaTarget;
+      desired.push(mediaTarget);
+    }
+    this.#presentationMedia.sync(desired);
+  }
+
+  private satelliteIsCurrent(id: string): boolean {
+    return ((this.#satelliteById.has(id) && this.#neighborhoodFreshness === "current") ||
+      (this.#records.targets.has(id) && this.#records.freshness === "current"));
+  }
+
+  private announceNeighborhoodFreshness(previous: SpatialSemanticNeighborhoodFreshness): void {
+    if (previous === this.#neighborhoodFreshness)
+      return;
+    const count = this.#satelliteById.size;
+    const suffix = `${count} related result${count === 1 ? "" : "s"}`;
+    // Loading is announced by the skeleton's status region. Invalidation
+    // alone is not a warning, including for screen-reader users.
+    this.chrome.announce(this.#neighborhoodFreshness === "current"
+      ? `${suffix} loaded.`
+      : "");
+  }
+
+  private previewSatellite(satelliteId: string | undefined): void {
+    if (satelliteId === undefined && this.#perspective.fullSpatial && this.#hoveredSatelliteId)
+      return;
+    if (satelliteId !== undefined && !this.satelliteIsCurrent(satelliteId)) {
+      satelliteId = undefined;
+    }
+    if (satelliteId !== undefined &&
+      !this.#satelliteById.has(satelliteId) &&
+      !this.#records.targets.has(satelliteId)) {
+      return;
+    }
+    if (this.#hoveredSatelliteId === satelliteId) {
+      return;
+    }
+    this.#hoveredSatelliteId = satelliteId;
+    if (satelliteId !== undefined) {
+      this.#hoveredId = undefined;
+    }
+    this.renderInspector();
+    this.syncRendererInteraction();
+  }
+
+  private async selectSatellite(satelliteId: string): Promise<void> {
+    if (this.#records.targets.has(satelliteId)) {
+      await this.selectDomainRecord(satelliteId, this.#cards.records.get(satelliteId));
+      return;
+    }
+    if (this.#neighborhoodFreshness !== "current") {
+      this.chrome.announce("Related conversations are stale; navigation is paused.");
+      return;
+    }
+    const node = this.#satelliteById.get(satelliteId);
+    if (node === undefined) {
+      return;
+    }
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = satelliteId;
+    this.renderInspector();
+    this.updateCardStates();
+    this.syncRendererInteraction();
+    this.#perspective.focus(satelliteId);
+    this.chrome.alternative.open = false;
+    const navigationSequence = ++this.#semanticNavigationSequence;
+    let navigated = false;
+    try {
+      navigated = await this.surface.navigateToTarget({
+        sessionId: node.sessionId,
+        messageBraneId: node.braneId,
+        turnId: node.turnId,
+      });
+    }
+    catch {
+      navigated = false;
+    }
+    if (this.#disposed ||
+      navigationSequence !== this.#semanticNavigationSequence) {
+      return;
+    }
+    this.chrome.announce(navigated
+      ? `Opened related session: ${node.title}.`
+      : `Could not open the exact related message: ${node.title}.`);
+  }
+
+  private async selectPrimary(itemId: string): Promise<void> {
+    const item = this.#itemById.get(itemId);
+    if (item?.target === undefined) {
+      this.toggleSelection(itemId);
+      return;
+    }
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = undefined;
+    this.chrome.alternative.open = false;
+    // The exact-message host observer can acknowledge navigation only after
+    // the canonical reader is visible. Restore it before publishing the
+    // already validated target; the host owns URL state and auto-scroll.
+    this.#perspective.exitFullSpatial(false);
+    const navigationSequence = ++this.#semanticNavigationSequence;
+    let navigated = false;
+    try {
+      navigated = await this.surface.navigateToTarget(item.target);
+    }
+    catch {
+      navigated = false;
+    }
+    if (this.#disposed ||
+      navigationSequence !== this.#semanticNavigationSequence) {
+      return;
+    }
+    this.chrome.announce(navigated
+      ? `Opened conversation message: ${item.title}.`
+      : `Could not open the exact conversation message: ${item.title}.`);
+  }
+
+  private async selectDomainRecord(identity: string, trigger?: HTMLElement): Promise<void> {
+    if (this.#records.freshness !== "current") {
+      this.chrome.announce("Related records are stale; record actions are paused.");
+      return;
+    }
+    const target = this.#records.targets.get(identity);
+    if (target === undefined)
+      return;
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = identity;
+    this.renderInspector();
+    this.updateCardStates();
+    this.syncRendererInteraction();
+    this.#perspective.focus(identity);
+    this.chrome.alternative.open = false;
+    const opened = await this.#records.open(identity, trigger);
+    if (!this.#disposed) {
+      this.chrome.announce(opened
+        ? `Opened record: ${target.node.label}.`
+        : `Could not open the current record: ${target.node.label}.`);
+    }
+  }
+
+  private preview(itemId: string): void {
+    this.#hoveredId = itemId;
+    this.#hoveredSatelliteId = undefined;
+    this.renderInspector();
+    this.syncRendererInteraction();
+  }
+
+  private clearPreview(itemId: string): void {
+    if (this.#hoveredId === itemId) {
+      this.#hoveredId = undefined;
+      this.renderInspector();
+      this.syncRendererInteraction();
+    }
+  }
+
+  private toggleSelection(itemId: string): void {
+    this.#selectedSatelliteId = undefined;
+    this.#selectedId = this.#selectedId === itemId ? undefined : itemId;
+    this.renderInspector();
+    this.updateCardStates();
+    this.syncRendererInteraction();
+    if (this.#selectedId === undefined) {
+      this.#perspective.clearFocus();
+    } else if (this.#perspective.fullSpatial) {
+      this.#perspective.focus(itemId);
+    }
+    const item = this.#itemById.get(itemId);
+    this.chrome.announce(this.#selectedId === undefined
+      ? "Spatial selection cleared."
+      : `${item?.title ?? "Semantic object"} selected.`);
+  }
+
+  private clearSelection(): void {
+    if (this.#selectedId === undefined &&
+      this.#selectedSatelliteId === undefined) {
+      return;
+    }
+    this.#selectedId = undefined;
+    this.#selectedSatelliteId = undefined;
+    this.renderInspector();
+    this.updateCardStates();
+    this.syncRendererInteraction();
+    this.#perspective.clearFocus();
+    this.chrome.announce("Spatial selection cleared.");
+  }
+
+  private feedbackSubject(identity: string): FeedbackSubject | undefined {
+    const message = this.#satelliteById.get(identity);
+    const record = this.#records.targets.get(identity)?.node;
+    const projection = message ? this.#neighborhood : this.#records.neighborhood;
+    if (!projection || !("focusVersionId" in projection) || !projection.focusVersionId ||
+      !this.satelliteIsCurrent(identity))
+      return undefined;
+    const authorityId = "ai.branespace.core.conversations/local";
+    const target = message
+      ? { authorityId, braneId: message.braneId, versionId: message.braneId }
+      : record && "relevance" in record
+        ? {
+          authorityId: (record as import("../../../contracts/spatial").SpatialRelevanceRecordNode).relevance.authorityId,
+          braneId: record.recordId,
+          versionId: record.versionBraneId
+        }
+        : undefined;
+    if (!target)
+      return undefined;
+    return {
+      context: {
+        authorityId,
+        braneId: projection.focusSessionId,
+        versionId: projection.focusVersionId as string
+      },
+      target,
+      kind: "context_usefulness"
+    };
+  }
+
+  private createFeedbackControls(identity: string): HTMLElement {
+    return feedbackControls({
+      operations: () => this.options.feedback?.(),
+      subject: () => this.feedbackSubject(identity),
+      signal: this.#abort.signal,
+      changed: () => this.options.onFeedbackChanged?.()
+    });
+  }
+
+  private hasMessageContinuation(): boolean {
+    return (this.#neighborhood?.schemaId ===
+      SPATIAL_SEMANTIC_NEIGHBORHOOD_V2_SCHEMA_ID &&
+      this.#neighborhood.nextCursor !== null &&
+      this.#neighborhoodFreshness === "current" &&
+      typeof this.surface.loadMoreSemanticNeighborhood === "function");
+  }
+}

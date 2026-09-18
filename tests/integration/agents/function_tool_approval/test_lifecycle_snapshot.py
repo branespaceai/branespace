@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveLifecycleSnapshot,
     SequentialMoveOutcomeUnknown,
 )

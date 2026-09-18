@@ -1,0 +1,731 @@
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agentic";
+import type { AgenticRunDefaults } from "../../../contracts/agenticRunDefaults";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
+import type { SequentialCompositionPreset } from "../../../contracts/onboarding";
+import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools";
+import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
+import type { BoundedRequest } from "../lifecycle/requests";
+import { clearSelect, setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
+import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderModelCatalog, renderModelFallback, renderModelPending, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
+import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
+import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile, renderUnavailableProfileGuidance } from "./catalog";
+
+const QUERY_DEADLINE_MS = 8_000;
+const MODEL_CATALOG_DEADLINE_MS = 12_000;
+
+type ProfileOperations = Pick<AgenticViewOperations,
+  | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets"
+  | "listProviderAccountModels" | "listModelOptions" | "functionTools"
+  | "inspectModelOnlyRunAuthority" | "grantModelOnlyRunAuthority"
+  | "revokeModelOnlyRunAuthority"
+>;
+
+export type FunctionToolProfileReadiness = Pick<FunctionToolProfileControls,
+  "selection" | "canPrepareForRun" | "requiresAttention" | "prepareForRun" | "profileToolsChanged"
+>;
+
+export interface ProfileSelectionOptions {
+  readonly operations: ProfileOperations | undefined;
+  readonly request: (deadlineMs: number) => BoundedRequest;
+  readonly isActive: () => boolean;
+  readonly isRunning: () => boolean;
+  readonly isUncertain: () => boolean;
+  readonly hasActiveTurn: () => boolean;
+  readonly attachmentCount: () => number;
+  readonly abortDefaultsCheck: () => void;
+  readonly onChange: () => void;
+  readonly onLoaded: () => void;
+  readonly getRunDefaults?: () => AgenticRunDefaults | undefined;
+  readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
+  readonly onOpenSettings?: () => void;
+}
+
+/** Owns saved Profile selection, exact model checks, and its authorization state. */
+export class ProfileSelectionController {
+  readonly #operations: ProfileOperations | undefined;
+  #elements: WorkspaceElements | undefined;
+  #profileChoices: readonly SelectableSequentialProfile[] = [];
+  #selectedProfile: SelectableSequentialProfile | undefined;
+  #functionToolProfiles: FunctionToolProfileControls | undefined;
+  #selectedModelId: string | undefined;
+  #authority: ModelOnlyRunAuthority | undefined;
+  #authorityProfileRepairRequired = false;
+  #disposed = false;
+  #presetSequence = 0;
+  #modelSequence = 0;
+  #authoritySequence = 0;
+  #authorityRefreshDeferred = false;
+  #profileLoadingSequence = 0;
+  #profileLoading = true;
+  #profileRefreshRequested = true;
+  #requestedPreferredPresetId: string | undefined;
+  #authorityChanging = false;
+
+  constructor(readonly options: ProfileSelectionOptions) {
+    this.#operations = options.operations;
+  }
+
+  mount(elements: WorkspaceElements): void {
+    this.#elements = elements;
+    if (this.#operations?.functionTools) {
+      this.#functionToolProfiles = new FunctionToolProfileControls(
+        this.#operations.functionTools, elements, this.options.onChange,
+        {
+          ...(this.options.getRunDefaults ? { getRunDefaults: this.options.getRunDefaults } : {}),
+          onOpenProfileDetails: this.options.onOpenProfileDetails,
+          onOpenSettings: this.options.onOpenSettings,
+        },
+      );
+    }
+  }
+
+  get selectedProfile(): SelectableSequentialProfile | undefined { return this.#selectedProfile; }
+  get selectedModelId(): string | undefined { return this.#selectedModelId; }
+  get authority(): ModelOnlyRunAuthority | undefined { return this.#authority; }
+  get authorityProfileRepairRequired(): boolean { return this.#authorityProfileRepairRequired; }
+  get loading(): boolean { return this.#profileLoading; }
+  get authorityChanging(): boolean { return this.#authorityChanging; }
+  get toolProfiles(): FunctionToolProfileReadiness | undefined { return this.#functionToolProfiles; }
+
+  requestRefresh(preferredPresetId?: string): void {
+    this.#profileRefreshRequested = true;
+    this.#requestedPreferredPresetId = preferredPresetId;
+    this.startRequestedRefresh();
+  }
+
+  refreshDeferredAuthorityWhenIdle(): void {
+    if (this.#authorityRefreshDeferred && !this.options.hasActiveTurn()) {
+      this.#authorityRefreshDeferred = false;
+      void this.refreshAuthority();
+    }
+  }
+
+  runDefaultsChanged(): void {
+    void this.#functionToolProfiles?.runDefaultsChanged();
+    this.options.onChange();
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.#functionToolProfiles?.dispose();
+    this.#functionToolProfiles = undefined;
+    this.#elements = undefined;
+  }
+
+  private beginProfileLoading(label: string): number {
+    const sequence = ++this.#profileLoadingSequence;
+    this.#profileLoading = true;
+    this.updateProfileLoading(sequence, label);
+    this.options.onChange();
+    return sequence;
+  }
+
+  startRequestedRefresh(): void {
+    if (
+      !this.#profileRefreshRequested ||
+      !this.options.isActive() ||
+      this.#elements === undefined ||
+      this.#disposed
+    ) {
+      return;
+    }
+    const preferredPresetId = this.#requestedPreferredPresetId;
+    this.#profileRefreshRequested = false;
+    this.#requestedPreferredPresetId = undefined;
+    void this.refreshPresets(preferredPresetId);
+  }
+
+  private updateProfileLoading(sequence: number, label: string): void {
+    const elements = this.#elements;
+    if (elements === undefined || sequence !== this.#profileLoadingSequence) {
+      return;
+    }
+    setLoadingIndicator(elements.profileLoading, label, true);
+    elements.profileMessage.hidden = true;
+    elements.modelMessage.hidden = true;
+    elements.form.setAttribute("aria-busy", "true");
+  }
+
+  private finishProfileLoading(sequence: number): void {
+    const elements = this.#elements;
+    if (elements === undefined || sequence !== this.#profileLoadingSequence) {
+      return;
+    }
+    this.#profileLoading = false;
+    setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
+    elements.profileMessage.hidden = false;
+    elements.modelMessage.hidden = elements.modelMessage.dataset.visible !== "true";
+    elements.form.removeAttribute("aria-busy");
+    this.options.onChange();
+    this.options.onLoaded();
+  }
+
+  private async refreshPresets(preferredPresetId?: string): Promise<void> {
+    const elements = this.#elements;
+    const operations = this.#operations;
+    if (elements === undefined || this.#disposed) {
+      return;
+    }
+    const loadingSequence = this.beginProfileLoading("Loading profiles…");
+    if (operations === undefined) {
+      elements.status.textContent = "Session unavailable";
+      clearSelect(elements.profile, "Trusted Shell session unavailable");
+      renderSelectedProfile(elements, undefined);
+      elements.profileMessage.textContent =
+        "This page could not reattach its trusted Shell session. Relaunch the Shell from the current Core process.";
+      this.finishProfileLoading(loadingSequence);
+      return;
+    }
+    const sequence = ++this.#presetSequence;
+    const request = this.options.request(QUERY_DEADLINE_MS);
+    elements.status.textContent = "Connecting";
+    try {
+      const listSequential = operations.listSequentialCompositionPresets;
+      if (typeof listSequential !== "function") {
+        throw new TypeError("Autonomous run profiles are unavailable.");
+      }
+      const [catalog, sequentialCatalog, toolProfiles] = await Promise.all([
+        operations.listModelOnlyCompositionPresets({ signal: request.signal }),
+        listSequential({ signal: request.signal }),
+        operations.functionTools
+          ? listConversationFunctionToolProfiles(operations.functionTools, request.signal).catch(() => null)
+          : Promise.resolve([] as readonly FunctionToolProfile[]),
+      ]);
+      if (sequence !== this.#presetSequence || this.#disposed) {
+        return;
+      }
+      this.#profileChoices = [
+        ...selectableSequentialProfiles(catalog, sequentialCatalog),
+        ...(toolProfiles === null
+          ? this.#profileChoices.filter((choice) => choice.preset.family === FUNCTION_TOOL_FAMILY).map((choice) => ({ ...choice, availability: "unavailable" as const, availabilityReason: "Tool Profiles could not be refreshed. Refresh or review them in System → Profiles." }))
+          : toolProfiles.map((preset) => ({
+            preset,
+            companion: undefined,
+            availability: preset.availability,
+            availabilityReason: preset.availability === "indeterminate"
+              ? "Uses this profile’s saved model and tools."
+              : preset.availabilityReason,
+          }))),
+      ];
+      const previousId = this.#selectedProfile?.preset.presetId;
+      const exactPreferredChoice = this.#profileChoices.find(
+        (choice) => choice.preset.presetId === preferredPresetId,
+      );
+      const preferredCompanionChoices =
+        preferredPresetId === undefined
+          ? []
+          : this.#profileChoices.filter(
+            (choice) => choice.companion?.presetId === preferredPresetId,
+          );
+      const preferredDefaultChoice = preferredCompanionChoices.find(
+        (choice) => choice.preset.presetId === sequentialCatalog.defaultPresetId,
+      );
+      const preferredChoice =
+        exactPreferredChoice ??
+        preferredDefaultChoice ??
+        (preferredCompanionChoices.length === 1
+          ? preferredCompanionChoices[0]
+          : undefined);
+      const preferredCompanionIsAmbiguous =
+        preferredPresetId !== undefined &&
+        exactPreferredChoice === undefined &&
+        preferredDefaultChoice === undefined &&
+        preferredCompanionChoices.length > 1;
+      let selectedId: string | null | undefined;
+      if (preferredCompanionIsAmbiguous) {
+        selectedId = null;
+      } else if (preferredChoice !== undefined) {
+        selectedId = preferredChoice.preset.presetId;
+      } else if (
+        previousId !== undefined &&
+        this.#profileChoices.some(
+          (choice) => choice.preset.presetId === previousId,
+        )
+      ) {
+        selectedId = previousId;
+      } else {
+        selectedId = sequentialCatalog.defaultPresetId;
+      }
+      renderPresetCatalog(
+        elements,
+        this.#profileChoices,
+        sequentialCatalog.defaultPresetId,
+        selectedId,
+      );
+      await this.selectProfile(selectedId ?? "", loadingSequence);
+      if (
+        sequence === this.#presetSequence &&
+        loadingSequence === this.#profileLoadingSequence &&
+        !this.#disposed
+      ) {
+        elements.status.textContent = "Ready";
+      }
+    } catch (error) {
+      if (sequence === this.#presetSequence && !this.#disposed) {
+        this.#profileChoices = [];
+        this.#selectedProfile = undefined;
+        this.#selectedModelId = undefined;
+        this.#authority = undefined;
+        elements.status.textContent = "Unavailable";
+        clearSelect(elements.profile, "Run profiles unavailable");
+        renderSelectedProfile(elements, undefined);
+        elements.profileMessage.textContent = queryError(error);
+        this.options.onChange();
+      }
+    } finally {
+      request.finish();
+      this.finishProfileLoading(loadingSequence);
+    }
+  }
+
+  async selectProfile(
+    presetId: string,
+    inheritedLoadingSequence?: number,
+  ): Promise<void> {
+    this.options.abortDefaultsCheck();
+    const elements = this.#elements;
+    if (elements === undefined || this.#disposed) {
+      return;
+    }
+    const ownsLoading = inheritedLoadingSequence === undefined;
+    const loadingSequence =
+      inheritedLoadingSequence ?? this.beginProfileLoading("Loading profile…");
+    this.updateProfileLoading(loadingSequence, "Loading profile…");
+    try {
+      this.#authoritySequence += 1;
+      this.#modelSequence += 1;
+      this.#authority = undefined;
+      this.#authorityRefreshDeferred = false;
+      this.#authorityProfileRepairRequired = false;
+      this.#selectedProfile = this.#profileChoices.find(
+        (choice) => choice.preset.presetId === presetId,
+      );
+      this.#selectedModelId = this.#selectedProfile?.preset.modelId;
+      elements.modelMessage.textContent = "";
+      delete elements.modelMessage.dataset.visible;
+      elements.modelMessage.hidden = true;
+      renderSelectedProfile(
+        elements,
+        this.#selectedProfile,
+        this.#selectedModelId,
+      );
+      const toolProfile = this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY
+        ? {
+          ...this.#selectedProfile.preset,
+          availability: this.#selectedProfile.availability,
+          availabilityReason: this.#selectedProfile.availabilityReason,
+        }
+        : undefined;
+      const permissionRead = this.#functionToolProfiles?.select(toolProfile);
+      if (toolProfile !== undefined) {
+        // The saved selection is available synchronously. Typing need not wait
+        // for its passive review; Send performs its own current preflight.
+        void permissionRead;
+        this.options.onChange();
+        return;
+      }
+      await permissionRead;
+      if (this.#selectedProfile?.availability === "available") {
+        renderAuthorityPending(
+          elements,
+          "Loading this profile’s exact model and authorization state…",
+        );
+      } else if (
+        this.#selectedProfile !== undefined &&
+        !profileSupportsSequentialRun(this.#selectedProfile)
+      ) {
+        renderUnavailableProfileGuidance(elements);
+      }
+      this.options.onChange();
+      if (
+        this.#selectedProfile !== undefined &&
+        profileSupportsSequentialRun(this.#selectedProfile)
+      ) {
+        await this.checkSavedModel(loadingSequence);
+      }
+    } finally {
+      if (ownsLoading) this.finishProfileLoading(loadingSequence);
+    }
+  }
+
+  private async checkSavedModel(loadingSequence: number): Promise<void> {
+    const elements = this.#elements;
+    const operations = this.#operations;
+    const profile = this.#selectedProfile;
+    if (
+      elements === undefined ||
+      operations === undefined ||
+      profile === undefined ||
+      !profileSupportsSequentialRun(profile) ||
+      this.#disposed
+    ) {
+      return;
+    }
+    const preset = profile.preset;
+    const sequence = ++this.#modelSequence;
+    const request = this.options.request(MODEL_CATALOG_DEADLINE_MS);
+    this.updateProfileLoading(loadingSequence, "Checking saved model…");
+    this.#selectedModelId = preset.modelId;
+    renderModelPending(elements, preset.modelId);
+    this.options.onChange();
+    try {
+      let accountModels: readonly ProviderAccountModel[] | undefined;
+      try {
+        const accountCatalog = await operations.listProviderAccountModels(
+          preset.modelProviderId,
+          { signal: request.signal },
+        );
+        if (accountCatalog.state === "ready") {
+          accountModels = accountCatalog.models;
+        }
+      } catch {
+        accountModels = undefined;
+      }
+      if (
+        sequence !== this.#modelSequence ||
+        !this.selectedProfileMatches(profile) ||
+        this.#disposed
+      ) {
+        return;
+      }
+      if (accountModels !== undefined) {
+        this.#selectedModelId = renderProviderAccountCatalog(
+          elements,
+          accountModels,
+          preset.modelId,
+        );
+      } else {
+        const catalog = await operations.listModelOptions(preset.modelProviderId, {
+          signal: request.signal,
+        });
+        if (
+          sequence !== this.#modelSequence ||
+          !this.selectedProfileMatches(profile) ||
+          this.#disposed
+        ) {
+          return;
+        }
+        renderModelCatalog(elements, catalog.options, preset.modelId);
+        this.#selectedModelId = preset.modelId;
+      }
+      renderSelectedProfile(elements, profile, this.#selectedModelId);
+    } catch {
+      if (
+        sequence === this.#modelSequence &&
+        this.selectedProfileMatches(profile) &&
+        !this.#disposed
+      ) {
+        renderModelFallback(elements, preset.modelId);
+        this.#selectedModelId = preset.modelId;
+        renderSelectedProfile(elements, profile, this.#selectedModelId);
+      }
+    } finally {
+      request.finish();
+      if (
+        sequence === this.#modelSequence &&
+        this.selectedProfileMatches(profile) &&
+        !this.#disposed
+      ) {
+        if (
+          this.#selectedModelId !== undefined &&
+          profileSupportsSequentialRun(profile)
+        ) {
+          await this.refreshAuthority(loadingSequence);
+        } else {
+          this.options.onChange();
+        }
+      }
+    }
+  }
+
+  async refreshAuthority(
+    inheritedLoadingSequence?: number,
+  ): Promise<void> {
+    const elements = this.#elements;
+    const operations = this.#operations;
+    const profile = this.#selectedProfile;
+    const companion = profile?.companion;
+    const modelId = this.#selectedModelId;
+    if (
+      elements === undefined ||
+      operations === undefined ||
+      profile === undefined ||
+      companion === undefined ||
+      modelId === undefined ||
+      !profileSupportsSequentialRun(profile) ||
+      this.#disposed
+    ) {
+      return;
+    }
+    const sequentialPreset = profile.preset;
+    const ownsLoading = inheritedLoadingSequence === undefined;
+    this.#authorityRefreshDeferred = false;
+    const loadingSequence =
+      inheritedLoadingSequence ??
+      this.beginProfileLoading("Checking profile authorization…");
+    const attachmentCount = this.options.attachmentCount();
+    const selection = authoritySelection(
+      companion,
+      sequentialPreset,
+      attachmentCount,
+      modelId,
+    );
+    const sequence = ++this.#authoritySequence;
+    this.#authorityProfileRepairRequired = false;
+    const request = this.options.request(QUERY_DEADLINE_MS);
+    this.updateProfileLoading(
+      loadingSequence,
+      "Checking profile authorization…",
+    );
+    renderAuthorityPending(
+      elements,
+      "Checking this profile’s exact model authorization…",
+    );
+    this.options.onChange();
+    try {
+      const authority = await operations.inspectModelOnlyRunAuthority({
+        selection,
+        signal: request.signal,
+      });
+      if (
+        sequence !== this.#authoritySequence ||
+        !this.selectedProfileMatches(profile) ||
+        this.#selectedModelId !== modelId ||
+        this.options.attachmentCount() !== attachmentCount ||
+        this.#disposed
+      ) {
+        return;
+      }
+      this.#authority = authority;
+      this.#authorityProfileRepairRequired = false;
+      renderAuthority(elements, sequentialPreset, authority);
+    } catch (error) {
+      if (sequence === this.#authoritySequence && !this.#disposed) {
+        this.#authority = undefined;
+        this.#authorityProfileRepairRequired =
+          authorityInspectionRequiresProfileRepair(error);
+        if (this.#authorityProfileRepairRequired) {
+          renderAuthorityProfileRepairRequired(elements);
+        } else {
+          renderAuthorityError(elements, queryError(error));
+        }
+      }
+    } finally {
+      request.finish();
+      this.options.onChange();
+      if (ownsLoading) this.finishProfileLoading(loadingSequence);
+    }
+  }
+
+  async changeAuthority(
+    operation: "grant" | "revoke",
+    grantKind?: AgentRunAuthorityGrantKind,
+  ): Promise<void> {
+    const elements = this.#elements;
+    const operations = this.#operations;
+    const profile = this.#selectedProfile;
+    const companion = profile?.companion;
+    const modelId = this.#selectedModelId;
+    if (
+      elements === undefined ||
+      operations === undefined ||
+      profile === undefined ||
+      companion === undefined ||
+      modelId === undefined ||
+      !profileSupportsSequentialRun(profile) ||
+      this.#authorityChanging ||
+      this.options.isRunning() ||
+      this.options.isUncertain()
+    ) {
+      return;
+    }
+    const sequentialPreset = profile.preset;
+    const attachmentCount = this.options.attachmentCount();
+    const selection = authoritySelection(
+      companion,
+      sequentialPreset,
+      attachmentCount,
+      modelId,
+    );
+    if (
+      operation === "revoke" &&
+      isToolExecutionProfile(selection.executionProfile) !==
+      (grantKind !== undefined)
+    ) {
+      return;
+    }
+    this.#authorityChanging = true;
+    renderAuthorityPending(
+      elements,
+      operation === "grant"
+        ? "Authorizing this profile…"
+        : "Revoking authorization…",
+    );
+    this.options.onChange();
+    const request = this.options.request(QUERY_DEADLINE_MS);
+    try {
+      const authority = await (operation === "grant"
+        ? operations.grantModelOnlyRunAuthority({
+          selection,
+          signal: request.signal,
+        })
+        : operations.revokeModelOnlyRunAuthority({
+          selection,
+          grantKind,
+          signal: request.signal,
+        }));
+      if (
+        !this.selectedProfileMatches(profile) ||
+        this.#selectedModelId !== modelId ||
+        this.options.attachmentCount() !== attachmentCount ||
+        this.#disposed
+      ) {
+        return;
+      }
+      this.#authority = authority;
+      renderAuthority(elements, sequentialPreset, authority);
+    } catch (error) {
+      if (!this.#disposed && this.selectedProfileMatches(profile)) {
+        if (mutationOutcomeMayBeUnknown(error)) {
+          renderAuthorityPending(
+            elements,
+            "The command response was uncertain. Reconciling current state from Core…",
+          );
+          await this.reconcileAuthorityAfterMutation(
+            profile,
+            companion,
+            modelId,
+            attachmentCount,
+          );
+        } else {
+          renderAuthorityError(elements, commandError(error));
+        }
+      }
+    } finally {
+      request.finish();
+      this.#authorityChanging = false;
+      this.options.onChange();
+    }
+  }
+
+  private async reconcileAuthorityAfterMutation(
+    profile: SelectableSequentialProfile & { readonly preset: SequentialCompositionPreset },
+    companion: ModelOnlyCompositionPreset,
+    modelId: string,
+    attachmentCount: number,
+  ): Promise<void> {
+    const elements = this.#elements;
+    const operations = this.#operations;
+    if (elements === undefined || operations === undefined) {
+      return;
+    }
+    const request = this.options.request(QUERY_DEADLINE_MS);
+    try {
+      const authority = await operations.inspectModelOnlyRunAuthority({
+        selection: authoritySelection(
+          companion,
+          profile.preset,
+          attachmentCount,
+          modelId,
+        ),
+        signal: request.signal,
+      });
+      if (
+        this.selectedProfileMatches(profile) &&
+        this.#selectedModelId === modelId &&
+        this.options.attachmentCount() === attachmentCount &&
+        !this.#disposed
+      ) {
+        this.#authority = authority;
+        renderAuthority(elements, profile.preset, authority);
+        elements.authorityStatus.prepend(
+          "The current state was reconciled after an uncertain response. ",
+        );
+      }
+    } catch (error) {
+      if (!this.#disposed) {
+        this.#authority = undefined;
+        renderAuthorityError(
+          elements,
+          `The command outcome remains unknown. The command was not retried. ${queryError(error)}`,
+        );
+      }
+    } finally {
+      request.finish();
+    }
+  }
+
+  invalidateAuthorityForAttachmentProfileTransition(
+    previousAttachmentCount: number,
+  ): void {
+    const sequentialPreset = this.selectedSequentialPreset();
+    if (sequentialPreset === undefined) return;
+    const previousProfile = agentSessionExecutionProfile(
+      sequentialPreset,
+      previousAttachmentCount,
+    );
+    const currentProfile = agentSessionExecutionProfile(
+      sequentialPreset,
+      this.options.attachmentCount(),
+    );
+    if (previousProfile === currentProfile) {
+      return;
+    }
+    this.#authoritySequence += 1;
+    this.#authority = undefined;
+    this.#authorityProfileRepairRequired = false;
+    const elements = this.#elements;
+    if (elements !== undefined) {
+      renderAuthorityPending(
+        elements,
+        "Checking this composition’s exact authorization…",
+      );
+    }
+    this.options.onChange();
+    if (this.options.hasActiveTurn()) {
+      // Composer cleanup changes the next turn's profile, not the accepted Run.
+      // Inspect it once completed file context is available (or the Run fails).
+      this.#authorityRefreshDeferred = true;
+      return;
+    }
+    if (
+      !this.#disposed &&
+      this.#selectedProfile !== undefined &&
+      this.#selectedModelId !== undefined &&
+      profileSupportsSequentialRun(this.#selectedProfile)
+    ) {
+      void this.refreshAuthority();
+    }
+  }
+
+  currentAuthorityIsActive(): boolean {
+    if (this.#selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY) return this.#functionToolProfiles?.ready === true;
+    const sequentialPreset = this.selectedSequentialPreset();
+    if (sequentialPreset === undefined) return false;
+    return authorityIsActiveForExecutionProfile(
+      this.#authority,
+      agentSessionExecutionProfile(
+        sequentialPreset,
+        this.options.attachmentCount(),
+      ),
+    );
+  }
+
+  selectedSequentialPreset(): SequentialCompositionPreset | undefined {
+    const profile = this.#selectedProfile;
+    return profile !== undefined && profileSupportsSequentialRun(profile)
+      ? profile.preset
+      : undefined;
+  }
+
+  selectedProfileMatches(expected: SelectableSequentialProfile): boolean {
+    const current = this.#selectedProfile;
+    return (
+      current?.preset.presetId === expected.preset.presetId &&
+      current.preset.revision === expected.preset.revision &&
+      current.companion?.presetId === expected.companion?.presetId &&
+      current.companion?.revision === expected.companion?.revision
+    );
+  }
+
+}

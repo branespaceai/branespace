@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { AgenticRunDefaultsOperations } from "../contracts/agenticRunDefaults";
 import type { PluginInventory } from "../contracts/pluginSystem";
-import { SystemModuleHost } from "../host/SystemModuleHost";
-import { AGENTIC_SETTINGS_FRONTEND_MODULE_ID } from "../modules/agentic/settingsDescriptor";
+import { SystemModuleHost } from "../host/system/composition/SystemModuleHost";
+import { AGENTIC_SETTINGS_FRONTEND_MODULE_ID } from "../modules/agentic/settings/settingsDescriptor";
 import { createBundledSystemModules } from "./bundledSystemModules";
 
 const moduleFactory = vi.hoisted(() => vi.fn(() => ({ apiVersion: 1, activate: vi.fn() })));
-vi.mock("../modules/agentic/settingsModule", () => ({ createAgenticSettingsModule: moduleFactory }));
+vi.mock("../modules/agentic/settings/settingsModule", () => ({ createAgenticSettingsModule: moduleFactory }));
 const snapshot = { revision: 7, defaults: {
   computerAllowance: 8, delegationLifetimeSeconds: 600, responseOperators: null,
 } } as const;

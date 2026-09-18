@@ -5,12 +5,12 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_ROLE_EFFECT_TIMEOUT_CEILING_SECONDS,
     SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_EMBEDDING_TIMEOUT_CEILING_SECONDS,
     SEQUENTIAL_HTTP_TERMINAL_OBSERVATION_INFERENCE_TIMEOUT_CEILING_SECONDS,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeStartError,
 )
 from tests.integration.agents.runs.test_sequential_http_challenge_custody import (

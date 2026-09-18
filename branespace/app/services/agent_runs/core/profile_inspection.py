@@ -17,13 +17,13 @@ from uuid import RFC_4122, UUID
 
 from branespace.app.services.agent_runs.core.dtos import AgentRunInspectionResult
 from branespace.app.services.agent_runs.core.inspection import inspect_agent_run
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SEQUENTIAL_INSPECTION_DEFAULT_PAGE_LIMIT,
     SEQUENTIAL_INSPECTION_MAX_PAGE_LIMIT,
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.bootstrap.home.paths import resolve_home

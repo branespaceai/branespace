@@ -1,0 +1,867 @@
+"""Process-local Web presenter bridge for ADR-123 operation approval T0."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from functools import partial
+from pathlib import Path
+from threading import Condition, get_ident
+from typing import Any, NoReturn
+
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
+    SequentialRunComputerResourcePreparation,
+    _SequentialRunWebPresenterContext,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+    SequentialHttpOperationApprovalDecisionCommand,
+    SequentialHttpOperationApprovalDecisionResult,
+    SequentialHttpOperationApprovalDecisionState,
+    SequentialHttpOperationApprovalQueryResult,
+    SequentialHttpOperationApprovalQueryState,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    WebShellPresenterProofRejectedError,
+    WebShellPresenterProofTarget,
+    WebShellPresenterSessionBinding,
+    WebShellPresenterUnavailableError,
+    WebShellPresenterValidationError,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations import (
+    SQLiteSequentialComputerOperationApprovalStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApproval,
+    SequentialComputerOperationApprovalInvalidationCode,
+    SequentialComputerOperationApprovalPacket,
+    SequentialComputerOperationApprovalState,
+    approve_sequential_computer_operation_approval,
+    deny_sequential_computer_operation_approval,
+    validate_sequential_computer_operation_approval_packet_record,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+)
+
+from .approval import (
+    SequentialComputerOperationApprovalOutcomeUnknown,
+    SequentialComputerOperationApprovalOwnerIdentity,
+    SequentialComputerOperationApprovalUnavailable,
+    _SequentialComputerOperationApprovalClassificationRequired,
+)
+from .validation import (
+    require_timestamp as _require_timestamp,
+)
+from .validation import (
+    require_uuid as _require_uuid,
+)
+from .validation import (
+    utc_timestamp as _utc_timestamp,
+)
+
+
+class _PresenterWake(StrEnum):
+    WAITING = "waiting"
+    APPROVED = "approved"
+    DENIED = "denied"
+    CLASSIFY = "classify"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PendingApproval:
+    packet: SequentialComputerOperationApprovalPacket = field(repr=False)
+
+
+_INSPECTION_ATTESTATION_GUARD = object()
+
+
+class _SequentialWebComputerOperationInspectionAttestation:
+    __slots__ = (
+        "_guard",
+        "approval_id",
+        "approval_state",
+        "challenge_id",
+        "delegation_id",
+        "invocation_id",
+        "job_id",
+        "presenter_session_id",
+        "prior_effect_or_commit_uncertainty_recorded",
+        "run_id",
+        "worker_generation_id",
+    )
+
+    def __init__(
+        self,
+        *,
+        challenge_id: str,
+        invocation_id: str,
+        job_id: str,
+        run_id: str,
+        delegation_id: str,
+        approval_id: str | None,
+        approval_state: str | None,
+        worker_generation_id: str,
+        presenter_session_id: str,
+        prior_effect_or_commit_uncertainty_recorded: bool,
+        _guard: object,
+    ) -> None:
+        if _guard is not _INSPECTION_ATTESTATION_GUARD:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        for field_name, value in (
+            ("_guard", _guard),
+            ("challenge_id", challenge_id),
+            ("invocation_id", invocation_id),
+            ("job_id", job_id),
+            ("run_id", run_id),
+            ("delegation_id", delegation_id),
+            ("approval_id", approval_id),
+            ("approval_state", approval_state),
+            ("worker_generation_id", worker_generation_id),
+            ("presenter_session_id", presenter_session_id),
+            (
+                "prior_effect_or_commit_uncertainty_recorded",
+                prior_effect_or_commit_uncertainty_recorded,
+            ),
+        ):
+            object.__setattr__(self, field_name, value)
+        self._revalidate()
+
+    def _revalidate(self) -> _SequentialWebComputerOperationInspectionAttestation:
+        if self._guard is not _INSPECTION_ATTESTATION_GUARD:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        for field_name in (
+            "challenge_id",
+            "invocation_id",
+            "job_id",
+            "run_id",
+            "delegation_id",
+            "worker_generation_id",
+            "presenter_session_id",
+        ):
+            _require_uuid(field_name, getattr(self, field_name))
+        if type(self.prior_effect_or_commit_uncertainty_recorded) is not bool:
+            raise TypeError("Web computer operation inspection attestation is invalid.")
+        if self.prior_effect_or_commit_uncertainty_recorded:
+            if self.approval_id is not None or self.approval_state is not None:
+                raise TypeError("Web computer operation inspection attestation is invalid.")
+        else:
+            _require_uuid("approval_id", self.approval_id)
+            if self.approval_state not in {"prepared", "approved"}:
+                raise TypeError("Web computer operation inspection attestation is invalid.")
+        return self
+
+    def __setattr__(self, _name: str, _value: object) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is immutable.")
+
+    def __repr__(self) -> str:
+        return "<Web computer operation inspection attestation content-free>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is noncopyable.")
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is nonserializable.")
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError("Web computer operation inspection attestation is nonserializable.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _DurableDecision:
+    result_state: SequentialHttpOperationApprovalDecisionState
+    approval: SequentialComputerOperationApproval = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SettledApproval:
+    approval: SequentialComputerOperationApproval = field(repr=False)
+
+    def target(
+        self,
+        *,
+        session: WebShellPresenterSessionBinding,
+        shell_origin: str,
+        decision: SequentialRunApprovalDecisionValue,
+    ) -> WebShellPresenterProofTarget:
+        record = self.approval.payload
+        return WebShellPresenterProofTarget(
+            presenter_session_id=session.presenter_session_id,
+            target_kind="computer_operation",
+            target_id=record["approval_id"],
+            decision=decision.value,
+            target_commitment=record["approval_plan_commitment"],
+            fingerprint=record["fingerprint"],
+            actor_id=session.actor_id,
+            authority_scope=session.authority_scope,
+            shell_origin=shell_origin,
+            presenter_nonce=record["presenter_nonce"],
+            issued_at=record["issued_at"],
+            expires_at=record["expires_at"],
+        )
+
+
+class SequentialWebComputerOperationApprovalPresenter:
+    """Own one Run's transient Web packets and proof-gated decision bridge."""
+
+    __slots__ = (
+        "_app_home",
+        "_challenge_id",
+        "_closed",
+        "_condition",
+        "_context",
+        "_identity",
+        "_inspection_uncertainty_recorded",
+        "_owner_thread_id",
+        "_pending",
+        "_settled",
+        "_timestamp_now",
+        "_utc_now",
+        "_wake",
+    )
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        challenge_id: str,
+        identity: SequentialComputerOperationApprovalOwnerIdentity,
+        context: _SequentialRunWebPresenterContext,
+        timestamp_now: Any | None = None,
+        utc_now: Any | None = None,
+    ) -> None:
+        if (
+            type(identity) is not SequentialComputerOperationApprovalOwnerIdentity
+            or type(context) is not _SequentialRunWebPresenterContext
+        ):
+            raise TypeError("Web computer operation presenter affinity is invalid.")
+        self._app_home = resolve_home(app_home)
+        self._challenge_id = _require_uuid("challenge_id", challenge_id)
+        self._identity = identity
+        self._context = context
+        self._timestamp_now = _utc_timestamp if timestamp_now is None else timestamp_now
+        self._utc_now = _default_utc_now if utc_now is None else utc_now
+        if not callable(self._timestamp_now) or not callable(self._utc_now):
+            raise TypeError("Web computer operation presenter clocks are invalid.")
+        self._owner_thread_id = get_ident()
+        self._condition = Condition()
+        self._pending: _PendingApproval | None = None
+        self._settled: dict[str, _SettledApproval] = {}
+        self._wake = _PresenterWake.WAITING
+        self._inspection_uncertainty_recorded = False
+        self._closed = False
+
+    @property
+    def challenge_id(self) -> str:
+        return self._challenge_id
+
+    @property
+    def job_id(self) -> str:
+        return self._identity.job_id
+
+    @property
+    def run_id(self) -> str:
+        return self._identity.run_id
+
+    @property
+    def delegation_id(self) -> str:
+        return self._identity.delegation_id
+
+    @property
+    def presenter_session_id(self) -> str:
+        return self._context.session.presenter_session_id
+
+    def present(self, packet: SequentialComputerOperationApprovalPacket) -> bool:
+        """Publish only to the bound session and park the sole owner callback."""
+
+        exact = _revalidate_packet(packet)
+        self._require_packet_owner(exact)
+        if self._current_session() is None:
+            raise SequentialComputerOperationApprovalUnavailable(
+                "Web computer operation presenter session is unavailable."
+            )
+        pending = _PendingApproval(exact)
+        expires_at = _timestamp("expires_at", exact.plan.payload["expires_at"])
+        with self._condition:
+            if get_ident() != self._owner_thread_id or self._closed or self._pending is not None:
+                raise SequentialComputerOperationApprovalOutcomeUnknown(
+                    "Web computer operation presenter owner is unavailable."
+                )
+            self._pending = pending
+            self._wake = _PresenterWake.WAITING
+            try:
+                while self._wake is _PresenterWake.WAITING:
+                    now = _utc_snapshot(self._utc_now)
+                    remaining = (expires_at - now).total_seconds()
+                    if remaining <= 0:
+                        self._wake = _PresenterWake.CLASSIFY
+                        break
+                    self._condition.wait(timeout=remaining)
+                wake = self._wake
+            finally:
+                if self._pending is pending:
+                    self._pending = None
+                self._wake = _PresenterWake.WAITING
+        if wake is _PresenterWake.APPROVED:
+            return True
+        if wake is _PresenterWake.DENIED:
+            return False
+        if wake is _PresenterWake.CLASSIFY:
+            raise _SequentialComputerOperationApprovalClassificationRequired
+        raise SequentialComputerOperationApprovalOutcomeUnknown(
+            "Web computer operation presenter outcome is uncertain."
+        )
+
+    def get_computer_operation_approval(
+        self,
+        *,
+        presenter_session_id: str,
+    ) -> SequentialHttpOperationApprovalQueryResult:
+        """Return the sole live packet only to its exact session selector."""
+
+        try:
+            exact_session_id = _require_uuid(
+                "presenter_session_id",
+                presenter_session_id,
+            )
+        except TypeError, ValueError:
+            return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+        try:
+            current_session = self._current_session()
+        except Exception:
+            return _query_result(SequentialHttpOperationApprovalQueryState.OUTCOME_UNKNOWN)
+        with self._condition:
+            if (
+                self._closed
+                or current_session is None
+                or exact_session_id != current_session.presenter_session_id
+            ):
+                return _query_result(SequentialHttpOperationApprovalQueryState.UNAVAILABLE)
+            pending = self._pending
+            if pending is None or self._wake is not _PresenterWake.WAITING:
+                return _query_result(SequentialHttpOperationApprovalQueryState.NONE)
+            packet = pending.packet
+            return SequentialHttpOperationApprovalQueryResult(
+                state=SequentialHttpOperationApprovalQueryState.PENDING,
+                approval_id=packet.plan.payload["approval_id"],
+                packet=packet,
+            )
+
+    def _inspection_attestation(
+        self,
+    ) -> _SequentialWebComputerOperationInspectionAttestation | None:
+        """Snapshot only content-free affinity while the exact Web packet is live."""
+
+        try:
+            current_session = self._current_session()
+        except Exception:
+            return None
+        if current_session is None:
+            return None
+        with self._condition:
+            if self._closed:
+                return None
+            pending = self._pending
+            if self._inspection_uncertainty_recorded:
+                approval_id = None
+                approval_state = None
+            elif pending is None:
+                return None
+            else:
+                plan = pending.packet.plan.payload
+                approval_id = plan["approval_id"]
+                settled = self._settled.get(approval_id)
+                if (
+                    settled is not None
+                    and settled.approval.state is SequentialComputerOperationApprovalState.APPROVED
+                ):
+                    approval_state = "approved"
+                elif self._wake is _PresenterWake.WAITING:
+                    approval_state = "prepared"
+                else:
+                    return None
+            return _SequentialWebComputerOperationInspectionAttestation(
+                challenge_id=self._challenge_id,
+                invocation_id=self._identity.invocation_id,
+                job_id=self._identity.job_id,
+                run_id=self._identity.run_id,
+                delegation_id=self._identity.delegation_id,
+                approval_id=approval_id,
+                approval_state=approval_state,
+                worker_generation_id=self._identity.worker_generation_id,
+                presenter_session_id=current_session.presenter_session_id,
+                prior_effect_or_commit_uncertainty_recorded=(self._inspection_uncertainty_recorded),
+                _guard=_INSPECTION_ATTESTATION_GUARD,
+            )
+
+    def decide_computer_operation_approval(
+        self,
+        command: SequentialHttpOperationApprovalDecisionCommand,
+    ) -> SequentialHttpOperationApprovalDecisionResult:
+        """Verify one Web proof, perform only its durable CAS/readback, then wake."""
+
+        if type(command) is not SequentialHttpOperationApprovalDecisionCommand:
+            raise TypeError("Web computer operation decision is not exact.")
+        with self._condition:
+            if self._closed:
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                )
+            pending = self._pending
+            settled = self._settled.get(command.approval_id)
+            current_session = self._current_session()
+            if current_session is None:
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                )
+            if pending is not None and (
+                pending.packet.plan.payload["approval_id"] == command.approval_id
+            ):
+                wakes_current_pending = True
+                packet = pending.packet
+                if packet.approval_plan_commitment != command.approval_plan_commitment:
+                    return _decision_result(
+                        command.approval_id,
+                        SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                    )
+                target = _target_from_packet(
+                    packet,
+                    session=current_session,
+                    shell_origin=self._context.shell_origin,
+                    decision=command.decision,
+                )
+                durable = partial(self._decide_pending, packet, command)
+            elif settled is not None and (
+                settled.approval.payload["approval_plan_commitment"]
+                == command.approval_plan_commitment
+            ):
+                wakes_current_pending = False
+                target = settled.target(
+                    session=current_session,
+                    shell_origin=self._context.shell_origin,
+                    decision=command.decision,
+                )
+                durable = partial(self._classify_replay, settled)
+            else:
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                )
+            try:
+                outcome = self._context.registry.apply_verified_proof(
+                    proof=command.presenter_proof,
+                    target=target,
+                    host_generation_id=self._context.session.host_generation_id,
+                    approval_cas=durable,
+                )
+            except (
+                WebShellPresenterProofRejectedError,
+                WebShellPresenterUnavailableError,
+                WebShellPresenterValidationError,
+            ):
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+                )
+            except Exception:
+                if wakes_current_pending:
+                    self._inspection_uncertainty_recorded = True
+                    self._wake = _PresenterWake.OUTCOME_UNKNOWN
+                    self._condition.notify_all()
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN,
+                )
+            if type(outcome) is not _DurableDecision:
+                if wakes_current_pending:
+                    self._inspection_uncertainty_recorded = True
+                    self._wake = _PresenterWake.OUTCOME_UNKNOWN
+                    self._condition.notify_all()
+                return _decision_result(
+                    command.approval_id,
+                    SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN,
+                )
+            self._settled[command.approval_id] = _SettledApproval(outcome.approval)
+            if wakes_current_pending:
+                wake = _wake_from_approval(outcome.approval)
+                if wake is _PresenterWake.OUTCOME_UNKNOWN:
+                    self._inspection_uncertainty_recorded = True
+                self._wake = wake
+                self._condition.notify_all()
+            return _decision_result(command.approval_id, outcome.result_state)
+
+    def notify_durable_run_cancellation(
+        self,
+        approval: SequentialComputerOperationApproval,
+    ) -> None:
+        """Wake after, and only after, exact cancellation invalidation readback."""
+
+        exact = _revalidate_approval(approval)
+        if (
+            exact.state is not SequentialComputerOperationApprovalState.INVALIDATED
+            or exact.invalidation_code
+            is not SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
+        ):
+            raise ValueError("Web computer operation cancellation is invalid.")
+        with closing(connect_existing_database(database_path(self._app_home))) as connection:
+            readback = SQLiteSequentialComputerOperationApprovalStore(connection).get_by_id(
+                exact.approval_id
+            )
+        if readback != exact:
+            raise SequentialComputerOperationApprovalOutcomeUnknown(
+                "Web computer operation cancellation readback is uncertain."
+            )
+        with self._condition:
+            pending = self._pending
+            if pending is None:
+                return
+            validate_sequential_computer_operation_approval_packet_record(
+                exact,
+                packet=pending.packet,
+            )
+            self._settled[exact.approval_id] = _SettledApproval(exact)
+            self._wake = _PresenterWake.CLASSIFY
+            self._condition.notify_all()
+
+    def close(self) -> None:
+        """Drop every transient packet and wake a parked owner fail closed."""
+
+        with self._condition:
+            if self._closed:
+                return
+            self._closed = True
+            if self._wake not in {
+                _PresenterWake.DENIED,
+                _PresenterWake.CLASSIFY,
+            }:
+                self._wake = _PresenterWake.OUTCOME_UNKNOWN
+            self._condition.notify_all()
+
+    def request_host_shutdown(self) -> None:
+        """Wake a parked presenter when host shutdown cannot preserve live custody."""
+
+        self.close()
+
+    def _decide_pending(
+        self,
+        packet: SequentialComputerOperationApprovalPacket,
+        command: SequentialHttpOperationApprovalDecisionCommand,
+    ) -> _DurableDecision:
+        with closing(connect_existing_database(database_path(self._app_home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            approvals = SQLiteSequentialComputerOperationApprovalStore(
+                connection,
+                transactions=transactions,
+            )
+            replacement: SequentialComputerOperationApproval | None = None
+            transitioned = False
+            with transactions.transaction() as scope:
+                transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
+                current = approvals.access_by_id(
+                    scope=scope,
+                    approval_id=command.approval_id,
+                    observed_at=transitioned_at,
+                )
+                if current is None:
+                    raise RuntimeError("operation approval disappeared during decision.")
+                validate_sequential_computer_operation_approval_packet_record(
+                    current,
+                    packet=packet,
+                )
+                if current.state is SequentialComputerOperationApprovalState.PREPARED:
+                    replacement = (
+                        approve_sequential_computer_operation_approval(
+                            current,
+                            approval_id=command.approval_id,
+                            approval_plan_commitment=command.approval_plan_commitment,
+                            presenter_nonce=packet.plan.payload["presenter_nonce"],
+                            transitioned_at=transitioned_at,
+                        )
+                        if command.decision is SequentialRunApprovalDecisionValue.APPROVE
+                        else deny_sequential_computer_operation_approval(
+                            current,
+                            approval_id=command.approval_id,
+                            approval_plan_commitment=command.approval_plan_commitment,
+                            presenter_nonce=packet.plan.payload["presenter_nonce"],
+                            transitioned_at=transitioned_at,
+                        )
+                    )
+                    if (
+                        approvals.compare_and_set(
+                            scope=scope,
+                            expected=current,
+                            replacement=replacement,
+                        )
+                        != replacement
+                    ):
+                        raise RuntimeError("operation approval decision CAS is uncertain.")
+                    transitioned = True
+                else:
+                    replacement = current
+            if replacement is None or approvals.get_by_id(command.approval_id) != replacement:
+                raise RuntimeError("operation approval decision readback is uncertain.")
+            return _DurableDecision(
+                result_state=_decision_state(replacement, transitioned=transitioned),
+                approval=replacement,
+            )
+
+    def _classify_replay(self, settled: _SettledApproval) -> _DurableDecision:
+        expected = settled.approval
+        with closing(connect_existing_database(database_path(self._app_home))) as connection:
+            approvals = SQLiteSequentialComputerOperationApprovalStore(connection)
+            current = approvals.get_by_id(expected.approval_id)
+            readback = approvals.get_by_id(expected.approval_id)
+        if (
+            current is None
+            or readback != current
+            or not _approval_identity_matches(current, expected)
+        ):
+            raise RuntimeError("operation approval replay readback is uncertain.")
+        return _DurableDecision(
+            result_state=_decision_state(current, transitioned=False),
+            approval=current,
+        )
+
+    def _require_packet_owner(
+        self,
+        packet: SequentialComputerOperationApprovalPacket,
+    ) -> None:
+        plan = packet.plan.payload
+        identity = self._identity
+        session = self._context.session
+        if (
+            plan["invocation_id"] != identity.invocation_id
+            or plan["job_id"] != identity.job_id
+            or plan["run_id"] != identity.run_id
+            or plan["delegation_id"] != identity.delegation_id
+            or plan["worker_generation_id"] != identity.worker_generation_id
+            or plan["presenter_session_id"] != session.presenter_session_id
+        ):
+            raise SequentialComputerOperationApprovalUnavailable(
+                "Web computer operation packet owner changed."
+            )
+
+    def _current_session(self) -> WebShellPresenterSessionBinding | None:
+        session = self._context.session
+        return self._context.registry.resolve_active_successor(
+            presenter_session_id=session.presenter_session_id,
+            shell_origin=self._context.shell_origin,
+            actor_id=session.actor_id,
+            authority_scope=session.authority_scope,
+            host_generation_id=session.host_generation_id,
+        )
+
+    def __repr__(self) -> str:
+        return "<SequentialWebComputerOperationApprovalPresenter material=redacted>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("Web computer operation presenter is noncopyable.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        del memo
+        raise TypeError("Web computer operation presenter is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("Web computer operation presenter is nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("Web computer operation presenter is nonserializable.")
+
+
+def build_sequential_web_computer_operation_approval_presenter(
+    *,
+    app_home: Path,
+    challenge_id: str,
+    identity: SequentialComputerOperationApprovalOwnerIdentity,
+    computer: SequentialRunComputerResourcePreparation,
+    timestamp_now: Any | None = None,
+    utc_now: Any | None = None,
+) -> SequentialWebComputerOperationApprovalPresenter:
+    """Bind the presenter only from retained Run-owned Web session custody."""
+
+    if type(computer) is not SequentialRunComputerResourcePreparation:
+        raise TypeError("Web computer operation preparation is not exact.")
+    context = computer._web_presenter_context_for_operation_approval()
+    if type(context) is not _SequentialRunWebPresenterContext:
+        raise SequentialComputerOperationApprovalUnavailable(
+            "Web computer operation presenter session is unavailable."
+        )
+    return SequentialWebComputerOperationApprovalPresenter(
+        app_home=app_home,
+        challenge_id=challenge_id,
+        identity=identity,
+        context=context,
+        timestamp_now=timestamp_now,
+        utc_now=utc_now,
+    )
+
+
+def _target_from_packet(
+    packet: SequentialComputerOperationApprovalPacket,
+    *,
+    session: WebShellPresenterSessionBinding,
+    shell_origin: str,
+    decision: SequentialRunApprovalDecisionValue,
+) -> WebShellPresenterProofTarget:
+    plan = packet.plan.payload
+    return WebShellPresenterProofTarget(
+        presenter_session_id=session.presenter_session_id,
+        target_kind="computer_operation",
+        target_id=plan["approval_id"],
+        decision=decision.value,
+        target_commitment=packet.approval_plan_commitment,
+        fingerprint=packet.fingerprint,
+        actor_id=session.actor_id,
+        authority_scope=session.authority_scope,
+        shell_origin=shell_origin,
+        presenter_nonce=plan["presenter_nonce"],
+        issued_at=plan["issued_at"],
+        expires_at=plan["expires_at"],
+    )
+
+
+def _decision_state(
+    approval: SequentialComputerOperationApproval,
+    *,
+    transitioned: bool,
+) -> SequentialHttpOperationApprovalDecisionState:
+    if approval.state is SequentialComputerOperationApprovalState.APPROVED:
+        return (
+            SequentialHttpOperationApprovalDecisionState.APPROVED
+            if transitioned
+            else SequentialHttpOperationApprovalDecisionState.ALREADY_DECIDED
+        )
+    if approval.state is SequentialComputerOperationApprovalState.EXPIRED:
+        return SequentialHttpOperationApprovalDecisionState.EXPIRED
+    if approval.state is SequentialComputerOperationApprovalState.CONSUMED:
+        return SequentialHttpOperationApprovalDecisionState.ALREADY_DECIDED
+    if approval.state is SequentialComputerOperationApprovalState.INVALIDATED:
+        if (
+            approval.invalidation_code
+            is SequentialComputerOperationApprovalInvalidationCode.PRESENTER_DENIED
+        ):
+            return (
+                SequentialHttpOperationApprovalDecisionState.DENIED
+                if transitioned
+                else SequentialHttpOperationApprovalDecisionState.ALREADY_DECIDED
+            )
+        return SequentialHttpOperationApprovalDecisionState.UNAVAILABLE
+    return SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN
+
+
+def _wake_from_approval(approval: SequentialComputerOperationApproval) -> _PresenterWake:
+    if approval.state is SequentialComputerOperationApprovalState.APPROVED:
+        return _PresenterWake.APPROVED
+    if (
+        approval.state is SequentialComputerOperationApprovalState.INVALIDATED
+        and approval.invalidation_code
+        is SequentialComputerOperationApprovalInvalidationCode.PRESENTER_DENIED
+    ):
+        return _PresenterWake.DENIED
+    if approval.state is SequentialComputerOperationApprovalState.EXPIRED or (
+        approval.state is SequentialComputerOperationApprovalState.INVALIDATED
+        and approval.invalidation_code
+        is SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
+    ):
+        return _PresenterWake.CLASSIFY
+    return _PresenterWake.OUTCOME_UNKNOWN
+
+
+def _approval_identity_matches(
+    current: SequentialComputerOperationApproval,
+    expected: SequentialComputerOperationApproval,
+) -> bool:
+    mutable = frozenset(
+        {
+            "state",
+            "state_changed_at",
+            "approved_at",
+            "consumed_at",
+            "invalidation_code",
+        }
+    )
+    return all(
+        current.payload[field_name] == expected.payload[field_name]
+        for field_name in expected.payload
+        if field_name not in mutable
+    )
+
+
+def _revalidate_packet(value: object) -> SequentialComputerOperationApprovalPacket:
+    if type(value) is not SequentialComputerOperationApprovalPacket:
+        raise TypeError("Web computer operation packet is not exact.")
+    snapshot = SequentialComputerOperationApprovalPacket.from_payload(
+        value.payload,
+        contract_id=value.plan.contract_id,
+    )
+    if snapshot != value:
+        raise ValueError("Web computer operation packet is invalid.")
+    return value
+
+
+def _revalidate_approval(value: object) -> SequentialComputerOperationApproval:
+    if type(value) is not SequentialComputerOperationApproval:
+        raise TypeError("Web computer operation approval is not exact.")
+    snapshot = SequentialComputerOperationApproval.from_payload(value.payload)
+    if snapshot != value:
+        raise ValueError("Web computer operation approval is invalid.")
+    return value
+
+
+def _query_result(
+    state: SequentialHttpOperationApprovalQueryState,
+) -> SequentialHttpOperationApprovalQueryResult:
+    return SequentialHttpOperationApprovalQueryResult(state=state)
+
+
+def _decision_result(
+    approval_id: str,
+    state: SequentialHttpOperationApprovalDecisionState,
+) -> SequentialHttpOperationApprovalDecisionResult:
+    return SequentialHttpOperationApprovalDecisionResult(
+        approval_id=approval_id,
+        state=state,
+    )
+
+
+def _timestamp(field_name: str, value: object) -> datetime:
+    exact = _require_timestamp(field_name, value)
+    return datetime.strptime(exact, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def _utc_snapshot(clock: Any) -> datetime:
+    value = clock()
+    if (
+        type(value) is not datetime
+        or value.tzinfo is None
+        or value.utcoffset() != UTC.utcoffset(value)
+        or value.microsecond != 0
+    ):
+        raise SequentialComputerOperationApprovalOutcomeUnknown(
+            "Web computer operation presenter clock is unavailable."
+        )
+    return value
+
+
+def _default_utc_now() -> datetime:
+    return datetime.now(UTC).replace(microsecond=0)
+
+
+__all__ = (
+    "SequentialWebComputerOperationApprovalPresenter",
+    "build_sequential_web_computer_operation_approval_presenter",
+)

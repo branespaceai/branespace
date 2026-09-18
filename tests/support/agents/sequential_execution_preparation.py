@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
     _prepare_preconsent_sequential_agent_run_execution_for_repository_test,
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+    from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
         _SequentialAgentRunExecutionCustody,
     )
 

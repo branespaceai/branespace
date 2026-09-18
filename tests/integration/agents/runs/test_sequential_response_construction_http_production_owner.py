@@ -6,27 +6,27 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    http_response_construction_production_owner as owner_module,
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+    PreparedLocalHttpSequentialResponseConstructionRun,
+    SequentialRunResponseConstructionInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.construction.preparation.attempt import (
+    _SequentialResponseConstructionPreparationAttemptOwner,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpResponseConstructionInitialApprovalCommand,
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_production_owner import (
-    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
-    PreparedLocalHttpSequentialResponseConstructionRun,
-    SequentialRunResponseConstructionInitialChallengePreparationState,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_attempt import (
-    _SequentialResponseConstructionPreparationAttemptOwner,
-)
-from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata import (
+from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
+)
+from branespace.app.services.agent_runs.sequential.http.construction import (
+    production_owner as owner_module,
+)
+from branespace.app.services.agent_runs.sequential.http.construction.production_owner import (
+    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,

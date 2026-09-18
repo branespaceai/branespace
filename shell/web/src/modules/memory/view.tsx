@@ -7,14 +7,14 @@ import {
   onMount,
 } from "solid-js";
 
-import { ApiClientError } from "../../bridge/apiClient";
+import { ApiClientError } from "../../bridge/transport/apiClient";
 import type {
   MemoryManagerItem,
   MemoryManagerPage,
   MemoryManagerViewOperations,
   MemoryUnresolvedForgetRequest,
 } from "../../contracts/memoryManager";
-import { UiAlert, UiLoadingIndicator } from "../../host/UiPrimitives";
+import { UiAlert, UiLoadingIndicator } from "../../host/ui/UiPrimitives";
 
 const PAGE_LIMIT = 50;
 const QUERY_DEADLINE_MS = 8_000;

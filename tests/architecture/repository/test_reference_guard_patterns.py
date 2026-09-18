@@ -22,6 +22,10 @@ from tests.support.architecture.source_references import (
     exact_symbol_references,
     runtime_context_assembly_role_claim_offenders,
 )
+from tests.support.architecture.web_shell import (
+    shell_web_files_containing_header_key,
+    shell_web_permission_control_is_present,
+)
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
@@ -94,6 +98,52 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
 
 class TextSymbolReferenceTests(unittest.TestCase):
+    def test_header_key_detection_requires_header_use_not_receipt_stage_vocabulary(self) -> None:
+        accepted = {
+            "type.ts": 'type Stage = "proposal" | "authorization" | "dispatch";',
+            "parser.ts": 'choice(stage, ["binding", "authorization", "dispatch"]);',
+            "invalidation.ts": "subscribeRelevanceAuthorizationInvalidation(listener);",
+        }
+        self.assertEqual(shell_web_files_containing_header_key(accepted, "Authorization"), ())
+        for source in (
+            "fetch(path, { headers: { Authorization: token } });",
+            'fetch(path, { headers: { "authorization": token } });',
+            'headers["Authorization"] = token;',
+            'const leaked = headers["Authorization"];',
+            'requestHeaders.set ("Authorization", token);',
+            'headers.append("Authorization", token);',
+            'requestHeaders.get("Authorization");',
+            'new Headers([["Authorization", token]]);',
+            'fetch(path, { headers: [["Authorization", token]] });',
+            'const key = "Authorization"; headers[key] = token;',
+            'const key: string = "Authorization"; headers[key] = token;',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    shell_web_files_containing_header_key({"effect.ts": source}, "Authorization"),
+                    ("effect.ts",),
+                )
+
+    def test_permission_control_detector_distinguishes_other_operation_retries(self) -> None:
+        for source in (
+            "<button onClick={retry}>Retry connection</button>",
+            '<button title="Check recovery outcome">Check outcome</button>',
+            '<input aria-label="Review approval digest" />',
+            "subscribeRelevanceAuthorizationInvalidation(listener);",
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(shell_web_permission_control_is_present(source))
+        for source in (
+            'window.prompt("Grant permission");',
+            "grantPermission(request);",
+            "<button onClick={grant}><span>Grant permission</span></button>",
+            '<input aria-label="Revoke permission" />',
+            "<button onClick={() => recover(permission)}>Continue</button>",
+            "<button>Permission recovery</button>",
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(shell_web_permission_control_is_present(source))
+
     def test_exact_symbol_references_ignore_longer_identifiers_and_strings(self) -> None:
         source = "\n".join(
             (

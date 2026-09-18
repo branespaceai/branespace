@@ -10,38 +10,38 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_preparation as preparation_module,
-)
-from branespace.app.services.agent_runs.sequential.preparation_surface import (
-    _LOCAL_CLI_SURFACE,
-    _SequentialPreparationSurface,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
     PreparedLocalCliSequentialResponseConstructionRun,
     _open_approved_sequential_response_construction_initial_challenge,
     _prepare_local_cli_sequential_run_response_construction_initial_challenge,
     _present_and_approve_local_cli_sequential_response_construction_run,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
     SequentialRunResponseConstructionInitialChallengePreparationState,
     SequentialRunResponseConstructionInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_memory_owner import (
+from branespace.app.services.agent_runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryInitialOwner,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preparation import (
+from branespace.app.services.agent_runs.sequential.construction.preparation import (
+    preparation as preparation_module,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.attempt import (
+    _SequentialResponseConstructionPreparationAttemptOwner,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
+    _InitialChallengeRegistrationCustody,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.preparation import (
     PreparedSequentialRunResponseConstructionComposition,
     SequentialRunResponseConstructionPreparationResult,
     SequentialRunResponseConstructionPreparationState,
     _prepare_sequential_run_response_construction,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_attempt import (
-    _SequentialResponseConstructionPreparationAttemptOwner,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_owner import (
-    _InitialChallengeRegistrationCustody,
+from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
+    _LOCAL_CLI_SURFACE,
+    _SequentialPreparationSurface,
 )
 from branespace.kernel.domain.agents import sequential_response_construction as contract
 from branespace.kernel.domain.agents.sequential_response_construction_challenge_plan_validation import (
@@ -368,9 +368,7 @@ def _arranged_bound_response_construction() -> Iterator[_BoundApprovalArrangemen
         prepared = initial.prepared
         destination = _open_approved_sequential_response_construction_initial_challenge()
         with patch(
-            "branespace.app.services.agent_runs.sequential."
-            "response_construction_initial_challenge_presenter."
-            "open_local_computer_execution_controlling_terminal",
+            "branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter.open_local_computer_execution_controlling_terminal",
             return_value=_ApprovingTerminal(),
         ):
             result = _present_and_approve_local_cli_sequential_response_construction_run(

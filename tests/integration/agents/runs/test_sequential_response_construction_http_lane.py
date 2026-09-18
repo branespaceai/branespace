@@ -7,31 +7,31 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import get_ident
 
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+    SequentialRunResponseConstructionInitialChallengePreparationState,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpInitialApprovalOutcome,
     SequentialHttpResponseConstructionChallengePreparationResult,
     SequentialHttpResponseConstructionInitialApprovalCommand,
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_command_projections import (
+from branespace.app.services.agent_runs.sequential.http.construction.command_projections import (
     project_sequential_http_response_construction_outcome_unknown,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
+from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,
     _open_sequential_http_response_construction_response_destination,
     _publish_sequential_http_response_construction_metadata_result,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
-    SequentialRunResponseConstructionInitialChallengePreparationState,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,

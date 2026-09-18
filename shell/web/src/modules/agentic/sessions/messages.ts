@@ -1,0 +1,640 @@
+import type { AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionOutputArtifact, AgentSessionTurn, ProviderFailureCode, ImportedLocalArtifact } from "../../../contracts/agentic";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+import { feedbackNotice } from "../../../host/ui/feedbackNotice";
+import { element } from "../workspace/view";
+import { renderRichMarkdown } from "../workspace/markdown";
+import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../artifacts/attachments";
+import type { AgentSessionActivityDisclosureState } from "./presentation";
+import { outcomeClass } from "../workspace/feedback";
+import { spatialMessageSummary } from "../semantic/items";
+
+
+const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> = {
+  authentication_failed:
+    "The model provider rejected this request's credential. Review System → Settings → Provider Settings.",
+  access_denied:
+    "The model provider denied access for this request.",
+  request_rejected:
+    "The model provider rejected this request. Review the selected model and profile settings.",
+  resource_unavailable:
+    "The requested model or resource was unavailable for this attempt.",
+  rate_or_quota_limited:
+    "The model provider reported a rate or quota limit for this request.",
+  provider_unavailable:
+    "The model provider was unavailable for this request.",
+  timeout:
+    "The model provider did not finish before the request deadline.",
+  transport_failed:
+    "Branespace could not reach the model provider.",
+  provider_failed:
+    "The selected model provider failed while processing this request.",
+};
+const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
+  "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
+const FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE =
+  "The approval expired before the Run started. Send your message again when you’re ready to approve.";
+const MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE =
+  "This turn stopped because its Memory index could not be matched to the selected embedding model. Core did not invoke the model or tools. Your conversations and learned memories are preserved. Open System → Settings → Profiles → Memory collections, select this profile's collection, and check whether a rebuild is needed. Retry your message when the collection is ready.";
+
+export function renderSessionMessage(
+  turn: AgentSessionTurn,
+  role: "user" | "assistant",
+  liveActivity?: AgentSessionLiveActivity,
+  includedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  excludedArtifactVersionIds: ReadonlySet<string> = new Set(),
+  eligibleArtifactVersionIds: ReadonlySet<string> = new Set(),
+  activityDisclosure?: AgentSessionActivityDisclosureState,
+  onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
+  toolReceipts?: HTMLElement,
+): HTMLElement {
+  const isUser = role === "user";
+  const card = element(
+    "article",
+    `agentic-session-message agentic-session-message--${role}`,
+  );
+  const blocks = isUser ? turn.submittedTextBlocks : turn.outputTextBlocks;
+  const turnActive =
+    turn.state === "queued" ||
+    turn.state === "running" ||
+    turn.state === "cancellation_requested";
+  const liveOutput =
+    !isUser && blocks.length === 0 && turnActive && turn.state !== "cancellation_requested"
+      ? liveActivity?.outputText ?? "" : "";
+  const fallback = isUser
+    ? turn.submittedContentError ?? "Submitted content is unavailable."
+    : assistantFallback(turn);
+  const hasDurableAssistantContent = blocks.some(
+    (block) => block.trim().length > 0,
+  );
+  const hasDurableAssistantArtifact = turn.outputArtifacts.length > 0;
+  const durableMessageId = isUser
+    ? turn.submittedMessageId
+    : turn.outputMessageId !== null &&
+      (hasDurableAssistantContent || hasDurableAssistantArtifact)
+      ? turn.outputMessageId
+      : undefined;
+  if (durableMessageId !== undefined) {
+    card.dataset.spatialId = durableMessageId;
+    card.dataset.spatialTurnId = turn.turnId;
+    card.dataset.spatialTitle = isUser ? "You" : "Assistant";
+    card.dataset.spatialType = "conversation.message";
+    card.dataset.spatialRole = role;
+    card.dataset.spatialCreatedAt = isUser ? turn.createdAt : turn.updatedAt;
+    card.dataset.spatialSourceRevision = String(turn.revision);
+    card.dataset.spatialSummary = spatialMessageSummary(
+      blocks,
+      isUser ? turn.attachments : turn.outputArtifacts,
+      isUser ? "Attached" : "Created",
+      fallback,
+    );
+  }
+  card.tabIndex = -1;
+  card.setAttribute("aria-label", isUser ? "You" : "Assistant");
+  const content = element("div", "agentic-session-message__content");
+  let turnState: HTMLElement | undefined;
+  if (!isUser) {
+    turnState = element(
+      "span",
+      `agentic-session-turn-state agentic-session-turn-state--${turn.state}`,
+    );
+    turnState.dataset.state = turn.state;
+    turnState.setAttribute("aria-label", `Turn state: ${turn.state}`);
+    turnState.append(
+      element("span", "agentic-session-turn-state__label", "State"),
+      element("strong", "agentic-session-turn-state__value", turn.state),
+    );
+  }
+  if (!isUser && liveActivity !== undefined && liveActivity.items.length > 0) {
+    content.append(
+      renderLiveActivity(
+        turn.turnId,
+        turnState!,
+        liveActivity.items,
+        turnActive,
+        activityDisclosure?.open ?? turnActive,
+        onActivityDisclosureToggle,
+      ),
+    );
+  } else if (turnState !== undefined) {
+    content.append(turnState);
+  }
+  if (!isUser && toolReceipts !== undefined) content.append(toolReceipts);
+  if (blocks.length > 0) {
+    if (isUser) {
+      for (const block of blocks) {
+        content.append(element("p", "", block));
+      }
+    } else {
+      content.append(renderRichMarkdown(blocks.join("\n\n")));
+    }
+  } else if (liveOutput.length > 0) {
+    const output = element("div", "agentic-session-live-output",
+      typeof liveOutput === "string" ? liveOutput : liveOutput.join("\n\n"));
+    content.append(output);
+    if (typeof liveOutput !== "string") {
+      content.append(element("small", "agentic-session-turn-status", "Finishing…"));
+    }
+  } else if (!isUser && turnActive && (liveActivity?.items.length ?? 0) > 0) {
+    // The safe activity timeline already communicates progress; avoid a
+    // second generic "Working" row beneath it.
+  } else if (
+    !isUser &&
+    (turn.state === "failed" || turn.state === "outcome_unknown")
+  ) {
+    content.append(feedbackNotice(fallback, "error", "historical"));
+  } else {
+    const status = element(
+      "p",
+      `agentic-session-turn-status agentic-session-turn-status--${outcomeClass(turn.state)}`,
+      fallback,
+    );
+    content.append(status);
+  }
+  if (isUser && turn.attachments.length > 0) {
+    content.append(
+      renderTurnAttachments(
+        turn,
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
+      ),
+    );
+  }
+  if (!isUser && turn.outputArtifacts.length > 0) {
+    content.append(
+      renderOutputArtifacts(
+        turn.outputArtifacts,
+        includedArtifactVersionIds,
+        excludedArtifactVersionIds,
+        eligibleArtifactVersionIds,
+      ),
+    );
+  }
+  if (!isUser && turn.outputArtifactsError !== null) {
+    content.append(
+      feedbackNotice(turn.outputArtifactsError, "error", "historical"),
+    );
+  }
+  card.append(content);
+  const footer = element("footer", "agentic-session-message__footer");
+  const time = document.createElement("time");
+  time.dateTime = isUser ? turn.createdAt : turn.updatedAt;
+  time.textContent = formatMessageTime(time.dateTime);
+  const actions = element("div", "agentic-session-message__actions");
+  if (!isUser && blocks.length > 0) {
+    actions.append(
+      messageActionButton(
+        "fork",
+        turn.turnId,
+        role,
+        "Start a new conversation from this response",
+      ),
+    );
+  }
+  if (blocks.length > 0) {
+    actions.append(
+      messageActionButton(
+        "copy",
+        turn.turnId,
+        role,
+        isUser ? "Copy your message" : "Copy response",
+      ),
+    );
+  }
+  footer.append(time, actions);
+  card.append(footer);
+  return card;
+}
+
+function renderLiveActivity(
+  turnId: string,
+  turnState: HTMLElement,
+  items: readonly AgentSessionLiveActivityItem[],
+  active: boolean,
+  open: boolean,
+  onToggle?: (turnId: string, open: boolean) => void,
+): HTMLDetailsElement {
+  const region = element(
+    "details",
+    `agentic-live-activity${active ? "" : " agentic-live-activity--settled"}`,
+  );
+  region.open = open;
+  region.dataset.turnId = turnId;
+  region.setAttribute("aria-label", "Agent progress");
+  const summary = element("summary", "agentic-live-activity__summary");
+  const heading = element("span", "agentic-live-activity__heading");
+  const pulse = element("span", "agentic-live-activity__pulse");
+  pulse.setAttribute("aria-hidden", "true");
+  turnState.classList.add("agentic-session-turn-state--summary");
+  const itemCount = element(
+    "span",
+    "agentic-live-activity__count",
+    `${items.length} ${items.length === 1 ? "update" : "updates"}`,
+  );
+  heading.append(pulse, turnState, itemCount);
+  summary.append(heading);
+  const list = element("ol", "agentic-session-activity");
+  for (const item of items) {
+    const row = element(
+      "li",
+      `agentic-session-activity__item agentic-session-activity__item--${item.kind}`,
+    );
+    row.dataset.activityKind = item.kind;
+    const icon = element("span", "agentic-session-activity__icon");
+    icon.setAttribute("aria-hidden", "true");
+    const body = element("span", "agentic-session-activity__body");
+    body.append(
+      element("span", "agentic-session-activity__label", liveActivityLabel(item)),
+      element("span", "agentic-session-activity__text", item.text),
+    );
+    row.append(icon, body);
+    list.append(row);
+  }
+  region.append(summary, list);
+  if (onToggle !== undefined) {
+    region.addEventListener("toggle", () => onToggle(turnId, region.open));
+  }
+  return region;
+}
+
+function liveActivityLabel(item: AgentSessionLiveActivityItem): string {
+  if (item.kind === "reasoning_summary") return "Reasoning summary";
+  if (item.kind === "status") {
+    return item.sourceClass === "core"
+      ? "Core"
+      : item.sourceClass === "model"
+        ? "Model"
+        : item.sourceClass === "tool"
+          ? "Tool"
+          : "Agent";
+  }
+  const state =
+    item.kind === "tool_started"
+      ? "Started"
+      : item.kind === "tool_progress"
+        ? "Working"
+        : item.kind === "tool_completed"
+          ? "Completed"
+          : "Failed";
+  return `${item.toolName ?? "Tool"} · ${state}`;
+}
+
+function renderTurnAttachments(
+  turn: AgentSessionTurn,
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLElement {
+  const list = element("ul", "agentic-turn-attachments");
+  list.setAttribute("aria-label", "Files attached to this message");
+  for (const attachment of turn.attachments) {
+    const item = element("li", "agentic-turn-attachment");
+    item.dataset.previewKind = artifactPreviewKind(attachment);
+    item.append(
+      artifactPreviewVisual(
+        attachment,
+        turn.turnId,
+        "agentic-turn-attachment__icon",
+      ),
+      element("span", "agentic-turn-attachment__name", attachment.displayName),
+      element(
+        "span",
+        "agentic-turn-attachment__size",
+        humanFileSize(attachment.contentSizeBytes),
+      ),
+    );
+    const action = artifactContextControl(
+      attachment,
+      turn.turnId,
+      includedArtifactVersionIds,
+      excludedArtifactVersionIds,
+      eligibleArtifactVersionIds,
+    );
+    if (action !== null) item.append(action);
+    list.append(item);
+  }
+  return list;
+}
+
+function renderOutputArtifacts(
+  artifacts: readonly AgentSessionOutputArtifact[],
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLElement {
+  const region = element("section", "agentic-output-artifacts");
+  region.setAttribute("aria-label", "Files created by the agent");
+  region.append(element("h4", "agentic-output-artifacts__heading", "Files created"));
+  const list = element("ul", "agentic-output-artifacts__list");
+  for (const artifact of artifacts) {
+    const item = element("li", "agentic-output-artifact");
+    item.dataset.previewKind = artifactPreviewKind(artifact);
+    const copy = element("div", "agentic-output-artifact__copy");
+    copy.append(
+      element("strong", "agentic-output-artifact__name", artifact.displayName),
+      element(
+        "span",
+        "agentic-output-artifact__meta",
+        `${artifact.mediaType} · ${humanFileSize(artifact.contentSizeBytes)}`,
+      ),
+    );
+    const actions = element("div", "agentic-output-artifact__actions");
+    actions.append(outputArtifactActionButton("preview", artifact, "Preview"));
+    actions.append(outputArtifactActionButton("download", artifact, "Download"));
+    if (artifact.mediaType === "application/pdf") {
+      actions.append(outputArtifactActionButton("print", artifact, "Print…"));
+    }
+    const action = artifactContextControl(
+      artifact,
+      artifact.turnId,
+      includedArtifactVersionIds,
+      excludedArtifactVersionIds,
+      eligibleArtifactVersionIds,
+    );
+    if (action !== null) actions.append(action);
+    item.append(
+      artifactPreviewVisual(
+        artifact,
+        artifact.turnId,
+        "agentic-output-artifact__icon",
+      ),
+      copy,
+      actions,
+    );
+    list.append(item);
+  }
+  region.append(list);
+  return region;
+}
+
+function artifactPreviewVisual(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  className: string,
+): HTMLElement {
+  const label = attachmentTypeLabel(artifact);
+  const previewKind = artifactPreviewKind(artifact);
+  const visual = document.createElement("button");
+  visual.type = "button";
+  visual.className =
+    `${className} agentic-artifact-preview agentic-artifact-preview--${previewKind === "image" ? "image" : "file"}`;
+  visual.dataset.artifactPreviewAction = "open";
+  visual.dataset.artifactPreviewKind = previewKind;
+  visual.dataset.turnId = turnId;
+  visual.dataset.artifactVersionId = artifact.versionId;
+  visual.setAttribute("aria-label", `Preview file: ${artifact.displayName}`);
+  setUiTooltip(visual, `Preview ${artifact.displayName}`);
+  const fallback = element(
+    "span",
+    "agentic-artifact-preview__file-type",
+    label,
+  );
+  fallback.setAttribute("aria-hidden", "true");
+  visual.append(fallback);
+  if (previewKind === "image") {
+    const image = document.createElement("img");
+    image.className = "agentic-artifact-preview__image";
+    image.alt = "";
+    image.decoding = "async";
+    image.draggable = false;
+    image.hidden = true;
+    image.addEventListener("error", () => {
+      image.hidden = true;
+      fallback.hidden = false;
+      visual.dataset.previewState = "unavailable";
+    });
+    visual.append(image);
+  }
+  return visual;
+}
+
+function outputArtifactActionButton(
+  action: "preview" | "download" | "print",
+  artifact: AgentSessionOutputArtifact,
+  label: string,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "agentic-output-artifact__action";
+  button.textContent = label;
+  button.dataset.outputArtifactAction = action;
+  button.dataset.turnId = artifact.turnId;
+  button.dataset.artifactVersionId = artifact.versionId;
+  button.setAttribute("aria-label", `${label}: ${artifact.displayName}`);
+  if (action === "print") {
+    setUiTooltip(
+      button,
+      "Open the system print dialog for this exact PDF. Printing occurs only after you confirm it there.",
+    );
+  } else {
+    setUiTooltip(button, `${label} ${artifact.displayName}`);
+  }
+  return button;
+}
+
+function artifactContextActionButton(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  included: boolean,
+): HTMLButtonElement {
+  const label = included ? "Don’t use in next prompt" : "Use in next prompt";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className =
+    "agentic-output-artifact__action agentic-artifact-context-action";
+  button.dataset.artifactContextAction = included ? "exclude" : "include";
+  button.dataset.turnId = turnId;
+  button.dataset.artifactVersionId = artifact.versionId;
+  button.setAttribute("aria-pressed", String(included));
+  button.setAttribute("aria-label", `${label}: ${artifact.displayName}`);
+  setUiTooltip(
+    button,
+    included
+      ? "Don’t use this exact file version in the next prompt. It remains stored in this conversation."
+      : "Restore this exact file version to the next prompt.",
+  );
+  button.append(artifactContextActionIcon(included));
+  return button;
+}
+
+function artifactContextControl(
+  artifact: ImportedLocalArtifact,
+  turnId: string,
+  includedArtifactVersionIds: ReadonlySet<string>,
+  excludedArtifactVersionIds: ReadonlySet<string>,
+  eligibleArtifactVersionIds: ReadonlySet<string>,
+): HTMLButtonElement | null {
+  if (!eligibleArtifactVersionIds.has(artifact.versionId)) return null;
+  if (includedArtifactVersionIds.has(artifact.versionId)) {
+    return artifactContextActionButton(artifact, turnId, true);
+  }
+  if (excludedArtifactVersionIds.has(artifact.versionId)) {
+    return artifactContextActionButton(artifact, turnId, false);
+  }
+  return null;
+}
+
+function artifactContextActionIcon(included: boolean): SVGSVGElement {
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("stroke-width", "1.8");
+  const circle = document.createElementNS(namespace, "circle");
+  circle.setAttribute("cx", "12");
+  circle.setAttribute("cy", "12");
+  circle.setAttribute("r", "8.5");
+  const horizontal = document.createElementNS(namespace, "path");
+  horizontal.setAttribute("d", "M8.5 12h7");
+  icon.append(circle, horizontal);
+  if (!included) {
+    const vertical = document.createElementNS(namespace, "path");
+    vertical.setAttribute("d", "M12 8.5v7");
+    icon.append(vertical);
+  }
+  return icon;
+}
+
+function messageActionButton(
+  action: "copy" | "fork",
+  turnId: string,
+  role: "user" | "assistant",
+  label: string,
+): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "agentic-message-action";
+  button.dataset.messageAction = action;
+  button.dataset.turnId = turnId;
+  button.dataset.messageRole = role;
+  button.setAttribute("aria-label", label);
+  setUiTooltip(button, label);
+  button.append(messageActionIcon(action));
+  return button;
+}
+
+function messageActionIcon(action: "copy" | "fork"): SVGSVGElement {
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-linecap", "round");
+  icon.setAttribute("stroke-linejoin", "round");
+  icon.setAttribute("stroke-width", "1.8");
+  if (action === "copy") {
+    const back = document.createElementNS(namespace, "rect");
+    back.setAttribute("x", "8");
+    back.setAttribute("y", "8");
+    back.setAttribute("width", "11");
+    back.setAttribute("height", "11");
+    back.setAttribute("rx", "2");
+    const front = document.createElementNS(namespace, "path");
+    front.setAttribute("d", "M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2");
+    icon.append(back, front);
+  } else {
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute("d", "M6 3v7a4 4 0 0 0 4 4h8M14 10l4 4-4 4");
+    icon.append(path);
+  }
+  return icon;
+}
+
+function formatMessageTime(timestamp: string): string {
+  const value = new Date(timestamp);
+  if (Number.isNaN(value.getTime())) return timestamp;
+  return new Intl.DateTimeFormat(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(value);
+}
+
+function assistantFallback(turn: AgentSessionTurn): string {
+  if (
+    turn.state === "failed" &&
+    turn.reasonCode === "function_tool_initial_approval_expired"
+  ) {
+    return FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE;
+  }
+  if (
+    turn.state === "failed" &&
+    turn.reasonCode === "memory_active_generation_vector_space_mismatch"
+  ) {
+    // The closed code is sufficient for recovery guidance. Never echo older
+    // durable reasons that may be generic or contain internal diagnostics.
+    return MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE;
+  }
+  if (
+    turn.state === "failed" &&
+    turn.reasonCode === "computer_operation_approval_expired"
+  ) {
+    // Older durable turns may contain the former generic safe reason. The
+    // exact closed failure code proves only that this operation did not start;
+    // earlier operations in the same Run may still have completed.
+    return COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE;
+  }
+  if (turn.state === "failed" && turn.providerFailureCode !== null) {
+    return providerFailureMessage(turn);
+  }
+  if (turn.state === "failed" && turn.reasonCode === "bound_model_failed") {
+    // A missing code means the linked provider terminal could not be proved or
+    // validated. The durable reason can come from older projections, so never
+    // echo it across the Shell boundary as a substitute diagnostic.
+    return PROVIDER_FAILURE_MESSAGES.provider_failed;
+  }
+  if (turn.outputContentError !== null) {
+    return turn.outputContentError;
+  }
+  if (turn.state === "queued") {
+    return "Queued";
+  }
+  if (turn.state === "running") {
+    return "Working…";
+  }
+  if (turn.state === "cancellation_requested") {
+    return "Stopping when safe…";
+  }
+  if (turn.state === "cancelled") {
+    return "Cancelled";
+  }
+  if (turn.state === "completed") {
+    return "Completed without a readable response.";
+  }
+  return turn.reason;
+}
+
+function providerFailureMessage(turn: AgentSessionTurn): string {
+  const code = turn.providerFailureCode;
+  if (code === null) return PROVIDER_FAILURE_MESSAGES.provider_failed;
+  if (code !== "request_rejected" || turn.attachments.length === 0) {
+    return PROVIDER_FAILURE_MESSAGES[code];
+  }
+  const fileTypes = [
+    ...new Set(turn.attachments.map((attachment) => attachmentTypeLabel(attachment))),
+  ];
+  const typeLabel = fileTypes.length === 1 ? "type" : "types";
+  return (
+    `The model provider rejected this request. The selected profile may not support ` +
+    `the attached file types, sizes, or combination. Attached ${typeLabel}: ` +
+    `${fileTypes.join(", ")}. Remove incompatible ` +
+    "attachments or choose another profile."
+  );
+}
+
+export function sessionRunFacts(
+  turn: AgentSessionTurn,
+): readonly [string, string | null][] {
+  return [
+    ["Job", turn.jobId],
+    ["Run", turn.runId],
+    ["Move", turn.moveId],
+    ["Agent invocation", turn.agentRunInvocationId],
+  ];
+}

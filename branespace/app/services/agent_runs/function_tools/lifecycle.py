@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from threading import get_ident
 
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveIntentEvidence,
     SequentialMoveLifecycleSnapshot,
     SequentialMoveOutcomeUnknown,

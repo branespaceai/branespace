@@ -23,13 +23,13 @@ from branespace.app.services.agent_runs.sequential import (
     prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_results import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
-from branespace.app.services.agent_runs.sequential.execution_command_projection import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.command_projection import (
     project_sequential_execution_start_result,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )

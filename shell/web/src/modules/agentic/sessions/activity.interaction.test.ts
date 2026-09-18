@@ -1,0 +1,537 @@
+import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { describe, test, vi, expect } from "vitest";
+import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, sessionActivity, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
+import type { AgentSessionTurn, AgentSessionView, AgentSessionActivity, AgenticViewOperations } from "../../../contracts/agentic";
+import { waitForAbort, waitFor, queryButton } from "../interactionFixtures/browser.test.fixture";
+describe("Agentic workspace interaction boundary", () => {
+  const { renderAgentic } = createWorkspaceFixture();
+
+
+  test.each([
+    "cancellation_requested", "cancelled", "completed", "failed", "outcome_unknown",
+  ] as const)("replaces complete output snapshots atomically and suppresses them after %s", async (state) => {
+    const completed = completedSessionTurn(["A complete answer preview."], completedSubmission());
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      terminalAt: null,
+    };
+    let emitSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    const streamAgentSession = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(
+      async ({ onSnapshot, onActivity, signal }) => {
+        emitSnapshot = onSnapshot;
+        emitActivity = onActivity;
+        await waitForAbort(signal);
+      },
+    );
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running), streamAgentSession,
+    });
+    await waitFor(() => emitActivity !== undefined);
+    const preview = (sequence: number, blocks: readonly string[]) => emitActivity?.({
+      ...sessionActivity(running.turnId, sequence, ""),
+      kind: "output_text_snapshot", sourceClass: "core", payload: { text_blocks: blocks },
+    });
+    preview(2, ["First complete answer."]);
+    expect(host.querySelector(".agentic-session-live-output")?.textContent).toBe("First complete answer.");
+    preview(3, ["Replacement answer.", "Second block."]);
+    preview(3, ["Duplicate must not replace."]);
+    preview(1, ["Older must not replace."]);
+    emitActivity?.({
+      ...sessionActivity(running.turnId, 4, ""),
+      kind: "output_text_delta", sourceClass: "model", payload: { text: "Late delta." },
+    });
+    expect(host.querySelector(".agentic-session-live-output")?.textContent)
+      .toBe("Replacement answer.\n\nSecond block.");
+    const assistant = host.querySelector<HTMLElement>(".agentic-session-message--assistant");
+    expect(assistant?.dataset.spatialId).toBeUndefined();
+    expect(assistant?.querySelectorAll(".agentic-session-message__actions button")).toHaveLength(0);
+    expect(assistant?.textContent).toContain("Finishing…");
+    emitSnapshot?.(sessionWithTurn(emptySession(), { ...running, revision: 3 }));
+    expect(host.querySelector(".agentic-session-message--assistant small")?.textContent).toBe("Finishing…");
+    const stopped: AgentSessionTurn = {
+      ...running, state, revision: 4,
+      terminalAt: state === "cancellation_requested" ? null : completed.terminalAt,
+      outputMessageId: state === "completed" ? completed.outputMessageId : null,
+      outputTextBlocks: state === "completed" ? ["Canonical final answer."] : [],
+    };
+    emitSnapshot?.(sessionWithTurn(emptySession(), stopped));
+    preview(5, ["Late snapshot must not revive."]);
+    emitSnapshot?.(sessionWithTurn(emptySession(), running));
+    preview(6, ["Stale running state must not revive."]);
+    expect(host.querySelector(".agentic-session-live-output")).toBeNull();
+    expect(host.textContent).not.toContain("Replacement answer.");
+    expect(host.textContent).not.toContain("Finishing…");
+    expect(host.textContent).not.toContain("must not revive");
+    expect(host.querySelector(".agentic-live-output-announcer")?.textContent).toBe("");
+    if (state === "completed") {
+      expect(host.textContent).toContain("Canonical final answer.");
+      expect(host.querySelector<HTMLElement>(".agentic-session-message--assistant")?.dataset.spatialId)
+        .toBe(completed.outputMessageId);
+    }
+  });
+
+  test("applies streamed Core lifecycle snapshots without making the browser own the run", async () => {
+    const completed = completedSessionTurn(
+      ["Keep working while this projection reconnects."],
+      completedSubmission(),
+    );
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    let emitSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    let streamSignal: AbortSignal | undefined;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, onActivity, signal }) => {
+      emitSnapshot = onSnapshot;
+      emitActivity = onActivity;
+      streamSignal = signal;
+      await waitForAbort(signal);
+    });
+    const cancelAgentSessionTurn = vi.fn<
+      NonNullable<AgenticViewOperations["cancelAgentSessionTurn"]>
+    >();
+    const rendered = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running),
+      streamAgentSession,
+      cancelAgentSessionTurn,
+    });
+
+    await waitFor(() => streamAgentSession.mock.calls.length === 1);
+    expect(rendered.host.textContent).toContain("Working…");
+    const runningUser = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-message--user",
+    );
+    const runningAssistant = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-message--assistant",
+    );
+    expect(runningUser?.dataset.spatialId).toBe(running.submittedMessageId);
+    expect(runningAssistant?.dataset.spatialId).toBeUndefined();
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 1,
+      timestamp: "2026-08-23T10:00:00.000Z",
+      kind: "reasoning_summary",
+      sourceClass: "agent",
+      payload: { summary: "Inspecting the bounded request." },
+    });
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 2,
+      timestamp: "2026-08-23T10:00:00.100Z",
+      kind: "tool_started",
+      sourceClass: "tool",
+      payload: {
+        tool_name: "Search",
+        summary: "Searching approved context.",
+        arguments: ["private tool argument"],
+        result: "private tool result",
+        prompt: "private model prompt",
+      },
+    });
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 3,
+      timestamp: "2026-08-23T10:00:00.200Z",
+      kind: "output_text_delta",
+      sourceClass: "model",
+      payload: { text: "A real streamed fragment." },
+    });
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 4,
+      timestamp: "2026-08-23T10:00:00.300Z",
+      kind: "tool_progress",
+      sourceClass: "tool",
+      payload: { tool_name: "Search", summary: "Read 1 result." },
+    });
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 5,
+      timestamp: "2026-08-23T10:00:00.400Z",
+      kind: "tool_progress",
+      sourceClass: "tool",
+      payload: { tool_name: "Search", summary: "Read 2 results." },
+    });
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 3,
+      timestamp: "2026-08-23T10:00:00.200Z",
+      kind: "output_text_delta",
+      sourceClass: "model",
+      payload: { text: "A real streamed fragment." },
+    });
+
+    await waitFor(() =>
+      rendered.host.textContent?.includes("A real streamed fragment."),
+    );
+    expect(rendered.host.textContent).toContain("Inspecting the bounded request.");
+    expect(
+      rendered.host.querySelector('[data-activity-kind="reasoning_summary"]')
+        ?.textContent,
+    ).toContain("Reasoning summaryInspecting the bounded request.");
+    expect(
+      rendered.host.querySelector('[data-activity-kind="tool_started"]')
+        ?.textContent,
+    ).toContain("Search · StartedSearching approved context.");
+    const progress = rendered.host.querySelectorAll(
+      '[data-activity-kind="tool_progress"]',
+    );
+    expect(progress).toHaveLength(2);
+    expect(progress[0]?.textContent).toContain("Search · WorkingRead 1 result.");
+    expect(progress[1]?.textContent).toContain("Search · WorkingRead 2 results.");
+    expect(rendered.host.textContent).not.toContain("private tool argument");
+    expect(rendered.host.textContent).not.toContain("private tool result");
+    expect(rendered.host.textContent).not.toContain("private model prompt");
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 6,
+      timestamp: "2026-08-23T10:00:00.500Z",
+      kind: "output_text_delta",
+      sourceClass: "model",
+      payload: { text: " Another streamed fragment." },
+    });
+    const activeProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    );
+    expect(activeProgress?.open).toBe(true);
+    expect(
+      activeProgress?.querySelector(".agentic-session-turn-state__value")
+        ?.textContent,
+    ).toBe("running");
+    expect(activeProgress?.querySelector("summary")?.textContent).toContain(
+      "4 updates",
+    );
+    expect(
+      activeProgress
+        ?.querySelector(".agentic-session-activity")
+        ?.hasAttribute("aria-live"),
+    ).toBe(false);
+    expect(
+      rendered.host
+        .querySelector(".agentic-session-live-output")
+        ?.hasAttribute("aria-live"),
+    ).toBe(false);
+    const activityAnnouncer = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-status",
+    )!;
+    const outputAnnouncer = rendered.host.querySelector<HTMLElement>(
+      ".agentic-live-output-announcer",
+    )!;
+    expect(activityAnnouncer.textContent).toBe("Read 2 results.");
+    expect(activityAnnouncer.getAttribute("role")).toBe("status");
+    expect(outputAnnouncer.textContent).toBe(" Another streamed fragment.");
+
+    activeProgress!.open = false;
+    activeProgress!.dispatchEvent(new Event("toggle"));
+    const focusedSummary = activeProgress!.querySelector<HTMLElement>("summary")!;
+    focusedSummary.focus();
+    expect(document.activeElement).toBe(focusedSummary);
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 7,
+      timestamp: "2026-08-23T10:00:00.600Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Continuing bounded work." },
+    });
+    const replacedProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    const replacedSummary = replacedProgress.querySelector<HTMLElement>("summary")!;
+    expect(replacedProgress.open).toBe(false);
+    expect(replacedSummary).not.toBe(focusedSummary);
+    expect(document.activeElement).toBe(replacedSummary);
+    expect(activityAnnouncer.textContent).toBe("Continuing bounded work.");
+    expect(activityAnnouncer.textContent).not.toContain("Read 2 results.");
+    expect(outputAnnouncer.textContent).toBe(" Another streamed fragment.");
+
+    const reopenedActiveProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    reopenedActiveProgress.open = true;
+    reopenedActiveProgress.dispatchEvent(new Event("toggle"));
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: running.turnId,
+      sequence: 8,
+      timestamp: "2026-08-23T10:00:00.700Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Preparing the final response." },
+    });
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).toBe("Preparing the final response.");
+    expect(activityAnnouncer.textContent).toBe("Preparing the final response.");
+    expect(
+      rendered.host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      )?.open,
+    ).toBe(true);
+    expect(
+      rendered.host.querySelector<HTMLElement>(
+        ".agentic-session-message--assistant",
+      )?.dataset.spatialId,
+    ).toBeUndefined();
+    expect(
+      rendered.host.textContent?.match(/A real streamed fragment\./g),
+    ).toHaveLength(1);
+    emitSnapshot?.(
+      sessionWithTurn(emptySession(), {
+        ...completed,
+        outputTextBlocks: ["  "],
+      }),
+    );
+    await waitFor(
+      () =>
+        rendered.host.querySelector<HTMLElement>(
+          ".agentic-session-message--assistant",
+        )?.dataset.spatialId === undefined,
+    );
+    emitSnapshot?.(sessionWithTurn(emptySession(), completed));
+
+    await waitFor(() => rendered.host.textContent?.includes("real model output"));
+    expect(rendered.host.textContent).toContain("Inspecting the bounded request.");
+    expect(
+      rendered.host.querySelector(".agentic-live-activity--settled"),
+    ).not.toBeNull();
+    const settledProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    expect(settledProgress.open).toBe(false);
+    expect(
+      settledProgress.querySelector(".agentic-session-turn-state__value")
+        ?.textContent,
+    ).toBe("completed");
+    expect(rendered.host.textContent).not.toContain("A real streamed fragment.");
+    expect(rendered.host.textContent).toContain(
+      "Keep working while this projection reconnects.",
+    );
+    expect(
+      rendered.host.querySelector<HTMLElement>(
+        ".agentic-session-message--assistant",
+      )?.dataset.spatialId,
+    ).toBe(completed.outputMessageId);
+
+    const durableTerminalStatus = rendered.host.querySelector<HTMLElement>(
+      ".agentic-session-status",
+    )?.textContent;
+    emitActivity?.({
+      sessionId: SESSION_ID,
+      turnId: completed.turnId,
+      sequence: 9,
+      timestamp: "2026-08-23T10:00:00.800Z",
+      kind: "status",
+      sourceClass: "agent",
+      payload: { message: "Retained terminal activity." },
+    });
+    expect(rendered.host.textContent).toContain("Retained terminal activity.");
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).toBe(durableTerminalStatus);
+    expect(
+      rendered.host.querySelector<HTMLElement>(".agentic-session-status")
+        ?.textContent,
+    ).not.toBe("Retained terminal activity.");
+    expect(activityAnnouncer.textContent).toBe(durableTerminalStatus);
+    expect(outputAnnouncer.textContent).toBe("");
+
+    const retainedProgress = rendered.host.querySelector<HTMLDetailsElement>(
+      "details.agentic-live-activity",
+    )!;
+    retainedProgress.open = true;
+    retainedProgress.dispatchEvent(new Event("toggle"));
+    emitSnapshot?.(
+      sessionWithTurn(emptySession(), {
+        ...completed,
+        revision: completed.revision + 1,
+      }),
+    );
+    expect(
+      rendered.host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      )?.open,
+    ).toBe(true);
+
+    await rendered.controller.deactivate?.();
+    expect(streamSignal?.aborted).toBe(true);
+    expect(cancelAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("retains the newest 512 distinct safe activity items without rendering private payload fields", async () => {
+    const completed = completedSessionTurn(
+      ["Exercise the bounded activity projection."],
+      completedSubmission(),
+    );
+    const running: AgentSessionTurn = {
+      ...completed,
+      state: "running",
+      revision: 2,
+      outputMessageId: null,
+      outputTextBlocks: [],
+      reasonCode: "dispatch_started",
+      reason: "Core started durable turn execution.",
+      terminalAt: null,
+    };
+    let emitActivity: ((activity: AgentSessionActivity) => void) | undefined;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onActivity, signal }) => {
+      emitActivity = onActivity;
+      await waitForAbort(signal);
+    });
+    const rendered = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), running),
+      streamAgentSession,
+    });
+
+    await waitFor(() => streamAgentSession.mock.calls.length === 1);
+    for (let sequence = 1; sequence <= 512; sequence += 1) {
+      emitActivity?.({
+        sessionId: SESSION_ID,
+        turnId: running.turnId,
+        sequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "status",
+        sourceClass: "agent",
+        payload: {
+          message: `Safe progress ${sequence.toString().padStart(4, "0")}.`,
+          prompt: "private prompt must stay hidden",
+          result: "private result must stay hidden",
+        },
+      });
+    }
+    for (const sequence of [513, 514]) {
+      emitActivity?.({
+        sessionId: SESSION_ID,
+        turnId: running.turnId,
+        sequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "status",
+        sourceClass: "agent",
+        payload: { message: "Repeated but distinct safe update." },
+      });
+    }
+
+    const items = rendered.host.querySelectorAll(
+      ".agentic-session-activity__item",
+    );
+    expect(items).toHaveLength(512);
+    expect(rendered.host.textContent).not.toContain("Safe progress 0001.");
+    expect(rendered.host.textContent).not.toContain("Safe progress 0002.");
+    expect(rendered.host.textContent).toContain("Safe progress 0003.");
+    expect(
+      Array.from(items).filter((item) =>
+        item.textContent?.includes("Repeated but distinct safe update."),
+      ),
+    ).toHaveLength(2);
+    expect(rendered.host.textContent).not.toContain(
+      "private prompt must stay hidden",
+    );
+    expect(rendered.host.textContent).not.toContain(
+      "private result must stay hidden",
+    );
+
+    await rendered.controller.deactivate?.();
+  }, 10_000);
+
+  test("replays retained terminal activity once after load and explicit refresh without polling", async () => {
+    const completed = completedSessionTurn(
+      ["Reload retained process history."],
+      completedSubmission(),
+    );
+    const durable = sessionWithTurn(emptySession(), completed);
+    const getAgentSession = vi.fn(async () => durable);
+    let replaySequence = 0;
+    const streamAgentSession = vi.fn<
+      NonNullable<AgenticViewOperations["streamAgentSession"]>
+    >(async ({ onSnapshot, onActivity }) => {
+      replaySequence += 1;
+      onSnapshot(durable);
+      onActivity?.({
+        sessionId: SESSION_ID,
+        turnId: completed.turnId,
+        sequence: replaySequence,
+        timestamp: "2026-08-23T10:00:00.000Z",
+        kind: "reasoning_summary",
+        sourceClass: "agent",
+        payload: { summary: `Retained process update ${replaySequence}.` },
+      });
+    });
+    vi.useFakeTimers();
+    try {
+      const rendered = renderAgentic({
+        durableSession: durable,
+        getAgentSession,
+        streamAgentSession,
+      });
+      await vi.advanceTimersByTimeAsync(250);
+      const { host, controller } = await rendered;
+      expect(getAgentSession).toHaveBeenCalledTimes(1);
+      expect(streamAgentSession).toHaveBeenCalledTimes(1);
+      expect(streamAgentSession.mock.calls[0]?.[0].activityAfterByTurn).toEqual(
+        {},
+      );
+      expect(host.textContent).toContain("Retained process update 1.");
+      const replayed = host.querySelector<HTMLDetailsElement>(
+        "details.agentic-live-activity",
+      );
+      expect(replayed?.classList.contains("agentic-live-activity--settled")).toBe(
+        true,
+      );
+      expect(replayed?.open).toBe(false);
+      expect(
+        host.querySelector(".agentic-live-output-announcer")?.textContent,
+      ).toBe("");
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(1);
+      expect(streamAgentSession).toHaveBeenCalledTimes(1);
+
+      queryButton(host, "Refresh")?.click();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession.mock.calls[1]?.[0].activityAfterByTurn).toEqual({
+        [completed.turnId]: 1,
+      });
+      expect(host.textContent).toContain("Retained process update 2.");
+      expect(
+        host.querySelector<HTMLDetailsElement>("details.agentic-live-activity")
+          ?.open,
+      ).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(getAgentSession).toHaveBeenCalledTimes(2);
+      expect(streamAgentSession).toHaveBeenCalledTimes(2);
+
+      await controller.deactivate?.();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -338,6 +338,9 @@ def _invoke_presealed_model_embedding(
             authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
         )
 
+    report_failure = embedding_invocation_events.capture_operational_failure(
+        prepared, request.purpose
+    )
     try:
         provider_result = _invoke_typed_model_embedding_provider(
             _replace_runtime(prepared, runtime=current.runtime),
@@ -376,6 +379,7 @@ def _invoke_presealed_model_embedding(
             **terminal,
         )
     except TransactionOutcomeUnknownError:
+        report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
             state="outcome_unknown",
@@ -383,12 +387,14 @@ def _invoke_presealed_model_embedding(
             provider_failure_code=provider_failure_code,
         )
     except Exception:
+        report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
             trace_state=generic_trace_state,
             provider_failure_code=provider_failure_code,
         )
+    report_failure(result_state, provider_failure_code)
     return _bound_result_with_trace(
         prepared=prepared,
         state=result_state,

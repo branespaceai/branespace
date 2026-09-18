@@ -6,6 +6,11 @@ Date: 2026-09-04
 
 Accepted
 
+Amended by ADR-167 on 2026-09-17 for explicit registered recovery delegating
+exact-target work to the existing host-local maintenance owner. The worker facet
+stays private; ordinary Shell traffic and status reads cannot acquire work, and
+existing authority and uncertainty fences remain unchanged.
+
 Accepted on 2026-09-04 after the owner required the accepted relevance routes
 to become restart-safe and fast without turning every Branespace host into a
 backfill client for remote data or giving a plugin ambient database and worker

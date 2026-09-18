@@ -16,11 +16,11 @@ from branespace.app.server.features.agent_runs.sequential_execution_lanes import
 from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_OPERATION_APPROVAL_DECISION_SCHEMA_ID,
 )
-from branespace.app.services.agent_sessions import function_tool_execution as publication
-from branespace.app.services.agent_sessions.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime import function_tool_execution as publication
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalPacket,

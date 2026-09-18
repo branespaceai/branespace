@@ -12,46 +12,46 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    web_computer_operation_approval as web_approval_module,
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval import (
+    web_presenter as web_approval_module,
 )
-from branespace.app.services.agent_runs.sequential.computer_operation_approval import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalOutcomeUnknown,
     SequentialComputerOperationApprovalOwnerIdentity,
 )
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.web_presenter import (
+    SequentialWebComputerOperationApprovalPresenter,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     _SequentialRunWebPresenterContext,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
+    _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpOperationApprovalDecisionCommand,
     SequentialHttpOperationApprovalDecisionState,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
+from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
     _SequentialHttpLiveControlSlot,
 )
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_inspection import (
     SequentialHttpLiveInspectionProbe,
     SQLiteSequentialHttpLiveInspector,
     _mint_sequential_http_live_inspection_probe,
     _owner_aware_snapshot,
 )
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
-    _SequentialAgentRunLiveCancellationControl,
-)
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     SQLiteSequentialInspectionSnapshotReader,
-)
-from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
-    SequentialWebComputerOperationApprovalPresenter,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,

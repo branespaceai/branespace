@@ -5,29 +5,31 @@ from contextlib import closing, contextmanager
 from dataclasses import replace as dataclass_replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import cancellation as cancellation_module
-from branespace.app.services.agent_runs.sequential.cancellation import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+    _exact_cancellation_t1_delegation,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+    SequentialAgentExecutionCurrentnessCustody,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle import (
+    cancellation as cancellation_module,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
     SequentialAgentRunCancellationCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.cancellation_integrity import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation_integrity import (
     SequentialAgentRunCancellationIntegrityFence,
     SequentialCancellationCurrentnessUnavailable,
     SequentialCancellationIntegrityError,
 )
-from branespace.app.services.agent_runs.sequential.currentness import (
-    SequentialAgentExecutionCurrentnessCustody,
-)
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
-    _exact_cancellation_t1_delegation,
-)
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
-    SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
-    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-)
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     _VOCABULARY,
     SQLiteSequentialInspectionSnapshotReader,
 )

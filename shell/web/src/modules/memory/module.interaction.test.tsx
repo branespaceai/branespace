@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { ApiClientError } from "../../bridge/apiClient";
+import { ApiClientError } from "../../bridge/transport/apiClient";
 import type {
   Disposable,
   FrontendModuleContext,

@@ -9,15 +9,19 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential import native_tool_callback
-from branespace.app.services.agent_runs.sequential.native_tool_callback import (
-    SequentialImageDraftCustody,
+from branespace.app.services.agent_runs.sequential.callbacks.native import (
+    callback as native_tool_callback,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.native.callback import (
     SequentialImageGenerationCallback,
     SequentialNativeToolCallbackIdentity,
     SequentialNativeToolCallbackUnavailable,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.native.custody import (
+    SequentialImageDraftCustody,
     SequentialNativeToolEffectCustody,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
 from branespace.app.services.agent_tools import bound_invocations

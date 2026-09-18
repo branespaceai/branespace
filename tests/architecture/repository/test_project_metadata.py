@@ -224,7 +224,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 167)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 168)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -234,7 +234,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `167`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `168`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -780,8 +780,8 @@ class AcceptedBrowserShellBindingAdrTests(unittest.TestCase):
         security = self.normalized(PROJECT_ROOT / ".github" / "SECURITY.md")
 
         self.assertIn("ADR-153 -> ADR-154 -> ADR-162", register)
-        self.assertIn("The next eligible number is `167`", register)
-        self.assertIn("The next eligible number is `167`", legacy)
+        self.assertIn("The next eligible number is `168`", register)
+        self.assertIn("The next eligible number is `168`", legacy)
         self.assertIn("Later renewal needs no old bearer", security)
         self.assertIn("Ordinary open never mints authority", security)
         self.assertIn("does not authenticate an absent Core", security)
@@ -933,8 +933,8 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
 
         self.assertIn("ADR-162 -> ADR-164", register)
         self.assertIn("ADR-008 -> ADR-016 -> ADR-164", register)
-        self.assertIn("The next eligible number is `167`", register)
-        self.assertIn("The next eligible number is `167`", legacy)
+        self.assertIn("The next eligible number is `168`", register)
+        self.assertIn("The next eligible number is `168`", legacy)
         for clause in (
             "only after an authenticated plugin lifecycle command has durably succeeded",
             "request is one-shot and occurs only after durable lifecycle success",

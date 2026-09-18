@@ -163,10 +163,11 @@ def inspect_permission_decision(
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
     )
-    decision = PermissionBroker(
+    decision = decide_registered_permission(
         active_capabilities=runtime_result.active_capabilities,
         grants=grants,
-    ).decide(request)
+        request=request,
+    )
 
     return PermissionDecisionInspectionResult(
         app_home=app_home,
@@ -191,6 +192,11 @@ def inspect_permission_decision(
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
     )
+
+
+def decide_registered_permission(*, active_capabilities, request, grants=()):
+    """Evaluate already composed contracts and grants without discovery or effects."""
+    return PermissionBroker(active_capabilities=active_capabilities, grants=grants).decide(request)
 
 
 def runtime_failure_diagnostics(

@@ -20,28 +20,30 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
     prepare_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.session_challenge_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_consumed_challenge,
 )
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     _selection_payload,
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.submission import submit_function_tool_cli_turn
-from branespace.app.services.agent_sessions.turn_context import (
+from branespace.app.services.agent_sessions.context.turn_context import (
     conversation_context,
     operation_workspace,
+)
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.submission import (
+    submit_function_tool_cli_turn,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (

@@ -7,25 +7,25 @@ from inspect import getsource
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_memory_runtime_handoff as handoff_service,
+from branespace.app.services.agent_runs.sequential.construction.memory import (
+    runtime_handoff as handoff_service,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_prepared_cleanup as prepared_cleanup_service,
+from branespace.app.services.agent_runs.sequential.construction.memory.runtime_handoff import (
+    _open_sequential_response_construction_memory_runtime_handoff,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+from branespace.app.services.agent_runs.sequential.construction.preparation import (
+    cleanup as prepared_cleanup_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.production.cleanup import (
+    _open_sequential_response_construction_prepared_execution_owner,
+)
+from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
     _PREPARATION_GUARD,
     _SequentialAgentRunExecutionCustody,
     _SequentialPreparedExecution,
 )
-from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.bound_preparation import (
     _SequentialBoundMemoryPreparation,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_memory_runtime_handoff import (
-    _open_sequential_response_construction_memory_runtime_handoff,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_production_cleanup import (
-    _open_sequential_response_construction_prepared_execution_owner,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

@@ -24,14 +24,14 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_sessions import function_tool_run_binding as binding
-from branespace.app.services.agent_sessions.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.runtime import function_tool_run_binding as binding
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork

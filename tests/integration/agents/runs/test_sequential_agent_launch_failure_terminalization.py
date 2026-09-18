@@ -12,22 +12,26 @@ from branespace.app.runtime.agent_run_worker import (
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential import currentness_prelaunch
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
-    SEQUENTIAL_EXECUTION_CURRENT,
-)
-from branespace.app.services.agent_runs.sequential.currentness_prelaunch import (
-    capture_sequential_agent_prelaunch_failure_currentness_custody,
-)
-from branespace.app.services.agent_runs.sequential.inspection import SequentialAgentRunInspector
-from branespace.app.services.agent_runs.sequential.launch_failure_terminalization import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.launch_failure import (
     terminalize_sequential_agent_worker_launch_failure,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
-    SQLiteSequentialInspectionSnapshotReader,
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    prelaunch as currentness_prelaunch,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
+    SEQUENTIAL_EXECUTION_CURRENT,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.prelaunch import (
+    capture_sequential_agent_prelaunch_failure_currentness_custody,
+)
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+    SequentialAgentRunInspector,
+)
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+    SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
     SQLiteSequentialRunDelegationStore,

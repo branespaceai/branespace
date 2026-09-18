@@ -12,16 +12,16 @@ from branespace.app.services.agent_runs.core import (
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
+    SequentialHttpOperationApprovalDecisionResult,
+    SequentialHttpOperationApprovalQueryResult,
+)
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
     SequentialRunCompositionOptions,
     SequentialRunCompositionOptionsResult,
     SequentialRunCompositionOptionsState,
     SequentialRunMemoryScopeCandidate,
-)
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
-    SequentialHttpOperationApprovalDecisionResult,
-    SequentialHttpOperationApprovalQueryResult,
 )
 from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     ProfileAwareAgentRunInspectionKind,

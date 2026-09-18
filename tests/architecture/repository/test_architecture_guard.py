@@ -136,7 +136,7 @@ class ArchitectureGuardTests(unittest.TestCase):
             "\n".join(finding.message for finding in report.errors),
         )
 
-    def test_package_fanout_boundaries_are_16_17_32_and_33(self) -> None:
+    def test_legacy_python_fanout_budgets_do_not_waive_strict_directory_limits(self) -> None:
         paths: list[str] = []
         for child_count in (16, 17, 32, 33):
             paths.extend(self.make_package(f"packages/p{child_count}", module_count=child_count))
@@ -156,7 +156,10 @@ class ArchitectureGuardTests(unittest.TestCase):
             for count in (17, 32, 33)
         )
         waived_report = self.evaluate(tuple(paths), exceptions)
-        self.assertFalse(waived_report.errors)
+        self.assertEqual(
+            {(finding.rule, finding.path) for finding in waived_report.errors},
+            {("directory_entries", f"packages/p{count}") for count in (16, 17, 32, 33)},
+        )
         self.assertEqual(
             {
                 finding.path
@@ -200,8 +203,64 @@ class ArchitectureGuardTests(unittest.TestCase):
 
         self.assertEqual(
             {finding.message for finding in report.errors if finding.rule == "package_shape"},
-            {"mixed hub/leaf package is forbidden"},
+            {"legacy Python-package check: mixed hub/leaf package is forbidden"},
         )
+
+    def test_strict_directory_limit_counts_every_owned_file_type_and_dotfile(self) -> None:
+        paths = [self.write_source(f"future/ui/item-{index}.ts") for index in range(13)]
+        paths += [
+            self.write_source("future/ui/settings.json"),
+            self.write_source("future/ui/.keep"),
+        ]
+        accepted = self.evaluate(tuple(paths))
+        self.assertFalse(accepted.errors)
+        self.assertEqual(accepted.packages, ())
+        paths.append(self.write_source("future/ui/icon.svg"))
+        rejected = self.evaluate(tuple(paths))
+        self.assertEqual(
+            [(finding.rule, finding.path) for finding in rejected.errors],
+            [("directory_entries", "future/ui")],
+        )
+        directory = next(item for item in rejected.directories if item.path == "future/ui")
+        self.assertEqual(directory.entry_count, 16)
+        self.assertIn(".keep", directory.files)
+
+    def test_strict_shape_includes_non_python_child_directories(self) -> None:
+        paths = (
+            self.write_source("mixed/__init__.py"),
+            self.write_source("mixed/owner.py"),
+            self.write_source("mixed/browser/view.ts"),
+        )
+        report = self.evaluate(paths)
+        self.assertEqual(report.packages[0].shape, "leaf")
+        self.assertEqual(
+            [(finding.rule, finding.path) for finding in report.errors],
+            [("directory_shape", "mixed")],
+        )
+        directory = next(item for item in report.directories if item.path == "mixed")
+        self.assertEqual(directory.directories, ("browser",))
+        self.assertEqual(directory.entry_count, 3)
+
+    def test_python_conventions_only_waive_mixing_and_still_count_toward_fifteen(self) -> None:
+        paths = [self.write_source("hub/__init__.py"), self.write_source("hub/__main__.py")]
+        paths += [self.write_source(f"hub/child-{index}/schema.json") for index in range(13)]
+        self.assertFalse(self.evaluate(tuple(paths)).errors)
+        paths.append(self.write_source("hub/child-13/schema.json"))
+        report = self.evaluate(tuple(paths))
+        self.assertEqual(
+            [(finding.rule, finding.path) for finding in report.errors],
+            [("directory_entries", "hub")],
+        )
+
+    def test_root_metadata_mixing_remains_visible_until_exact_policy_review(self) -> None:
+        paths = (self.write_source("README.md"), self.write_source("new/tree/manifest.json"))
+        report = self.evaluate(paths)
+        self.assertEqual(
+            [(finding.rule, finding.path) for finding in report.errors],
+            [("directory_shape", ".")],
+        )
+        self.assertEqual({item.path for item in report.directories}, {".", "new", "new/tree"})
+        self.assertIn("require exact policy review", report.errors[0].message)
 
     def test_dunder_main_is_structural_for_shape_but_still_line_checked(self) -> None:
         paths = list(self.make_package("packages/entrypoint"))

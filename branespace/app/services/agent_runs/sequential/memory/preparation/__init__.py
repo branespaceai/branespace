@@ -1,0 +1,1 @@
+"""Sequential memory preparation implementation."""

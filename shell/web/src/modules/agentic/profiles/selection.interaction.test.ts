@@ -1,0 +1,165 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority } from "../../../contracts/agentic";
+import type { SequentialCompositionPresetV5 } from "../../../contracts/onboarding";
+import { RequestScope } from "../lifecycle/requests";
+import { buildWorkspace } from "../workspace/view";
+import { ProfileSelectionController } from "./selection";
+
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  for (const dispose of disposers.splice(0).reverse()) dispose();
+  document.body.replaceChildren();
+});
+
+describe("Profile selection owner", () => {
+  test("queues a preferred profile while inactive and resolves its exact companion on activation", async () => {
+    const setup = fixture();
+    setup.state.active = false;
+    setup.controller.requestRefresh("second");
+    expect(setup.operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
+    setup.state.active = true;
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe("second");
+    expect(setup.controller.selectedProfile?.companion?.presetId).toBe("authority-second");
+    expect(setup.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith({
+      selection: expect.objectContaining({ agentProviderId: "sequential-agent", conversationAuthorityAgentProviderId: "agent", modelProviderId: "provider-second", modelId: "model-second" }),
+      signal: expect.any(AbortSignal),
+    });
+    expect(setup.onLoaded).toHaveBeenCalledOnce();
+  });
+
+  test("a late exact-authority reply cannot replace the newly selected profile's authority", async () => {
+    const oldReply = deferred<ModelOnlyRunAuthority>();
+    const setup = fixture();
+    setup.operations.inspectModelOnlyRunAuthority.mockImplementation(async ({ selection }) =>
+      selection.modelId === "model-first" ? oldReply.promise : authority("model-second"));
+    setup.controller.startRequestedRefresh();
+    await settle(() => setup.operations.inspectModelOnlyRunAuthority.mock.calls.length === 1);
+    const selectSecond = setup.controller.selectProfile("second");
+    await selectSecond;
+    expect(setup.controller.authority?.modelId).toBe("model-second");
+    oldReply.resolve(authority("model-first"));
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.authority?.modelId).toBe("model-second");
+    expect(setup.controller.selectedModelId).toBe("model-second");
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe("second");
+  });
+
+  test("disposal fences a pending catalog and leaves the mounted DOM untouched", async () => {
+    const catalogReply = deferred<Awaited<ReturnType<AgenticViewOperations["listModelOnlyCompositionPresets"]>>>();
+    const setup = fixture();
+    setup.operations.listModelOnlyCompositionPresets.mockReturnValue(catalogReply.promise);
+    setup.controller.startRequestedRefresh();
+    setup.controller.dispose();
+    const html = setup.elements.root.innerHTML;
+    catalogReply.resolve({ defaultPresetId: "authority-first", presets: [companion("first")] });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(setup.operations.listProviderAccountModels).not.toHaveBeenCalled();
+    expect(setup.elements.root.innerHTML).toBe(html);
+    expect(setup.onLoaded).not.toHaveBeenCalled();
+  });
+
+  test("tool readiness is owned and disposed with the selected profile", async () => {
+    const { functionToolOperations, CONVERSATION_TOOL_PROFILE } = await import("../../../../test-support/functionToolConversation");
+    const tools = functionToolOperations();
+    const setup = fixture({ functionTools: tools });
+    setup.operations.listSequentialCompositionPresets.mockResolvedValue({ defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] });
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+    expect(setup.controller.toolProfiles).toBeDefined();
+    expect(setup.controller.toolProfiles?.selection?.presetId).toBe(CONVERSATION_TOOL_PROFILE.presetId);
+    setup.controller.dispose();
+    expect(setup.controller.toolProfiles).toBeUndefined();
+    expect(setup.elements.root.querySelector(".agentic-function-profile")).toBeNull();
+  });
+});
+
+function fixture(overrides: Pick<AgenticViewOperations, "functionTools"> = {}) {
+  const operations = {
+    listModelOnlyCompositionPresets: vi.fn<AgenticViewOperations["listModelOnlyCompositionPresets"]>(async () => ({
+      defaultPresetId: "authority-first", presets: [companion("first"), companion("second")],
+    })),
+    listSequentialCompositionPresets: vi.fn<NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>>(async () => ({
+      defaultPresetId: "first", presets: [sequential("first"), sequential("second")],
+    })),
+    listProviderAccountModels: vi.fn<AgenticViewOperations["listProviderAccountModels"]>(async (providerId) => ({ ...modelCatalog(providerId), models: [] })),
+    listModelOptions: vi.fn<AgenticViewOperations["listModelOptions"]>(async (providerId) => ({ ...modelCatalog(providerId), options: [] })),
+    inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => authority(selection.modelId)),
+    grantModelOnlyRunAuthority: vi.fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>(),
+    revokeModelOnlyRunAuthority: vi.fn<AgenticViewOperations["revokeModelOnlyRunAuthority"]>(),
+    ...overrides,
+  };
+  const scope = new RequestScope(new AbortController().signal);
+  const state = { active: true };
+  const onLoaded = vi.fn();
+  const controller = new ProfileSelectionController({
+    operations,
+    request: (deadline) => scope.request(deadline), isActive: () => state.active,
+    isRunning: () => false, isUncertain: () => false, hasActiveTurn: () => false,
+    attachmentCount: () => 0, abortDefaultsCheck: vi.fn(), onChange: vi.fn(), onLoaded,
+  });
+  const elements = buildWorkspace("profile-owner");
+  document.body.append(elements.root);
+  controller.mount(elements);
+  disposers.push(() => { controller.dispose(); scope.abortAll(); });
+  return { controller, operations, elements, onLoaded, state };
+}
+
+function companion(id: string): ModelOnlyCompositionPreset {
+  return {
+    presetId: `authority-${id}`, displayName: id,
+    agentProviderId: "agent", agentProviderPluginId: "agent-plugin",
+    modelProviderId: `provider-${id}`, modelProviderPluginId: "model-plugin",
+    modelId: `model-${id}`, revision: `authority-revision-${id}`,
+    availability: "available", availabilityReason: null
+  };
+}
+
+function sequential(id: string): SequentialCompositionPresetV5 {
+  return {
+    ...companion(id), presetId: id, agentProviderId: "sequential-agent",
+    family: "agent.run.composition_preset.sequential_trusted_host.v5",
+    executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4",
+    memoryMode: "disabled", memoryPluginId: null, memoryRecallProviderId: null,
+    memoryObserveProviderId: null, memoryScopeId: null,
+    computerSelectionId: `sha256:${"a".repeat(64)}`,
+    imageGenerationProviderId: null, imageGenerationProviderPluginId: null, imageGenerationModelId: null,
+    webSearchProviderId: null, webSearchProviderPluginId: null, webSearchModelId: null
+  };
+}
+
+function authority(modelId: string): ModelOnlyRunAuthority {
+  return {
+    operation: "inspect", state: "active", reason: "active", agentProviderId: "agent",
+    agentProviderPluginId: "agent-plugin", modelProviderId: "provider", modelProviderPluginId: "model-plugin",
+    modelId, providerClass: "cloud_api", dataEgressClass: "external_provider", connectionTypeId: "connection",
+    callerPluginId: "agent-plugin", capabilityName: "model.infer", riskClass: "high",
+    executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4",
+    bindingDigest: `sha256:${"1".repeat(64)}`, requiredGrants: [], conjunctionActive: true,
+    alreadyGranted: false, reactivated: false, grantFound: false, alreadyRevoked: false
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+async function settle(done: () => boolean): Promise<void> {
+  for (let index = 0; index < 100 && !done(); index += 1) await Promise.resolve();
+  expect(done()).toBe(true);
+}
+
+function modelCatalog(providerId: string) {
+  return {
+    state: "unavailable" as const, reason: null, requestedProviderId: providerId,
+    providerId: null, providerPluginId: null, capabilityName: null, providerClass: null,
+    dataEgressClass: null, connectionTypeId: null, providerArtifactDigest: null
+  };
+}

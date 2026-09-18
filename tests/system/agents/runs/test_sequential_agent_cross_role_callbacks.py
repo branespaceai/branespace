@@ -5,10 +5,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.coordinator import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_COMPUTER_EXECUTION_MOVE_TYPE,
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )

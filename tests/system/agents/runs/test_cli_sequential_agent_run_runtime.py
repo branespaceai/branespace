@@ -11,14 +11,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.cli.sequential import sequential_agent_run_runtime as runtime_module
-from branespace.app.services.agent_runs.sequential import (
-    execution_command_projection as projection_module,
+from branespace.app.services.agent_runs.sequential.execution.foreground import (
+    command_projection as projection_module,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     LocalCliSequentialRunInitialOutcome,
     LocalCliSequentialRunInitialReason,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )

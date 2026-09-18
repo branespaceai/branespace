@@ -16,16 +16,16 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     _execute_local_cli_sequential_response_construction,
     _withhold_local_cli_sequential_response_construction_before_source,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_operation as operation_module,
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    operation as operation_module,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_source as source_module,
+from branespace.app.services.agent_runs.sequential.construction.operation import (
+    source as source_module,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_operation import (
+from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
     SequentialResponseConstructionOperationUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_source import (
+from branespace.app.services.agent_runs.sequential.construction.operation.source import (
     SequentialResponseConstructionSourceUnavailable,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator

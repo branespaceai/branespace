@@ -1,4 +1,4 @@
-name: Core regression (unqualified)
+name: Core and Shell regression (unqualified)
 
 on:
   pull_request:
@@ -16,6 +16,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  shell-web:
+    name: Web Shell / Node 24 regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: shell/web
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install the regression Node runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.16.0"
+          package-manager-cache: false
+
+      - name: Install the regression npm version
+        run: npm install --global npm@11.13.0
+
+      - name: Install the exact Shell dependency lock
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck the Shell
+        run: npm run typecheck
+
+      - name: Run Shell interaction regressions
+        run: npm run test:interaction -- --maxWorkers=2
+
   macos-arm64-python314:
     name: macOS arm64 / CPython 3.14 regression
     runs-on: macos-15

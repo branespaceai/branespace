@@ -26,7 +26,7 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _send_operation_result,
     _send_semantic_start,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
     _worker_strategy_request,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import (

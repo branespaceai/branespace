@@ -3,24 +3,24 @@ import {
   redeemShellAuthorityHandoff,
   redeemWebShellPresenterHandoff,
   registerShellSessionReattachment,
-} from "../bridge/shellAuthorityClient";
-import { fetchJson } from "../bridge/apiClient";
-import { parsePluginRuntime } from "../bridge/pluginRuntimeInventoryParser";
+} from "../bridge/authority/shellAuthorityClient";
+import { fetchJson } from "../bridge/transport/apiClient";
+import { parsePluginRuntime } from "../bridge/plugins/pluginRuntimeInventoryParser";
 import {
   BrowserBindingClientError,
   registerBrowserBinding,
   renewBrowserBinding,
-} from "../bridge/browserBindingClient";
+} from "../bridge/authority/browserBindingClient";
 import {
   createBrowserBindingRecovery,
   fullRestartRecoveryNotice,
   type ShellAuthorityRecovery,
-} from "../bridge/browserBindingRecovery";
+} from "../bridge/authority/browserBindingRecovery";
 import {
   createTrustedShellSession,
   type TrustedShellSession,
-} from "../bridge/trustedShellSession";
-import { managedRuntimeSubjectVerified } from "../bridge/managedRuntimeVerification";
+} from "../bridge/authority/trustedShellSession";
+import { managedRuntimeSubjectVerified } from "../bridge/authority/managedRuntimeVerification";
 import type { FullRestartRecoveryNotice } from "../contracts/pluginLifecycle";
 import type { CapturedLaunchFragment } from "./launchFragment";
 import {

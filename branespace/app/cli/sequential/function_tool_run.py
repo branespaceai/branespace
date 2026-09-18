@@ -29,18 +29,20 @@ from branespace.app.runtime.computer_execution_terminal import (
 from branespace.app.services.agent_runs.function_tools.initial_owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.submission import (
+    submit_function_tool_cli_turn,
+)
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     fail_unpublished_function_tool_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.app.services.agent_sessions.submission import submit_function_tool_cli_turn
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
 from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
 from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery

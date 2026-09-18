@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SequentialInspectionStructuralInvalid,
     _move_evidence,
 )

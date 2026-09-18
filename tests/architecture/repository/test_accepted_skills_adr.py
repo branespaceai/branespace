@@ -20,4 +20,4 @@ class AcceptedSkillsAdrTests(unittest.TestCase):
         register = (ADR_DIRECTORY / "README.md").read_text()
         self.assertIn("ADR-165", markdown_section(register, "Current Decision Spine"))
         self.assertNotIn("ADR-165", markdown_section(register, "Proposed Decisions"))
-        self.assertIn("The next eligible number is `167`", register)
+        self.assertIn("The next eligible number is `168`", register)

@@ -1,0 +1,48 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { bindSkillMentions, skillToken } from "./skillMentions";
+import type { SkillDescriptor } from "../../../contracts/skills";
+
+const skill = (plugin: string): SkillDescriptor => ({
+  id: `${plugin}:review`, plugin_id: plugin, plugin_version: "0.1.0", name: "review",
+  description: "Review code", manifest_digest: `sha256:${"a".repeat(64)}`,
+  runtime_artifact_revision: `sha256:${"b".repeat(64)}`,
+});
+
+describe("Skill invocation picker", () => {
+  afterEach(() => document.body.replaceChildren());
+  test("supports both markers and ignores money, paths and quoted code", () => {
+    for (const value of ["/review", "Please $rev", "$local.code:rev", "~~~\n$code\n~~~~\n$rev"]) expect(skillToken(value, value.length)).toBeDefined();
+    for (const value of ["/Users/me", "cost $50", "escaped \\$rev", "`$rev", "```\n$rev", "~~~\n$rev", "````\n```\n$rev", "> $rev"]) {
+      expect(skillToken(value, value.length)).toBeUndefined();
+    }
+  });
+
+  test("Enter selects a skill without submitting the conversation; collisions insert qualified identity", async () => {
+    const goal = document.createElement("textarea"); goal.id = "goal";
+    document.body.append(goal);
+    const controller = new AbortController();
+    const list = vi.fn().mockResolvedValue([skill("local.first"), skill("local.second")]);
+    bindSkillMentions(goal, { list }, controller.signal);
+    const submit = vi.fn(); goal.addEventListener("keydown", submit);
+    goal.focus(); goal.value = "/rev"; goal.setSelectionRange(4, 4);
+    goal.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(2));
+    goal.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(goal.value).toBe("/local.first:review ");
+    expect(submit).not.toHaveBeenCalled();
+    expect(document.querySelector<HTMLElement>('[role="listbox"]')?.hidden).toBe(true);
+    controller.abort();
+  });
+
+  test("refreshes available plugins on focus and inserts a unique short name", async () => {
+    const goal = document.createElement("textarea"); goal.id = "goal"; document.body.append(goal);
+    const controller = new AbortController();
+    const list = vi.fn().mockResolvedValue([skill("local.first")]);
+    bindSkillMentions(goal, { list }, controller.signal);
+    goal.focus(); goal.value = "$rev"; goal.setSelectionRange(4, 4); goal.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(1));
+    goal.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    expect(goal.value).toBe("$review ");
+    controller.abort();
+  });
+});

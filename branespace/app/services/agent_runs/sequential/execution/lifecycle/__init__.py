@@ -1,0 +1,1 @@
+"""Sequential execution lifecycle implementation."""

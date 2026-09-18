@@ -20,22 +20,24 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
-from branespace.app.services.agent_runs.sequential.memory_observation import (
+from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
-from branespace.app.services.agent_sessions import function_tool_execution as execution
-from branespace.app.services.agent_sessions.activity import AgentSessionActivityHub
-from branespace.app.services.agent_sessions.commands import AgentSessionService
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     prepare_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agent_sessions.lifecycle.submission import (
+    submit_function_tool_cli_turn,
+)
+from branespace.app.services.agent_sessions.projections.activity import AgentSessionActivityHub
+from branespace.app.services.agent_sessions.runtime import function_tool_execution as execution
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.app.services.agent_sessions.submission import submit_function_tool_cli_turn
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,

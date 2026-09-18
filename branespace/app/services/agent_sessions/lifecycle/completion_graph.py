@@ -1,0 +1,202 @@
+"""Session completion graph writes inside the caller-owned transaction."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from branespace.app.services.agent_sessions.contracts.errors import (
+    AgentSessionUnavailable,
+)
+from branespace.app.services.artifacts.publication import (
+    record_artifact_graph_in_current_transaction,
+)
+from branespace.kernel.domain.agents.agent_run_artifacts import (
+    AgentRunArtifactDraft,
+)
+from branespace.kernel.domain.agents.session_turns import (
+    CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+    CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+    CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+    CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
+    AgentSessionTurnAttachment,
+    AgentSessionTurnOutputArtifact,
+)
+from branespace.kernel.domain.substrate.branes import (
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.objects import (
+    StoredObject,
+)
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+
+def _attachment_event_payload(
+    attachment: AgentSessionTurnAttachment,
+) -> Mapping[str, Any]:
+    return {
+        "position": attachment.position,
+        "artifact_id": attachment.artifact_id,
+        "artifact_version_id": attachment.artifact_version_id,
+        "content_object_id": attachment.content_object_id,
+        "display_name": attachment.display_name,
+        "media_type": attachment.media_type,
+        "size_bytes": attachment.size_bytes,
+    }
+
+
+def _record_output_artifact_graphs(
+    *,
+    registry: BraneRegistryService,
+    scope,
+    turn_id: str,
+    drafts: tuple[AgentRunArtifactDraft, ...],
+    stored_objects: tuple[StoredObject, ...],
+    actor_id: str | None,
+) -> tuple[AgentSessionTurnOutputArtifact, ...]:
+    if len(drafts) != len(stored_objects):
+        raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
+    published: list[AgentSessionTurnOutputArtifact] = []
+    for draft, stored_object in zip(drafts, stored_objects, strict=True):
+        graph = record_artifact_graph_in_current_transaction(
+            registry=registry,
+            scope=scope,
+            stored_object=stored_object,
+            actor_id=actor_id,
+        )
+        _create_relation(
+            registry,
+            scope,
+            relation_type=CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+            participants=(
+                _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                _participant("artifact", RelationTargetType.BRANE, graph.artifact.id, 2),
+                _participant("version", RelationTargetType.BRANE, graph.version.id, 3),
+            ),
+            actor_id=actor_id,
+        )
+        published.append(
+            AgentSessionTurnOutputArtifact(
+                position=draft.position,
+                artifact_id=graph.artifact.id,
+                artifact_version_id=graph.version.id,
+                content_object_id=stored_object.object_id.value,
+                display_name=draft.display_name,
+                media_type=draft.media_type,
+                size_bytes=stored_object.size_bytes,
+            )
+        )
+    return tuple(published)
+
+
+def _output_artifact_event_payload(
+    artifact: AgentSessionTurnOutputArtifact,
+) -> Mapping[str, Any]:
+    return {
+        "position": artifact.position,
+        "artifact_id": artifact.artifact_id,
+        "artifact_version_id": artifact.artifact_version_id,
+        "content_object_id": artifact.content_object_id,
+        "display_name": artifact.display_name,
+        "media_type": artifact.media_type,
+        "size_bytes": artifact.size_bytes,
+    }
+
+
+def _record_turn_execution_relation(
+    *,
+    registry: BraneRegistryService,
+    scope,
+    turn_id: str,
+    job_id: str,
+    run_id: str,
+    move_id: str,
+    actor_id: str | None,
+) -> None:
+    _create_relation(
+        registry,
+        scope,
+        relation_type=CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+        actor_id=actor_id,
+        participants=(
+            _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+            _participant("job", RelationTargetType.JOB, job_id, 2),
+            _participant("run", RelationTargetType.RUN, run_id, 3),
+            _participant("move", RelationTargetType.MOVE, move_id, 4),
+        ),
+    )
+
+
+def _record_execution_relations(
+    *,
+    registry: BraneRegistryService,
+    scope,
+    turn_id: str,
+    output_message_id: str,
+    job_id: str,
+    run_id: str,
+    move_id: str,
+    actor_id: str | None,
+) -> None:
+    _create_relation(
+        registry,
+        scope,
+        relation_type=CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+        actor_id=actor_id,
+        participants=(
+            _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+            _participant("message", RelationTargetType.BRANE, output_message_id, 2),
+        ),
+    )
+    _record_turn_execution_relation(
+        registry=registry,
+        scope=scope,
+        turn_id=turn_id,
+        job_id=job_id,
+        run_id=run_id,
+        move_id=move_id,
+        actor_id=actor_id,
+    )
+    _create_relation(
+        registry,
+        scope,
+        relation_type=CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
+        actor_id=actor_id,
+        participants=(
+            _participant("message", RelationTargetType.BRANE, output_message_id, 1),
+            _participant("job", RelationTargetType.JOB, job_id, 2),
+            _participant("run", RelationTargetType.RUN, run_id, 3),
+            _participant("move", RelationTargetType.MOVE, move_id, 4),
+        ),
+    )
+
+
+def _create_relation(
+    registry: BraneRegistryService,
+    scope,
+    *,
+    relation_type: str,
+    participants: tuple[RelationParticipant, ...],
+    actor_id: str | None,
+):
+    return registry.create_relation_in_current_transaction(
+        scope=scope,
+        relation_type=relation_type,
+        participants=participants,
+        actor_id=actor_id,
+    )
+
+
+def _participant(
+    role: str,
+    target_type: RelationTargetType,
+    target_id: str,
+    position: int,
+) -> RelationParticipant:
+    return RelationParticipant(
+        role=role,
+        target_type=target_type,
+        target_id=target_id,
+        position=position,
+    )

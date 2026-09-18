@@ -82,34 +82,10 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/bridge/browserBindingClient.ts"
-ceiling = 1369
-owner = "ADR-162/ADR-164"
-reason = "Keep exact v2 registration, bearer-free renewal, Core-generation currentness, proof-gated pairing, inventory, revocation, closed error parsing, signing-input custody, and strict response validation in one browser authority bridge while the first protocol version stabilizes."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
 path = "shell/web/src/bootstrap/browserBindingStore.ts"
 ceiling = 1564
 owner = "ADR-162/ADR-164"
 reason = "Keep one exact IndexedDB custody boundary for non-extractable browser bindings, pending registration, the cross-tab managed-runtime hold including exact absent-source enable/disable identity, atomic full-restart notice retirement, strict codecs, deadlines, and exact acknowledgment while the v2 origin store stabilizes."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/bridge/pluginSystemClient.ts"
-ceiling = 1102
-owner = "ADR-016/ADR-164"
-reason = "Keep bounded plugin source, lifecycle, activation, runtime-result, provider, sidecar, and host-generation inventory parsing in one closed HTTP adapter while the exact runtime reconciliation projection stabilizes."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/bridge/stableShellAuthority.ts"
-ceiling = 1063
-owner = "ADR-162/ADR-164"
-reason = "Keep stable command-facade identity, authority renewal, lifecycle dispatch closure, durable managed-runtime reconciliation, bounded sibling custody recovery, generation verification, recovery notices, and view-preserving lock transitions in one controller while the installed Shell protocol stabilizes."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -163,33 +139,25 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services"
-ceiling = 32
-owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156/ADR-160/ADR-166"
-reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, authority-affine relevance coordination, and dedicated external-authorization effect custody as separate transport-neutral application services. Their distinct authority and lifecycle boundaries do not belong in durable sessions, static connection settings, or generic capability services. Generic contextual feedback composition has a separate owner from relevance interpretation."
+ceiling = 33
+owner = "ADR-140/ADR-147/ADR-148/ADR-150/ADR-151/ADR-153/ADR-156/ADR-160/ADR-166/ADR-167"
+reason = "Keep spatial neighborhoods, native Agent tools, canonical domain records, record neighborhoods, installed-plugin views, authority-affine relevance coordination, and dedicated external-authorization effect custody as separate transport-neutral application services. Their distinct authority and lifecycle boundaries do not belong in durable sessions, static connection settings, or generic capability services. Generic contextual feedback composition has a separate owner from relevance interpretation. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/server/features"
-ceiling = 25
-owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156"
-reason = "Compose spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, host-owned remote-authority ceremony, and authority-affine relevance federation as explicit server features without folding their distinct boundaries into Agent Sessions or generic capability composition."
+ceiling = 26
+owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156/ADR-167"
+reason = "Compose spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, host-owned remote-authority ceremony, and authority-affine relevance federation as explicit server features without folding their distinct boundaries into Agent Sessions or generic capability composition. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/surfaces/http/features"
-ceiling = 26
-owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156/ADR-166"
-reason = "Keep spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, authority-selection ceremony, and relevance query and authorization transport as explicit bounded HTTP features separate from Agent Session, model, and generic capability transports. Contextual feedback inspection and mutation use a bounded local HTTP adapter."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services/agent_runs/sequential"
-ceiling = 186
-owner = "ADR-125/ADR-137/ADR-144/ADR-147/ADR-148/ADR-149"
-reason = "Keep the closed sequential runtime's response construction, transient activity, artifact handoff, native-tool selection and callbacks, Memory child authority, production, recovery, publication, cleanup, and terminal-custody modules explicit while their independently governed state machines stabilize."
+ceiling = 27
+owner = "ADR-140/ADR-149/ADR-150/ADR-151/ADR-153/ADR-154/ADR-156/ADR-166/ADR-167"
+reason = "Keep spatial neighborhoods, Memory management, canonical records, record neighborhoods, installed-plugin views, authority-selection ceremony, and relevance query and authorization transport as explicit bounded HTTP features separate from Agent Session, model, and generic capability transports. Contextual feedback inspection and mutation use a bounded local HTTP adapter. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -211,9 +179,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 31
-owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-160/ADR-161/ADR-162/ADR-166"
-reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, event-backed browser-binding state, and canonical external-authorization registration slots as explicit SQLite adapters rather than widening durable Agent Session or generic message stores. Generic contextual assessment projections and idempotency receipts use their own persistence adapter."
+ceiling = 34
+owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-160/ADR-161/ADR-162/ADR-166/ADR-167"
+reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, event-backed browser-binding state, and canonical external-authorization registration slots as explicit SQLite adapters rather than widening durable Agent Session or generic message stores. Generic contextual assessment projections and idempotency receipts use their own persistence adapter. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -250,7 +218,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/OnboardingWizard.interaction.test.tsx"
+path = "shell/web/src/host/onboarding/OnboardingWizard.interaction.test.tsx"
 ceiling = 1724
 owner = "ADR-133/ADR-146/ADR-147/ADR-148/ADR-164"
 reason = "Keep the first-run local-source gate, standard Agentic foundation, native-tool selection, provider discovery, exact runtime-generation fixtures, restart, progress, and uncertain-write interaction matrix together while the onboarding host stabilizes."
@@ -258,7 +226,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/RegistryManager.tsx"
+path = "shell/web/src/host/system/plugins/RegistryManager.tsx"
 ceiling = 1608
 owner = "ADR-129"
 reason = "Keep registry source inventory, recommendation inspection, bounded add, remove, and update commands, confirmation, refresh, and explicit failure projection in one controller while the registry-management surface stabilizes."
@@ -266,42 +234,10 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/agent_sessions/commands.py"
-ceiling = 3500
-owner = "ADR-134/ADR-136/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-163/ADR-159"
-reason = "Retain the existing canonical message, turn, artifact and cancellation transaction. The constructed path adds a one-use gated-text handoff and content-free provenance in that transaction; operator execution remains in the function-tool construction owner."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/host/ShellCompositionWorkspace.tsx"
-ceiling = 3177
-owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153/ADR-162/ADR-166"
-reason = "Keep durable views and sessions, archived-conversation actions, Memory and installed-module surfaces, record presentations, semantic navigation, spatial handoff, safe-mode command projection, and transient authority lock/resume in the single workspace owner pending a lifecycle-preserving extraction. Message-source readiness and contextual feedback wiring stay in the existing lifecycle owner; feedback controls and persistence are separate modules."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/agentic/agentic.css"
-ceiling = 2603
+path = "shell/web/src/modules/agentic/workspace/agentic.css"
+ceiling = 2558
 owner = "ADR-134/ADR-136/ADR-137/ADR-144/ADR-145/ADR-147/ADR-148"
 reason = "Keep durable transcript, composer, artifact previews, bounded context controls, live tool activity, semantic targets, responsive behavior, and theme rules together until the stabilized Agentic cascade can be split without changing precedence."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/agentic/module.interaction.test.ts"
-ceiling = 8320
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159/ADR-163/ADR-165"
-reason = "Keep owning-view tool selection, receipt and consent interaction regressions with the existing integrated conversation harness. This is test code, not a runtime extension. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/agentic/module.ts"
-ceiling = 5392
-owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159/ADR-165/ADR-166"
-reason = "Wire finite saved tool Profiles into the existing conversation module; consent, Profile controls and receipts remain separate components. No new durable state or generic invoker is owned by the view. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners. Message-source readiness and contextual feedback wiring stay in the existing lifecycle owner; feedback controls and persistence are separate modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -387,9 +323,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/services/models/inference/commands.py"
-ceiling = 1058
-owner = "ADR-136"
-reason = "Keep exact text and contextual model admission, scoped authority, prepared-route revalidation, and provider-contract matching together pending a cohesive inference-command extraction."
+ceiling = 1052
+owner = "ADR-136/ADR-167"
+reason = "Keep exact text and contextual model admission, scoped authority, prepared-route revalidation, and provider-contract matching together pending a cohesive inference-command extraction. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -466,7 +402,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/bridge/agenticClient.test.ts"
+path = "shell/web/src/bridge/agents/agenticClient.test.ts"
 ceiling = 2213
 owner = "ADR-134/ADR-136/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-147/ADR-148"
 reason = "Keep the closed HTTP adapter matrix for sessions, archives, turns, artifacts, bounded context, live and tool activity, provider failures, catalogs, authority, and uncertain acceptance together pending protocol-fixture extraction."
@@ -474,7 +410,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/ShellCompositionWorkspace.interaction.test.tsx"
+path = "shell/web/src/host/workspace/composition/ShellCompositionWorkspace.interaction.test.tsx"
 ceiling = 3633
 owner = "ADR-126/ADR-134/ADR-140/ADR-143/ADR-149/ADR-151/ADR-152/ADR-153/ADR-162"
 reason = "Keep remount, multi-tab and installed-module behavior, archive and Memory surfaces, catalog-fenced record presentation, semantic restoration, safe mode, spatial disposal, and transient authority lock/resume in one workspace interaction matrix pending fixture extraction."
@@ -482,7 +418,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/SystemSurface.interaction.test.tsx"
+path = "shell/web/src/host/system/composition/SystemSurface.interaction.test.tsx"
 ceiling = 3203
 owner = "ADR-129/ADR-135/ADR-149/ADR-153/ADR-154/ADR-162/ADR-163/ADR-164"
 reason = "Keep lifecycle and settings, exact managed-runtime reconnection, no-op coordination, full-restart notice, sibling-hold recovery, authority-restoration refresh, registry updates, Memory and installed-module surfaces, browser-binding management, domain-record authority ceremony, model, embedding, restart-stable Profile mutation, revision conflict, and uncertain outcomes together pending controller-fixture extraction."
@@ -498,7 +434,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/bridge/stableShellAuthority.test.ts"
+path = "shell/web/src/bridge/authority/stableShellAuthority.test.ts"
 ceiling = 1343
 owner = "ADR-162/ADR-164"
 reason = "Keep stable facade identity, lifecycle dispatch closure, authority invalidation and recovery, managed-runtime generation verification, response-loss handling, cross-tab custody, bounded guidance, and durable full-restart notice regressions in one controller matrix pending fixture extraction."
@@ -514,7 +450,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/host/systemProfilesController.ts"
+path = "shell/web/src/host/system/profiles/catalog/systemProfilesController.ts"
 ceiling = 1203
 owner = "ADR-135/ADR-163"
 reason = "Keep the exact model, embedding, and restart-stable sequential Profile discovery, list, create, default, and delete lanes with abort, deadline, and mutation ownership in one Solid controller pending family-preserving extraction."
@@ -522,63 +458,15 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/module.interaction.test.ts"
-ceiling = 3757
-owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155"
-reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, focused-card removal recovery, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction."
+path = "shell/web/src/modules/spatial/workspace/module.interaction.test.ts"
+ceiling = 3826
+owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155/ADR-167"
+reason = "Keep whole-conversation focus and target filtering, ranked message and record pagination, exact lineage retrieval and quarantine, generic source provenance, media and domain-record presentations, installed-view navigation, provider fencing, reduced-motion reader masonry, focused-card removal recovery, renderer fallback, freshness, and ownership in one spatial interaction matrix pending fixture extraction. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/module.ts"
-ceiling = 4304
-owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155/ADR-166"
-reason = "Keep disposable spatial validation, whole-conversation ranked message and record pagination, exact lineage retrieval and invalid-projection quarantine, generic source provenance, full-3D satellite filtering, media and record presentations, installed-view navigation, two-column reader masonry, semantic navigation, WebGL handoff, stable focus recovery, accessibility, and restoration lifecycle together pending lifecycle-preserving extraction. Message-source readiness and contextual feedback wiring stay in the existing lifecycle owner; feedback controls and persistence are separate modules."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/semanticParticleField.test.ts"
-ceiling = 1499
-owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep bounded particle layout, locale-stable opaque identity ordering, live-position access, media and record presentation, collision, freshness, picking, reduced-motion, and disposal conformance beside its renderer component pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/semanticParticleField.ts"
-ceiling = 1834
-owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep bounded satellites, locale-stable opaque identity ordering, live-position access, media and record previews, source-provenance projection, screen-space collision placement, picking, freshness projection, and disposal in one renderer component pending render-pipeline extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/spatialConversation.ts"
-ceiling = 1626
-owner = "ADR-140"
-reason = "Keep card lifecycle, pointer containment, focused-card removal recovery, collision-safe internal record identity, generic source-to-brane helix and sphere layout, measured footprints and live positions, spring camera and zoom motion, controls, and cleanup in one disposable conversation renderer pending motion-preserving extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/spatialConversation.test.ts"
-ceiling = 1331
-owner = "ADR-140"
-reason = "Keep critical settling, card lifecycle and focused-card removal recovery, layout fitting, keyboard and pointer containment, generic source topology, motion, and bounded cleanup regressions beside the disposable conversation renderer pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/threeRenderer.ts"
-ceiling = 1665
-owner = "ADR-140/ADR-151/ADR-152"
-reason = "Keep the shared CSS3D and GPU renderer composition, generic source topology, disjoint source identity, persistent source selection, live connector geometry, hover and keyboard focus coordination, focused-card removal recovery, camera framing, and bounded teardown together pending a render-pipeline extraction that preserves interaction semantics."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/threeRenderer.test.ts"
+path = "shell/web/src/modules/spatial/scene/renderer/threeRenderer.test.ts"
 ceiling = 1665
 owner = "ADR-140/ADR-151/ADR-152"
 reason = "Keep shared CSS3D and GPU composition, generic source topology, source selection and pointer interaction, focused-source removal recovery, live connector geometry, camera framing, acceleration fallback, and teardown regressions beside the renderer pending fixture extraction."
@@ -658,50 +546,10 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/coordinator.py"
-ceiling = 1093
-owner = "ADR-123/ADR-147/ADR-148/ADR-165"
-reason = "Keep the closed sequential coordinator's model, Memory, computer, and native-tool ordering and terminal handoff together while its single ordered state machine stabilizes. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/host_session.py"
-ceiling = 1242
-owner = "ADR-123/ADR-147/ADR-148/ADR-165"
-reason = "Keep one host session's bounded model, Memory, computer, image-generation, and Web-search callbacks, operation ordering, cancellation, freeze, and cleanup semantics together. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/memory_outer_prebinding.py"
-ceiling = 1035
-owner = "ADR-121/ADR-123/ADR-149/ADR-159"
-reason = "Keep Memory outer-route prebinding, scoped authority, provider database admission, currentness, and cleanup together. The function-tool profile retains this owner with its exact tools-model scope and admitted worker facet."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/native_tool_callback.py"
-ceiling = 1012
-owner = "ADR-147/ADR-148"
-reason = "Keep image-generation and Web-search intent, provider invocation, artifact custody, terminal facts, failure mapping, and effect currentness in one closed native-tool callback boundary."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/agent_runs/sequential/preparation.py"
-ceiling = 1100
-owner = "ADR-123/ADR-135/ADR-147/ADR-148"
-reason = "Keep selected sequential composition, exact role bindings, native-tool preparation, currentness, and bounded launch values in one public preparation boundary pending cohesive extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
 path = "branespace/app/services/models/inference/bound_invocations.py"
-ceiling = 1040
-owner = "ADR-136/ADR-148"
-reason = "Keep contextual and text inference preseal, scoped authority, exact provider route, request bounds, response validation, and closed provider-failure mapping in one model invocation boundary."
+ceiling = 1010
+owner = "ADR-136/ADR-148/ADR-167"
+reason = "Keep contextual and text inference preseal, scoped authority, exact provider route, request bounds, response validation, and closed provider-failure mapping in one model invocation boundary. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -795,58 +643,18 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/bridge/agentSessionClient.ts"
-ceiling = 1076
-owner = "ADR-134/ADR-137/ADR-139/ADR-143/ADR-144/ADR-145/ADR-159"
-reason = "Retain the shared exact conversation submission and terminal receipt parser, including contextual function-tool attachments, while preserving old projection shapes."
+path = "shell/web/src/host/system/plugins/SystemPluginsPanel.tsx"
+ceiling = 1189
+owner = "ADR-040/ADR-129/ADR-153/ADR-164/ADR-167"
+reason = "Keep plugin lifecycle inventory, managed runtime-verification retry, registry update discovery, exact install and update confirmation, installed-view metadata, and typed uncertain outcomes in one System panel pending controller extraction. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "shell/web/src/bridge/agenticClient.ts"
-ceiling = 1532
-owner = "ADR-134/ADR-135/ADR-136/ADR-138/ADR-139/ADR-147/ADR-148/ADR-159/ADR-165"
-reason = "Keep strict parsing and bounded requests for Agentic profiles, composition options, history authority, model and native-tool providers, Run preparation, and closed failures in one Shell bridge. The function-tool path adds only factory composition, per-view binding, and disposal; its transport and signing custody remain in separate modules. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/bridge/onboardingClient.ts"
-ceiling = 1145
-owner = "ADR-133/ADR-146/ADR-147/ADR-148/ADR-163"
-reason = "Keep strict onboarding status, generation, provider settings, model, native-tool and restart-stable computer-selection options, apply, readiness, and typed recovery parsing in one Shell bridge while the current schema stabilizes."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/host/SystemPluginsPanel.tsx"
-ceiling = 1178
-owner = "ADR-040/ADR-129/ADR-153/ADR-164"
-reason = "Keep plugin lifecycle inventory, managed runtime-verification retry, registry update discovery, exact install and update confirmation, installed-view metadata, and typed uncertain outcomes in one System panel pending controller extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/agentic/rendering.ts"
-ceiling = 1828
-owner = "ADR-134/ADR-136/ADR-140/ADR-144/ADR-145/ADR-147/ADR-148/ADR-155/ADR-159"
-reason = "Keep bounded transcript, Markdown, contextual-provider attachment failures, artifact and file preview, native-tool activity, output custody, context controls, exact ranked semantic-lineage item selection, and safe DOM rendering in one presentation module pending cohesive renderer extraction. Receipt rendering stays in its own module; this renderer only places its DOM and preserves focus."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/domainRecordPresentationHost.ts"
-ceiling = 1103
-owner = "ADR-152/ADR-153"
-reason = "Keep inert record-presentation validation, typed controls, host-owned CRUD ceremony, sandbox message custody, and installed-view handoff in one bounded presentation host."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "source_file_lines"
-path = "shell/web/src/modules/spatial/spatial.css"
-ceiling = 1468
-owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155/ADR-166"
-reason = "Keep semantic particles, source-to-brane topology surfaces, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift. Message-source readiness and contextual feedback wiring stay in the existing lifecycle owner; feedback controls and persistence are separate modules."
+path = "shell/web/src/modules/spatial/workspace/spatial.css"
+ceiling = 1509
+owner = "ADR-140/ADR-151/ADR-152/ADR-153/ADR-155/ADR-166/ADR-167"
+reason = "Keep semantic particles, source-to-brane topology surfaces, paged two-column reader masonry, aspect-preserving media and record previews, presentation dialogs, installed-view controls, responsive layout, motion, and theme rules together until the spatial cascade can be split without precedence drift. Message-source readiness and contextual feedback wiring stay in the existing lifecycle owner; feedback controls and persistence are separate modules. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -940,9 +748,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/architecture/repository"
-ceiling = 19
-owner = "ADR-163/ADR-165/ADR-166"
-reason = "Keep the accepted restart-stable computer-selection ADR's structural proof beside the repository's existing decision-spine and architecture-policy checks without merging independently governed assertions. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners. Shared feedback ownership has an independent reciprocal ADR check."
+ceiling = 20
+owner = "ADR-163/ADR-165/ADR-166/ADR-167"
+reason = "Keep the accepted restart-stable computer-selection ADR's structural proof beside the repository's existing decision-spine and architecture-policy checks without merging independently governed assertions. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners. Shared feedback ownership has an independent reciprocal ADR check. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -1010,14 +818,6 @@ reason = "Keep exact typed-read authority and finite/remembered approval contrac
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "source_file_lines"
-path = "branespace/app/services/capabilities/invocations/queries.py"
-ceiling = 1016
-owner = "ADR-160"
-reason = "The existing ordinary invocation owner adds exact typed OAuth preparation and delegates selected resource execution to the dedicated OAuth adapter. This preserves one ordinary invocation entry point and avoids copying its contract and policy checks."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/services"
 ceiling = 17
@@ -1039,4 +839,20 @@ path = "branespace/app/services/relevance/preparation.py"
 ceiling = 1029
 owner = "ADR-156/ADR-161/ADR-166"
 reason = "The query coordinator retains nonce, route, grant, generation and response currentness in one state machine. New presentation freshness checks share those same fences; paged material and canonical source validation have separate existing-owner modules."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "source_file_lines"
+path = "branespace/app/server/application/main.py"
+ceiling = 1023
+owner = "ADR-167"
+reason = "Owner approved the existing server composition root plus the bounded operational endpoint wiring on 2026-09-18. Concrete operational behavior remains in dedicated feature/service modules; the global source limit is unchanged."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
+path = "tests/integration"
+ceiling = 18
+owner = "ADR-167"
+reason = "Owner approved the two bounded ADR-167 operational HTTP and recovery integration test packages on 2026-09-18. This preserves independent real-consumer tests without changing global package limits."
 review_by = 2026-10-31

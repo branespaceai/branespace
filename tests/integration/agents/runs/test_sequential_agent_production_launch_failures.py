@@ -11,28 +11,28 @@ import branespace.app.runtime.agent_run_worker as worker_module
 from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerLaunchFailedError,
 )
-from branespace.app.services.agent_runs.sequential import (
-    production_execution_preparation as production,
+from branespace.app.services.agent_runs.sequential.execution.coordinator import (
+    production_preparation as production,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
-    SequentialRunInitialChallengeState,
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
+    SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.inspection import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agent_runs.sequential.memory_observation import (
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
+from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
     SequentialMemoryObservationWrite,
 )
-from branespace.app.services.agent_runs.sequential.memory_observation_adapter import (
+from branespace.app.services.agent_runs.sequential.memory.execution.observation_adapter import (
     SequentialSQLiteMemoryObservationLedger,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
-from branespace.app.services.agent_runs.sequential.terminalization import (
-    SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+    SequentialRunInitialChallengeState,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,

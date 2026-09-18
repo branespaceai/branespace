@@ -25,7 +25,7 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     LocalCliSequentialResponseConstructionCompletion,
     LocalCliSequentialResponseConstructionCompletionState,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
     create_sequential_agent_run_live_cancellation,
 )

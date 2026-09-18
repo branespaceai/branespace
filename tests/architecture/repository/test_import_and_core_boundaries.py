@@ -36,6 +36,69 @@ from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
 class ImportReferenceTests(unittest.TestCase):
+    def test_sqlite_detector_accepts_confirmation_prefixes_and_non_executable_text(self) -> None:
+        for source in (
+            'confirmation_prefix = "SELECT "',
+            'confirmation = f"SELECT {source_id}"',
+            '# import sqlite3\nexample = "connection.execute(statement)"',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(sqlite_boundary_reasons(source), ())
+
+    def test_sqlite_detector_retains_import_literal_and_execution_signals(self) -> None:
+        for source, reason in (
+            ("import os, sqlite3 as database", "sqlite3 import"),
+            ("from sqlite3 import connect as open_database", "sqlite3 import"),
+            ('query = "SELECT 1"', "SQL literal"),
+            ('query = "SELECT * FROM events"', "SQL literal"),
+            ('query = f"SELECT {columns} FROM {table}"', "SQL literal"),
+            ('query = "INSERT INTO events VALUES (?)"', "SQL literal"),
+            ("connection.execute(statement)", "SQLite execution call"),
+            ("connection.execute (statement)", "SQLite execution call"),
+            ("worker.execute(statement)", "SQLite execution call"),
+            ("cursor.executemany(statement, rows)", "SQLite execution call"),
+            ("connection.executescript(script)", "SQLite execution call"),
+        ):
+            with self.subTest(source=source):
+                self.assertIn(reason, sqlite_boundary_reasons(source))
+
+    def test_sqlite_detector_accepts_only_worker_receivers_with_factory_provenance(self) -> None:
+        source = "\n".join(
+            (
+                "from branespace.app.runtime.agent_run_worker import (",
+                "    launch_agent_run_sequential_worker as launch,",
+                ")",
+                "def run():",
+                "    worker = launch(home=home, recipe=recipe)",
+                "    retained = worker",
+                "    return _invoke(worker=retained)",
+                "def _invoke(worker):",
+                "    return worker.execute(semantic_input=semantic, host_callbacks=host)",
+            )
+        )
+        self.assertEqual(sqlite_boundary_reasons(source), ())
+        for changed in (
+            source.replace("worker = launch(home=home, recipe=recipe)", "worker = connect(path)"),
+            source.replace("retained = worker", "retained = worker\n    retained = database"),
+            source + "\n_invoke(connection)",
+            source + "\ncallback = _invoke",
+            source + "\nfrom another_owner import make_connection as launch",
+            source + "\ndef launch(**kwargs):\n    return connection",
+            source.replace("def run():", "def run(launch):"),
+            source.replace("def _invoke(worker):", "def _invoke(worker):\n    worker = connection"),
+            source.replace("branespace.app.runtime.agent_run_worker", "unreviewed.worker"),
+            source.replace(
+                "worker.execute(semantic_input=semantic, host_callbacks=host)",
+                "worker.executemany(statement, rows)",
+            ),
+        ):
+            with self.subTest(source=changed):
+                self.assertIn("SQLite execution call", sqlite_boundary_reasons(changed))
+
+    def test_sqlite_detector_follows_real_function_tool_worker_provenance(self) -> None:
+        coordinator = PACKAGE_ROOT / "app/services/agent_runs/function_tools/coordinator.py"
+        self.assertEqual(sqlite_boundary_reasons(coordinator.read_text(encoding="utf-8")), ())
+
     def test_permission_broker_decide_reference_finds_inline_and_retained_brokers(
         self,
     ) -> None:

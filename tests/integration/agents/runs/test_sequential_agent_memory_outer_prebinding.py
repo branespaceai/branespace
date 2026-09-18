@@ -9,19 +9,19 @@ from threading import RLock
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    memory_generation_fence as generation_fence_module,
-)
-from branespace.app.services.agent_runs.sequential import (
-    memory_outer_prebinding as outer_module,
-)
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+from branespace.app.services.agent_runs.sequential.memory.preparation import (
+    generation_fence as generation_fence_module,
+)
+from branespace.app.services.agent_runs.sequential.memory.preparation import (
+    outer_prebinding as outer_module,
+)
+from branespace.app.services.agent_runs.sequential.memory.preparation.initial_owner import (
     _capture_sequential_memory_prebinding_admission_for_initial_challenge,
 )
-from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
     _AgentRunSequentialMemoryOuterPrebindingUnavailable,
     _begin_sequential_memory_profile_caller_construction_pair,
     _mint_sequential_memory_profile_caller_execution_identity,

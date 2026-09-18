@@ -10,16 +10,16 @@ from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
 
-from branespace.app.services.agent_runs.sequential.lifecycle import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SequentialMoveCallbackResult,
     SequentialMoveEffect,
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.memory_callback import (
+from branespace.app.services.agent_runs.sequential.memory.execution.callback import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
     SequentialADR121MemoryRecallOwner,
     SequentialMemoryRecallCallback,

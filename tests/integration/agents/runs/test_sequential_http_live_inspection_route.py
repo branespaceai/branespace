@@ -9,10 +9,10 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application import main as server_main
-from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
+from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
     _SequentialHttpLiveControlSlot,
 )
-from branespace.app.services.agent_runs.sequential.http_live_inspection import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_inspection import (
     SequentialHttpLiveInspectionProbe,
     _mint_sequential_http_live_inspection_probe,
 )

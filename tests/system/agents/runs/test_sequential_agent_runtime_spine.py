@@ -17,32 +17,32 @@ import tests.support.memory.operation_plans as memory_provider_fixtures
 from branespace.app.runtime.agent_run_worker_semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
 )
-from branespace.app.services.agent_runs.sequential.coordinator import (
-    SequentialAgentRunCoordinator,
-)
-from branespace.app.services.agent_runs.sequential.inspection import (
-    SequentialAgentRunInspector,
-)
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
-    SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
-)
-from branespace.app.services.agent_runs.sequential.memory_callback_contracts import (
-    SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
-    SQLiteSequentialInspectionSnapshotReader,
+from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
+    SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+)
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
 )
-from branespace.app.services.agent_sessions.dtos import (
+from branespace.app.services.agent_runs.sequential.inspection.inspection import (
+    SequentialAgentRunInspector,
+)
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
+from branespace.app.services.agent_runs.sequential.memory.execution.callback_contracts import (
+    SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
+)
+from branespace.app.services.agent_sessions.contracts.dtos import (
     AgentSessionTurnSelectionView,
     AgentSessionTurnView,
 )
-from branespace.app.services.agent_sessions.provider_failures import (
+from branespace.app.services.agent_sessions.projections.provider_failures import (
     read_agent_session_turn_provider_failure_code,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin

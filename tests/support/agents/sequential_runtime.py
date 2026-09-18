@@ -18,14 +18,14 @@ from branespace.app.runtime.agent_run_worker import (
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.app.services.computer_executions.process_gates import (
@@ -117,7 +117,7 @@ from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+    from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
         _SequentialAgentRunExecutionCustody,
     )
 
@@ -607,7 +607,7 @@ def _bound_model(
     *,
     artifact_inputs: tuple[Mapping[str, object], ...] = (),
 ):
-    from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+    from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
         SequentialBoundModelEffectCustody,
     )
 

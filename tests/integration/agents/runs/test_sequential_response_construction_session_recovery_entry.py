@@ -7,26 +7,26 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_consumed_live as consumed_live,
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    cleanup_assembly as cleanup_assembly,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_cleanup_assembly as cleanup_assembly,
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    consumed_live as consumed_live,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_failure_cleanup as failure_cleanup,
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    failure_cleanup as failure_cleanup,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_initialization as session_service,
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    initialization as session_service,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_terminal_projection as terminal_projection,
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    terminal_projection as terminal_projection,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
     _settle_sequential_response_construction_session_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_initialization import (
+from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from branespace.app.services.computer_executions import live_challenge_owners

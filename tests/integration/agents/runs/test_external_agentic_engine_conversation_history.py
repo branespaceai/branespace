@@ -15,10 +15,10 @@ from branespace.app.services.agent_runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers

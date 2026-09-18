@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import hashlib
+import json
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +11,7 @@ from branespace.app.services.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
+from branespace.app.services.operational_failures.fallback import capture_model_invocation
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
@@ -135,6 +138,54 @@ def _request_contains_artifact(payload: object) -> bool:
     if not isinstance(blocks, Sequence) or isinstance(blocks, str | bytes | bytearray):
         return False
     return any(isinstance(block, Mapping) and block.get("type") == "artifact" for block in blocks)
+
+
+def capture_operational_failure(
+    prepared: PreparedCapabilityProviderInvocation,
+    context: ModelInvocationEventContext | None,
+) -> Callable[[str, str | None], None]:
+    """A validated response proves only this admitted model profile is usable."""
+    try:
+        if context is None:
+            return capture_model_invocation(prepared)
+        binding = prepared.operation_binding_context
+        participants = {context.caller_plugin_id} | {
+            item.provider_plugin_id for item in binding.bindings
+        }
+        activations = tuple(
+            sorted(
+                (item.plugin_id, item.manifest_digest, item.runtime_artifact_revision)
+                for item in prepared.runtime_loading_result.activated_manifest_digests
+                if item.plugin_id in participants
+            )
+        )
+        if len(activations) != len(participants):
+            return capture_model_invocation(prepared)
+        metadata = (
+            context.request_schema_id,
+            context.authority_scope_schema_id,
+            context.authority_scope_digest,
+            binding.binding_digest,
+            activations,
+        )
+        digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode()).hexdigest()
+    except Exception:
+        return capture_model_invocation(prepared)
+    return capture_model_invocation(
+        prepared,
+        operation_scope_digest=f"sha256:{digest}",
+        resolvable_diagnostics=frozenset(
+            {
+                "response_invalid",
+                "authentication_failed",
+                "resource_unavailable",
+                "rate_or_quota_limited",
+                "provider_unavailable",
+                "timeout",
+                "transport_failed",
+            }
+        ),
+    )
 
 
 def model_invocation_context_from_prepared(

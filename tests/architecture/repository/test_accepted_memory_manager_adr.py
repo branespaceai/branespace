@@ -57,8 +57,8 @@ class AcceptedMemoryManagerAdrTests(unittest.TestCase):
             "Memory and Brave\nSearch as the two concrete consumers",
             register,
         )
-        self.assertIn("The next eligible number is `167`", register)
-        self.assertIn("The next eligible\nnumber is `167`", legacy)
+        self.assertIn("The next eligible number is `168`", register)
+        self.assertIn("The next eligible\nnumber is `168`", legacy)
 
 
 if __name__ == "__main__":

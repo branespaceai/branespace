@@ -414,6 +414,7 @@ class MountedPluginRuntime:
                     loading_result = self._loading_result
                 self._app_lifecycle_ready_delivery = await deliver_app_lifecycle_ready(
                     loading_result,
+                    home=self._host_identity.app_home,
                     observation_recorder=self._observation_recorder,
                 )
             return self._app_lifecycle_ready_delivery

@@ -155,7 +155,7 @@ def _finalize_sequential_memory_profile_scoped_callers(
 ) -> tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]:
     """Finalize both Memory lanes for one exact sequential execution identity."""
     try:
-        from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
             _AgentRunSequentialMemoryOuterPrebinding,
         )
 

@@ -91,24 +91,27 @@ class _MemoryOperationAuthorityInspectionState(_StrEnum):
     UNAVAILABLE = "unavailable"
 
 
-def _memory_plan_grant_expectations(plan):
-    """Derive immutable-plan expectations once, before snapshot publication."""
+def _memory_plan_grant_expectations(
+    plan: _PreparedMemoryRecallPlan | _PreparedMemoryObservePlan,
+) -> tuple[tuple[_ScopedPermissionGrant, object], ...]:
+    """Derive ordered grant scopes for cold reads and retained metadata alike."""
     if type(plan) not in (_PreparedMemoryRecallPlan, _PreparedMemoryObservePlan):
         raise ValueError
     plan.__post_init__()
-    expectations = []
+    expectations: list[tuple[_ScopedPermissionGrant, object]] = []
     for participant in plan.participants:
-        participant.__post_init__()
-        dependency = participant.selection.dependency
         if type(plan) is _PreparedMemoryRecallPlan:
+            _PreparedMemoryRecallParticipant.__post_init__(participant)
             _resolve_memory_recall_execution_profile(participant=participant)
             expectations.append(_memory_recall_grant_expectation(participant))
-            embedding = dependency.query_embedding
+            embedding = participant.selection.dependency.query_embedding
         else:
+            _PreparedMemoryObserveParticipant.__post_init__(participant)
             profile = _resolve_memory_observe_execution_profile(participant=participant)
             if not profile.persistence_admitted:
                 continue
             expectations.append(_memory_observe_grant_expectation(participant))
+            dependency = participant.selection.dependency
             if dependency.retention_inference is not None:
                 expectations.append(
                     _retention_inference_grant_expectation(dependency.retention_inference)
@@ -149,24 +152,9 @@ def _inspect_memory_observe_plan_authority(
     try:
         if type(plan) is not _PreparedMemoryObservePlan:
             raise ValueError
-        plan.__post_init__()
-        expectations: list[tuple[_ScopedPermissionGrant, object]] = []
-        for participant in plan.participants:
-            _PreparedMemoryObserveParticipant.__post_init__(participant)
-            profile = _resolve_memory_observe_execution_profile(participant=participant)
-            if not profile.persistence_admitted:
-                continue
-            expectations.append(_memory_observe_grant_expectation(participant))
-            dependency = participant.selection.dependency
-            retention = dependency.retention_inference
-            if retention is not None:
-                expectations.append(_retention_inference_grant_expectation(retention))
-            embedding = dependency.document_embedding
-            if embedding is not None:
-                expectations.append(_embedding_grant_expectation(embedding))
         return _inspect_exact_memory_plan_authority(
             app_home=app_home,
-            expectations=tuple(expectations),
+            expectations=_memory_plan_grant_expectations(plan),
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
@@ -182,18 +170,9 @@ def _inspect_memory_recall_plan_authority(
     try:
         if type(plan) is not _PreparedMemoryRecallPlan:
             raise ValueError
-        plan.__post_init__()
-        expectations: list[tuple[_ScopedPermissionGrant, object]] = []
-        for participant in plan.participants:
-            _PreparedMemoryRecallParticipant.__post_init__(participant)
-            _resolve_memory_recall_execution_profile(participant=participant)
-            expectations.append(_memory_recall_grant_expectation(participant))
-            embedding = participant.selection.dependency.query_embedding
-            if embedding is not None:
-                expectations.append(_embedding_grant_expectation(embedding))
         return _inspect_exact_memory_plan_authority(
             app_home=app_home,
-            expectations=tuple(expectations),
+            expectations=_memory_plan_grant_expectations(plan),
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE

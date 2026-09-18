@@ -9,7 +9,7 @@ from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
 
-from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
     prepare_sequential_native_tool,
 )

@@ -6,11 +6,11 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationDurablePreflightResult,
     SequentialHttpCancellationDurablePreflightState,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpCancellationCommand,
     SequentialHttpChallengeCancellationDisposition,
     SequentialHttpChallengeCancellationError,
@@ -23,7 +23,7 @@ from branespace.app.services.agent_runs.sequential.http_challenge_custody import
     SequentialHttpStartCommand,
     SequentialHttpStartPreflight,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
@@ -404,6 +404,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             idempotency_key="cancel-gate-start",
         )
 
+        # Database setup must finish before the bounded live-owner interval.
+        tmpdir = self.enterContext(tempfile.TemporaryDirectory())
+        coordinator = SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir))
         with ThreadPoolExecutor(max_workers=1) as pool:
             start = pool.submit(
                 manager.start_run,
@@ -426,23 +429,21 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 verified_authority_scope="app_home:/tmp/brane",
                 idempotency_key="cancel-gate-second",
             )
-            with tempfile.TemporaryDirectory() as tmpdir:
-                coordinator = SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir))
-                fresh_first = _reserve_cancellation(
-                    first.idempotency_input,
-                    key="cancel-gate-first",
-                    coordinator=coordinator,
-                )
-                duplicate_first = _reserve_cancellation(
-                    first.idempotency_input,
-                    key="cancel-gate-first",
-                    coordinator=coordinator,
-                )
-                fresh_second = _reserve_cancellation(
-                    second.idempotency_input,
-                    key="cancel-gate-second",
-                    coordinator=coordinator,
-                )
+            fresh_first = _reserve_cancellation(
+                first.idempotency_input,
+                key="cancel-gate-first",
+                coordinator=coordinator,
+            )
+            duplicate_first = _reserve_cancellation(
+                first.idempotency_input,
+                key="cancel-gate-first",
+                coordinator=coordinator,
+            )
+            fresh_second = _reserve_cancellation(
+                second.idempotency_input,
+                key="cancel-gate-second",
+                coordinator=coordinator,
+            )
 
             for evidence in (duplicate_first, fresh_second):
                 with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:

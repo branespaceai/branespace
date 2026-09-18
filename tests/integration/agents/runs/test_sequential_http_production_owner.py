@@ -8,8 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.agent_runs.sequential import http_production_owner as owner_module
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+    _bind_sequential_agent_activity_sink,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeAbandonReason,
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
@@ -18,29 +20,29 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpInitialApprovalCommand,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
+from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
+from branespace.app.services.agent_runs.sequential.http.owner import (
+    production_owner as owner_module,
+)
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     ProductionSequentialHttpChallengeOwner,
     ProductionSequentialHttpChallengeOwnerFactory,
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.initial_currentness import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.currentness import (
     SequentialRunConsumedLiveCustody,
 )
-from branespace.app.services.agent_runs.sequential.preparation_results import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
     LocalHttpSequentialRunPreparationResult,
     PreparedLocalHttpSequentialRun,
-)
-from branespace.app.services.agent_runs.sequential.transient_activity import (
-    _bind_sequential_agent_activity_sink,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,

@@ -20,7 +20,7 @@ from branespace.app.services.agent_runs.function_tools.currentness import (
 from branespace.app.services.agent_runs.function_tools.initial_owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
 from branespace.app.services.agent_tools.function_tool_admission import (

@@ -1,0 +1,674 @@
+# Codebase quality remediation — 2026-09-18
+
+R&D implementation record for the owner-authorized follow-up to
+[the audit](codebase-quality-audit-2026-09-18.md). This is not architecture
+authority, release qualification, or a claim that all repository debt is gone.
+
+The first-pass record below is retained as history. The continuation section
+records the subsequent debt reductions and current verification results.
+
+## Behavior and verification repairs
+
+- Restored explicit Python test-inventory assignments without changing the live
+  exclusion or reducing regression coverage. Inventory checks now run separately
+  from the structural-debt assertion, and validate the actual inventory instead
+  of duplicating its frozen counts/hashes in another file.
+- Repaired SQL architecture detection using syntax and bounded provenance for
+  the existing non-database worker. Real database imports, SQL and unproven
+  execution receivers remain detected. Reviewed missing application catalog
+  entries against their existing ownership.
+- Model failure identity now includes owner-admitted operation semantics and
+  binding facts. Query/document embedding, different model profiles and changed
+  runtime bindings cannot clear one another's failures. Generic and unclassified
+  failures remain invocation-specific. Version-one episode history is retained;
+  new narrow successes do not rewrite or resolve it. Unknown outcomes and
+  revision fences are preserved.
+- Startup now observes retained remote MCP dispatches without canonical
+  settlement. The store validates bounded indexed pages; publication rechecks
+  under the write transaction. Partial reconciliation withholds status. Startup
+  neither dispatches nor settles the tool, and status/history reads remain
+  read-only.
+- The disposable recovery rehearsal exposed a further real-data defect: both
+  canonical relevance-source readers return `(corpus_revision, event_sequence)`,
+  but the recovery fence compared that pair with an integer revision. Recovery
+  now extracts and validates the corpus revision. Two tests reproduced the
+  failure without mocking that reader; successful promotion resolves the exact
+  episode, while a later canonical write invalidates the proof.
+- Added a separate Shell CI job for the committed dependency lock, typechecking
+  and all interaction tests, with Node 24.16.0 and npm 11.13.0. Its setup action is
+  pinned to the verified [v6.4.0 commit](https://github.com/actions/setup-node/commit/48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e).
+  No artifact is published and the job does not depend on the Python job.
+- Repaired stale Shell tests against actual current behavior: shared semantic
+  styles, grouped CSS selectors/repeated media queries, the profile-only
+  composer, particle loader, saved Run defaults, renderer readiness and browser
+  disconnection copy. Timing, permission-call and semantic-color assertions
+  remain. The closed command-surface assertion moved from the oversized
+  bootstrap suite to the existing session-bridge suite that owns that contract.
+
+## Ownership repairs
+
+Memory now derives immutable grant expectations in one place for cold and
+retained paths. Exact plan/participant validation, ordering, persistence
+admission, fresh grant reads, and snapshot custody/currentness remain unchanged.
+
+Agent Session history materialization receives explicit caller-owned brane,
+relation and object stores. The caller retains authority, candidate acquisition,
+transaction ownership and event publication. The package is organized into
+contracts, context, lifecycle, runtime and projections; its public package
+exports remain available.
+
+Agentic now gives artifact content and presentation their own view-local
+lifetime. The existing typed reader supplies content; cache limits, coalescing,
+timeouts, cancellation, URL release, PDF work, stale-result fences and modal
+focus remain coordinated. Profile selection and turn authority stay in the
+workspace. The former flat directory is a five-directory hub with at most 13
+entries in any leaf.
+
+Spatial now owns disposable media admission/decoding separately from renderer
+and layout state. Eligibility, ranking, exact-target freshness and canonical
+read authority stay with their prior owners. Its four responsibility leaves
+have at most 15 entries. Agentic and Spatial caches remain separate because
+their lifetimes and release rules differ.
+
+Installed views have one lifecycle owner for catalog reads, exact-release
+consent, mount identity, suspension and disposal. Tab focus/order, URL state and
+durable Session mutation stay in the workspace. Six related files now live in
+`host/pluginViews`; delayed mounts cannot revive closed or replaced views.
+
+Sequential HTTP admission and release now share one specific, typed, slotted
+state owner, including a single lock. The concrete lane and its direct bases
+remain; its MRO gains the state owner before `object`. The three existing
+preflight ceilings use one constant of 16. Admission/release logic and seal
+identity remain unchanged; 60 `attr-defined` suppressions were removed. A
+measured cancellation-test race was corrected by preparing its database before
+starting its ten-second worker, without increasing that timeout.
+
+## Structural policy and remaining debt
+
+The existing checker now measures every Git-owned directory entry, including
+non-Python files, dotfiles and implicit child directories, against the skill's
+15-entry rule. Python convention files count toward width and only excuse
+mixing. Old Python-package budgets retain their old meaning and do not silently
+waive these broader checks. The measurement reuses existing tooling; no new
+dependency, policy exclusion or blanket grandfathering was introduced.
+
+Strict checking remains red for legacy width/mixing, stale exception budgets
+and oversized files. Root metadata and other potentially legitimate layout
+conventions remain visible for exact policy review. The new check must not be
+described as repository-wide conformance. Existing migration bytes and public
+contract identities were not reorganized to satisfy counters.
+
+The ledger retains **131 entries**. Moved paths were remapped and seven existing
+ceilings were lowered; none were raised and no exception was added by this
+remediation. The original dirty feature's approved entries are preserved.
+
+| Affected owner | Before | After | Remaining limit |
+| --- | ---: | ---: | --- |
+| Session lifecycle commands | 3,507 lines | 3,159 lines | Still oversized; bounded history is now a 418-line owner. |
+| Agentic workspace module | 5,664 lines | 4,756 lines | Still oversized; artifact content/presentation has explicit lifetime owners. |
+| Spatial workspace module | 4,308 lines | 3,674 lines | Still oversized; media admission/decoding is separate. |
+| Shell workspace | 3,187 lines | 2,918 lines | Still oversized; installed-view lifecycle is separate. |
+| Directories over 15 entries | 66 | 63 | Session, Agentic and Spatial now have cohesive hubs/leaves. |
+| Mixed directories, excluding Python convention modules | 14 | 14 | Includes unclassified metadata/layout conventions. |
+| Sources over 1,000 physical lines | 103 | 103 | No claim of repository-wide compliance. |
+
+The final native check reports 159 findings across 575 owned directories:
+63 strict width, 14 strict shape, 37 stale-ledger, 16 legacy package-width,
+three legacy package-shape and 26 source-limit findings. Findings can overlap
+on a path. The new strict checks add previously invisible findings, so this
+total is not directly comparable to the audit's 92-error legacy report.
+
+Further cohesive work is still required in the large controllers and
+interaction suites, the 187-entry sequential directory, and the broad Shell
+host/bridge directories. Session import relocation also expanded an already
+oversized server composition file from 1,458 to 1,472 physical lines; its
+ceiling was not increased. Structural green status requires additional
+remediation and exact review of legitimate conventions, not another budget
+refresh. The conservative status-unavailable marker and wider relevance-owner
+coupling noted in the audit also remain follow-up work.
+
+## Verification record
+
+Focused checks already completed:
+
+| Scope | Evidence |
+| --- | --- |
+| SQL/import/catalog fixes | 26 architecture tests passed. |
+| Strict directory checker | 20 synthetic guard tests passed; real repository check correctly reports remaining debt. |
+| Model failure scope | 13 fallback tests, six existing model regressions and three capability regressions passed. |
+| MCP restart | Nine restart cases and nine status cases passed across two focused runs. Indexed query plan checked; no full-history scan/sort in the examined plan. |
+| Relevance recovery | Two real-source cases failed before the tuple fix; all 13 relevance cases passed afterward in 21.221 seconds. |
+| Memory | Five derivation/revocation cases and three authority/custody checks passed. |
+| Session ownership | Five limit/layout/dependency checks, eight lifecycle/history cases, 50 completion/activity/presenter cases and three real function-tool-context cases passed. Relocation and extraction were also compared at AST level. |
+| Sequential lane | 23 idempotency/admission/release/settlement cases passed in 190.240 seconds; cold imports, concrete bases, slots and single-lock assertions passed. |
+| Original Shell baseline | 1,734 passed and 14 failed; one failure was sandbox-denied loopback listening, separately rerun successfully. The remaining stale tests were corrected before relying on them for extraction evidence. |
+| Shell baseline repairs | 114 bootstrap/workspace/system tests passed; 30 CSS-contract tests and eight related interaction cases passed. |
+| Command-surface ownership | 37 bridge/bootstrap tests passed after moving the unchanged closed allowlist assertion. |
+| Agentic extraction | 346 relocated Agentic/theme/bootstrap cases passed; final artifact package passed 39 cases. |
+| Spatial extraction | 189 cases passed across all 13 Spatial test files, including three focused media-owner cases. |
+| Installed views | 60 lifecycle/controller/workspace cases passed, including nine new lifecycle regressions. |
+| Shell architecture checks | 35 invocation/control/reference tests passed; unauthorized transport/permission fixtures remain rejected. |
+| Final combined Shell | All 1,779 tests across 128 files passed in 37.73 seconds; TypeScript checking passed. The isolated Vite proxy test needed permitted loopback listening. |
+| Final Python inventory | 9,976 tests across 1,077 modules; manifest validation and three inventory-policy tests passed. Categories, live exclusion and support assignments were preserved. |
+| Final architecture regression | All 71 import, detector, guard, application-layout and HTTP-hygiene tests passed in 37.165 seconds. This tests the checks and boundaries, not global structural compliance. |
+| Final Python style | Ruff and formatting checks passed for all 117 Python files changed or introduced since the audit snapshot. |
+| CI configuration | YAML parsed; Shell job independence checked; existing unqualified-artifact workflow test passed. Hosted Actions have not been executed. |
+| Final scope | Diff/whitespace and report-link checks passed. All 216 inventoried migration, plugin-contract, ADR and selected root/dependency configuration files remained byte-identical to the audit baseline. |
+
+These overlapping runs are listed by purpose and must not be summed as a count
+of distinct tests. No exhaustive Python regression, release
+qualification, dependent-repository repin or canonical artifact generation was
+used as a debugging loop. Running user services and the testing home were not
+operated on.
+
+Source-path changes need a Core restart and browser refresh for testing. This
+pass does not restart the user's processes or migrate their active home.
+
+### Disposable integrated rehearsal
+
+A fresh home on owned ports 18774/15173 exercised production operational status
+components, HTTP operational and Session routes, command-authority verification,
+mounted fixture-plugin currentness and canonical SQLite event/projection stores.
+Two actual domain-record creation commands supplied revision `(2, 17)`; the
+canonical revision helper was not patched.
+
+- A controlled maintenance failure appeared as **Alternate · 1** in the browser.
+  Three status/history reads left the event count at 20 and worker dispatches
+  at zero. Continue closed the status dialog.
+- Both an HTTP-created and a browser-created chat completed while Alternate
+  remained active, with durable output and canonical Run/Move records.
+- After loading the correction, clicking the production **Retry indexing**
+  control showed pending, then completion and **Normal**. The exact generation
+  was promoted with two deterministic worker requests (apply/finalize).
+- Another backend restart on the same home retained identical three-event
+  failure history and both full chat projections, including output and Run/Move
+  identities. Event count stayed **89 → 89** and new worker dispatches stayed
+  **zero**. Browser refresh retained Normal without a repeated notification.
+
+The created browser tab and only owned fixture servers were closed; neither
+test port retained a listener. The model, indexing worker, grants, route planner
+and source-facet metadata used explicit deterministic fixtures. This does not
+verify real-provider indexing content, full Shell launcher/bootstrap,
+Agentic/Spatial browser presentation, plugin disabling or full navigation.
+Those limits remain separate from the passing Shell interaction suite.
+
+Temporary harness and diagnostics are at
+`/var/folders/wk/6xxrr_7n3d9523zqxkz9trdr0000gn/T/branespace-operational-remediation.b1f59hqt`.
+The meaningful outcomes and limits are retained here because temporary output
+is not durable release evidence.
+
+### Challenge review
+
+Focused independent reviews and coordinating source inspection examined
+scope equivalence, old failure history, uncertain dispatches, transaction
+fences, authority freshness, exact lane identity, late callbacks and cleanup.
+AST comparisons checked moved logic rather than assuming that passing mocks
+proved equivalence. This caught the artifact context-cancellation lifetime and
+the real canonical revision mismatch; both were corrected and verified. No
+further material regression was found in the reviewed slices. Whole-product
+correctness and zero regression risk are not established by these checks.
+
+### Reproducible final commands
+
+Run from the repository root:
+
+```sh
+npm --prefix shell/web run typecheck
+npm --prefix shell/web run test:interaction -- --maxWorkers=2
+.venv/bin/python -B tools/test_tiers.py validate
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_architecture_guard \
+  tests.architecture.application.test_service_and_cli_layout_boundaries \
+  tests.architecture.http.test_surface_hygiene -q
+.venv/bin/python -B -m unittest \
+  tests.integration.operational_failures.test_relevance -v
+.venv/bin/python -B -m unittest \
+  tests.integration.agents.runs.test_sequential_http_challenge_idempotency_gates \
+  tests.integration.agents.runs.test_sequential_response_construction_http_lane \
+  tests.integration.agents.runs.test_sequential_response_construction_http_challenge_release_custody \
+  tests.integration.agents.runs.test_sequential_response_construction_http_terminal_settlement -v
+.venv/bin/python -B tools/architecture_guard.py --check
+git diff --check
+```
+
+All listed product/fixture checks passed. The native structural command is
+expected to fail on the remaining debt described above. Final temporary logs
+use `/tmp/branespace-quality-final-*`,
+`/tmp/branespace-remediation-final-*` and
+`/tmp/branespace-final-recovery-tier-*`; these are disposable R&D diagnostics,
+not canonical release evidence.
+
+
+## Continuation: remaining structural debt
+
+This owner-authorized continuation stays in R&D. Its baseline is the completed
+first pass above: 103 oversized sources, 63 overfull directories, 14 mixed
+directories, and 131 exception entries. Earlier uncommitted feature and audit
+work was preserved. This is a decomposition of existing owners, not a new
+kernel abstraction or an architecture decision.
+
+### Completed ownership changes
+
+| Owner | Continuation baseline | Current source size |
+| --- | ---: | ---: |
+| Session lifecycle commands | 3,159 lines | 761 lines |
+| Agentic workspace module | 4,756 lines | 675 lines |
+| Agentic rendering module | 1,765 lines | Removed; presentation resides with profiles, Sessions, semantic items and feedback. |
+| Shell workspace | 2,918 lines | 980 lines; largest extracted owner is 827 lines. |
+| Spatial workspace module | 3,674 lines | 684 lines |
+| Agentic bridge client | 1,536 lines | 780 lines |
+| Session bridge client | 1,112 lines | 586 lines |
+| Onboarding bridge client | 1,171 lines | 526 lines |
+| Plugin System bridge client | 1,102 lines | 76 lines; response projections remain in their own owners. |
+
+Session commands retain the public service interface while delegating explicit
+operations to lifecycle, context and projection owners. Transaction boundaries,
+claim/currentness checks, cancellation, deletion ordering and uncertain outcomes
+are preserved. No service bag, inheritance layer or new kernel service was
+introduced.
+
+Agentic now composes view-local owners for session reads and activity, profile
+selection, turn submission, artifact actions, semantic publication and request
+lifetimes. Extracted presentation functions live beside the corresponding
+state owner. A reproduced late artifact import after composer disposal now
+releases its preview allocation without publishing stale UI; the durable import
+is not retried. All Agentic production TypeScript files are below 1,000 lines.
+
+The Shell workspace separates durable Session mutation, navigation, corpus
+observation and presentation from its composition entry. Deferred callbacks keep
+the original initialization and disposal order. Formatting remains conventional
+and readable rather than compressing statements to meet the line limit.
+
+Spatial separates neighborhood reads/pagination, perspective and reader layout,
+card construction, renderer projections and validation from view composition.
+New tests exercise stale reads, late renderer resolution, disposal and context
+loss. Rendering algorithms and host-mediated record authority are unchanged.
+
+The bridge's 91 formerly flat modules now occupy 15 responsibility groups, with
+function-tool subgroups for profiles, authority and execution. Pure response
+projection code was extracted from four oversized clients. Network dispatch,
+retained attempts and authority remain in the existing clients; class identities
+and public exports are preserved. There are no old-path forwarding modules.
+
+Sequential's 186 implementation modules now form seven owner groups with 28
+leaves: callbacks, memory, preparation, execution, inspection, HTTP and
+construction. All 37 directories have at most 12 entries and no mixed layout.
+The 44 public root exports are unchanged. Internal imports and test patch paths
+were retargeted; worker protocol payloads remain canonical data, not serialized
+Python module identities. Two existing dictionary-lookup lint findings were
+corrected after verifying ordinary immutable-dictionary semantics.
+
+The existing operational-status server composition now uses the same package
+shape as its sibling features, preserving the public endpoint import. An
+orphaned unit test moved to its existing agent-tool owner, and a historical Shell
+memo moved under development documentation. Their contents are unchanged.
+
+### Boundary checks and challenge review
+
+The broader verification exposed previously stale architecture catalogs as
+well as paths changed by this continuation. Repairs admit only the reviewed
+current owners and exact terms or syntax. Prohibitions on SDKs, dynamic loading,
+model defaults, direct model routes and transport authority remain executable.
+The Spatial authority guard now covers the entire production subtree, with
+negative fixtures in each extracted owner group. ShellRoot's harmless
+`relevanceAuthorizations` property is no longer mistaken for an HTTP header;
+actual header construction remains prohibited.
+
+Independent reviews examined Session transaction and cancellation semantics,
+workspace initialization/disposal and uncertain mutation handling, and Spatial
+stale-result/renderer lifetimes. Agentic review caught and corrected spatial
+wiring and the artifact cleanup race before the combined suite. No material
+regression remained in the reviewed paths. Passing checks cannot establish zero
+regression risk across the whole product.
+
+Source comparisons included 392 sequential source snapshots with equivalent
+logic/import bindings after path normalization, 22 moved Session operation
+bodies, 19 Session delegate argument maps, 47 unchanged Agentic bridge
+declarations, 157 other bridge declarations, 75 Agentic presentation declarations
+and 42 Spatial helper bodies. Agentic's three deliberate lifecycle/composition
+adaptations are separately recorded and tested. The subsequent two dictionary
+lookup fixes are intentional and outside the pure-move comparison.
+
+### Continuation verification
+
+| Scope | Observed result |
+| --- | --- |
+| Complete Shell | 1,815 tests in 137 files passed in 39.19 seconds; TypeScript checking passed. Includes the disposable Vite proxy fixture. |
+| Session lifecycle | 13 integration cases passed in 222.215 seconds; 53 unit/history/schema cases passed in 10.879 seconds. |
+| Sequential execution | 36 execution/custody/release/worker cases passed in 331.429 seconds; two CLI/cross-process cases passed in 22.309 seconds; the dictionary-lookup correction passed its focused preparation case. |
+| Workspace | 60 existing integration cases and eight observer/broker cases passed, including three new regressions. |
+| Spatial | 193 cases in 15 files passed; independent review reran four lifecycle cases. |
+| Agentic | 361 focused cases passed before the complete Shell run. |
+| Root Shell/connection guards | 45 tests passed, including transport rejection in all extracted Spatial owners and SDK/loader rejection in the exact catalog runtime comparison owner. |
+| Final combined boundary regression | 192 tests passed in 53.341 seconds across import/application, plugin/runtime, computer, inference, Shell, connection, domain-record and detector/structural-check scopes. |
+| Python inventory | 9,982 tests across 1,077 modules validated; three inventory/partition/import-policy tests passed. Exactly six architecture test IDs were added; tier categories, live exclusion and support assignments were preserved. |
+| Final Python style | Ruff and formatting checks passed for all 468 Python files changed or introduced since the continuation baseline. |
+| Placement changes | 13 relocated profile-snapshot cases and three operational-status cases passed. |
+| Protected scope | All 241 baseline files covering migrations, plugin contracts/catalog, ADRs and selected root/dependency configuration remained byte-identical. |
+
+These runs overlap and are not a count of unique tests. Source moves require a
+Core restart and browser refresh before testing the running development setup.
+No user process or active testing home was restarted or changed by this work.
+
+### Current structural result and next debt
+
+| Measurement | Continuation baseline | Current |
+| --- | ---: | ---: |
+| Sources over 1,000 physical lines | 103 | 94 |
+| Directories over 15 entries | 63 | 61 |
+| Mixed directories | 14 | 10 |
+| Recorded exception entries | 131 | 120 |
+
+No newly oversized source file was introduced. Eleven exact exceptions were
+retired and eight paths were remapped. No retained
+ceiling, owner, reason or review date changed; no exception was added. The
+sequential width exception and resolved source exceptions are gone. Retained
+bridge exceptions that already had stale ceilings still report their debt.
+
+The native checker remains red: 147 findings across 640 owned directories,
+comprising 61 strict width, 10 strict shape, 34 stale-ledger, 16 legacy package
+width, one legacy package shape and 25 source-limit findings. Findings overlap;
+94 oversized files includes those with approved recorded exceptions. The
+remaining failures were not converted into a passing result with exclusions.
+
+Next cohesive work includes the broad Shell host directory, large interaction
+suites, remaining renderer/record presentation owners, and the four oversized
+sequential owners. The remaining metadata, migration, public-contract and ADR
+layout questions need their own exact review; immutable bytes and public
+identities must not be reorganized merely to satisfy a counter. The earlier
+operational status-unavailable marker and relevance-owner coupling also remain
+open. This continuation does not claim repository-wide structural compliance.
+
+### Fresh disposable rehearsal after decomposition
+
+A new disposable home on owned ports 18774/15173 repeated the production status
+and HTTP Session workflow against the final product sources. Two canonical
+record-create commands produced revision `(2, 17)`. Three initial status/history
+reads preserved 20 events and zero indexing dispatches.
+
+While the browser displayed Alternate with one failure, both an HTTP-created and
+a browser-created chat completed with durable output and canonical Run/Move
+identities. The production retry control showed pending, then completion and
+Normal. Recovery promoted the exact owner with two worker requests and retained
+the observed/request/result history. After a backend restart on the same home,
+that history and both full chat projections were identical, the event count
+remained 89, and worker/chat dispatch counts were zero. Browser refresh retained
+Normal without a repeated recovery notification.
+
+The browser tab and only the fixture's owned server processes were closed;
+listener checks confirmed both ports were free. This used production status
+components, HTTP endpoints and SQLite, with deterministic model, indexing,
+grants and planning fixtures. Its small chat harness does not verify full
+composed Agentic/Spatial UI, launcher/bootstrap, real-provider indexing, plugin
+disabling or complete navigation. Those are explicit limits, separate from the
+passing interaction suite.
+
+Temporary harness and diagnostics:
+`/private/tmp/branespace-spatial-final-rehearsal.l0t6izbn`.
+No exhaustive Python suite, release qualification, repin, release artifact,
+commit or push was performed.
+
+### Reproducible continuation checks
+
+Run from the repository root:
+
+```sh
+npm --prefix shell/web run typecheck
+npm --prefix shell/web run test:interaction -- --maxWorkers=2
+.venv/bin/python -B tools/test_tiers.py validate
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.application.test_service_and_cli_layout_boundaries \
+  tests.architecture.plugins.test_runtime_activation_boundaries \
+  tests.architecture.computer.test_mounted_and_direct_execution_architecture \
+  tests.architecture.models.inference.test_provider_runtime_architecture \
+  tests.architecture.models.inference.test_trusted_local_architecture \
+  tests.architecture.shell.test_control_boundaries \
+  tests.architecture.shell.test_invocation_boundaries \
+  tests.architecture.shell.test_display_client_boundaries \
+  tests.architecture.connections.test_connection_lifecycle_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs \
+  tests.architecture.repository.test_architecture_guard \
+  tests.architecture.repository.test_reference_guard_patterns -q
+.venv/bin/python -B tools/architecture_guard.py --check
+git diff --check
+```
+
+The native structural command intentionally still reports the remaining debt;
+its failure is distinct from the passing 192 boundary/regression tests. Final
+scope and whitespace checks passed. Continuation diagnostics and baseline maps
+are under `/tmp/branespace-quality-next-1789690272`; Session and sequential
+focused-command records are also under `/private/tmp/branespace-session-decomposition`
+and `/tmp/branespace-sequential-regroup`. These are disposable R&D diagnostics,
+not canonical qualification evidence.
+
+
+## Further continuation: runtime, Shell owners and test isolation
+
+This third owner-authorized pass remains R&D. Its frozen baseline is the previous
+continuation above: 94 oversized sources, 61 overfull directories, 10 mixed
+directories and 120 exception entries. Existing uncommitted work was preserved.
+
+### Corrected a real execution defect
+
+Two real coordinator scenarios failed before the structural edits: contributed
+Memory Recall followed by model inference, and cancellation while the model
+effect was in flight. Both providers completed, but the host failed before
+recording terminal facts. Selective exception tracing showed the same cause:
+`_validated_provider_response` required the original typed request, but
+`SequentialModelMoveFacts` omitted that argument. The resulting `TypeError`
+correctly left the operation uncertain rather than guessing a terminal result.
+
+The three-line fix retains the already-constructed typed request and passes that
+exact object to response validation. It does not rebuild the request, repeat the
+provider, change authority, weaken validation or settle prior unknown attempts.
+Both original system scenarios now pass with their original provider-call and
+canonical completion/cancellation assertions. Four existing focused cases also
+pass, covering actual success, known failure without retry, unknown effects
+without guessed terminal facts or retry, and request-specific structured response
+bounds and trace identity. The original failing disposable homes were retained
+for evidence and not repaired or replayed.
+
+### Completed decompositions
+
+The browser-binding client now delegates strict wire-value/JSON/error validation
+to one boundary-local owner; signing, key clearing, renewal and session custody
+remain in the client. Stable command identity and operation-shape checks now have
+a separate owner from authority renewal and managed-runtime reconciliation.
+All 88 declarations preserve their original bodies. Exported error classes have
+one definition and retain identity through the existing public imports.
+
+Sequential host callback admission, frame delivery and uncertainty state now
+have one concrete owner under the **same existing host lock**. The host retains
+role-specific effects, content, lifecycle and cancellation coordination. Freeze
+proof validation checks exact owner type, lock, Run, thread and predicate
+identity. The FunctionTool proof branch is unchanged. Memory callback/observation
+composition and sealed initial-plan construction also have distinct owners.
+Native image-byte/effect custody moves as complete existing classes; dispatch,
+Move facts and public class identities remain intact. All four previously
+oversized sequential files now meet the source limit without compressed formatting.
+
+The Shell host becomes an eight-directory hub with cohesive application, UI,
+onboarding, permission, system, workspace, installed-view and operational owners.
+Its largest leaf has 12 entries. All 119 host TypeScript files, including the
+already-separated workspace owners, match the frozen bodies and ASTs after
+normalizing only relative module paths. No forwarding files remain at old paths.
+
+The 9,259-line Agentic interaction suite becomes 21 behavior suites, each at most
+706 lines, with seven shared fixture modules. Every one of the 129 test call
+bodies is byte-identical, 42 helper bodies preserve every syntax token, and all
+171 expanded full test names remain. The split exposed a leaked
+`IntersectionObserver` stub; relevant tests now install it explicitly and restore
+globals afterward. Normal and shuffled file/test-order runs both pass, so suites
+no longer depend on that accidental earlier test.
+
+The Spatial renderer, conversation camera, particle field and domain-record
+presentation host now each meet the source limit. Scene code is grouped by
+renderer, conversation, semantics and geometry. Extracted owners hold concrete
+card/event lifetimes, GPU resource disposal, exact camera arithmetic, particle
+relations, reader placement, texture drawing and inert declared-field rendering.
+Camera scheduling and authority remain with their existing owners. No generic
+state container or forwarding barrel was introduced.
+
+All 193 original Spatial cases remain, with one added GPU cleanup regression.
+The split initially omitted two parameterized canvas-failure cases; the combined
+count caught this, and their exact original block was restored. Comparison now
+includes complete curried test expressions. All 194 cases pass at extraction
+freeze. Independent review checked lifecycle, callback disposal, shared camera
+references and first-error cleanup. A further 2,560 numerical comparisons match
+exactly. These checks complement, rather than replace, the behavioral tests.
+
+Shared Agentic and Spatial test fixtures use explicit `*.test.fixture.ts` names, preserving
+the architecture guards' existing distinction between production and test code.
+A new composition test parses TypeScript dependencies and rejects production
+imports of test suites or fixtures, including static imports, re-exports,
+literal dynamic imports and type-only imports. It uses the existing TypeScript
+dependency and configuration; no production dependency or guard waiver was added.
+
+Independent differential review also reproduced a pre-existing focus defect in
+both frozen and extracted conversation code. `hasPrimary` treated a missing
+record as primary because `undefined !== false`; renderer focus returned early
+before trying a satellite's particle position. The correction requires the
+record to exist. New regressions failed before that correction and pass afterward,
+covering primary/source/missing classification and actual satellite camera framing
+with the real conversation/particle owners and a substituted GPU backend. This is
+an explicit behavior fix, separate from extraction-equivalence claims.
+
+The generic-domain vocabulary guard now scans entire conversation and semantics
+owners, including their extracted implementations, and asserts every configured
+root exists. Its forbidden vocabulary and test exclusions are unchanged. Final
+review found and closed this coverage gap rather than retaining checks only on
+the former entry files. The existing guard passes; no Python test identity changed.
+
+### Third-pass structural accounting
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Sources over 1,000 physical lines | 94 | 81 |
+| Directories over 15 immediate entries | 61 | 60 |
+| Mixed directories, excluding established convention files | 10 | 9 |
+| Exception ledger entries | 120 | 107 |
+
+Thirteen resolved source exceptions were removed. Seven retained entries received
+exact owner-path changes only; ceilings, reasons and review dates are unchanged.
+The native structural check still fails on remaining repository debt, including
+pre-existing stale exception budgets. It reports 60 strict directory-width, nine
+strict directory-shape, 34 ledger, 16 legacy package-width, one legacy package-shape
+and 25 unexcepted source-length errors. Counts overlap and are not a count of
+independent defects. No new exception or increased ceiling was introduced.
+
+The Python inventory is 9,983 tests in 1,077 modules: one added host freeze-proof
+regression. Tier assignments, support patterns and the single live-test exclusion
+are unchanged. Validation and all three inventory-policy tests pass.
+
+### Remaining operational design debt
+
+A read-only investigation reconfirmed the conservative status-unavailable
+marker. A failed prior-observation read can create it even when no new fact was
+lost; a later successful audit and restart cannot clear an empty marker because
+it carries no source, identity or epoch proof. Clearing existing markers would
+also have to exclude concurrent reporting loss. No automatic clearing was added.
+Unavailable status fences operational actions while ordinary workspace activity
+can continue. Prospective handling of safely recognized transient lookup failures
+needs a separate, narrow failure taxonomy and regression evidence.
+
+The original audit's MCP startup gap is already closed by the first pass's
+reconciliation. Arbitrary lost model/lifecycle observations still have no
+universal replay proof. Relevance recovery also retains supported ownership debt:
+the operational adapter reaches private planner/currentness/database-session
+state. A later correction should keep failure identity in the adapter and put
+source selection and typed recovery-proof operations in the existing relevance
+owner, preserving final source/promotion validation in the same writer
+transaction. This pass leaves those semantics unchanged.
+
+### Third-pass verification and limits
+
+| Check | Result |
+| --- | --- |
+| Complete Shell interaction suite, bounded to two workers | 1,820 tests in 164 files pass, 48.24 s |
+| Complete Shell TypeScript check | Pass |
+| Vite production build to a disposable output directory | Pass; no canonical artifact replaced |
+| Architecture/import/CLI/HTTP/Shell/connection/ADR/tooling checks | 192 tests pass, 56.171 s |
+| Expanded generic-domain vocabulary guard after final path coverage correction | Pass |
+| Sequential host, preparation, coordinator, Memory, cancellation and shared FunctionTool freeze consumers | 48 focused checks pass |
+| Native callback/custody consumers | All 16 existing cases pass before and after |
+| Original model-fact failure scenarios and adversarial validator cases | Two original scenarios plus four focused cases pass |
+| Agentic suite preservation and isolation | All 171 cases pass normally and with shuffled files/tests, seed 74921 |
+| Spatial extraction before explicit focus correction | All 194 cases pass, including 193 originals |
+| Spatial focus correction | Both new regressions fail before the fix; 41 affected cases pass after |
+| Explicit fixture classification and production dependency guard | 50 focused cases pass; complete Shell suite also passes |
+| Python inventory and policy | Validation and three policy tests pass |
+| Changed Python files | Ruff lint and format checks pass for all 24 |
+| Final diff | Whitespace and scope checks pass |
+
+The final bounded Shell run also passes the host workspace polling case that
+failed under the earlier default-parallel baseline and initial after-run. Its
+assertions and timeout were not weakened. TypeScript's installed package lacks
+`typescript.js.map`, producing a non-fatal Vite source-map warning while loading
+the new syntax-aware dependency test. This does not affect test execution.
+The production build also reports bundles over its existing 500 kB warning
+threshold; no chunk warning limit or bundling policy was changed.
+The dependency guard covers statically resolvable literal imports; arbitrary
+computed module names remain outside its scope.
+
+A fresh disposable recovery/session rehearsal also passes. A real pre-dispatch
+indexing failure produces Alternate; status/history reads cause no durable writes
+or worker dispatch. Two sessions complete with canonical Run/Move evidence while
+Alternate persists. Browser retry shows pending recovery, then Normal; the exact
+owner promotes. Restart preserves full failure history, both session projections
+and all 89 events, with zero recovery or chat redispatch. Owned processes and the
+created browser tab were closed; user homes and running services were untouched.
+
+This rehearsal uses real SQLite/event/projection stores, endpoint authority,
+session routes, maintenance/recovery owners and production operational-status
+components. It uses endpoint-only ASGI composition, deterministic local
+model/indexing/grant fixtures and a simple chat form. It does **not** qualify full
+Shell navigation, composed Agentic/Spatial rendering, real indexing content,
+remote providers, real GPU behavior or the disable-plugin flow. The separate
+focus test substitutes only browser drawing/GPU support and verifies actual
+camera movement and target visibility; it is not a real compositor trial.
+
+The third-pass fingerprint review preserves all 241 protected ADR, migration,
+plugin-source/contract and dependency-configuration files. No new runtime
+framework or dependency was introduced. The remaining operational marker and
+relevance-owner issues above remain explicit follow-up debt. No exhaustive Python
+suite, release qualification, dependent-repository repin, canonical release
+artifact, commit or push was performed.
+
+Reproducible aggregate commands (from the repository root, except the final
+build command shown with its working directory):
+
+```sh
+npm --prefix shell/web run test:interaction -- --maxWorkers=2
+npm --prefix shell/web run typecheck
+.venv/bin/python -B tools/test_tiers.py validate
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.application.test_service_and_cli_layout_boundaries \
+  tests.architecture.plugins.test_runtime_activation_boundaries \
+  tests.architecture.computer.test_mounted_and_direct_execution_architecture \
+  tests.architecture.models.inference.test_provider_runtime_architecture \
+  tests.architecture.models.inference.test_trusted_local_architecture \
+  tests.architecture.shell.test_control_boundaries \
+  tests.architecture.shell.test_invocation_boundaries \
+  tests.architecture.shell.test_display_client_boundaries \
+  tests.architecture.connections.test_connection_lifecycle_boundaries \
+  tests.architecture.repository.test_accepted_plugin_domain_record_adrs \
+  tests.architecture.repository.test_architecture_guard \
+  tests.architecture.repository.test_reference_guard_patterns -q
+.venv/bin/python -B tools/architecture_guard.py --check
+git diff --check
+# Working directory: shell/web; disposable build output only.
+node node_modules/vite/bin/vite.js build \
+  --outDir /tmp/branespace-quality-third-1789720167/shell-build
+```
+
+Exact focused commands, baseline failures, source/owner maps, equality checks,
+final metrics and logs are retained under
+`/tmp/branespace-quality-third-1789720167`. The native-callback evidence is under
+`/tmp/branespace-native-callback-split`; test-split evidence is under
+`/private/tmp/branespace-agentic-test-split`. The fresh browser/HTTP rehearsal,
+including its exact fixture limits and restart comparisons, is under
+`/private/tmp/branespace-third-recovery-rehearsal.4f8ki32q`. These are disposable R&D
+diagnostics, not canonical release evidence.

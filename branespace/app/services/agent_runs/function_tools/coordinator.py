@@ -43,39 +43,39 @@ from branespace.app.services.agent_runs.function_tools.typed_tools import (
     prepare_typed_tool_executor,
     typed_tool_review,
 )
-from branespace.app.services.agent_runs.sequential.cancellation import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
+)
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelCallbackIdentity,
+)
+from branespace.app.services.agent_runs.sequential.execution.coordinator.results import (
+    SequentialAgentRunExecutionResult,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
+    _mint_sequential_computer_currentness_from_prepared_resource,
+)
+from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+    _require_sequential_agent_activity_sink,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SequentialCancellationResult,
 )
-from branespace.app.services.agent_runs.sequential.computer_operation_approval_presenter import (
-    LocalSequentialComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agent_runs.sequential.coordinator_results import (
-    SequentialAgentRunExecutionResult,
-)
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
-    _mint_sequential_computer_currentness_from_prepared_resource,
-)
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
     _compose_sequential_agent_run_cancellation,
     _mint_sequential_agent_live_cancellation_control,
 )
-from branespace.app.services.agent_runs.sequential.memory_observation import (
-    SequentialMemoryObservationResult,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
-    SequentialAgentModelCallbackIdentity,
-)
-from branespace.app.services.agent_runs.sequential.terminal_integrity import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.integrity import (
     SequentialAgentRunTerminalIntegrityFence,
     _mint_clean_sequential_worker_termination_proof,
     _mint_known_sequential_worker_termination_proof,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
 )
-from branespace.app.services.agent_runs.sequential.transient_activity import (
-    _require_sequential_agent_activity_sink,
+from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
+    SequentialMemoryObservationResult,
 )
 from branespace.app.services.agent_tools.function_tool_admission import (
     FunctionToolLeafScope,

@@ -25,10 +25,7 @@ from branespace.app.services.agent_runs.core import (
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
 )
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
-    SequentialRunMemoryScopeCandidate,
-)
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengePreparationResult,
     SequentialHttpChallengeShutdownEvidence,
     SequentialHttpOperationApprovalDecisionResult,
@@ -36,13 +33,16 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     SequentialHttpOperationApprovalQueryResult,
     SequentialHttpOperationApprovalQueryState,
 )
-from branespace.app.services.agent_runs.sequential.http_command_projections import (
+from branespace.app.services.agent_runs.sequential.http.commands.projections import (
     sequential_http_unavailable_result,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
+    SequentialRunMemoryScopeCandidate,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.preparation_results import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
 )
 from branespace.app.services.computer_executions.process_gates import (

@@ -1,0 +1,319 @@
+"""Safe observations at existing host-owned plugin exception boundaries.
+
+These adapters only consume normalized outcomes. They neither catch provider
+execution themselves nor copy arguments, return data, or exception diagnostics.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
+from functools import wraps
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from branespace.kernel.domain.capabilities.provider_failures import (
+    CAPABILITY_PROVIDER_FAILURE_CODES,
+)
+from branespace.kernel.domain.governance.commands import (
+    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.operational_failures import (
+    FailureEvidence,
+    FailureObservation,
+    OperationalFailure,
+)
+
+
+def _key(kind: str, *parts: str) -> str:
+    digest = hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+    return f"{kind}:{digest}"
+
+
+def _unavailable(home: Path) -> None:
+    # A failed reporter must preserve the original operation result, including
+    # when the store cannot even persist its own unavailable marker.
+    with suppress(Exception):
+        from .commands import mark_reporting_unavailable
+
+        mark_reporting_unavailable(home)
+
+
+def _read(home: Path, problem_key: str) -> OperationalFailure | None:
+    try:
+        from .commands import read_active_failure
+
+        return read_active_failure(home, problem_key)
+    except Exception:
+        _unavailable(home)
+        return None
+
+
+def _observe(home: Path, observation: FailureObservation) -> None:
+    try:
+        from .commands import record_observation
+
+        record_observation(home, observation)
+    except Exception:
+        _unavailable(home)
+
+
+def _resolve(
+    home: Path,
+    prior: OperationalFailure | None,
+    evidence: tuple[FailureEvidence, ...],
+) -> None:
+    if prior is None or prior.observation.outcome == "outcome_unknown":
+        return
+    try:
+        from .commands import resolve_observation
+
+        resolve_observation(home, prior.failure_id, prior.revision, evidence)
+    except Exception:
+        _unavailable(home)
+
+
+def capture_model_invocation(
+    prepared: Any,
+    *,
+    operation_scope_digest: str | None = None,
+    resolvable_diagnostics: frozenset[str] = frozenset(),
+) -> Callable[[str, str | None], None]:
+    """Capture a revision before execution; only the typed owner reports its result."""
+    home = None
+    try:
+        home = prepared.preparation.app_home
+        return _capture_invocation(
+            home,
+            prepared.request_envelope,
+            operation_scope_digest=operation_scope_digest,
+            resolvable_diagnostics=resolvable_diagnostics,
+        )
+    except Exception:
+        if home is not None:
+            _unavailable(home)
+        return _ignore_invocation
+
+
+def _ignore_invocation(state: str, code: str | None = None) -> None:
+    pass
+
+
+def _capture_invocation(
+    home: Path | None,
+    request: Any,
+    connection_type_id: str | None = None,
+    *,
+    invalid_response_is_unknown: bool = False,
+    operation_scope_digest: str | None = None,
+    resolvable_diagnostics: frozenset[str] = frozenset(),
+) -> Callable[[str, str | None], None]:
+    if home is None or request.command_origin == (
+        INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN
+    ):
+        return _ignore_invocation
+    try:
+        if operation_scope_digest is not None and (
+            type(operation_scope_digest) is not str
+            or not operation_scope_digest.startswith("sha256:")
+            or len(operation_scope_digest) != 71
+            or any(character not in "0123456789abcdef" for character in operation_scope_digest[7:])
+        ):
+            raise ValueError("invalid admitted operation scope")
+        if type(resolvable_diagnostics) is not frozenset or not resolvable_diagnostics <= (
+            CAPABILITY_PROVIDER_FAILURE_CODES | {"response_invalid"}
+        ):
+            raise ValueError("invalid resolution diagnostics")
+        # V1 omitted operation semantics. Never look up or resolve those broad
+        # episodes from this narrower evidence; their IDs and history remain intact.
+        scope = _key(
+            "capability-scope-v2",
+            request.caller_plugin_id,
+            request.selected_provider_plugin_id,
+            request.selected_provider_id,
+            request.selected_capability_name,
+            connection_type_id or "none",
+            operation_scope_digest or request.invocation_id,
+        )
+        problem_key = _key("capability-v2", scope)
+        prior = _read(home, problem_key) if operation_scope_digest is not None else None
+    except Exception:
+        _unavailable(home)
+        return _ignore_invocation
+
+    def report(state: str, code: str | None = None) -> None:
+        try:
+            evidence = (
+                FailureEvidence(
+                    RelationTargetType.OBJECT,
+                    f"capability-invocation:{request.invocation_id}",
+                ),
+            )
+            if state == "succeeded":
+                if prior is not None and prior.diagnostic_code in resolvable_diagnostics:
+                    _resolve(home, prior, evidence)
+            elif state in (
+                "provider_failed",
+                "response_invalid",
+                "outcome_unknown",
+                "provider_outcome_unknown",
+                "handler_missing",
+            ):
+                unknown = state in ("outcome_unknown", "provider_outcome_unknown") or (
+                    state == "response_invalid" and invalid_response_is_unknown
+                )
+                if code not in CAPABILITY_PROVIDER_FAILURE_CODES:
+                    code = {
+                        "response_invalid": "response_invalid",
+                        "handler_missing": "plugin_unavailable",
+                    }.get(state, "operation_failed")
+                _observe(
+                    home,
+                    FailureObservation(
+                        problem_key=(
+                            _key("capability-unknown", request.invocation_id)
+                            if unknown
+                            else (
+                                problem_key
+                                if operation_scope_digest is None or code in resolvable_diagnostics
+                                else _key("capability-v2-unclassified", request.invocation_id)
+                            )
+                        ),
+                        plugin_id=request.selected_provider_plugin_id,
+                        operation=request.selected_capability_name,
+                        scope_id=scope,
+                        diagnostic_code=code,
+                        evidence=evidence,
+                        outcome="outcome_unknown" if unknown else "failed",
+                    ),
+                )
+        except Exception:
+            _unavailable(home)
+
+    return report
+
+
+def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any]:
+    """Observe normalized generic results; typed model owners observe after validation."""
+
+    @wraps(invoke)
+    def observed(*args: Any, **kwargs: Any) -> Any:
+        request = kwargs["request_envelope"]
+        if request.selected_capability_name in ("model.infer", "model.embed"):
+            return invoke(*args, **kwargs)
+        report = _capture_invocation(
+            kwargs["preparation"].app_home,
+            request,
+            kwargs.get("bound_connection_type_id"),
+            invalid_response_is_unknown=kwargs.get("provider_exception_is_outcome_unknown", False),
+        )
+        result = invoke(*args, **kwargs)
+        report(result.invocation_state, result.provider_error_reason)
+        return result
+
+    return observed
+
+
+def capture_runtime_failure(home: Path, plugin_id: str) -> OperationalFailure | None:
+    return _read(home, _key("runtime-load", plugin_id))
+
+
+def report_runtime_loading(
+    home: Path,
+    results: Iterable[Any],
+    activated_plugins: Mapping[str, Any],
+    previous: Mapping[str, OperationalFailure | None],
+) -> None:
+    for result in results:
+        if result.state not in (
+            "loaded",
+            "failed_import",
+            "failed_entrypoint",
+            "failed_provider_validation",
+        ):
+            continue
+        try:
+            activated = activated_plugins[result.plugin_id]
+            prior = previous.get(result.plugin_id)
+            release = activated.runtime_artifact_revision or activated.manifest_digest
+            evidence = (
+                FailureEvidence(
+                    RelationTargetType.PLUGIN,
+                    result.plugin_id,
+                    release,
+                ),
+                FailureEvidence(RelationTargetType.OBJECT, f"runtime-load:{uuid4().hex}"),
+            )
+            if result.state == "loaded":
+                _resolve(home, prior, evidence)
+            else:
+                # Inspection can load the same rejected release repeatedly.
+                # Keep that observation idempotent while retaining a fresh
+                # episode if this release fails again after a proved recovery.
+                if prior is not None and prior.evidence[0] == evidence[0]:
+                    evidence = prior.evidence
+                _observe(
+                    home,
+                    FailureObservation(
+                        problem_key=_key("runtime-load", result.plugin_id),
+                        plugin_id=result.plugin_id,
+                        operation="plugin.runtime.load",
+                        scope_id=result.plugin_id,
+                        diagnostic_code="plugin_unavailable",
+                        evidence=evidence,
+                    ),
+                )
+        except Exception:
+            _unavailable(home)
+
+
+def capture_lifecycle_failures(
+    home: Path | None, descriptors: Iterable[Any]
+) -> dict[str, OperationalFailure | None]:
+    if home is None:
+        return {}
+    return {
+        _lifecycle_key(descriptor): _read(home, _lifecycle_key(descriptor))
+        for descriptor in descriptors
+    }
+
+
+def report_lifecycle_delivery(
+    home: Path | None,
+    results: Iterable[Any],
+    previous: Mapping[str, OperationalFailure | None],
+) -> None:
+    if home is None:
+        return
+    delivery_id = uuid4().hex
+    for result in results:
+        try:
+            key = _lifecycle_key(result)
+            evidence = (
+                FailureEvidence(RelationTargetType.OBJECT, f"lifecycle-delivery:{delivery_id}"),
+                FailureEvidence(RelationTargetType.PLUGIN, result.hook_plugin_id),
+            )
+            if result.state == "delivered":
+                _resolve(home, previous.get(key), evidence)
+            else:
+                _observe(
+                    home,
+                    FailureObservation(
+                        problem_key=key,
+                        plugin_id=result.hook_plugin_id,
+                        operation=result.signal_name,
+                        scope_id=_key("lifecycle-scope", result.hook_id, result.signal_name),
+                        diagnostic_code="plugin_unavailable",
+                        evidence=evidence,
+                    ),
+                )
+        except Exception:
+            _unavailable(home)
+
+
+def _lifecycle_key(hook: Any) -> str:
+    return _key("lifecycle", hook.hook_plugin_id, hook.hook_id, hook.signal_name)

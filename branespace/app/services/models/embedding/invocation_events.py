@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.services.capabilities.invocations.dtos import (
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.operational_failures.fallback import capture_model_invocation
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -11,6 +18,8 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.models.model_embedding import (
+    MODEL_EMBED_DOCUMENT_PURPOSE,
+    MODEL_EMBED_QUERY_PURPOSE,
     MODEL_EMBED_REQUEST_SCHEMA_ID,
     MODEL_EMBED_RESPONSE_SCHEMA_ID,
 )
@@ -79,6 +88,40 @@ class ModelEmbeddingInvocationEventContext:
     vector_space_digest: str
     authority_scope_schema_id: str
     authority_scope_digest: str
+
+
+def capture_operational_failure(
+    prepared: PreparedCapabilityProviderInvocation, purpose: str
+) -> Callable[[str, str | None], None]:
+    """Query/document preprocessing and exact vector-space bindings recover separately."""
+    try:
+        if purpose not in (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE):
+            return capture_model_invocation(prepared)
+        # The sealed binding includes contract, authority, vector-space, caller
+        # manifest and provider manifest/runtime identities; it contains no input.
+        metadata = (
+            MODEL_EMBED_REQUEST_SCHEMA_ID,
+            purpose,
+            prepared.operation_binding_context.digest,
+        )
+        digest = hashlib.sha256(json.dumps(metadata, separators=(",", ":")).encode()).hexdigest()
+    except Exception:
+        return capture_model_invocation(prepared)
+    return capture_model_invocation(
+        prepared,
+        operation_scope_digest=f"sha256:{digest}",
+        resolvable_diagnostics=frozenset(
+            {
+                "response_invalid",
+                "authentication_failed",
+                "resource_unavailable",
+                "rate_or_quota_limited",
+                "provider_unavailable",
+                "timeout",
+                "transport_failed",
+            }
+        ),
+    )
 
 
 def record_model_embedding_started_event(

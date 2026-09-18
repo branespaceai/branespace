@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, Thread
 
-from branespace.app.services.agent_runs.sequential.computer_operation_approval import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalDenied,

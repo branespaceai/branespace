@@ -1,0 +1,1 @@
+"""Sequential http owner implementation."""

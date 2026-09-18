@@ -1,0 +1,461 @@
+import { FunctionToolProfileToolsChangedError } from "../../../contracts/functionToolGrants";
+import type { AgenticRunDefaults, AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { AgenticViewOperations, AgentSessionTurn, AgentSessionTurnSubmissionOutcome, AgentSessionView } from "../../../contracts/agentic";
+import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools";
+import type { ArtifactCompositionController } from "../artifacts/composition";
+import type { ProfileSelectionController } from "../profiles/selection";
+import { profileSupportsSequentialRun, type SelectableSequentialProfile } from "../profiles/catalog";
+import type { FunctionToolRunControls } from "../functionTools/functionToolControls";
+import type { BoundedRequest } from "../lifecycle/requests";
+import { clearNode, type WorkspaceElements } from "../workspace/view";
+import { commandError, mutationAcceptanceWasConfirmed, mutationOutcomeMayBeUnknown, renderNotice } from "../workspace/feedback";
+import { durableSessionOperations, isTerminalSessionTurn, sessionViewWithAcceptedTurn } from "../sessions/snapshot";
+import { SESSION_ACTIVE_POLL_MS, type SessionController } from "../sessions/session";
+const QUERY_DEADLINE_MS = 8_000;
+const SESSION_COMMAND_DEADLINE_MS = 15_000;
+// Catalog preparation (five minutes) plus permission inspection (one).
+const TOOL_PREFLIGHT_DEADLINE_MS = 360_000;
+interface TurnSubmissionOptions {
+  readonly operations: Pick<AgenticViewOperations, "getAgentSession" | "submitAgentSessionTurn" | "cancelAgentSessionTurn" | "streamAgentSession" | "functionTools"> | undefined;
+  readonly sessionId: string;
+  readonly getElements: () => WorkspaceElements | undefined;
+  readonly isDisposed: () => boolean;
+  readonly signal: AbortSignal;
+  readonly request: (deadlineMs: number) => BoundedRequest;
+  readonly profiles: ProfileSelectionController;
+  readonly artifacts: ArtifactCompositionController;
+  readonly session: SessionController;
+  readonly functionToolRun: FunctionToolRunControls | undefined;
+  readonly runDefaults: AgenticRunDefaultsSource | undefined;
+  readonly onOpenSettings: (() => void) | undefined;
+  readonly onChange: () => void;
+  readonly onFollow: () => void;
+  readonly onProjectionChanged: (view: AgentSessionView) => void;
+  readonly onSpatialChanged: () => void;
+  readonly onDraftAccepted: () => void;
+}
+/** Submission owns acceptance uncertainty and cancellation; it never retries an effect. */
+export class TurnSubmissionController {
+  #defaultsCheck: BoundedRequest | undefined;
+  #toolPreflight: BoundedRequest | undefined;
+  #running = false;
+  #cancelling = false;
+  #uncertainLock = false;
+  #uncertainTurnCount: number | undefined;
+  #submissionAcceptanceConfirmed = false;
+  #pendingFunctionToolSubmission: {
+    operations: NonNullable<AgenticViewOperations["functionTools"]>;
+    profile: SelectableSequentialProfile;
+    sessionId: string;
+    knownPending: boolean;
+    acceptedTurn?: AgentSessionTurn;
+    recovery?: Promise<void>;
+  } | undefined;
+  constructor(private readonly options: TurnSubmissionOptions) { }
+  get running(): boolean { return this.#running; }
+  get cancelling(): boolean { return this.#cancelling; }
+  get uncertain(): boolean { return this.#uncertainLock; }
+  get checkingDefaults(): boolean { return this.#defaultsCheck !== undefined; }
+  get checkingTools(): boolean { return this.#toolPreflight !== undefined; }
+  abortDefaultsCheck(): void { this.#defaultsCheck?.abort(); }
+  dispose(): void { this.#pendingFunctionToolSubmission = undefined; }
+  reconcileSnapshot(selected: AgentSessionView): void {
+    const elements = this.options.getElements();
+    if (!elements) return;
+    const pendingSubmission = this.#pendingFunctionToolSubmission;
+    const acceptedTurn = pendingSubmission?.acceptedTurn;
+    const recoveredTurn = acceptedTurn === undefined
+      ? undefined
+      : selected.turns.find((turn) => turn.turnId === acceptedTurn.turnId);
+    if (recoveredTurn !== undefined || (
+      pendingSubmission === undefined && this.#uncertainTurnCount !== undefined &&
+      selected.summary.turnCount > this.#uncertainTurnCount
+    )) {
+      this.#pendingFunctionToolSubmission = undefined;
+      this.#uncertainLock = false;
+      this.#uncertainTurnCount = undefined;
+      this.#submissionAcceptanceConfirmed = false;
+      setRunActionLabel(elements.run, "Send");
+      this.options.artifacts.clearComposedAttachments();
+      elements.goal.value = "";
+      if (recoveredTurn !== undefined && acceptedTurn !== undefined &&
+        !isTerminalSessionTurn(recoveredTurn) && !isTerminalSessionTurn(acceptedTurn)) {
+        this.options.functionToolRun?.start(recoveredTurn.turnId);
+      }
+    }
+
+  }
+
+
+  async recoverFunctionToolSubmission(): Promise<void> {
+    const pending = this.#pendingFunctionToolSubmission;
+    if (pending === undefined || pending.acceptedTurn !== undefined) return;
+    if (pending.recovery !== undefined) return pending.recovery;
+    const request = this.options.request(QUERY_DEADLINE_MS);
+    const { signal } = request;
+    const current = () => !this.options.isDisposed() && this.options.getElements() !== undefined &&
+      this.#pendingFunctionToolSubmission === pending;
+    const recovery = (async () => {
+      try {
+        const receipt = await pending.operations.recoverSubmission({ sessionId: this.options.sessionId, signal });
+        if (!current()) return;
+        pending.knownPending = receipt === null && !signal.aborted;
+        if (receipt !== null) {
+          // A validated receipt remains a durable fact when its read deadline
+          // wins the race. Retain it for the next canonical read of this view.
+          pending.acceptedTurn = receipt.turn;
+          this.#submissionAcceptanceConfirmed = true;
+        }
+      } catch (error) {
+        if (!current()) return;
+        if (!signal.aborted && error instanceof FunctionToolProfileToolsChangedError) {
+          this.#pendingFunctionToolSubmission = undefined;
+          this.#uncertainLock = false;
+          this.#uncertainTurnCount = undefined;
+          this.#submissionAcceptanceConfirmed = false;
+          this.options.session.clearSessionPoll();
+          setRunActionLabel(this.options.getElements()!.run, "Send");
+          this.showProfileToolsChanged(pending.profile, pending.sessionId);
+          return;
+        }
+        pending.knownPending = false;
+      }
+      if (current()) {
+        if (signal.aborted) this.options.session.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+        else this.renderSubmissionReconciliationNotice();
+      }
+    })();
+    pending.recovery = recovery;
+    try {
+      await recovery;
+    } finally {
+      request.finish();
+      if (pending.recovery === recovery) pending.recovery = undefined;
+    }
+  }
+
+  renderSubmissionReconciliationNotice(): void {
+    const elements = this.options.getElements();
+    if (elements === undefined || !this.#uncertainLock) return;
+    const pending = this.#pendingFunctionToolSubmission;
+    renderNotice(elements.result,
+      this.#submissionAcceptanceConfirmed
+        ? "Core accepted the message. Reconnecting to its durable conversation…"
+        : pending?.knownPending
+          ? "Waiting for confirmation…"
+          : pending === undefined
+            ? "The acceptance response was uncertain and no new turn is yet visible. Branespace will not resubmit automatically."
+            : "The acceptance response was uncertain. Checking the original request; it will not be sent again automatically.",
+      this.#submissionAcceptanceConfirmed || pending?.knownPending ? "working" : "warning",
+    );
+  }
+
+  async cancelActiveTurn(): Promise<void> {
+    if (this.#defaultsCheck) {
+      this.#defaultsCheck.abort();
+      return;
+    }
+    if (this.#toolPreflight) {
+      this.#toolPreflight.abort();
+      return;
+    }
+    const elements = this.options.getElements();
+    const operations = durableSessionOperations(this.options.operations);
+    const turnId = this.options.session.selected?.summary.activeTurnId;
+    const cancel = operations?.cancelAgentSessionTurn;
+    if (
+      elements === undefined ||
+      typeof cancel !== "function" ||
+      turnId === null ||
+      turnId === undefined ||
+      this.#cancelling ||
+      this.options.isDisposed()
+    ) {
+      return;
+    }
+    this.#cancelling = true;
+    this.options.onChange();
+    elements.cancelTurn.textContent = "Requesting stop…";
+    const request = this.options.request(SESSION_COMMAND_DEADLINE_MS);
+    try {
+      const outcome = await cancel({
+        sessionId: this.options.sessionId,
+        turnId,
+        signal: request.signal,
+      });
+      if (this.options.isDisposed()) return;
+      const current = this.options.session.selected;
+      if (current !== undefined) {
+        this.options.session.applySessionView(sessionViewWithAcceptedTurn(current, outcome.turn));
+      }
+      this.options.session.startSessionStream();
+    } catch (error) {
+      if (!this.options.isDisposed()) {
+        elements.sessionStatus.textContent = mutationOutcomeMayBeUnknown(error)
+          ? "The cancellation response was uncertain. Branespace is reconciling the durable turn from Core and will not retry automatically."
+          : commandError(error);
+        await this.options.session.refreshSelectedSession();
+      }
+    } finally {
+      request.finish();
+      this.#cancelling = false;
+      this.options.onChange();
+    }
+  }
+
+  async submit(): Promise<void> {
+    if (this.#defaultsCheck) return;
+    const elements = this.options.getElements();
+    const profile = this.options.profiles.selectedProfile;
+    if (!elements || !profile || this.#running || this.options.profiles.authorityChanging ||
+      this.options.artifacts.importing || this.#uncertainLock || this.options.profiles.loading ||
+      this.options.session.selected?.summary.activeTurnId != null || !elements.goal.value.trim()) return;
+    if (!this.options.runDefaults) return this.submitWithDefaults();
+    const checking = (this.#defaultsCheck = this.options.request(SESSION_COMMAND_DEADLINE_MS));
+    this.options.onChange();
+    setRunActionLabel(elements.run, "Checking run settings…");
+    try {
+      const snapshot = await waitForRunDefaults(this.options.runDefaults, checking.signal);
+      if (this.options.isDisposed()) return;
+      if (checking.signal.aborted || !this.options.profiles.selectedProfileMatches(profile)) {
+        renderNotice(elements.result, "Settings check stopped. Your message has not been sent.", "warning");
+        return;
+      }
+      const defaults: AgenticRunDefaults = {
+        ...snapshot.defaults,
+        responseOperators: snapshot.defaults.responseOperators === null ? null : [...snapshot.defaults.responseOperators],
+      };
+      if (profile.preset.family !== FUNCTION_TOOL_FAMILY && defaults.responseOperators !== null) {
+        this.renderRunSettingsNotice("This profile does not support response filters. Turn them off in Agentic Engine settings or choose a profile that supports them.");
+        return;
+      }
+      // Selection is captured only after the authoritative settings read. Once
+      // accepted, the turn keeps this snapshot regardless of later settings edits.
+      checking.finish();
+      this.#defaultsCheck = undefined;
+      await this.submitWithDefaults(defaults);
+    } catch {
+      if (!this.options.isDisposed()) this.renderRunSettingsNotice(
+        checking.signal.aborted ? "Settings check stopped. Your message has not been sent."
+          : "Run settings could not be checked. Your message has not been sent. Open Agentic Engine settings and reload them, then send again.");
+    } finally {
+      checking.finish();
+      if (this.#defaultsCheck === checking) this.#defaultsCheck = undefined;
+      if (this.options.getElements()) {
+        setRunActionLabel(this.options.getElements()!.run, this.#uncertainLock ? "Locked pending reconciliation" : "Send");
+        this.options.getElements()!.cancelTurn.hidden = this.options.session.selected?.summary.activeTurnId == null;
+        this.options.getElements()!.cancelTurn.textContent = "Stop";
+        this.options.onChange();
+      }
+    }
+  }
+
+  private renderRunSettingsNotice(message: string): void {
+    const elements = this.options.getElements();
+    if (!elements) return;
+    renderNotice(elements.result, message, "warning");
+    if (!this.options.onOpenSettings) return;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "agentic-secondary-action";
+    open.textContent = "Open Agentic Engine settings";
+    open.addEventListener("click", this.options.onOpenSettings, { signal: this.options.signal });
+    elements.result.append(open);
+  }
+
+  private showProfileToolsChanged(profile: SelectableSequentialProfile, sessionId: string): void {
+    if (!this.options.getElements()) return;
+    if (this.options.profiles.selectedProfileMatches(profile) && this.options.sessionId === sessionId &&
+      this.options.session.selected?.summary.sessionId === sessionId)
+      this.options.profiles.toolProfiles?.profileToolsChanged();
+    renderNotice(this.options.getElements()!.result, "Your message has not been sent.", "warning");
+    this.options.onChange();
+  }
+
+  private async submitWithDefaults(runDefaults?: AgenticRunDefaults): Promise<void> {
+    const elements = this.options.getElements();
+    const operations = durableSessionOperations(this.options.operations);
+    const profile = this.options.profiles.selectedProfile;
+    const companion = profile?.companion;
+    const toolProfile = profile?.preset.family === FUNCTION_TOOL_FAMILY ? profile.preset : undefined;
+    const toolOperations = this.options.operations?.functionTools;
+    let toolSelection = this.options.profiles.toolProfiles?.selection;
+    const modelId = this.options.profiles.selectedModelId;
+    if (
+      elements === undefined ||
+      operations === undefined ||
+      profile === undefined ||
+      (toolProfile === undefined && companion === undefined) ||
+      modelId === undefined ||
+      (toolProfile === undefined && !profileSupportsSequentialRun(profile)) ||
+      (toolProfile !== undefined && (toolOperations === undefined || toolSelection === undefined)) ||
+      !(toolProfile ? this.options.profiles.toolProfiles?.canPrepareForRun : this.options.profiles.currentAuthorityIsActive()) ||
+      this.#running ||
+      this.options.profiles.authorityChanging ||
+      this.options.artifacts.importing ||
+      this.#uncertainLock
+    ) {
+      return;
+    }
+    const sequentialPreset = profile.preset;
+    if (toolProfile && (
+      (toolProfile.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.options.artifacts.submissionAttachments().length === 0) ||
+      (toolProfile.executionProfile === TEXT_FUNCTION_TOOLS && this.options.artifacts.submissionAttachments().length > 0)
+    )) {
+      renderNotice(elements.result, toolProfile.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
+        ? "This older file Profile requires an attachment. Edit and save it in Settings → Profiles to make files optional."
+        : "Choose a contextual tool Profile to include attached files.", "warning");
+      return;
+    }
+    const goal = elements.goal.value;
+    if (goal.trim().length === 0) {
+      renderNotice(elements.result, "Enter a message for this session.", "error");
+      return;
+    }
+    const session = this.options.session.selected;
+    if (session === undefined) {
+      renderNotice(
+        elements.result,
+        "This conversation has not finished loading. Refresh it before sending.",
+        "error",
+      );
+      return;
+    }
+    if (session.summary.activeTurnId !== null) {
+      renderNotice(
+        elements.result,
+        "This conversation is already working. Open another view to work in parallel.",
+        "working",
+      );
+      return;
+    }
+    this.options.onFollow();
+    this.#running = true;
+    this.options.onChange();
+    setRunActionLabel(elements.run, toolProfile ? "Checking tools…" : "Sending…");
+    renderNotice(
+      elements.result,
+      toolProfile ? `Checking tools for ${sequentialPreset.displayName}…` : `Sending with ${sequentialPreset.displayName}…`,
+      "working",
+    );
+    clearNode(elements.resultFacts);
+    const previousTurnCount = session.summary.turnCount;
+    const submittedAttachments = this.options.artifacts.submissionAttachments();
+    let request: BoundedRequest | undefined;
+    try {
+      if (toolProfile) {
+        // Catalog preparation and permission inspection precede the existing
+        // acceptance deadline; neither phase creates a conversation turn.
+        const checking = (this.#toolPreflight = this.options.request(TOOL_PREFLIGHT_DEADLINE_MS));
+        this.options.onChange();
+        try {
+          const prepared = await this.options.profiles.toolProfiles?.prepareForRun(checking.signal);
+          if (this.options.isDisposed()) return;
+          if (!prepared || checking.signal.aborted || !this.options.profiles.selectedProfileMatches(profile) ||
+            JSON.stringify(prepared) !== JSON.stringify(toolSelection) ||
+            this.options.session.selected?.summary.sessionId !== session.summary.sessionId ||
+            this.options.session.selected.summary.activeTurnId !== null) {
+            renderNotice(elements.result, "Your message has not been sent.", "warning");
+            return;
+          }
+          toolSelection = prepared;
+        } finally {
+          checking.finish();
+          if (this.#toolPreflight === checking) this.#toolPreflight = undefined;
+          elements.cancelTurn.hidden = this.options.session.selected?.summary.activeTurnId == null;
+          elements.cancelTurn.textContent = "Stop";
+        }
+        setRunActionLabel(elements.run, "Sending…");
+        renderNotice(elements.result, `Sending with ${sequentialPreset.displayName}…`, "working");
+      }
+      request = this.options.request(toolProfile ? 45_000 : SESSION_COMMAND_DEADLINE_MS);
+      let submission: AgentSessionTurnSubmissionOutcome;
+      if (toolProfile && toolOperations && toolSelection) {
+        submission = await toolOperations.submit({ ...toolSelection, sessionId: session.summary.sessionId, goalTextBlocks: [goal], attachments: submittedAttachments, attachmentEgressConfirmed: submittedAttachments.length > 0, signal: request.signal });
+      } else {
+        if (companion === undefined) throw new Error("Conversation Profile is unavailable.");
+        submission = await operations.submitAgentSessionTurn({
+          sessionId: session.summary.sessionId,
+          presetId: companion.presetId,
+          presetRevision: companion.revision,
+          sequentialPresetId: sequentialPreset.presetId,
+          sequentialPresetRevision: sequentialPreset.revision,
+          modelId,
+          goalTextBlocks: [goal],
+          attachments: submittedAttachments,
+          attachmentEgressConfirmed: submittedAttachments.length > 0,
+          ...(runDefaults ? { runDefaults } : {}),
+          signal: request.signal,
+        });
+      }
+      if (this.options.isDisposed()) {
+        return;
+      }
+      this.options.session.acceptTurn(session, submission.turn);
+      if (toolProfile) this.options.functionToolRun?.start(submission.turn.turnId);
+      elements.goal.value = "";
+      this.options.artifacts.clearComposedAttachments();
+      this.options.onDraftAccepted();
+      this.options.artifacts.syncDefaultArtifactContext(this.options.session.selected!);
+      this.options.onProjectionChanged(this.options.session.selected!);
+      elements.sessionStatus.textContent = "Working…";
+      this.options.onSpatialChanged();
+      this.options.session.startSessionStream();
+    } catch (error) {
+      if (!this.options.isDisposed()) {
+        if (error instanceof FunctionToolProfileToolsChangedError) {
+          this.showProfileToolsChanged(profile, session.summary.sessionId);
+        } else if (
+          request !== undefined && (mutationAcceptanceWasConfirmed(error) ||
+            mutationOutcomeMayBeUnknown(error))
+        ) {
+          this.#uncertainLock = true;
+          this.#uncertainTurnCount = previousTurnCount;
+          if (toolProfile !== undefined && toolOperations !== undefined) {
+            this.#pendingFunctionToolSubmission = {
+              operations: toolOperations, profile, sessionId: session.summary.sessionId, knownPending: false,
+            };
+          }
+          this.#submissionAcceptanceConfirmed =
+            mutationAcceptanceWasConfirmed(error);
+          this.renderSubmissionReconciliationNotice();
+          // A lost acceptance response can mean Core has an active turn that
+          // this projection has not observed yet. Open one bounded stream for
+          // reconciliation even though the last known snapshot was idle.
+          this.options.session.startSessionStream(true);
+          await this.options.session.reconcileSubmittedTurn();
+        } else {
+          renderNotice(elements.result, commandError(error), "error");
+        }
+      }
+    } finally {
+      request?.finish();
+      this.#running = false;
+      if (this.options.getElements() !== undefined) {
+        setRunActionLabel(
+          this.options.getElements()!.run,
+          this.#uncertainLock ? "Locked pending reconciliation" : "Send",
+        );
+        this.options.onChange();
+      }
+    }
+  }
+}
+
+
+export function setRunActionLabel(button: HTMLButtonElement, label: string): void {
+  const text = button.querySelector<HTMLElement>(".agentic-run-action__label");
+  if (text !== null) text.textContent = label;
+  button.setAttribute("aria-label", label === "Send" ? "Send message" : label);
+}
+
+
+export function waitForRunDefaults(source: AgenticRunDefaultsSource, signal: AbortSignal) {
+  return new Promise<Awaited<ReturnType<AgenticRunDefaultsSource["refresh"]>>>((resolve, reject) => {
+    const abort = () => reject(new DOMException("Settings check stopped.", "AbortError"));
+    if (signal.aborted) { abort(); return; }
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve().then(() => source.refresh({ signal })).then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}

@@ -11,33 +11,33 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import branespace.app.services.agent_runs.sequential.http_initial_challenge as http_initial
-import branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval as cli_approval
-import branespace.app.services.agent_runs.sequential.preparation as preparation_module
+import branespace.app.services.agent_runs.sequential.http.owner.initial_challenge as http_initial
+import branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval as cli_approval
+import branespace.app.services.agent_runs.sequential.preparation.initial.preparation as preparation_module
 import branespace.app.services.local_access.web_shell_presenter.registry as web_registry
-from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
+from branespace.app.services.agent_runs.sequential.http.owner.initial_challenge import (
     abandon_prepared_local_http_sequential_run,
     apply_verified_web_local_http_sequential_run_decision,
     classify_local_http_sequential_run_initial_approval,
     consume_approved_local_http_sequential_run,
     preflight_local_http_sequential_run_start,
 )
-from branespace.app.services.agent_runs.sequential.http_preparation import (
+from branespace.app.services.agent_runs.sequential.http.owner.preparation import (
     prepare_memory_bound_local_http_sequential_run,
     prepare_memory_disabled_local_http_sequential_run,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.preparation_results import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
     PreparedLocalHttpSequentialRun,
 )

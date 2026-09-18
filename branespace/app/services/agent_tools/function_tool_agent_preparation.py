@@ -15,11 +15,11 @@ from branespace.app.services.agent_runs.memory_aware.outer_evidence import (
     _require_source_activation,
     _source_evidence,
 )
-from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
     _resolve_sequential_agent_role,
     _SequentialAgentRoleEvidence,
 )
-from branespace.app.services.agent_runs.sequential.memory_outer_values import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.outer_values import (
     _worker_recipe_identity,
 )
 from branespace.app.services.agent_tools.function_tool_model_preparation import (

@@ -23,8 +23,8 @@ from branespace.app.services.agent_runs.function_tools.turn_facts import require
 from branespace.app.services.agent_runs.function_tools.turn_receipts import (
     read_function_tool_turn_receipts,
 )
-from branespace.app.services.agent_sessions.commands import (
-    _brane_registry,
+from branespace.app.services.agent_sessions.lifecycle.command_support import _brane_registry
+from branespace.app.services.agent_sessions.lifecycle.completion_graph import (
     _record_turn_execution_relation,
 )
 from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable

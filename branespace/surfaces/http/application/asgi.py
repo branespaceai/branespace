@@ -93,6 +93,7 @@ from branespace.surfaces.http.features.models.routes import (
     router as model_provider_options_router,
 )
 from branespace.surfaces.http.features.onboarding.routes import router as onboarding_router
+from branespace.surfaces.http.features.operational.routes import router as operational_router
 from branespace.surfaces.http.features.permissions.routes import (
     router as permissions_router,
 )
@@ -224,6 +225,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(model_provider_account_catalog_router)
     app.include_router(objects_router)
     app.include_router(onboarding_router)
+    app.include_router(operational_router)
     app.include_router(permissions_router)
     app.include_router(plugin_contracts_router)
     app.include_router(plugin_settings_router)
@@ -275,6 +277,8 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/model-embedding-target-presets",
         "/api/v1/memory/items",
         "/api/v1/onboarding",
+        "/api/v1/operational-status",
+        "/api/v1/operational-failures",
         "/api/v1/plugin-registries",
         "/api/v1/plugin-settings",
         "/api/v1/plugins",
@@ -291,6 +295,8 @@ def _requires_no_store(path: str) -> bool:
 
 
 def _sensitive_surface_unavailable_detail(path: str) -> str:
+    if path == "/api/v1/operational-status" or path.startswith("/api/v1/operational-failures/"):
+        return "Operational status is unavailable; inspect before another recovery request."
     if any(
         path == prefix or path.startswith(f"{prefix}/")
         for prefix in (

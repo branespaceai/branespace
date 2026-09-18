@@ -1,0 +1,1 @@
+"""Sequential construction session implementation."""

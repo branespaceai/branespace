@@ -11,7 +11,7 @@ import type { BundledSystemModuleRegistration } from "../composition/systemModul
 import { braveSearchModuleDescriptor } from "../modules/brave-search/descriptor";
 import { memoryModuleDescriptor } from "../modules/memory/descriptor";
 import { AgenticRunDefaultsMutationError, type AgenticRunDefaultsOperations } from "../contracts/agenticRunDefaults";
-import { agenticSettingsModuleDescriptor } from "../modules/agentic/settingsDescriptor";
+import { agenticSettingsModuleDescriptor } from "../modules/agentic/settings/settingsDescriptor";
 
 interface BundledSystemModuleBindings {
   readonly agenticRunDefaults?: () => AgenticRunDefaultsOperations | undefined;
@@ -60,7 +60,7 @@ export function createBundledSystemModules(
             return current.replaceAgenticRunDefaults(options);
           },
         });
-        const { createAgenticSettingsModule } = await import("../modules/agentic/settingsModule");
+        const { createAgenticSettingsModule } = await import("../modules/agentic/settings/settingsModule");
         return createAgenticSettingsModule({ operations });
       },
     } satisfies BundledSystemModuleRegistration] : []),

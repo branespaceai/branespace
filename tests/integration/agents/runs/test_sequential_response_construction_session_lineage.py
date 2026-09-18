@@ -11,37 +11,37 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_cleanup_lineage as cleanup_lineage_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_failure_cleanup as failure_cleanup_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_initialization as session_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_recovery as recovery_service,
-)
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_session_terminal_projection as terminal_service,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_consumed_live import (
-    SequentialRunResponseConstructionConsumedLiveCustody,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_currentness import (
+from branespace.app.services.agent_runs.sequential.construction.initial.currentness import (
     SequentialRunResponseConstructionInitialCurrentnessCustody,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup import (
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    cleanup_lineage as cleanup_lineage_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    failure_cleanup as failure_cleanup_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    initialization as session_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    recovery as recovery_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.session import (
+    terminal_projection as terminal_service,
+)
+from branespace.app.services.agent_runs.sequential.construction.session.cleanup import (
     _CLEANUP_GUARD,
     SequentialResponseConstructionSessionInitializationHandoff,
     SequentialRunResponseConstructionSessionCleanupCustody,
     _settle_sequential_response_construction_session_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_cleanup_assembly import (
+from branespace.app.services.agent_runs.sequential.construction.session.cleanup_assembly import (
     _recover_prior_session_initialization_publication_state,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_session_initialization import (
+from branespace.app.services.agent_runs.sequential.construction.session.consumed_live import (
+    SequentialRunResponseConstructionConsumedLiveCustody,
+)
+from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from branespace.app.services.computer_executions import live_challenge_owners

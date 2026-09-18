@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from queue import Empty, Queue
 from threading import Event, Lock, Thread, current_thread
 
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )

@@ -19,7 +19,7 @@ from branespace.app.runtime.computer_supervisor_protocol import (
 from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeShutdownEvidence,
 )
 from branespace.app.services.computer_executions.process_gates import (

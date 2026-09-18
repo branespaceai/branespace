@@ -1,0 +1,44 @@
+import unittest
+
+from tests.support.architecture.adr_corpus import (
+    ADR_DIRECTORY,
+    adr_declared_amendment_targets,
+    adr_records,
+    adr_status,
+    markdown_section,
+)
+
+
+class AcceptedOperationalFailureAdrTests(unittest.TestCase):
+    def test_kernel_envelope_is_accepted_bounded_and_reciprocal(self):
+        records = {number: contents for number, _, contents in adr_records()}
+        decision = records["167"]
+        self.assertEqual(adr_status(decision), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(decision), {"004", "161"})
+        self.assertNotIn("Normative companion:", markdown_section(decision, "Status"))
+        self.assertLessEqual(len(decision.splitlines()), 300)
+        for number in ("004", "161"):
+            self.assertIn("Amended by ADR-167", markdown_section(records[number], "Status"))
+        register = (ADR_DIRECTORY / "README.md").read_text()
+        self.assertIn("ADR-167", markdown_section(register, "Current Decision Spine"))
+        self.assertNotIn("ADR-167", markdown_section(register, "Proposed Decisions"))
+        self.assertIn("The next eligible number is `168`", register)
+
+    def test_recovery_preserves_owner_authority_and_uncertain_effects(self):
+        records = {number: contents for number, _, contents in adr_records()}
+        decision = " ".join(records["167"].split())
+        for boundary in (
+            "unresolved -> resolved",
+            "not a second execution state machine",
+            "adds no plugin API leaf",
+            "ordinary exceptions and invalid output also feed this service",
+            "competing requests cannot dispatch twice",
+            "a late result cannot clear a newer observation",
+            "Generic MCP may have no available settlement proof and remain unresolved",
+            "call the private worker facet directly",
+            "Core observes bounded failure and readiness without creating a Job",
+            "Status unavailable",
+            "introduces no process sandbox or general availability guarantee",
+        ):
+            with self.subTest(boundary=boundary):
+                self.assertIn(boundary, decision)

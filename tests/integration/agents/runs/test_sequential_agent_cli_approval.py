@@ -6,20 +6,20 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    initial_challenge_cli_approval as cli_approval,
+from branespace.app.services.agent_runs.sequential.preparation.initial import (
+    cli_approval as cli_approval,
 )
-from branespace.app.services.agent_runs.sequential import (
-    initial_challenge_persistence as challenge_persistence,
+from branespace.app.services.agent_runs.sequential.preparation.initial import (
+    persistence as challenge_persistence,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     TRUSTED_SEQUENTIAL_RUN_WARNING,
 )
 from branespace.data_layer.sqlite.database.manager import (

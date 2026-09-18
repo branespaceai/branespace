@@ -1,0 +1,675 @@
+import type { AgenticRunDefaultsSource } from "../../../contracts/agenticRunDefaults";
+import type { OpenFunctionToolProfileDetails } from "../../../contracts/profileNavigation";
+import type { Disposable, FrontendContributionModule, FrontendModuleRuntime, FrontendViewContext, FrontendViewController } from "../../../composition/contracts";
+import type { AgenticHostOperations, AgenticRuntimeOperations, AgenticViewOperations, AgentSessionSummary, AgentSessionView } from "../../../contracts/agentic";
+import { CONTEXTUAL_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools";
+import { AGENTIC_SPATIAL_EXTENSION_TARGET, type AgenticSpatialSurfaceV3, type SpatialSemanticNavigationTarget } from "../../../contracts/spatial";
+import { bindUiTooltips, setUiTooltip, type UiTooltipBinding } from "../../../host/ui/tooltipOverlay";
+import { AGENTIC_FRONTEND_MODULE_ID, AGENTIC_WORKSPACE_CONTRIBUTION_ID } from "./descriptor";
+import { buildWorkspace, clearNode, type WorkspaceElements } from "./view";
+import { authorityHasAnyActiveGrant, closeAuthorityManagement, openAuthorityManagement } from "../profiles/presentation";
+import { collectSpatialItems } from "../semantic/items";
+import { bindSkillMentions } from "../skills/skillMentions";
+import { ArtifactPresentationController } from "../artifacts/presentation";
+import { ArtifactCompositionController, MAX_COMPOSED_ARTIFACTS } from "../artifacts/composition";
+import { OutputArtifactActions } from "../artifacts/outputActions";
+import { FunctionToolRunControls } from "../functionTools/functionToolControls";
+import { FunctionToolReceiptControls } from "../functionTools/functionToolReceipts";
+import { ProfileSelectionController } from "../profiles/selection";
+import { authorityGrantKind } from "../profiles/catalog";
+import { RequestScope } from "../lifecycle/requests";
+import { SessionController, SESSION_ACTIVE_POLL_MS } from "../sessions/session";
+import { SessionActivityProjection } from "../sessions/activity";
+import { ComputerApprovalController } from "../sessions/computerApproval";
+import { MessageActions } from "../sessions/messageActions";
+import { durableSessionOperations, sessionStatusText } from "../sessions/snapshot";
+import { TurnSubmissionController } from "../turns/submission";
+import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../semantic/candidates";
+import { SpatialNeighborhoodController } from "../semantic/neighborhood";
+import { SpatialMessagePresentationReader } from "../semantic/media";
+import { SpatialSurfacePublisher } from "../semantic/surface";
+import "./agentic.css";
+import "../artifacts/attachments.css";
+import "../functionTools/functionTools.css";
+import "../skills/skills.css";
+
+
+export interface AgenticModuleBindings {
+  readonly runtime: AgenticRuntimeOperations;
+  readonly commands: AgenticHostOperations | undefined;
+  readonly runDefaults?: AgenticRunDefaultsSource;
+  readonly onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  readonly onOpenAgenticSettings?: () => void;
+  readonly subscribeAgentSessionSummary?: (
+    sessionId: string,
+    listener: (summary: AgentSessionSummary | undefined) => void,
+  ) => Disposable;
+  readonly subscribeCoreConfigurationInvalidation?: (
+    listener: (preferredPresetId?: string) => void,
+  ) => Disposable;
+  readonly subscribeSpatialCandidateCorpusInvalidation?: (
+    listener: (
+      observation: "changed" | "unavailable" | "recovered",
+    ) => void,
+  ) => Disposable;
+  readonly subscribeSemanticNavigationTargets?: (
+    viewId: string,
+    listener: (target: SpatialSemanticNavigationTarget) => void | Promise<void>,
+  ) => Disposable;
+  readonly onSessionSnapshot?: (
+    viewId: string,
+    summary: AgentSessionSummary,
+  ) => void;
+  readonly onComputerOperationApprovalAttentionChange?: (
+    viewId: string,
+    pending: boolean,
+  ) => void;
+  readonly onForkResponse?: (request: {
+    readonly sourceViewId: string;
+    readonly sourceSessionId: string;
+    readonly sourceTurnId: string;
+    readonly responseText: string;
+  }) => Promise<void>;
+  readonly onNavigateSemanticTarget?: (
+    target: SpatialSemanticNavigationTarget,
+  ) => Promise<boolean>;
+}
+
+export function createAgenticModule(
+  bindings: AgenticModuleBindings,
+): FrontendContributionModule {
+  return {
+    apiVersion: 1,
+    activate(): FrontendModuleRuntime {
+      let disposed = false;
+      const spatialCandidateGeneration = new SpatialCandidateGeneration();
+      const spatialNeighborhoodQueryLane = new SpatialNeighborhoodQueryLane();
+      const corpusSubscription =
+        bindings.subscribeSpatialCandidateCorpusInvalidation?.((observation) =>
+          spatialCandidateGeneration.observeCorpus(observation),
+        );
+      return {
+        createView(contributionId, context) {
+          if (
+            disposed ||
+            contributionId !== AGENTIC_WORKSPACE_CONTRIBUTION_ID
+          ) {
+            throw new Error("Agentic workspace contribution is unavailable.");
+          }
+          return new AgenticWorkspaceController(
+            bindings,
+            context,
+            spatialCandidateGeneration,
+            spatialNeighborhoodQueryLane,
+          );
+        },
+        dispose() {
+          disposed = true;
+          corpusSubscription?.dispose();
+          spatialCandidateGeneration.dispose();
+        },
+      };
+    },
+  };
+}
+/** Composition and DOM event wiring for one Agentic workspace view. */
+class AgenticWorkspaceController implements FrontendViewController {
+  readonly kind = "dom" as const;
+  readonly #lifecycle = new AbortController();
+  readonly #requests: RequestScope;
+  readonly #operations: AgenticViewOperations | undefined;
+  readonly #sessionId: string;
+  readonly #initialDraftText: string;
+  readonly #profiles: ProfileSelectionController;
+  readonly #artifacts: ArtifactCompositionController;
+  readonly #session: SessionController;
+  readonly #approval: ComputerApprovalController;
+  readonly #outputActions: OutputArtifactActions;
+  readonly #messageActions: MessageActions;
+  readonly #neighborhood: SpatialNeighborhoodController;
+  readonly #spatialSurface: SpatialSurfacePublisher;
+  #turns: TurnSubmissionController | undefined;
+  #projection: SessionActivityProjection | undefined;
+  #artifactPresentation: ArtifactPresentationController | undefined;
+  #functionToolRun: FunctionToolRunControls | undefined;
+  #functionToolReceipts: FunctionToolReceiptControls | undefined;
+  #functionToolAttention = false;
+  #computerAttention = false;
+  #elements: WorkspaceElements | undefined;
+  #tooltipBinding: UiTooltipBinding | undefined;
+  #runDefaultsSubscription: Disposable | undefined;
+  #sessionSummarySubscription: Disposable | undefined;
+  #coreConfigurationSubscription: Disposable | undefined;
+  #semanticNavigationSubscription: Disposable | undefined;
+  #disposed = false;
+  #active = false;
+
+  constructor(
+    private readonly bindings: AgenticModuleBindings,
+    readonly context: FrontendViewContext,
+    private readonly spatialCandidateGeneration: SpatialCandidateGeneration,
+    spatialNeighborhoodQueryLane: SpatialNeighborhoodQueryLane,
+  ) {
+    const viewState = requireAgenticViewState(context.view.state);
+    this.#sessionId = viewState.sessionId;
+    this.#initialDraftText = viewState.draftText;
+    this.#requests = new RequestScope(context.abortSignal);
+    this.#operations = bindings.commands?.bindAgenticView({ moduleId: AGENTIC_FRONTEND_MODULE_ID, viewId: context.view.id });
+    const getElements = () => this.#elements;
+    const getSession = () => this.#session?.selected;
+    const isDisposed = () => this.#disposed;
+    const isActive = () => this.#active;
+    const request = (deadlineMs: number) => this.#requests.request(deadlineMs);
+    const onChange = () => this.updateCommandAvailability();
+    this.#profiles = new ProfileSelectionController({
+      operations: this.#operations, request, isActive,
+      isRunning: () => this.#turns?.running ?? false,
+      isUncertain: () => this.#turns?.uncertain ?? false,
+      hasActiveTurn: () => getSession()?.summary.activeTurnId != null,
+      attachmentCount: () => this.#artifacts?.submissionAttachmentCount() ?? 0,
+      abortDefaultsCheck: () => this.#turns?.abortDefaultsCheck(), onChange,
+      onLoaded: () => { const selected = getSession(); if (selected) this.#neighborhood.refresh(selected); },
+      ...(bindings.runDefaults ? { getRunDefaults: () => bindings.runDefaults?.getSnapshot()?.defaults } : {}),
+      onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
+      onOpenSettings: bindings.onOpenAgenticSettings,
+    });
+    this.#artifacts = new ArtifactCompositionController({
+      operations: this.#operations, getElements, getSession,
+      getSelectedProfile: () => this.#profiles.selectedProfile,
+      isRunning: () => this.#turns?.running ?? false,
+      isAuthorityChanging: () => this.#profiles.authorityChanging,
+      isUncertain: () => this.#turns?.uncertain ?? false,
+      isDisposed, request,
+      onAttachmentCountChanged: (previous) => this.#profiles.invalidateAuthorityForAttachmentProfileTransition(previous),
+      onProjectionChanged: (view) => this.renderProjection(view), onChange,
+    });
+    this.#session = new SessionController({
+      operations: this.#operations, sessionId: this.#sessionId, getElements, isDisposed, isActive,
+      isUncertain: () => this.#turns?.uncertain ?? false, request,
+      onSelected: (view) => this.applySessionProjection(view),
+      onActivity: (activity) => this.#projection?.applySessionActivity(activity),
+      activityCursors: () => this.#projection?.activityCursors ?? new Map(),
+      recoverSubmission: () => this.#turns?.recoverFunctionToolSubmission() ?? Promise.resolve(),
+      onReadFailed: () => this.#neighborhood.sessionReadFailed(), onChange,
+    });
+    this.#approval = new ComputerApprovalController({
+      operations: this.#operations, sessionId: this.#sessionId, getElements, getSession,
+      isDisposed, isActive, request,
+      onAttentionChange: (pending) => { this.#computerAttention = pending; this.notifyApprovalAttention(); },
+    });
+    this.#outputActions = new OutputArtifactActions({
+      operations: this.#operations, sessionId: this.#sessionId, getElements, getSession,
+      isDisposed, request, openPreview: (button) => this.#artifactPresentation?.openPreview(button),
+    });
+    this.#messageActions = new MessageActions({
+      viewId: context.view.id, sessionId: this.#sessionId,
+      getSession, isDisposed, onForkResponse: bindings.onForkResponse
+    });
+    this.#neighborhood = new SpatialNeighborhoodController({
+      sessionId: this.#sessionId, query: this.#operations?.querySpatialSemanticNeighborhood,
+      candidateGeneration: spatialCandidateGeneration, queryLane: spatialNeighborhoodQueryLane,
+      abortSignal: context.abortSignal, isActive, isDisposed,
+      isProfileLoading: () => this.#profiles.loading, getSession, request,
+      onChange: () => this.#spatialSurface?.notify(),
+    });
+    const media = new SpatialMessagePresentationReader({
+      sessionId: this.#sessionId, readTurn: this.#operations?.getAgentSessionTurn,
+      readContent: this.#operations?.getAgentSessionArtifactContent, getSession,
+      getNeighborhood: () => this.#neighborhood.projection,
+      getFreshness: () => this.#neighborhood.freshness, request,
+    });
+    this.#spatialSurface = new SpatialSurfacePublisher({
+      viewId: context.view.id, getSession, neighborhood: this.#neighborhood,
+      resolveMessagePresentation: (query) => media.resolve(query), navigateToTarget: bindings.onNavigateSemanticTarget,
+    });
+    this.#runDefaultsSubscription = bindings.runDefaults?.subscribe(() => this.#profiles.runDefaultsChanged());
+    this.#sessionSummarySubscription = bindings.subscribeAgentSessionSummary?.(this.#sessionId, (summary) => this.#session.observeCatalogSessionSummary(summary));
+    this.#coreConfigurationSubscription = bindings.subscribeCoreConfigurationInvalidation?.((preferred) => this.#profiles.requestRefresh(preferred));
+    this.#semanticNavigationSubscription = bindings.subscribeSemanticNavigationTargets?.(context.view.id, (target) => this.#session.revealSemanticTarget(target));
+  }
+
+
+  mount(container: HTMLElement): Disposable {
+    if (this.#disposed || this.context.abortSignal.aborted) {
+      throw new Error("Agentic workspace was closed before mount.");
+    }
+    const elements = buildWorkspace(this.context.view.id);
+    this.#elements = elements;
+    this.#artifactPresentation = new ArtifactPresentationController({
+      elements,
+      sessionId: this.#sessionId,
+      getSession: () => this.#session.selected,
+      readContent: this.#operations?.getAgentSessionArtifactContent,
+      signal: this.context.abortSignal,
+    });
+    if (this.#operations?.skills) {
+      bindSkillMentions(elements.goal, this.#operations.skills, this.#lifecycle.signal);
+    }
+    if (this.#operations?.functionTools) {
+      this.#functionToolReceipts = new FunctionToolReceiptControls(
+        this.#operations.functionTools,
+      );
+      this.#functionToolRun = new FunctionToolRunControls(
+        this.#operations.functionTools, this.#sessionId, elements, (pending) => {
+          this.#functionToolAttention = pending;
+          this.notifyApprovalAttention();
+        },
+      );
+    }
+    this.#profiles.mount(elements);
+    this.#projection = new SessionActivityProjection({
+      sessionId: this.#sessionId, getElements: () => this.#elements,
+      getSession: () => this.#session.selected, isDisposed: () => this.#disposed,
+      hasPendingApproval: () => this.#approval.pending, artifacts: this.#artifacts,
+      functionToolRun: this.#functionToolRun, functionToolReceipts: this.#functionToolReceipts,
+      onThumbnailsChanged: () => this.#artifactPresentation?.refreshThumbnails(),
+    });
+    this.#turns = new TurnSubmissionController({
+      operations: this.#operations, sessionId: this.#sessionId,
+      getElements: () => this.#elements, isDisposed: () => this.#disposed,
+      signal: this.#lifecycle.signal, request: (deadline) => this.#requests.request(deadline),
+      profiles: this.#profiles, artifacts: this.#artifacts, session: this.#session,
+      functionToolRun: this.#functionToolRun, runDefaults: this.bindings.runDefaults,
+      onOpenSettings: this.bindings.onOpenAgenticSettings,
+      onChange: () => this.updateCommandAvailability(), onFollow: () => this.#projection?.follow(),
+      onProjectionChanged: (view) => this.renderProjection(view),
+      onSpatialChanged: () => this.#spatialSurface.notify(),
+      onDraftAccepted: () => { this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId }; },
+    });
+    elements.goal.value = this.#initialDraftText;
+    container.append(elements.root);
+    this.#tooltipBinding = bindUiTooltips(elements.root);
+    this.context.extensions.createOutlet<AgenticSpatialSurfaceV3>({
+      target: AGENTIC_SPATIAL_EXTENSION_TARGET,
+      instanceId: "agentic-spatial-surface",
+      container: elements.spatialOutlet,
+      cardinality: "one",
+      getSnapshot: () => this.#spatialSurface.snapshot({
+        readerRoot: elements.reader, composerRoot: elements.composer,
+        getItems: (requiredSourceBraneIds) => collectSpatialItems(elements, this.#sessionId, requiredSourceBraneIds),
+      }),
+    });
+    this.context.abortSignal.addEventListener("abort", () => this.#requests.abortAll(), {
+      once: true,
+      signal: this.#lifecycle.signal,
+    });
+    elements.profile.addEventListener(
+      "change",
+      () => void this.#profiles.selectProfile(elements.profile.value),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.authorize.addEventListener(
+      "click",
+      () => void this.#profiles.changeAuthority("grant"),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.revoke.addEventListener(
+      "click",
+      () => void this.#profiles.changeAuthority("revoke"),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.authorityGrantList.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        const action = target.closest<HTMLButtonElement>(
+          "button[data-authority-grant-kind]",
+        );
+        const grantKind = authorityGrantKind(action?.dataset.authorityGrantKind);
+        if (grantKind !== undefined) {
+          void this.#profiles.changeAuthority("revoke", grantKind);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.manageAuthority.addEventListener(
+      "click",
+      () => openAuthorityManagement(elements),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.closeAuthorityDialog.addEventListener(
+      "click",
+      () => closeAuthorityManagement(elements),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.authorityDialog.addEventListener(
+      "click",
+      (event) => {
+        if (event.target === elements.authorityDialog) {
+          closeAuthorityManagement(elements);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.goal.addEventListener("input", () => this.updateCommandAvailability(), {
+      signal: this.#lifecycle.signal,
+    });
+    elements.goal.addEventListener(
+      "keydown",
+      (event) => {
+        const plainEnter =
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.isComposing &&
+          event.keyCode !== 229;
+        if (!plainEnter) return;
+        event.preventDefault();
+        if (!elements.run.disabled) {
+          elements.form.requestSubmit(elements.run);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.attachments.addEventListener(
+      "change",
+      () => {
+        const files = Array.from(elements.attachments.files ?? []);
+        elements.attachments.value = "";
+        void this.#artifacts.importFiles(files);
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.attachmentList.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLButtonElement)) {
+          return;
+        }
+        const artifactId = target.dataset.artifactId;
+        if (artifactId !== undefined) {
+          this.#artifacts.removeAttachment(artifactId);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.form.addEventListener(
+      "submit",
+      (event) => {
+        event.preventDefault();
+        void this.#turns?.submit();
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.refreshHistory.addEventListener(
+      "click",
+      () => void this.#session.refreshSelectedSession(),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.cancelTurn.addEventListener(
+      "click",
+      () => void this.#turns?.cancelActiveTurn(),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.approveOperation.addEventListener(
+      "click",
+      () => void this.#approval.decideComputerOperation("approve"),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.denyOperation.addEventListener(
+      "click",
+      () => void this.#approval.decideComputerOperation("deny"),
+      { signal: this.#lifecycle.signal },
+    );
+    elements.history.addEventListener(
+      "click",
+      (event) => {
+        const target = event.target;
+        const button =
+          target instanceof Element
+            ? target.closest<HTMLButtonElement>(
+              "button[data-message-action], button[data-output-artifact-action], button[data-artifact-context-action], button[data-artifact-preview-action]",
+            )
+            : null;
+        if (button === null || !elements.history.contains(button)) return;
+        if (button.dataset.artifactPreviewAction !== undefined) {
+          void this.#artifactPresentation?.openPreview(button);
+        } else if (button.dataset.artifactContextAction !== undefined) {
+          this.#artifacts.handleArtifactContextAction(button);
+        } else if (button.dataset.outputArtifactAction !== undefined) {
+          void this.#outputActions.handleOutputArtifactAction(button);
+        } else {
+          void this.#messageActions.handleMessageAction(button);
+        }
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.reader.addEventListener(
+      "scroll",
+      () => this.#projection?.onScroll(),
+      { passive: true, signal: this.#lifecycle.signal },
+    );
+    this.updateCommandAvailability();
+    return { dispose: () => this.unmount() };
+  }
+  activate(): void {
+    const wasActive = this.#active;
+    this.#active = true;
+    this.#elements?.root.removeAttribute("aria-hidden");
+    this.#functionToolRun?.setActive(true);
+    this.#functionToolReceipts?.setActive(true);
+    this.#projection?.setActive(true);
+    if (this.#elements?.operationApproval.hidden === false) {
+      queueMicrotask(() => {
+        if (this.#active && !this.#disposed && this.#elements?.operationApproval.hidden === false) this.#elements.operationApproval.focus({ preventScroll: true });
+      });
+    }
+    if (!wasActive) {
+      this.#profiles.startRequestedRefresh();
+      this.#neighborhood.prepareActivation();
+      void this.#session.refreshSelectedSession();
+    }
+  }
+  deactivate(): void {
+    this.#active = false;
+    this.#functionToolRun?.setActive(false);
+    this.#functionToolReceipts?.setActive(false);
+    this.#projection?.setActive(false);
+    this.#session.deactivate();
+    this.#neighborhood.release();
+    this.#elements?.root.setAttribute("aria-hidden", "true");
+  }
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.unmount();
+  }
+  private unmount(): void {
+    this.#runDefaultsSubscription?.dispose();
+    this.#profiles.dispose();
+    this.#functionToolRun?.dispose();
+    this.#functionToolReceipts?.dispose();
+    this.#functionToolReceipts = undefined;
+    this.#functionToolRun = undefined;
+    this.#turns?.dispose();
+    this.#projection?.dispose();
+    this.#artifactPresentation?.dispose();
+    this.#artifactPresentation = undefined;
+    this.#approval.dispose();
+    this.#session.dispose();
+    this.#requests.abortAll();
+    this.#lifecycle.abort();
+    this.#tooltipBinding?.dispose();
+    this.#tooltipBinding = undefined;
+    this.#neighborhood.dispose();
+    this.#sessionSummarySubscription?.dispose();
+    this.#coreConfigurationSubscription?.dispose();
+    this.#semanticNavigationSubscription?.dispose();
+    this.#semanticNavigationSubscription = undefined;
+    this.#spatialSurface.dispose();
+    this.#artifacts.dispose();
+    this.#elements?.root.remove();
+    this.#elements = undefined;
+  }
+  private renderProjection(view: AgentSessionView): void {
+    const elements = this.#elements;
+    if (elements) this.#projection?.renderSessionProjection(elements, view);
+  }
+  private applySessionProjection(selected: AgentSessionView): void {
+    const elements = this.#elements;
+    if (!elements) return;
+    this.#projection?.acceptSnapshot(selected);
+    this.#turns?.reconcileSnapshot(selected);
+    this.#artifacts.syncDefaultArtifactContext(selected);
+    this.#profiles.refreshDeferredAuthorityWhenIdle();
+    this.context.setTitle(selected.summary.title);
+    this.spatialCandidateGeneration.observe(selected.summary);
+    this.bindings.onSessionSnapshot?.(this.context.view.id, selected.summary);
+    this.renderProjection(selected);
+    this.#artifactPresentation?.refreshSession();
+    this.#approval.syncComputerOperationApproval(selected);
+    if (this.#turns?.uncertain) {
+      this.#session.scheduleSessionPoll(SESSION_ACTIVE_POLL_MS);
+      clearNode(elements.resultFacts);
+      this.#turns.renderSubmissionReconciliationNotice();
+    }
+    elements.sessionStatus.textContent = this.#approval.pending ? "Waiting for approval." : sessionStatusText(selected.summary);
+    elements.sessionStatus.removeAttribute("title");
+    elements.sessionStatus.removeAttribute("aria-busy");
+    elements.status.textContent = this.#turns?.uncertain ? "Waiting for confirmation" : this.#approval.pending ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
+    this.#neighborhood.refresh(selected);
+    this.#spatialSurface.notify();
+    this.updateCommandAvailability();
+  }
+  private notifyApprovalAttention(): void {
+    try { this.bindings.onComputerOperationApprovalAttentionChange?.(this.context.view.id, this.#computerAttention || this.#functionToolAttention); }
+    catch { /* Attention cannot affect approval custody or the exact decision path. */ }
+  }
+
+
+  private updateCommandAvailability(): void {
+    const elements = this.#elements;
+    if (elements === undefined) {
+      return;
+    }
+    const authorityAvailable = this.#operations !== undefined;
+    const sessionsAvailable =
+      durableSessionOperations(this.#operations) !== undefined;
+    const presetSelected = this.#profiles.selectedProfile !== undefined;
+    const modelSelected = this.#profiles.selectedModelId !== undefined;
+    const authorityActive = this.#profiles.currentAuthorityIsActive();
+    const canPrepareTools = this.#profiles.toolProfiles?.canPrepareForRun === true;
+    const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#profiles.authority);
+    const functionProfile = this.#profiles.selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY;
+    if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
+    const sequentialReady = this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
+    const locked =
+      this.#turns?.checkingDefaults ||
+      this.#turns?.running ||
+      this.#profiles.loading ||
+      this.#profiles.authorityChanging ||
+      this.#artifacts.importing ||
+      this.#turns?.cancelling ||
+      (this.#turns?.uncertain ?? false);
+    const sessionActive = this.#session.selected?.summary.activeTurnId != null;
+    elements.profile.disabled = locked || !authorityAvailable;
+    elements.authorize.disabled =
+      locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
+    elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;
+    elements.manageAuthority.disabled =
+      locked || !authorityAvailable || !authorityHasActiveGrant;
+    for (const action of elements.authorityGrantList.querySelectorAll(
+      "button[data-authority-grant-kind]",
+    )) {
+      if (action instanceof HTMLButtonElement) action.disabled = locked;
+    }
+    elements.goal.disabled =
+      locked || !authorityAvailable || !sessionsAvailable || !presetSelected || sessionActive;
+    elements.attachments.disabled =
+      locked ||
+      (functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS) ||
+      !authorityAvailable ||
+      this.#artifacts.pendingCount >= MAX_COMPOSED_ARTIFACTS;
+    for (const remove of elements.attachmentList.querySelectorAll("button")) {
+      remove.disabled = locked;
+    }
+    elements.cancelTurn.disabled =
+      !this.#turns?.checkingDefaults && !this.#turns?.checkingTools && (this.#turns?.cancelling ||
+        this.#session.selected?.summary.activeTurnState === null ||
+        this.#session.selected?.summary.activeTurnState === "cancellation_requested");
+    if (this.#turns?.checkingTools) {
+      elements.cancelTurn.hidden = false;
+      elements.cancelTurn.textContent = "Cancel tool check";
+    } else if (this.#turns?.checkingDefaults) {
+      elements.cancelTurn.hidden = false;
+      elements.cancelTurn.textContent = "Cancel settings check";
+    }
+    elements.run.disabled =
+      locked ||
+      !authorityAvailable ||
+      !sessionsAvailable ||
+      !presetSelected ||
+      !modelSelected ||
+      !sequentialReady ||
+      !(functionProfile ? canPrepareTools : authorityActive) ||
+      (functionProfile && (
+        (this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0) ||
+        (this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length > 0)
+      )) ||
+      sessionActive ||
+      elements.goal.value.trim().length === 0;
+    setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
+      ? "Trusted Shell session unavailable"
+      : !presetSelected
+        ? "Choose a run profile"
+        : !modelSelected
+          ? "This profile’s saved model is unavailable. Choose another profile or edit it in Settings → Profiles."
+          : !sequentialReady
+            ? "No compatible autonomous run profile is currently available"
+            : this.#profiles.authorityProfileRepairRequired
+              ? "Review this run profile in System → Profiles"
+              : !(functionProfile ? canPrepareTools : authorityActive)
+                ? functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
+                : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
+                  ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
+                  : sessionActive
+                    ? "This conversation is already working"
+                    : elements.goal.value.trim().length === 0
+                      ? "Enter a message"
+                      : locked
+                        ? "The composer is busy"
+                        : "Send message");
+  }
+}
+const CANONICAL_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const MAX_AGENTIC_DRAFT_CHARACTERS = 65_536;
+
+
+function requireAgenticViewState(value: unknown): {
+  readonly sessionId: string;
+  readonly draftText: string;
+} {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("This view could not be restored.");
+  }
+  const keys = Object.keys(value).sort();
+  if (
+    keys.join("|") !== "schemaVersion|sessionId" &&
+    keys.join("|") !== "draftText|schemaVersion|sessionId"
+  ) {
+    throw new TypeError("Agentic view session binding is invalid.");
+  }
+  const record = value as {
+    schemaVersion?: unknown;
+    sessionId?: unknown;
+    draftText?: unknown;
+  };
+  if (
+    record.schemaVersion !== 1 ||
+    typeof record.sessionId !== "string" ||
+    !CANONICAL_SESSION_ID.test(record.sessionId) ||
+    (record.draftText !== undefined &&
+      (typeof record.draftText !== "string" ||
+        record.draftText.length > MAX_AGENTIC_DRAFT_CHARACTERS))
+  ) {
+    throw new TypeError("Agentic view session binding is invalid.");
+  }
+  return {
+    sessionId: record.sessionId,
+    draftText: record.draftText ?? "",
+  };
+}

@@ -9,8 +9,8 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    initial_challenge_persistence as persistence,
+from branespace.app.services.agent_runs.sequential.preparation.initial import (
+    persistence as persistence,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

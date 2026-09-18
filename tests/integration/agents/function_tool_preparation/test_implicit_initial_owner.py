@@ -12,8 +12,10 @@ from branespace.app.services.agent_runs.function_tools.initial_owner import (
     FunctionToolInitialOwnerUnavailable,
     prepare_function_tool_web_initial_run,
 )
-from branespace.app.services.agent_runs.sequential import initial_challenge_persistence
-from branespace.app.services.agent_sessions.function_tool_context import (
+from branespace.app.services.agent_runs.sequential.preparation.initial import (
+    persistence as initial_challenge_persistence,
+)
+from branespace.app.services.agent_sessions.context.function_tool_context import (
     prepare_function_tool_web_turn,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (

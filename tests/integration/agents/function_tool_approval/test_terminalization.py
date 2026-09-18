@@ -12,21 +12,21 @@ from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnav
 from branespace.app.services.agent_runs.function_tools.currentness import (
     FunctionToolSessionUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.terminal_fact_integrity import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.fact_integrity import (
     SequentialTerminalIntegrityError,
 )
-from branespace.app.services.agent_runs.sequential.terminal_integrity import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.integrity import (
     SequentialAgentRunTerminalIntegrityFence,
     _mint_clean_sequential_worker_termination_proof,
     _mint_known_sequential_worker_termination_proof,
 )
-from branespace.app.services.agent_runs.sequential.terminalization import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
 )
 from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable

@@ -1,0 +1,1 @@
+"""Sequential execution currentness implementation."""

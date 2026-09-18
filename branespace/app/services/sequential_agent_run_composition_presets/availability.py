@@ -3,14 +3,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
     SequentialRunMemoryScopeCandidate,
 )
-from branespace.app.services.agent_runs.sequential.composition_options import (
+from branespace.app.services.agent_runs.sequential.inspection.options import (
     query_sequential_run_composition_options,
 )
-from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
     SequentialMemoryChildAuthorityUnavailable,
     prepare_sequential_memory_child_authority,
 )

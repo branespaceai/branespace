@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.memory_currentness import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
     _require_exact_execution_pair,
 )

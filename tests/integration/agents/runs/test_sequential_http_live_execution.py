@@ -8,45 +8,45 @@ from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
-from branespace.app.services.agent_runs.sequential.cancellation import (
-    SequentialCancellationResult,
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.web_presenter import (
+    SequentialWebComputerOperationApprovalPresenter,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
-    _execute_consumed_sequential_agent_run_foreground,
-)
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
+    _execute_consumed_sequential_agent_run_foreground,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+    SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
+    _SequentialAgentRunLiveCancellationControl,
+)
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
     SequentialHttpOperationApprovalQueryState,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_live_control import (
+from branespace.app.services.agent_runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agent_runs.sequential.http_command_metadata import (
+from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataEvidence,
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
     ProductionSequentialHttpConsumedRunExecutor,
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agent_runs.sequential.initial_currentness import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.currentness import (
     SequentialRunConsumedLiveCustody,
 )
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
-    _SequentialAgentRunLiveCancellationControl,
-)
-from branespace.app.services.agent_runs.sequential.web_computer_operation_approval import (
-    SequentialWebComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
 from branespace.app.services.computer_executions.process_gates import (
@@ -369,23 +369,19 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "_open_sequential_http_live_execution_slot",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                 return_value=slot,
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "connect_existing_database",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution.connect_existing_database",
                 return_value=_Connection(),
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "_execute_consumed_sequential_agent_run_foreground",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
                 side_effect=execute,
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "project_sequential_execution_start_result",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution.project_sequential_execution_start_result",
                 return_value=result,
             ),
             patch.object(
@@ -453,23 +449,19 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http_live_execution."
-                    "_open_sequential_http_live_execution_slot",
+                    "branespace.app.services.agent_runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                     return_value=slot,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http_live_execution."
-                    "connect_existing_database",
+                    "branespace.app.services.agent_runs.sequential.http.owner.live_execution.connect_existing_database",
                     return_value=_Connection(),
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http_live_execution."
-                    "_execute_consumed_sequential_agent_run_foreground",
+                    "branespace.app.services.agent_runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
                     side_effect=execute,
                 ),
                 patch(
-                    "branespace.app.services.agent_runs.sequential.http_live_execution."
-                    "project_sequential_execution_start_result",
+                    "branespace.app.services.agent_runs.sequential.http.owner.live_execution.project_sequential_execution_start_result",
                     return_value=result,
                 ),
             ):
@@ -527,23 +519,19 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         )
         with (
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "_open_sequential_http_live_execution_slot",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                 return_value=slot,
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "connect_existing_database",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution.connect_existing_database",
                 return_value=_Connection(),
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "_execute_consumed_sequential_agent_run_foreground",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
                 side_effect=execute,
             ),
             patch(
-                "branespace.app.services.agent_runs.sequential.http_live_execution."
-                "build_sequential_web_computer_operation_approval_presenter",
+                "branespace.app.services.agent_runs.sequential.http.owner.live_execution.build_sequential_web_computer_operation_approval_presenter",
                 return_value=presenter,
             ),
             patch.object(

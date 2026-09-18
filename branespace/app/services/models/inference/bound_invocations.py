@@ -424,6 +424,7 @@ def _invoke_presealed_child(
             else "unavailable"
         )
 
+    report_failure = model_invocation_events.capture_operational_failure(prepared, event_context)
     try:
         provider_result = _invoke_typed_model_inference_provider(
             _replace_runtime(prepared, runtime=current.runtime),
@@ -431,6 +432,7 @@ def _invoke_presealed_child(
             expected_authority_scope=child.authority_scope,
         )
     except Exception:
+        report_failure("outcome_unknown")
         return _bound_result("outcome_unknown")
     else:
         result_state, response, generic_trace_state = _validated_provider_response(
@@ -455,6 +457,7 @@ def _invoke_presealed_child(
             ),
         )
     except TransactionOutcomeUnknownError:
+        report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
             state="outcome_unknown",
@@ -462,12 +465,14 @@ def _invoke_presealed_child(
             provider_failure_code=provider_failure_code,
         )
     except Exception:
+        report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(
             prepared=prepared,
             state="unavailable",
             trace_state=generic_trace_state,
             provider_failure_code=provider_failure_code,
         )
+    report_failure(result_state, provider_failure_code)
     return _bound_result_with_trace(
         prepared=prepared,
         state=result_state,

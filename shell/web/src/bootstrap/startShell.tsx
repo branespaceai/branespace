@@ -2,8 +2,8 @@ import { render } from "solid-js/web";
 
 import type { CapturedLaunchFragment } from "./launchFragment";
 import { bootstrapShellSession } from "./trustedShellBootstrap";
-import { App } from "../host/App";
-import { UiLoadingIndicator } from "../host/UiPrimitives";
+import { App } from "../host/app/App";
+import { UiLoadingIndicator } from "../host/ui/UiPrimitives";
 import "../styles/tokens.css";
 import "../styles/layout.css";
 import "../styles/registry.css";

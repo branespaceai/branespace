@@ -30,6 +30,7 @@ from branespace.app.services.models.inference.bindings import (
 from branespace.app.services.models.inference.invocation_events import (
     MODEL_INVOCATION_RECORD_FAILED_REASON,
     ModelInvocationEventContext,
+    capture_operational_failure,
     model_invocation_context_from_prepared,
     record_model_invocation_started_event,
     record_terminal_event_best_effort,
@@ -344,6 +345,7 @@ def invoke_prepared_model_inference_provider(
     ):
         return model_invocation_record_failed_result(prepared)
 
+    report_failure = capture_operational_failure(prepared, model_event_context)
     result = _invoke_untyped_prepared_capability_provider(
         prepared,
         revalidate=False,
@@ -357,19 +359,20 @@ def invoke_prepared_model_inference_provider(
         except ModelInferenceContractValidationError as exc:
             result = _model_response_invalid_result(result=result, reason=str(exc))
 
-    if model_event_context is None:
-        return result
-    if delegation_controller is not None:
-        return finalize_composite_model_delegation(
-            controller=delegation_controller,
-            context=model_event_context,
-            result=result,
-        )
-    record_terminal_event_best_effort(
-        app_home=prepared.preparation.app_home,
-        context=model_event_context,
-        result=result,
-    )
+    if model_event_context is not None:
+        if delegation_controller is not None:
+            result = finalize_composite_model_delegation(
+                controller=delegation_controller,
+                context=model_event_context,
+                result=result,
+            )
+        else:
+            record_terminal_event_best_effort(
+                app_home=prepared.preparation.app_home,
+                context=model_event_context,
+                result=result,
+            )
+    report_failure(result.invocation_state, result.provider_error_reason)
     return result
 
 
@@ -1038,19 +1041,10 @@ def _model_response_invalid_result(
     result: CapabilityProviderInvocationResult,
     reason: str,
 ) -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
-        app_home=result.app_home,
-        command_name=result.command_name,
-        command_origin=result.command_origin,
-        command_allowed=result.command_allowed,
-        command_reason=result.command_reason,
-        caller_plugin_id=result.caller_plugin_id,
-        capability_name=result.capability_name,
-        requested_provider_id=result.requested_provider_id,
+    return replace(
+        result,
         invocation_state="response_invalid",
         invocation_reason=reason,
-        preparation=result.preparation,
-        request_envelope=result.request_envelope,
         response_envelope=None,
         provider_error_type=None,
         provider_error_reason=None,

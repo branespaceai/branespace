@@ -21,23 +21,25 @@ from branespace.app.services.agent_runs.function_tools.lifecycle import (
     freeze_function_tool_lifecycle,
 )
 from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
-from branespace.app.services.agent_runs.sequential.host_session_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+    _require_sequential_agent_activity_sink,
+)
+from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
     _create_host_callbacks_freeze_proof,
 )
-from branespace.app.services.agent_runs.sequential.host_session_execution import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_execution import (
     _SequentialHostExecutionCoordination,
 )
-from branespace.app.services.agent_runs.sequential.host_session_values import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_values import (
     _json_object,
     _require_handle_ordinals,
     _require_original_input,
     _resolved_model_layout,
     _text_blocks,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
-from branespace.app.services.agent_runs.sequential.transient_activity import (
-    _require_sequential_agent_activity_sink,
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
 )
 from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
 from branespace.kernel.domain.agents.sequential_worker_contracts import (

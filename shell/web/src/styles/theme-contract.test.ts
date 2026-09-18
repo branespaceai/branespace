@@ -12,7 +12,7 @@ const ONBOARDING = css("onboarding.css");
 const UI_PRIMITIVES = css("ui-primitives.css");
 const WORKSPACE = css("workspace.css");
 const AGENTIC = readFileSync(
-  resolve(process.cwd(), "src/modules/agentic/agentic.css"),
+  resolve(process.cwd(), "src/modules/agentic/workspace/agentic.css"),
   "utf8",
 );
 const CSS_SOURCES = cssSources(resolve(process.cwd(), "src"));

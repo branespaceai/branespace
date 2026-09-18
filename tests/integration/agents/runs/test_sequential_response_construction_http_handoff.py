@@ -8,13 +8,13 @@ import unittest
 from threading import Thread
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeOwnerUnavailableError,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpFreshRowDisposition,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_handoff import (
+from branespace.app.services.agent_runs.sequential.http.construction.handoff import (
     SequentialHttpResponseConstructionHandoffUnavailable,
     _build_sequential_http_response_construction_result_bytes,
     _mint_sequential_http_response_construction_metadata_handoff,
@@ -22,7 +22,7 @@ from branespace.app.services.agent_runs.sequential.http_response_construction_ha
     _mint_sequential_http_response_construction_terminal_handoff,
     _prebuild_sequential_http_response_construction_result,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.construction.idempotency import (
     SequentialHttpConstructionIdempotencyTerminalEvidence,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
@@ -414,8 +414,7 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
                 result=released,
             )
             with patch(
-                "branespace.app.services.agent_runs.sequential."
-                "http_response_construction_idempotency.read_command_idempotency",
+                "branespace.app.services.agent_runs.sequential.http.construction.idempotency.read_command_idempotency",
                 side_effect=RuntimeError(_PATH_CANARY),
             ):
                 evidence = custody.claim_release(now=_LATER)

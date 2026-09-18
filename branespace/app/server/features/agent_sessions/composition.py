@@ -24,12 +24,12 @@ from branespace.app.services.agent_sessions import (
     AgentSessionView,
     read_agent_session_corpus_revision,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
     AgentSessionOperationWorkspaceError,
     merge_agent_session_output_drafts,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     AgentSessionSequentialContextUnavailable,
     AgentSessionSequentialControl,
     AgentSessionSequentialRunner,

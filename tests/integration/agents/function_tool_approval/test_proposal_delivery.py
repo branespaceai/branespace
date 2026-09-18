@@ -14,7 +14,7 @@ from branespace.app.runtime.agent_run_worker import AgentRunSequentialWorkerUnav
 from branespace.app.services.agent_runs.function_tools.callbacks import (
     FunctionToolWorkerCallbackUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.host_session_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (

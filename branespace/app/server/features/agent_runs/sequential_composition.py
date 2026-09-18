@@ -25,13 +25,10 @@ from branespace.app.services.agent_runs.core import (
     ProfileAwareAgentRunInspectionResult,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.sequential.composition_options import (
-    query_sequential_run_composition_options,
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+    SequentialRunResponseConstructionInitialChallengePreparationState,
 )
-from branespace.app.services.agent_runs.sequential.http_authority_scope import (
-    constant_time_text_equal as _constant_time_text_equal,
-)
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_OPERATION_APPROVAL_DECISION_SCHEMA_ID,
     SequentialHttpCancellationCommand,
     SequentialHttpInitialApprovalCommand,
@@ -42,37 +39,40 @@ from branespace.app.services.agent_runs.sequential.http_challenge_contracts impo
     canonical_uuid,
     unavailable_sequential_http_initial_approval_result,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http_command_projections import (
-    sequential_http_unavailable_result,
-)
-from branespace.app.services.agent_runs.sequential.http_commands import (
+from branespace.app.services.agent_runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http_live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+from branespace.app.services.agent_runs.sequential.http.commands.projections import (
+    sequential_http_unavailable_result,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_commands import (
+from branespace.app.services.agent_runs.sequential.http.construction.commands import (
     SequentialHttpResponseConstructionCommandCoordinator,
     _SequentialHttpResponseConstructionPreparedStart,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_handoff import (
+from branespace.app.services.agent_runs.sequential.http.construction.handoff import (
     _SequentialHttpResponseConstructionHandoff,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_transport_destination import (
+from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_handoff,
     _claim_sequential_http_response_construction_lane_producer,
     _open_sequential_http_response_construction_response_destination,
     _SequentialHttpResponseConstructionLaneProducer,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
-    SequentialRunInitialChallengePreparationState,
+from branespace.app.services.agent_runs.sequential.http.owner.authority_scope import (
+    constant_time_text_equal as _constant_time_text_equal,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
-    SequentialRunResponseConstructionInitialChallengePreparationState,
+from branespace.app.services.agent_runs.sequential.http.owner.live_inspection import (
+    SQLiteSequentialHttpLiveInspector,
+)
+from branespace.app.services.agent_runs.sequential.inspection.options import (
+    query_sequential_run_composition_options,
+)
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
+    SequentialRunInitialChallengePreparationState,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,

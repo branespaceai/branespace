@@ -90,8 +90,8 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
         security = (ADR_DIRECTORY.parent.parent / ".github/SECURITY.md").read_text(encoding="utf-8")
 
         self.assertIn("ADR-147 -> ADR-148", register)
-        self.assertIn("The next eligible number is `167`", register)
-        self.assertIn("The next eligible\nnumber is `167`", legacy)
+        self.assertIn("The next eligible number is `168`", register)
+        self.assertIn("The next eligible\nnumber is `168`", legacy)
         self.assertIn("not hidden `model.infer` tools", security)
         self.assertIn("untrusted external evidence", " ".join(security.split()))
         self.assertIn("image.generate.v2", security)

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
     SequentialMemoryChildAuthorityUnavailable,
     prepare_sequential_memory_child_authority,
 )

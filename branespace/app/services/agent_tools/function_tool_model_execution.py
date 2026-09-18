@@ -13,14 +13,14 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.services.agent_runs.core.model_child import validate_model_result
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
-    SequentialMoveOutcomeUnknown,
-)
-from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+from branespace.app.services.agent_runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentResolvedModelLayout,
     SequentialBoundModelSessionCustody,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agent_tools.function_tool_admission import FunctionToolRunAdmission
 from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody

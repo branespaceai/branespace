@@ -10,7 +10,7 @@ from httpx import Response
 from branespace.app.server.features.agent_runs.sequential_composition import (
     sequential_run_composition_options_projection_from_result,
 )
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_VERSION,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,

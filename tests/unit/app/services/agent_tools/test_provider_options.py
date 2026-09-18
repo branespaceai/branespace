@@ -6,7 +6,7 @@ from typing import Any
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     prepare_sequential_native_tool,
 )
 from branespace.app.services.agent_tools.provider_options import (
@@ -186,8 +186,7 @@ class AgentToolProviderOptionsTests(TestCase):
         runtime = _runtime([])
         source = SourcePluginDiscovery()
         with patch(
-            "branespace.app.services.agent_runs.sequential.native_tool_preparation."
-            "resolve_agent_tool_provider_option",
+            "branespace.app.services.agent_runs.sequential.callbacks.native.preparation.resolve_agent_tool_provider_option",
             return_value=None,
         ) as resolve:
             self.assertIsNone(

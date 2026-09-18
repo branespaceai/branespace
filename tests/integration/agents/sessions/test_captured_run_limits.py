@@ -13,16 +13,16 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agent_runs.defaults import AppAgentRunDefaultsEndpoint
 from branespace.app.server.features.agent_sessions import AppAgentSessionEndpoint
 from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.app.services.agent_sessions.operation_workspace import (
+from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.sequential_agent_run_composition_presets import (
@@ -267,7 +267,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
                         )
 
     def test_legacy_omission_preserves_event_and_digest_shape(self):
-        from branespace.app.services.agent_sessions import submission
+        from branespace.app.services.agent_sessions.lifecycle import submission
 
         with patch.object(
             submission,
@@ -307,10 +307,10 @@ class CapturedRunLimitsTests(unittest.TestCase):
         ]
         with (
             patch(
-                "branespace.app.services.agent_sessions.submission.store_text_blocks_content"
+                "branespace.app.services.agent_sessions.lifecycle.submission.store_text_blocks_content"
             ) as content,
             patch(
-                "branespace.app.services.agent_sessions.submission.SQLiteCommandIdempotencyRegistry"
+                "branespace.app.services.agent_sessions.lifecycle.submission.SQLiteCommandIdempotencyRegistry"
             ) as idempotency,
         ):
             for value in invalid:

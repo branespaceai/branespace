@@ -18,15 +18,15 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
     prepare_function_tool_web_initial_consent,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_persistence import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
     prepare_durable_sequential_run_challenge,
     read_durable_sequential_run_challenge,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (

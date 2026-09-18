@@ -5,7 +5,7 @@ import type { OAuthClientSetupView, OAuthReview } from "../contracts/oauthConnec
 import type { WebShellPresenterSessionMetadata } from "../contracts/shellAuthority";
 import { canonicalJsonV1Bytes } from "./canonicalJson";
 import { signOAuthPresenterProof } from "./oauthPresenterProof";
-import { parseOAuthReview } from "../bridge/oauthSetupResponses";
+import { parseOAuthReview } from "../bridge/connections/oauthSetupResponses";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";

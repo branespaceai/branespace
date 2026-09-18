@@ -1,4 +1,4 @@
-import type { ManagedRuntimeVerificationSubject } from "../bridge/managedRuntimeVerification";
+import type { ManagedRuntimeVerificationSubject } from "../bridge/authority/managedRuntimeVerification";
 
 const DATABASE_NAME = "branespace-shell-browser-bindings-v2";
 const DATABASE_VERSION = 2;

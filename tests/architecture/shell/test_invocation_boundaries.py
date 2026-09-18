@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from unittest.mock import patch
 
 from tests.support.architecture.boundary_references import (
     shell_authority_handoff_route_offenders,
@@ -49,11 +50,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         main_source = shell_web_required_source(sources, "main.tsx")
         bridge_source = shell_web_required_source(
             sources,
-            "bridge/shellAuthorityClient.ts",
+            "bridge/authority/shellAuthorityClient.ts",
         )
         session_source = shell_web_required_source(
             sources,
-            "bridge/trustedShellSession.ts",
+            "bridge/authority/trustedShellSession.ts",
         )
         reattachment_source = shell_web_required_source(
             sources,
@@ -63,8 +64,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         source += "".join(
             shell_web_required_source(sources, name)
             for name in (
-                "bridge/functionToolRunClient.ts",
-                "bridge/functionToolRunProjections.ts",
+                "bridge/functionTools/execution/functionToolRunClient.ts",
+                "bridge/functionTools/execution/functionToolRunProjections.ts",
                 "presenter/functionToolProof.ts",
             )
         )
@@ -116,10 +117,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             shell_web_required_source(sources, name)
             for name in (
                 "contracts/functionToolRuns.ts",
-                "modules/agentic/functionToolControls.ts",
-                "modules/agentic/functionToolProfiles.ts",
+                "modules/agentic/functionTools/functionToolControls.ts",
+                "modules/agentic/functionTools/functionToolProfiles.ts",
                 "contracts/functionToolReceipts.ts",
-                "modules/agentic/functionToolReceipts.ts",
+                "modules/agentic/functionTools/functionToolReceipts.ts",
             )
         )
         for forbidden in (
@@ -138,9 +139,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for route in ("/function-tool-turns", "/function-tool-operation-approval"):
             self.assertEqual(
                 shell_web_files_containing(sources, route),
-                ("bridge/functionToolRunClient.ts",),
+                ("bridge/functionTools/execution/functionToolRunClient.ts",),
             )
-        receipt_client = shell_web_required_source(sources, "bridge/functionToolReceiptClient.ts")
+        receipt_client = shell_web_required_source(
+            sources, "bridge/functionTools/execution/functionToolReceiptClient.ts"
+        )
         self.assertIn("/tool-receipts?after_sequence=", receipt_client)
         for forbidden in ("client.post(", "client.delete(", "client.put(", "client.patch("):
             self.assertNotIn(forbidden, receipt_client)
@@ -172,36 +175,48 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             '"/api/v1/agent-sessions"',
         )
 
-        self.assertEqual(invocation_route_files, ("bridge/capabilityInvocationClient.ts",))
-        self.assertEqual(agent_run_route_files, ("bridge/agenticClient.ts",))
+        self.assertEqual(
+            invocation_route_files, ("bridge/capabilities/capabilityInvocationClient.ts",)
+        )
+        self.assertEqual(agent_run_route_files, ("bridge/agents/agenticClient.ts",))
         self.assertEqual(
             artifact_import_route_files,
-            ("bridge/artifactImportClient.ts",),
+            ("bridge/agents/artifactImportClient.ts",),
         )
         self.assertEqual(
             agent_session_route_files,
-            ("bridge/agentSessionClient.ts",),
+            ("bridge/agents/agentSessionClient.ts",),
         )
         self.assertEqual(
             authorization_files,
             (
-                "bridge/shellAuthorityClient.ts",
-                "bridge/trustedShellSession.ts",
+                # ADR-162 registration/management bearer custody and the
+                # authenticated development-generation read in bootstrap.
+                "bootstrap/trustedShellBootstrap.ts",
+                "bridge/authority/browserBindingClient.ts",
+                "bridge/authority/shellAuthorityClient.ts",
+                "bridge/authority/trustedShellSession.ts",
             ),
         )
         self.assertEqual(
             idempotency_files,
             (
-                "bridge/agentSessionClient.ts",
-                "bridge/agenticClient.ts",
-                "bridge/artifactImportClient.ts",
-                "bridge/capabilityInvocationClient.ts",
-                "bridge/onboardingClient.ts",
+                "bridge/agents/agentSessionClient.ts",
+                "bridge/agents/agenticClient.ts",
+                "bridge/agents/artifactImportClient.ts",
+                "bridge/capabilities/capabilityInvocationClient.ts",
+                # Fixed typed mutations retain their ADR-040 idempotency keys.
+                "bridge/connections/connectionClient.ts",
+                "bridge/connections/defaultConnectionCredentialClient.ts",
+                "bridge/functionTools/execution/functionToolRunClient.ts",
+                "bridge/memory/memoryRebuildClient.ts",
+                "bridge/onboarding/onboardingClient.ts",
+                "bridge/records/domainRecordClient.ts",
             ),
         )
         capability_client_source = shell_web_required_source(
             sources,
-            "bridge/capabilityInvocationClient.ts",
+            "bridge/capabilities/capabilityInvocationClient.ts",
         )
         capability_contract_source = shell_web_required_source(
             sources,
@@ -251,11 +266,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         dogfood_source = shell_web_required_source(
             sources,
-            "host/CapabilityInvocationDogfood.tsx",
+            "host/system/status/CapabilityInvocationDogfood.tsx",
         )
         client_source = shell_web_required_source(
             sources,
-            "bridge/capabilityInvocationClient.ts",
+            "bridge/capabilities/capabilityInvocationClient.ts",
         )
         combined_source = dogfood_source + client_source
 
@@ -280,16 +295,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         client_source = shell_web_required_source(
             sources,
-            "bridge/capabilityInvocationClient.ts",
+            "bridge/capabilities/capabilityInvocationClient.ts",
         )
         dogfood_source = shell_web_required_source(
             sources,
-            "host/CapabilityInvocationDogfood.tsx",
+            "host/system/status/CapabilityInvocationDogfood.tsx",
         )
         combined_source = client_source + dogfood_source
         allowed_dogfood_files = (
-            "bridge/capabilityInvocationClient.ts",
-            "host/CapabilityInvocationDogfood.tsx",
+            "bridge/capabilities/capabilityInvocationClient.ts",
+            "host/system/status/CapabilityInvocationDogfood.tsx",
         )
         fixed_probe_symbols = (
             "ai.branespace.system.caller_probe",
@@ -304,7 +319,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if relative_path not in allowed_dogfood_files
             )
             self.assertEqual(symbol_offenders, ())
-            self.assertIn("bridge/capabilityInvocationClient.ts", symbol_files)
+            self.assertIn("bridge/capabilities/capabilityInvocationClient.ts", symbol_files)
 
         self.assertIn("export interface CapabilityInvocationOperations", client_source)
         self.assertIn("idempotencyKey: string", client_source)
@@ -346,11 +361,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         dogfood_source = shell_web_required_source(
             sources,
-            "host/CapabilityInvocationDogfood.tsx",
+            "host/system/status/CapabilityInvocationDogfood.tsx",
         )
         client_source = shell_web_required_source(
             sources,
-            "bridge/capabilityInvocationClient.ts",
+            "bridge/capabilities/capabilityInvocationClient.ts",
         )
         contract_source = shell_web_required_source(
             sources,
@@ -364,7 +379,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             preflight_route_files,
-            ("bridge/capabilityInvocationClient.ts",),
+            ("bridge/capabilities/capabilityInvocationClient.ts",),
         )
         self.assertIn("async preflightSystemProviderProbe(", client_source)
         self.assertNotIn("authorityToken", client_source)
@@ -459,13 +474,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
-        permission_audit_client_path = "bridge/permissionGrantAuditClient.ts"
+        permission_audit_client_path = "bridge/permissions/permissionGrantAuditClient.ts"
         permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
-        permission_audit_panel_path = "host/PermissionGrantAuditPanel.tsx"
-        permission_decision_client_path = "bridge/permissionDecisionClient.ts"
+        permission_audit_panel_path = "host/permissions/PermissionGrantAuditPanel.tsx"
+        permission_decision_client_path = "bridge/permissions/permissionDecisionClient.ts"
         permission_decision_contract_path = "contracts/permissionDecision.ts"
-        permission_decision_panel_path = "host/PermissionDecisionPanel.tsx"
-        shell_root_path = "host/ShellRoot.tsx"
+        permission_decision_panel_path = "host/permissions/PermissionDecisionPanel.tsx"
+        shell_root_path = "host/app/ShellRoot.tsx"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
             "ai.branespace.system.permission_gate_probe_caller",
@@ -678,6 +693,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
+                if (
+                    relative_path
+                    == "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx"
+                ):
+                    # ADR-159: catalog selection is not operation permission.
+                    remainder = sources[relative_path].replace(
+                        "Loading a list does not select tools or grant permission to run them.",
+                        "",
+                    )
+                    if symbol.casefold() not in remainder.casefold():
+                        continue
                 if relative_path == permission_audit_contract_path and symbol == "permission grant":
                     permission_grant_diagnostics = frozenset(
                         match.casefold()
@@ -701,3 +727,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 offenders.append(f"{relative_path} references {symbol}")
 
         self.assertEqual(offenders, [])
+
+    def test_permission_probe_guard_allows_only_the_exact_catalog_explanation(self) -> None:
+        sources = shell_web_source_map()
+        path = "host/system/profiles/functionTools/FunctionToolCatalogPicker.tsx"
+        original = sources[path]
+        notice = "Loading a list does not select tools or grant permission to run them."
+        self.assertIn(notice, original)
+        for changed in (
+            original.replace(notice, "Loading a list will grant permission to run them."),
+            original + "\ngrantPermission(request);",
+            original + '\nconst route = "/api/v1/permission-grants";',
+        ):
+            with (
+                self.subTest(change=changed[-80:]),
+                patch(__name__ + ".shell_web_source_map", return_value={**sources, path: changed}),
+                self.assertRaises(AssertionError),
+            ):
+                self.test_web_shell_does_not_expose_permission_gate_probe_controls()

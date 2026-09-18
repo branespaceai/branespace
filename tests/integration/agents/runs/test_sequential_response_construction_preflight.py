@@ -13,10 +13,10 @@ from typing import Any
 from unittest.mock import patch
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_preflight as preflight_module,
+from branespace.app.services.agent_runs.sequential.construction.preparation import (
+    preflight as preflight_module,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preflight import (
+from branespace.app.services.agent_runs.sequential.construction.preparation.preflight import (
     SequentialResponseConstructionPreflightUnavailable,
     _resolve_sequential_response_construction_preflight,
     _revalidate_sequential_response_construction_preflight,

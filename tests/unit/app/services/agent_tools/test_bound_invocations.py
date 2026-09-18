@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
 from branespace.app.services.agent_tools import bound_invocations

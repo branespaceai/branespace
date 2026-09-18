@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.composition_option_values import (
+from branespace.app.services.agent_runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
 )
 from branespace.app.services.model_embedding_target_presets import (

@@ -41,11 +41,11 @@ def _schema():
     from branespace.app.runtime.plugin_runtime_artifacts import (
         PluginRuntimeArtifactSnapshot,
     )
-    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
-        _SequentialAgentRoleEvidence,
-    )
-    from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
+    from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
         PreparedSequentialNativeTool,
+    )
+    from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
+        _SequentialAgentRoleEvidence,
     )
     from branespace.app.services.agent_tools.function_tool_agent_preparation import (
         PreparedFunctionToolAgent,
@@ -484,7 +484,7 @@ class _Encoder:
             for name in names
         )
         if cls.__name__ == "AgentRunSequentialWorkerLaunchRecipe":
-            from branespace.app.services.agent_runs.sequential.memory_outer_values import (
+            from branespace.app.services.agent_runs.sequential.memory.preparation.outer_values import (
                 _worker_recipe_identity,
             )
 

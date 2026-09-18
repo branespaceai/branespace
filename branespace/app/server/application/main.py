@@ -71,6 +71,7 @@ from branespace.app.server.features.onboarding.composition import (
     AppOnboardingCommand,
     AppOnboardingReader,
 )
+from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.server.features.permissions.composition import (
     AppPermissionDecisionReader,
     AppPermissionGrantAuditReader,
@@ -117,37 +118,37 @@ from branespace.app.server.features.substrate_inspection.composition import (
     AppRuntimeReader,
     AppSettingRegistryReader,
 )
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+from branespace.app.services.agent_runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeCustodyManager,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
-    SequentialHttpIdempotencyCoordinator,
-)
-from branespace.app.services.agent_runs.sequential.http_commands import (
+from branespace.app.services.agent_runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http_live_execution import (
-    ProductionSequentialHttpConsumedRunExecutor,
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
+    SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.http_production_owner import (
-    ProductionSequentialHttpChallengeOwnerFactory,
-)
-from branespace.app.services.agent_runs.sequential.http_response_construction_commands import (
-    SequentialHttpResponseConstructionCommandCoordinator,
-)
-from branespace.app.services.agent_runs.sequential.http_response_construction_production_owner import (
-    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
-)
-from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata import (
+from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.sqlite_http_response_construction_metadata import (
+from branespace.app.services.agent_runs.sequential.http.construction.commands import (
+    SequentialHttpResponseConstructionCommandCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.http.construction.production_owner import (
+    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
+)
+from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_runs.sequential.http.owner.live_execution import (
+    ProductionSequentialHttpConsumedRunExecutor,
+)
+from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
+    ProductionSequentialHttpChallengeOwnerFactory,
+)
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.process_gates import ComputerExecutionProcessGates
@@ -607,6 +608,16 @@ def create_server_app(
     services = HttpServices(
         agent_run_defaults_endpoint=AppAgentRunDefaultsEndpoint(app_home=app_home),
         feedback_endpoint=LocalFeedbackCommands(app_home),
+        operational_endpoint=AppOperationalEndpoint(
+            app_home=app_home,
+            mounted_runtime=mounted_runtime,
+            plugin_source_roots=source_roots,
+            maintenance_service=(
+                None
+                if production_relevance is None
+                else production_relevance.maintenance_runtime.service
+            ),
+        ),
         skill_management_endpoint=AppSkillManagementEndpoint(home=app_home, roots=source_roots),
         oauth_callback_endpoint=oauth_endpoint,
         status_service=local_status_service(

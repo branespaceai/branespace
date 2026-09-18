@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import authority_selection
-from branespace.app.services.agent_runs.sequential.authority_selection import (
+from branespace.app.services.agent_runs.sequential.preparation.initial import authority_selection
+from branespace.app.services.agent_runs.sequential.preparation.initial.authority_selection import (
     SequentialAgentRunAuthoritySelectionUnavailable,
     prepare_sequential_agent_run_authority_selection,
 )

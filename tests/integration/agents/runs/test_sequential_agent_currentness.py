@@ -17,43 +17,45 @@ from unittest.mock import patch
 from branespace.app.runtime.agent_run_worker_recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
-from branespace.app.services.agent_runs.sequential import currentness as currentness_module
-from branespace.app.services.agent_runs.sequential import (
-    currentness_computer as computer_currentness_module,
-)
-from branespace.app.services.agent_runs.sequential import (
-    currentness_runtime as runtime_currentness_module,
-)
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialComputerOperationPreparation,
     SequentialRunComputerResourcePreparation,
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.currentness import (
-    SequentialAgentExecutionCurrentnessCustody,
-    SequentialAgentExecutionCurrentnessUnavailable,
-    capture_sequential_agent_execution_currentness_custody,
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    computer as computer_currentness_module,
 )
-from branespace.app.services.agent_runs.sequential.currentness_computer import (
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    currentness as currentness_module,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    runtime as runtime_currentness_module,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
     SequentialFixtureComputerCurrentnessProof,
     _mint_sequential_fixture_computer_currentness_from_prepared_resource,
 )
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SequentialExecutionCurrentnessState,
     SequentialExecutionLifecycleCurrentnessPhase,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
+    SequentialAgentExecutionCurrentnessCustody,
+    SequentialAgentExecutionCurrentnessUnavailable,
+    capture_sequential_agent_execution_currentness_custody,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.app.services.agent_runs.sequential.session_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.app.services.models.inference.bound_invocations import (

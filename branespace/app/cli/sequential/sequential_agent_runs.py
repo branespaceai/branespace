@@ -28,7 +28,7 @@ from branespace.app.services.agent_runs.core import (
     ProfileAwareAgentRunInspectionResult,
     inspect_agent_run_by_profile,
 )
-from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
 from branespace.kernel.domain.agents.sequential_contracts import (

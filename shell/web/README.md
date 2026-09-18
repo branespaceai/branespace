@@ -325,6 +325,11 @@ npm --prefix shell/web run build
 These checks are R&D evidence only. They do not qualify browser behavior,
 production packaging, or a release candidate.
 
+The repository regression workflow runs Shell typechecking and the complete
+interaction suite in a separate job using the committed npm lock, Node 24.16.0
+and npm 11.13.0. This job does not build or publish a Shell artifact and runs
+independently of the Python regression lanes.
+
 ## Packaging boundary
 
 `npm run build` produces content-hashed assets from the exact lockfile. The

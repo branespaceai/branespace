@@ -88,6 +88,59 @@ class SQLiteToolInvocationStore:
         with self._read_boundary():
             return self._read(invocation_id)
 
+    def list_remote_dispatches(
+        self, *, after_invocation_id: str = "", limit: int = 100
+    ) -> tuple[ToolInvocationRecord, ...]:
+        """Page retained remote dispatches for startup observation, never execution.
+
+        Include settled candidates so their canonical settlement is validated
+        before a startup observer decides that they need no failure observation.
+        """
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+        if after_invocation_id:
+            require_correlation_id(after_invocation_id)
+        elif type(after_invocation_id) is not str:
+            raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection),
+        ):
+            # Keep the full lineage predicate beside the exact dispatch type:
+            # it admits the existing partial lineage index for the joined probe.
+            rows = self._connection.execute(
+                """SELECT json_extract(r.payload_json, '$.invocation_id') AS invocation_id
+                   FROM events r
+                   WHERE r.source = 'kernel.agent_tools'
+                     AND r.event_type = 'kernel.agent_tool.invocation.reserved'
+                     AND json_extract(r.payload_json, '$.record.approved_record.source_class')
+                         = 'remote_mcp'
+                     AND json_extract(r.payload_json, '$.invocation_id') > ?
+                     AND EXISTS (
+                         SELECT 1 FROM events d
+                         WHERE d.source = 'kernel.agent_tools'
+                           AND d.event_type IN (
+                               'kernel.agent_tool.invocation.reserved',
+                               'kernel.agent_tool.invocation.dispatch_started',
+                               'kernel.agent_tool.invocation.settled')
+                           AND d.event_type = 'kernel.agent_tool.invocation.dispatch_started'
+                           AND json_extract(d.payload_json, '$.invocation_id')
+                               = json_extract(r.payload_json, '$.invocation_id'))
+                   ORDER BY json_extract(r.payload_json, '$.invocation_id') LIMIT ?""",
+                (after_invocation_id, limit),
+            ).fetchall()
+            records = tuple(self._read(row["invocation_id"]) for row in rows)
+            if any(
+                record is None
+                or record.dispatch is None
+                or record.reservation.approval.payload["source_class"] != "remote_mcp"
+                for record in records
+            ):
+                raise ToolInvocationPersistenceError("tool_dispatch_page_invalid")
+            return records
+
     def list_for_run(self, run_id: str) -> tuple[ToolInvocationRecord, ...]:
         """Read bounded canonical lineages, including orphan or foreign-source facts."""
         require_correlation_id(run_id)

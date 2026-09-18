@@ -9,44 +9,44 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    http_response_construction_command_projections as projection_subject,
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    challenge_persistence as challenge_persistence,
 )
-from branespace.app.services.agent_runs.sequential import (
-    http_response_construction_metadata as metadata_subject,
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_persistence import (
+    consume_sequential_run_response_construction_challenge_in_current_transaction_with_receipt as _consume_v2_challenge,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_challenge_persistence as challenge_persistence,
-)
-from branespace.app.services.agent_runs.sequential import (
-    sqlite_http_response_construction_metadata as sqlite_metadata_subject,
-)
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_command_metadata import (
+from branespace.app.services.agent_runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_command_projections import (
+from branespace.app.services.agent_runs.sequential.http.construction import (
+    command_projections as projection_subject,
+)
+from branespace.app.services.agent_runs.sequential.http.construction import (
+    metadata as metadata_subject,
+)
+from branespace.app.services.agent_runs.sequential.http.construction import (
+    sqlite_metadata as sqlite_metadata_subject,
+)
+from branespace.app.services.agent_runs.sequential.http.construction.command_projections import (
     project_sequential_http_response_construction_fresh_classification,
     project_sequential_http_response_construction_outcome_unknown,
     project_sequential_http_response_construction_reservation,
 )
-from branespace.app.services.agent_runs.sequential.http_response_construction_metadata import (
+from branespace.app.services.agent_runs.sequential.http.construction.metadata import (
     SequentialHttpResponseConstructionMetadataEvidence,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_challenge_persistence import (
-    consume_sequential_run_response_construction_challenge_in_current_transaction_with_receipt as _consume_v2_challenge,
+from branespace.app.services.agent_runs.sequential.http.construction.sqlite_metadata import (
+    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
-from branespace.app.services.agent_runs.sequential.session_contracts import (
+from branespace.app.services.agent_runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_response_construction_consumed_challenge,
 )
-from branespace.app.services.agent_runs.sequential.session_fixture_initialization import (
+from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
-)
-from branespace.app.services.agent_runs.sequential.sqlite_http_response_construction_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
 from branespace.data_layer.sqlite.agent_run_challenges.store import (
     SQLiteSequentialRunChallengeStore,
@@ -315,9 +315,7 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
 
             with (
                 patch(
-                    "branespace.app.services.agent_runs.sequential."
-                    "response_construction_source."
-                    "_claim_strict_successful_sequential_response_construction_source"
+                    "branespace.app.services.agent_runs.sequential.construction.operation.source._claim_strict_successful_sequential_response_construction_source"
                 ) as claim_source,
                 patch(
                     "branespace.app.services.construction_flows.coordinator."

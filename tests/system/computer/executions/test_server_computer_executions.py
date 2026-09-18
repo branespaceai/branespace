@@ -25,7 +25,7 @@ from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeShutdownEvidence,
 )
 from branespace.app.services.computer_executions.dtos import (

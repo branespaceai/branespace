@@ -9,10 +9,10 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from threading import RLock
 
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.app.services.agent_sessions.function_tool_web import (
+from branespace.app.services.agent_sessions.runtime.function_tool_web import (
     FunctionToolWebTurn,
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnOutcomeUnknown,

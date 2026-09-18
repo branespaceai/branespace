@@ -1,0 +1,199 @@
+import { type AgenticSpatialSurfaceV3 } from "../../../contracts/spatial";
+import { feedbackNotice } from "../../../host/ui/feedbackNotice";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+import { button, element, loadingIndicator, particleSkeletons } from "./dom";
+import {
+  combinedSemanticFreshness,
+  readerSemanticFallbackEligible,
+  type SpatialViewProjection
+} from "./projection";
+const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
+let readerSemanticLayerSequence = 0;
+/** Owns the fixed view chrome and its live status announcements. */
+export class SpatialChrome {
+  readonly root = element("section", "spatial-enhancement");
+  readonly atmosphere = element("div", "spatial-atmosphere");
+  readonly toolbar = element("div", "spatial-toolbar");
+  readonly heading = element("h3", "spatial-heading", SPATIAL_PERSPECTIVE_LABEL);
+  readonly mode = button("Enter spatial", "spatial-control spatial-control--primary");
+  readonly rendererLoading = loadingIndicator(
+    "Checking 3D spatial mode availability…",
+    "spatial-renderer-loading"
+  );
+  readonly semanticLoading = particleSkeletons();
+  readonly layout = button("Layout: sphere", "spatial-control");
+  readonly rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
+  readonly rotateRight = button("Rotate right", "spatial-control spatial-control--icon");
+  readonly zoomOut = button("Zoom out", "spatial-control spatial-control--icon");
+  readonly zoomIn = button("Zoom in", "spatial-control spatial-control--icon");
+  readonly relevancePermissions = button(
+    "Open permissions",
+    "spatial-control spatial-relevance-permissions"
+  );
+  readonly status = element("div", "spatial-status");
+  readonly field = element("div", "spatial-field");
+  readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
+  readonly readerSemanticFooter = element("div", "spatial-reader-semantic-footer");
+  readonly readerSemanticCount = element("span", "spatial-reader-semantic-count");
+  readonly readerSemanticMore = button("Show more related objects", "spatial-reader-semantic-more");
+  readonly inspector = element("aside", "spatial-inspector");
+  readonly alternative = document.createElement("details");
+  readonly alternativeSummary = element("summary", "spatial-alternative__summary");
+  readonly alternativeLabel = element("span", "spatial-alternative__label", "Related");
+  readonly alternativeCount = element("span", "spatial-alternative__count");
+  readonly alternativeList = element("div", "spatial-alternative__list");
+  readonly live = element("p", "spatial-live");
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly signal: AbortSignal,
+    private readonly retry: () => void,
+    private readonly requestLayout: () => void
+  ) { }
+
+  mount(): void {
+    this.root.setAttribute("aria-label", "Spatial presentation enhancement");
+    this.heading.tabIndex = -1;
+    this.mode.setAttribute("aria-label", SPATIAL_PERSPECTIVE_LABEL);
+    setUiTooltip(this.mode, SPATIAL_PERSPECTIVE_LABEL);
+    this.layout.hidden = true;
+    this.rotateLeft.hidden = true;
+    this.rotateRight.hidden = true;
+    this.zoomOut.hidden = true;
+    this.zoomIn.hidden = true;
+    this.relevancePermissions.hidden = true;
+    this.toolbar.append(
+      this.heading,
+      this.mode,
+      this.rendererLoading,
+      this.layout,
+      this.rotateLeft,
+      this.rotateRight,
+      this.zoomOut,
+      this.zoomIn,
+      this.relevancePermissions
+    );
+    this.field.setAttribute("aria-label", "Semantic cards");
+    this.readerSemanticLayer.setAttribute("aria-label", "Semantic neighborhood");
+    this.readerSemanticLayer.id =
+      `spatial-reader-semantic-layer-${++readerSemanticLayerSequence}`;
+    this.readerSemanticLayer.setAttribute("role", "region");
+    this.readerSemanticLayer.hidden = true;
+    this.readerSemanticCount.setAttribute("role", "status");
+    this.readerSemanticCount.setAttribute("aria-live", "polite");
+    this.readerSemanticCount.setAttribute("aria-atomic", "true");
+    this.readerSemanticMore.setAttribute("aria-controls", this.readerSemanticLayer.id);
+    this.readerSemanticFooter.append(this.readerSemanticCount, this.readerSemanticMore);
+    this.readerSemanticFooter.hidden = true;
+    this.readerSemanticLayer.append(this.readerSemanticFooter);
+    this.field.append(this.readerSemanticLayer, this.semanticLoading);
+    this.semanticLoading.hidden = true;
+    this.status.hidden = true;
+    this.inspector.hidden = true;
+    this.inspector.setAttribute("aria-live", "polite");
+    this.alternative.className = "spatial-alternative";
+    this.alternative.hidden = true;
+    this.alternativeSummary.tabIndex = 0;
+    this.alternativeSummary.append(this.alternativeLabel, this.alternativeCount);
+    this.alternative.append(this.alternativeSummary, this.alternativeList);
+    this.live.setAttribute("aria-live", "polite");
+    this.live.setAttribute("aria-atomic", "true");
+    this.root.append(
+      this.atmosphere,
+      this.toolbar,
+      this.status,
+      this.field,
+      this.inspector,
+      this.alternative,
+      this.live
+    );
+    this.container.append(this.root);
+  }
+
+  updateStatus(
+    projection: SpatialViewProjection,
+    rendererState: "pending" | "reader-only" | "accelerated",
+    fullSpatial: boolean,
+    emptyConversation: boolean,
+    messageProblem: ReturnType<NonNullable<AgenticSpatialSurfaceV3["getSemanticNeighborhoodProblem"]>>,
+    canRetry: boolean
+  ): void {
+    const projectionsAvailable = projection.itemProjectionAvailable && projection.neighborhoodProjectionAvailable;
+    const freshness = combinedSemanticFreshness(projection);
+    const updating = !emptyConversation && projectionsAvailable && freshness === "refreshing";
+    // Keep usable results visible when another source is loading. With no
+    // usable cards, the placeholders occupy the actual particles field.
+    this.semanticLoading.hidden = !updating || readerSemanticFallbackEligible(
+      projection,
+      fullSpatial
+    );
+    if (updating) {
+      this.root.setAttribute("aria-busy", "true");
+    } else {
+      this.root.removeAttribute("aria-busy");
+    }
+    this.status.dataset.semanticState = projectionsAvailable ? freshness : "unavailable";
+    this.status.dataset.rendererState = rendererState;
+    if (projection.neighborhoodFreshness === "refreshing")
+      messageProblem = undefined;
+    const recordProblem = projection.domainRecordFreshness === "refreshing"
+      ? "idle"
+      : projection.domainRecordRelevanceState;
+    const indexingNeedsAttention = messageProblem === "indexing_needs_attention" ||
+      recordProblem === "indexing_needs_attention";
+    const permissionNeeded = messageProblem === "permission_needed" ||
+      recordProblem === "permission_needed";
+    this.relevancePermissions.hidden = emptyConversation || updating || !permissionNeeded;
+    const failure = !projectionsAvailable || messageProblem === "unavailable" ||
+      recordProblem === "unavailable";
+    const unavailableSources = [
+      ...(messageProblem === "unavailable" ? ["Related conversations"] : []),
+      ...(recordProblem === "unavailable" ? ["Related records"] : []),
+    ];
+    const message = emptyConversation || updating
+      ? ""
+      : indexingNeedsAttention
+        ? "Related items are unavailable. Check operational status for recovery options."
+        : failure
+          ? unavailableSources.length > 0
+            ? `${unavailableSources.join(" and ")} could not be checked.`
+            : "The related-item view could not be displayed."
+          : permissionNeeded
+            ? "Allow access to your selected sources in Settings → Permissions to load related items."
+            : "";
+    // Reuse the conversation notice, and avoid re-announcing it on every
+    // render. Freshness and graphics fallback alone are never warnings.
+    if ((this.status.querySelector(".agentic-notice__message")?.textContent ?? "") !== message) {
+      this.status.replaceChildren();
+      if (message !== "") {
+        if (indexingNeedsAttention) {
+          const limitation = element("p", "spatial-recovery-limitation agentic-notice__message");
+          limitation.textContent = message;
+          limitation.setAttribute("role", "status");
+          this.status.append(limitation);
+        } else {
+          this.status.append(feedbackNotice(message, failure ? "error" : "warning"));
+        }
+        if (failure && !indexingNeedsAttention &&
+          canRetry) {
+          const retry = button("Try again", "spatial-control spatial-retrieval-retry");
+          retry.addEventListener("click", () => {
+            this.retry();
+          }, { signal: this.signal });
+          this.status.append(retry);
+        }
+      }
+    }
+    this.status.hidden = message === "";
+    this.requestLayout();
+  }
+
+  announce(message: string): void {
+    this.live.textContent = "";
+    queueMicrotask(() => {
+      if (!this.signal.aborted) {
+        this.live.textContent = message;
+      }
+    });
+  }
+}

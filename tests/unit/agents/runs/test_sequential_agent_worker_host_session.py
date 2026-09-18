@@ -4,17 +4,20 @@ import copy
 import pickle
 import threading
 import unittest
+from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.host_session import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.activity import (
+    _bind_sequential_agent_activity_sink,
+)
+from branespace.app.services.agent_runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
-from branespace.app.services.agent_runs.sequential.host_session_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
     SequentialAgentHostCallbacksFreezeProof,
     _create_host_callbacks_freeze_proof,
 )
-from branespace.app.services.agent_runs.sequential.lifecycle_types import SequentialMoveRole
-from branespace.app.services.agent_runs.sequential.transient_activity import (
-    _bind_sequential_agent_activity_sink,
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
 )
 from tests.unit.agents.runs import _sequential_agent_worker_host_fixtures as fixtures
 
@@ -655,6 +658,41 @@ class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
         with self.assertRaises(TypeError):
             _create_host_callbacks_freeze_proof(host_session=host)
+
+    def test_freeze_proof_rejects_substituted_or_nonquiescent_protocol_custody(self) -> None:
+        host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
+        other, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
+        host.freeze_callbacks()
+        other.freeze_callbacks()
+        protocol = host._callback_protocol
+
+        for substitute in (object(), other._callback_protocol):
+            with (
+                self.subTest(substitute=type(substitute).__name__),
+                patch.object(host, "_callback_protocol", substitute),
+                self.assertRaises(TypeError),
+            ):
+                _create_host_callbacks_freeze_proof(host_session=host)
+
+        for attribute, substitute in (
+            ("_lock", threading.RLock()),
+            ("_run_id", "another-run"),
+            ("_owner_thread_id", -1),
+            ("_predicate", object()),
+            ("_frozen", False),
+            ("_operation_active", ("model_inference", 1)),
+        ):
+            with (
+                self.subTest(attribute=attribute),
+                patch.object(protocol, attribute, substitute),
+                self.assertRaises(TypeError),
+            ):
+                _create_host_callbacks_freeze_proof(host_session=host)
+
+        proof = _create_host_callbacks_freeze_proof(host_session=host)
+        self.assertEqual(proof.run_id, host.run_id)
+        self.assertTrue(proof.callbacks_frozen)
+        self.assertTrue(proof.no_active_callback)
 
 
 if __name__ == "__main__":

@@ -14,11 +14,13 @@ from unittest.mock import patch
 
 from branespace.app.runtime.plugin_runtime_artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.runtime.plugin_runtime_snapshot_imports import RuntimeArtifactModuleLoader
-from branespace.app.services.agent_runs.sequential import currentness_computer as computer_module
-from branespace.app.services.agent_runs.sequential.computer_resource_profile import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.resource_profile import (
     prepare_sequential_run_computer_resource,
 )
-from branespace.app.services.agent_runs.sequential.currentness_contracts import (
+from branespace.app.services.agent_runs.sequential.execution.currentness import (
+    computer as computer_module,
+)
+from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
@@ -111,9 +113,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
                 wraps=load_plugin_runtime_providers,
             ) as loaded:
                 self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(
-                home=harness.home, plugin_source_roots=(harness.root,)
-            )
+            loaded.assert_called_once_with(home=harness.home, plugin_source_roots=(harness.root,))
             self.assertEqual(_events(harness), before)
             self.assertFalse(harness.computer_calls.exists())
 
@@ -164,9 +164,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
                 wraps=load_plugin_runtime_providers,
             ) as loaded:
                 self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(
-                home=harness.home, plugin_source_roots=(harness.root,)
-            )
+            loaded.assert_called_once_with(home=harness.home, plugin_source_roots=(harness.root,))
             self.assertEqual(_events(harness), before)
             self.assertFalse(harness.computer_calls.exists())
 
@@ -183,7 +181,8 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             with (
                 _without_registration(),
                 patch.object(
-                    computer_module, "_prepared_resource_matches_sealed_run_profile",
+                    computer_module,
+                    "_prepared_resource_matches_sealed_run_profile",
                     return_value=False,
                 ),
                 patch.object(type(catalog), "revoke_prepared_resource", new=revoke),
@@ -192,6 +191,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             self.assertEqual(len(revoked), 1)
             self.assertEqual(revoked[0].binding, harness.prepared.binding)
             self.assertEqual(harness.manager.leases, [])
+
 
 @contextmanager
 def _without_registration():
@@ -336,9 +336,15 @@ def _computer_harness():
                     authority_scope=authority,
                 )
                 yield SimpleNamespace(
-                    home=base.app_home, root=base.source_root, mounted=mounted,
-                    manager=manager, prepared=prepared, resource=resource,
-                    binding=binding, authority=authority, proof=proof,
+                    home=base.app_home,
+                    root=base.source_root,
+                    mounted=mounted,
+                    manager=manager,
+                    prepared=prepared,
+                    resource=resource,
+                    binding=binding,
+                    authority=authority,
+                    proof=proof,
                     computer_calls=computer_calls,
                 )
             finally:

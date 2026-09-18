@@ -8,8 +8,8 @@ from unittest.mock import patch
 from branespace.app.services.agent_runs.core.profile_inspection import (
     AgentRunInspectionProfileKind,
 )
-from branespace.app.services.agent_sessions.commands import (
-    AgentSessionConflict,
+from branespace.app.services.agent_sessions.contracts.errors import AgentSessionConflict
+from branespace.app.services.agent_sessions.lifecycle.completion import (
     _require_proven_sequential_completion,
     _require_sequential_completion_execution_profile,
 )
@@ -85,7 +85,7 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.agent_sessions.sequential_completion.inspect_agent_run_by_profile",
+            "branespace.app.services.agent_sessions.lifecycle.sequential_completion.inspect_agent_run_by_profile",
             return_value=inspection,
         ):
             _require_proven_sequential_completion(

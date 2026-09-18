@@ -18,21 +18,21 @@ from branespace.app.services.agent_runs.core import (
     inspect_agent_run_model_authority,
     revoke_agent_run_model_authority,
 )
-from branespace.app.services.agent_runs.sequential.authority_selection import (
-    PreparedSequentialAgentRunAuthoritySelection,
-    SequentialAgentRunAuthoritySelectionUnavailable,
+from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
+    PreparedSequentialNativeTool,
 )
-from branespace.app.services.agent_runs.sequential.generated_artifact_handoff import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
 )
-from branespace.app.services.agent_runs.sequential.memory_child_authority import (
+from branespace.app.services.agent_runs.sequential.memory.preparation.child_authority import (
     PreparedSequentialMemoryChildAuthority,
     PreparedSequentialMemoryChildAuthorityRequirement,
 )
-from branespace.app.services.agent_runs.sequential.native_tool_preparation import (
-    PreparedSequentialNativeTool,
+from branespace.app.services.agent_runs.sequential.preparation.initial.authority_selection import (
+    PreparedSequentialAgentRunAuthoritySelection,
+    SequentialAgentRunAuthoritySelectionUnavailable,
 )
-from branespace.app.services.agent_sessions.sequential_runtime import (
+from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
@@ -178,7 +178,7 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
             )
             with (
                 patch(
-                    "branespace.app.services.agent_sessions.sequential_runtime."
+                    "branespace.app.services.agent_sessions.runtime.sequential_runtime."
                     "prepare_agent_run_surface_binding",
                     return_value=companion,
                 ) as prepare_companion,

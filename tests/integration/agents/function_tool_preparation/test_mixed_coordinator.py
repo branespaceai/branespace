@@ -6,7 +6,7 @@ from dataclasses import asdict
 from unittest.mock import patch
 
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_sessions.function_tool_execution import (
+from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (

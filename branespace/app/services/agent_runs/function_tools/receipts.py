@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+from branespace.app.services.agent_runs.sequential.execution.terminal.computer_scope_integrity import (
+    job_metadata_matches_immutable_delegation_scope,
+)
+from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     _move_evidence,
-)
-from branespace.app.services.agent_runs.sequential.terminal_computer_scope_integrity import (
-    job_metadata_matches_immutable_delegation_scope,
 )
 from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope
 from branespace.bootstrap.home.paths import resolve_home

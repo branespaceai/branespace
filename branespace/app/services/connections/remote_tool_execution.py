@@ -281,6 +281,7 @@ class RemoteFunctionToolExecutor:
         if self._closed.is_set() or self._busy or current_thread() is not self._thread:
             raise RemoteToolExecutionUnavailable("remote_tool_execution_unavailable")
         self._busy = True
+        invocation_id = report_home = None
         try:
             arguments = bounded_json_value(arguments)
             binding, commitment, model_move, model_call = self._custody.require_proposal(
@@ -333,6 +334,8 @@ class RemoteFunctionToolExecutor:
             seal = self._journal.reserve(
                 approval=approval, arguments=arguments, result_limit_bytes=result_limit_bytes
             )
+            invocation_id = self._journal.inspect(seal).reservation.payload["invocation_id"]
+            report_home = prepared._catalog._authority._home
             context, entered = None, False
             try:
                 with prepared._catalog._mounted.open_operation_scope() as scope:
@@ -433,6 +436,21 @@ class RemoteFunctionToolExecutor:
                 if context is not None:
                     self._finish_credential_custody(context)
                 self._live = None
+        except ToolInvocationOutcomeUnknown, RemoteToolSettlementUnavailable:
+            # Reporting cannot replace the original effect uncertainty. Read only
+            # this invocation; never re-enter provider or credential execution.
+            if invocation_id is not None:
+                with suppress(Exception):
+                    from branespace.app.services.operational_failures.uncertainty import (
+                        report_unknown_tool,
+                    )
+
+                    report_unknown_tool(
+                        home=report_home,
+                        connection=self._admission._connection,
+                        invocation_id=invocation_id,
+                    )
+            raise
         finally:
             self._busy = False
 

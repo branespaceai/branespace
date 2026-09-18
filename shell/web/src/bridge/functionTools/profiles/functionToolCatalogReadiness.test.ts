@@ -1,0 +1,340 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
+import {
+  CONNECTION, DIGEST, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS, UUID, fixtureProfile, wire, wireOptions,
+} from "../../../../test-support/functionTools";
+import { ApiClientError } from "../../transport/apiClient";
+import { createFunctionToolCatalogReadiness } from "./functionToolCatalogReadiness";
+import { createFunctionToolGrantOperations } from "../authority/functionToolGrantClient";
+import { parseFunctionToolOptions, parseFunctionToolProfile } from "./functionToolResponses";
+import type { TrustedRouteClient, TrustedRoutePostOptions } from "../../transport/trustedRouteClient";
+
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+const request = { presetId: PRESET_ID, expectedRevision: REVISION };
+const profilePath = `/api/v1/agent-run-sequential-function-tool-composition-presets/${PRESET_ID}`;
+const target = { source_id: SOURCE, connection_id: CONNECTION };
+function operation(change: Record<string, unknown> = {}) {
+  return { ...target, operation_id: UUID("9"), status: "observed", dispatch_status: "started",
+    diagnostic_code: null, expires_at_epoch_ms: Date.now() - 1, duplicate: false,
+    catalog_available: false, ...change };
+}
+function access(change: Record<string, unknown> = {}) {
+  return { ...target, authority_requirement_id: UUID("5"), client_id: "fixture.gateway",
+    endpoint: "https://tools.example.test/mcp", authentication_class: "none", selection_revision: 7,
+    grant_revision: 11, grant_status: "active", caller_plugin_id: "ai.branespace.core.remote_tool_catalog_caller",
+    capability_name: "mcp.catalog.read", risk_class: "high", authority_scope_schema_id: "mcp.catalog.read.authority_scope.v1",
+    authority_scope_digest: DIGEST, provider_id: "fixture.provider.catalog", provider_plugin_id: "fixture.provider",
+    network_policy_class: "public_only", data_egress_class: "catalog_only", expires_in_seconds: 60, ...change };
+}
+function bridge() {
+  const state = {
+    profile: fixtureProfile({ functionToolBindings: TOOL_OPTIONS.map((item, index) => ({ ...item,
+      catalogOperationId: null, ordinal: index + 1 })) }),
+    latest: operation(), access: access(), presenter: UUID("a"),
+  };
+  const client = {
+    get: vi.fn(async (path: string) => {
+      if (path === profilePath) return wire(state.profile);
+      if (path.includes("/catalog-authority")) return state.access;
+      return { ...target, operation: state.latest };
+    }),
+    post: vi.fn(async (_path: string, _options: TrustedRoutePostOptions) => operation({ expires_at_epoch_ms: Date.now() + 300_000 })),
+    put: vi.fn(), delete: vi.fn(),
+  };
+  const currentPresenter = () => state.presenter;
+  return { client, state, currentPresenter,
+    operations: createFunctionToolCatalogReadiness(client as unknown as TrustedRouteClient, currentPresenter) };
+}
+
+describe("explicit saved Profile catalog preflight", () => {
+  test("saved connection coordinates do not become catalog option handles", () => {
+    const { state } = bridge();
+    expect(parseFunctionToolProfile(wire(state.profile)).functionToolBindings[1]).toMatchObject({
+      connectionId: CONNECTION, catalogOperationId: null,
+    });
+    const saved = state.profile.functionToolBindings[1]!;
+    expect(() => parseFunctionToolOptions(wireOptions({ options: [saved] }))).toThrow();
+    expect(() => parseFunctionToolProfile(wire({ ...state.profile,
+      functionToolBindings: state.profile.functionToolBindings.map((binding) => binding.sourceClass === "remote_mcp"
+        ? { ...binding, catalogOperationId: UUID("9") } : binding),
+    }))).toThrow();
+  });
+  test("uses one exact existing grant for grouped tools, without changing Profile or permissions", async () => {
+    const { operations, client, state } = bridge();
+    const remote = state.profile.functionToolBindings[1]!;
+    state.profile = { ...state.profile, functionToolBindings: [{ ...remote, ordinal: 1 }, { ...remote,
+      bindingId: UUID("6"), selectionKey: `sha256:${"6".repeat(64)}`, ordinal: 2, remoteToolId: "second" }] };
+    await operations.refreshFunctionToolCatalogs(request);
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      `/api/v1/agent-tool-remote-sources/${SOURCE}/catalog-operations`, expect.objectContaining({ body: {
+        connection_id: CONNECTION, authority_requirement_id: UUID("5"), expected_selection_revision: 7,
+        expected_grant_revision: 11, idempotency_key: expect.any(String),
+      } }),
+    );
+    expect(client.get.mock.calls.filter(([path]) => path === profilePath)).toHaveLength(3);
+    expect(client.put).not.toHaveBeenCalled(); expect(client.delete).not.toHaveBeenCalled();
+  });
+
+  test("fresh durable metadata skips discovery even when full catalog custody was lost", async () => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000, catalog_available: false });
+    await operations.refreshFunctionToolCatalogs(request);
+    expect(client.post).not.toHaveBeenCalled();
+    expect(client.get.mock.calls.some(([path]) => path.includes("catalog-authority"))).toBe(false);
+  });
+
+  test("refreshes a witness with only sixty seconds left rather than consuming its remaining preparation window", async () => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 60_000 });
+    await operations.refreshFunctionToolCatalogs(request);
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("typed-only Profiles perform no remote operations", async () => {
+    const { operations, client, state } = bridge();
+    state.profile = { ...state.profile, functionToolBindings: [state.profile.functionToolBindings[0]!] };
+    await operations.refreshFunctionToolCatalogs(request);
+    expect(client.get.mock.calls.map(([path]) => path)).toEqual([profilePath, profilePath]);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test.each(["missing", "revoked"])("does not authorize or discover with a %s catalog grant", async (status) => {
+    const { operations, client, state } = bridge();
+    state.access = access({ grant_status: status, grant_revision: status === "missing" ? null : 11 });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "authorization_required" });
+    expect(client.post).not.toHaveBeenCalled(); expect(client.put).not.toHaveBeenCalled();
+  });
+
+  test.each(["reserved", "dispatch_started", "unavailable"])("a canonical %s operation blocks a new dispatch", async (status) => {
+    const { operations, client, state } = bridge();
+    state.latest = operation({ status, expires_at_epoch_ms: null, dispatch_status: status === "reserved" ? "not_started" : "unknown" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("lost POST retains its key and stops; a later explicit attempt may use independently admitted metadata", async () => {
+    const { operations, client, state } = bridge();
+    client.post.mockRejectedValueOnce(new ApiClientError("private provider detail", "network"));
+    const error = await operations.refreshFunctionToolCatalogs(request).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ state: "outcome_unknown",
+      idempotencyKey: (client.post.mock.calls[0]![1].body as Record<string, unknown>).idempotency_key });
+    expect(String(error)).not.toContain("private provider detail");
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("failed metadata reads never trigger discovery as a generic recovery fallback", async () => {
+    const { operations, client } = bridge();
+    client.get.mockRejectedValueOnce(new Error("private read failure"));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("foreign target metadata never selects a different connection or dispatches", async () => {
+    const { operations, client, state } = bridge();
+    state.access = access({ connection_id: `conn_${"e".repeat(32)}` });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test.each([1, 2, 3])("a presenter change during metadata step %i prevents dispatch", async (at) => {
+    const { operations, client, state } = bridge();
+    const read = client.get.getMockImplementation()!; let count = 0;
+    client.get.mockImplementation(async (path) => { const result = await read(path); if (++count === at) state.presenter = UUID("b"); return result; });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test.each([1, 2, 3])("a profile revision change on inspection %i cannot complete preflight", async (at) => {
+    const { operations, client, state } = bridge(); let count = 0;
+    const read = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async (path) => {
+      if (path === profilePath && ++count === at) state.profile = { ...state.profile, revision: `rev_${"e".repeat(32)}` };
+      return read(path);
+    });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "conflict" });
+    expect(client.post).toHaveBeenCalledTimes(at === 3 ? 1 : 0);
+  });
+
+  test("cancellation before dispatch stops reads without creating an unknown mutation", async () => {
+    const { operations, client } = bridge(); const cancel = new AbortController(); cancel.abort();
+    await expect(operations.refreshFunctionToolCatalogs({ ...request, signal: cancel.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(client.get).not.toHaveBeenCalled(); expect(client.post).not.toHaveBeenCalled();
+  });
+
+  test("cancellation of a dispatched POST remains unknown and does not retry", async () => {
+    const { operations, client } = bridge(); const cancel = new AbortController();
+    client.post.mockImplementationOnce(async () => { cancel.abort(); return new Promise(() => {}); });
+    await expect(operations.refreshFunctionToolCatalogs({ ...request, signal: cancel.signal })).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("a hung POST is bounded even if its route ignores AbortSignal", async () => {
+    vi.useFakeTimers();
+    const { operations, client } = bridge(); client.post.mockImplementationOnce(() => new Promise(() => {}));
+    const pending = operations.refreshFunctionToolCatalogs(request);
+    const check = expect(pending).rejects.toMatchObject({ state: "outcome_unknown" });
+    await vi.advanceTimersByTimeAsync(119_999); expect(client.post).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); await check;
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("known observed but already stale results fail readiness without becoming unknown", async () => {
+    const { operations, client } = bridge();
+    client.post.mockResolvedValueOnce(operation());
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["observed", "rejected"])("an explicit unknown dispatch remains unknown despite %s metadata", async (status) => {
+    const { operations, client } = bridge();
+    client.post.mockResolvedValueOnce(operation({ status, dispatch_status: "unknown" }));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "outcome_unknown" });
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("new grant inspection cannot join a pending pre-refresh review", async () => {
+    const { client, currentPresenter, state } = bridge(); state.presenter = GRANT_REVIEW.presenterSessionId;
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const get = client.get.getMockImplementation()!; let finish!: (value: unknown) => void; let reviews = 0;
+    client.get.mockImplementation(async (path) => {
+      if (!path.includes("grant-requirements")) return get(path);
+      reviews += 1;
+      return reviews === 1 ? new Promise((resolve) => { finish = resolve; }) : wire(GRANT_REVIEW);
+    });
+    const grants = createFunctionToolGrantOperations(client as unknown as TrustedRouteClient, currentPresenter);
+    const query = { ...request, computerAllowance: 16, delegationLifetimeSeconds: 1800 };
+    const old = grants.inspectFunctionToolGrants(query); const oldCheck = expect(old).rejects.toThrow();
+    await Promise.resolve();
+    await grants.refreshFunctionToolCatalogs(request);
+    const next = grants.inspectFunctionToolGrants(query);
+    finish(wire(GRANT_REVIEW)); await oldCheck;
+    await expect(next).resolves.toMatchObject({ presetRevision: REVISION });
+    expect(reviews).toBe(2);
+  });
+
+  test("refreshing one Profile preserves another Profile's pending permission review", async () => {
+    const { client, currentPresenter, state } = bridge(); state.presenter = GRANT_REVIEW.presenterSessionId;
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const otherPreset = `preset_${"e".repeat(32)}`;
+    const get = client.get.getMockImplementation()!; let finish!: (value: unknown) => void;
+    client.get.mockImplementation(async (path) => path.includes("grant-requirements")
+      ? new Promise((resolve) => { finish = resolve; }) : get(path));
+    const grants = createFunctionToolGrantOperations(client as unknown as TrustedRouteClient, currentPresenter);
+    const old = grants.inspectFunctionToolGrants({ ...request, presetId: otherPreset,
+      computerAllowance: 16, delegationLifetimeSeconds: 1800 });
+    await Promise.resolve();
+    await grants.refreshFunctionToolCatalogs(request);
+    finish(wire({ ...GRANT_REVIEW, presetId: otherPreset }));
+    await expect(old).resolves.toMatchObject({ presetId: otherPreset });
+  });
+
+  test("refresh discards a queued old review before it can delay the current review", async () => {
+    const { client, currentPresenter, state } = bridge(); state.presenter = GRANT_REVIEW.presenterSessionId;
+    state.latest = operation({ expires_at_epoch_ms: Date.now() + 300_000 });
+    const otherPreset = `preset_${"e".repeat(32)}`;
+    const get = client.get.getMockImplementation()!; let finishActive!: (value: unknown) => void;
+    const grantPaths: string[] = [];
+    client.get.mockImplementation(async (path) => {
+      if (!path.includes("grant-requirements")) return get(path);
+      grantPaths.push(path);
+      return path.includes(otherPreset)
+        ? new Promise((resolve) => { finishActive = resolve; }) : wire(GRANT_REVIEW);
+    });
+    const grants = createFunctionToolGrantOperations(client as unknown as TrustedRouteClient, currentPresenter);
+    const query = { ...request, computerAllowance: 16, delegationLifetimeSeconds: 1800 };
+    const active = grants.inspectFunctionToolGrants({ ...query, presetId: otherPreset });
+    const old = grants.inspectFunctionToolGrants(query); const oldCheck = expect(old).rejects.toThrow();
+    await Promise.resolve();
+    await grants.refreshFunctionToolCatalogs(request);
+    const current = grants.inspectFunctionToolGrants(query);
+    finishActive(wire({ ...GRANT_REVIEW, presetId: otherPreset }));
+    await expect(active).resolves.toMatchObject({ presetId: otherPreset });
+    await oldCheck;
+    await expect(current).resolves.toMatchObject({ presetId: PRESET_ID });
+    expect(grantPaths).toHaveLength(2);
+    expect(grantPaths.filter((path) => path.includes(PRESET_ID))).toHaveLength(1);
+  });
+
+  test("a final fence before entering discovery never latches a phantom unknown operation", async () => {
+    const { operations, client, state } = bridge(); const original = state.presenter;
+    const random = vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => {
+      state.presenter = UUID("f"); return "cccccccc-cccc-4ccc-8ccc-cccccccccccc" as const;
+    });
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    expect(client.post).not.toHaveBeenCalled();
+    random.mockRestore(); state.presenter = original;
+    await expect(operations.refreshFunctionToolCatalogs(request)).resolves.toBeUndefined();
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("multiple sources refresh sequentially with a newly read grant for each", async () => {
+    const { operations, client, state } = bridge();
+    const second = { source_id: UUID("7"), connection_id: `conn_${"c".repeat(32)}` };
+    const remote = state.profile.functionToolBindings[1]!;
+    state.profile = { ...state.profile, functionToolBindings: [{ ...remote, ordinal: 1 }, { ...remote,
+      bindingId: UUID("6"), selectionKey: `sha256:${"6".repeat(64)}`, ordinal: 2,
+      sourceId: second.source_id, connectionId: second.connection_id }] };
+    const events: string[] = []; let finish!: (value: ReturnType<typeof operation>) => void;
+    client.get.mockImplementation(async (path) => {
+      if (path === profilePath) return wire(state.profile);
+      const current = path.includes(second.source_id) ? second : target;
+      const label = current === second ? "second" : "first";
+      if (path.includes("catalog-authority")) { events.push(`${label}:grant`); return access(current); }
+      return { ...current, operation: operation(current) };
+    });
+    client.post.mockImplementation(async (path) => {
+      if (path.includes(second.source_id)) { events.push("second:dispatch");
+        return operation({ ...second, expires_at_epoch_ms: Date.now() + 300_000 }); }
+      events.push("first:dispatch");
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const pending = operations.refreshFunctionToolCatalogs(request);
+    await vi.waitFor(() => expect(events).toEqual(["first:grant", "first:dispatch"]));
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 }));
+    await pending;
+    expect(events).toEqual(["first:grant", "first:dispatch", "second:grant", "second:dispatch"]);
+    expect(client.post.mock.calls[0]![1].body).not.toHaveProperty("authorization");
+    expect(client.post.mock.calls[1]![1].body).toMatchObject({ connection_id: second.connection_id });
+  });
+
+  test("a concurrent preflight cannot create a second discovery owner", async () => {
+    const { operations, client } = bridge();
+    let finish!: (value: ReturnType<typeof operation>) => void;
+    client.post.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = operations.refreshFunctionToolCatalogs(request);
+    await vi.waitFor(() => expect(client.post).toHaveBeenCalledTimes(1));
+    await expect(operations.refreshFunctionToolCatalogs(request)).rejects.toMatchObject({ state: "unavailable" });
+    finish(operation({ expires_at_epoch_ms: Date.now() + 300_000 })); await first;
+    expect(client.post).toHaveBeenCalledTimes(1);
+  });
+
+  test("the whole multisource action stops at five minutes rather than restarting its budget", async () => {
+    vi.useFakeTimers();
+    const { operations, client, state } = bridge(); const selected = state.profile.functionToolBindings[1]!;
+    state.profile = { ...state.profile, functionToolBindings: ["5", "6", "7"].map((digit, index) => ({
+      ...selected, ordinal: index + 1, bindingId: UUID(digit), sourceId: UUID(digit),
+      selectionKey: `sha256:${digit.repeat(64)}`,
+    })) };
+    client.get.mockImplementation(async (path) => {
+      if (path === profilePath) return wire(state.profile);
+      const source = path.split("/")[4]!;
+      if (path.includes("catalog-authority")) return access({ source_id: source });
+      return { ...target, source_id: source, operation: operation({ source_id: source }) };
+    });
+    client.post.mockImplementation(async (path) => {
+      await new Promise((resolve) => setTimeout(resolve, 110_000));
+      return operation({ source_id: path.split("/")[4]!, expires_at_epoch_ms: Date.now() + 300_000 });
+    });
+    const pending = operations.refreshFunctionToolCatalogs(request);
+    const result = expect(pending).rejects.toMatchObject({ state: "outcome_unknown" });
+    await vi.advanceTimersByTimeAsync(300_000); await result;
+    expect(client.post).toHaveBeenCalledTimes(3);
+    vi.clearAllTimers();
+  });
+});

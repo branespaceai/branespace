@@ -14,6 +14,7 @@ from branespace.app.services.capabilities.invocation_preflights import (
     decide_capability_invocation_command,
     generic_capability_invocation_unsupported_reason,
 )
+from branespace.app.services.operational_failures.fallback import observe_provider_invocation
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
@@ -803,6 +804,7 @@ def first_unsupported_capability_name(*candidates: object) -> str | None:
     return None
 
 
+@observe_provider_invocation
 def _invoke_provider_handler_membrane(
     *,
     preparation: Any,

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from branespace.app.services.agent_sessions.corpus_revision import (
+from branespace.app.services.agent_sessions.projections.corpus_revision import (
     read_agent_session_corpus_revision,
 )
 from branespace.app.services.relevance.coordinator import RelevanceCoordinationLaneState

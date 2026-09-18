@@ -8,29 +8,29 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.runtime.computer_supervisor_proxy as computer_supervisor_proxy_module
-import branespace.app.services.agent_runs.sequential.computer_callback as computer_callback_module
-import branespace.app.services.agent_runs.sequential.live_cancellation as live_cancellation_module
-import branespace.app.services.agent_runs.sequential.model_callback_facts as model_facts
-from branespace.app.services.agent_runs.sequential.cancellation import (
-    SequentialCancellationResult,
+import branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback as computer_callback_module
+import branespace.app.services.agent_runs.sequential.callbacks.model.facts as model_facts
+import branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation as live_cancellation_module
+from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
 )
-from branespace.app.services.agent_runs.sequential.computer_callback import (
+from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,
     SequentialComputerDeferredResult,
 )
-from branespace.app.services.agent_runs.sequential.computer_operation_approval_presenter import (
-    LocalSequentialComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agent_runs.sequential.coordinator import (
+from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     create_sequential_agent_run_live_cancellation,
 )
-from branespace.app.services.agent_runs.sequential.host_session import (
+from branespace.app.services.agent_runs.sequential.execution.host.session import (
     SequentialAgentWorkerHostSession,
 )
-from branespace.app.services.agent_runs.sequential.live_cancellation import (
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellation import (
+    SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (

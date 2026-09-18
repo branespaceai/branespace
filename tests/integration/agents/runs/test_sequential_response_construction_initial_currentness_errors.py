@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_initial_challenge_memory as challenge_memory,
+from branespace.app.services.agent_runs.sequential.construction.initial import (
+    challenge_memory as challenge_memory,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_initial_currentness import (
+from branespace.app.services.agent_runs.sequential.construction.initial.currentness import (
     SequentialRunResponseConstructionInitialCurrentnessUnavailableError,
     _capture_sequential_run_response_construction_initial_currentness_custody,
 )

@@ -17,7 +17,7 @@ from datetime import timedelta
 from threading import Event, RLock, Timer, current_thread
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.http_authority_scope import (
+from branespace.app.services.agent_runs.sequential.http.owner.authority_scope import (
     authority_scope_resolves_to_home,
 )
 from branespace.app.services.agent_tools.function_tool_admission import (

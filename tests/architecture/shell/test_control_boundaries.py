@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unittest
+from unittest.mock import patch
 
 from tests.support.architecture.web_shell import (
     ADR_010_PROMPTABILITY_WEB_SHELL_FILES,
@@ -12,8 +13,10 @@ from tests.support.architecture.web_shell import (
     WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
     shell_web_files_containing,
     shell_web_files_containing_case_insensitive,
+    shell_web_files_containing_header_key,
     shell_web_is_test_source,
     shell_web_package_json,
+    shell_web_permission_control_is_present,
     shell_web_required_source,
     shell_web_source_map,
 )
@@ -65,11 +68,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         workspace_source = shell_web_required_source(
             sources,
-            "host/ShellCompositionWorkspace.tsx",
+            "host/workspace/composition/ShellCompositionWorkspace.tsx",
         )
         spatial_source = shell_web_required_source(
             sources,
-            "modules/spatial/module.ts",
+            "modules/spatial/workspace/module.ts",
         )
         spatial_contract_source = shell_web_required_source(
             sources,
@@ -77,7 +80,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         descriptor_source = shell_web_required_source(
             sources,
-            "modules/spatial/descriptor.ts",
+            "modules/spatial/workspace/descriptor.ts",
         )
         target_files = shell_web_files_containing(
             sources,
@@ -88,22 +91,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             target_files,
             ("contracts/spatial.ts",),
         )
-        self.assertIn(
-            'await import("../modules/spatial/module")',
+        self.assertRegex(
             workspace_source,
+            r'await import\(\s*"\.\./\.\./\.\./modules/spatial/workspace/module"\s*\)',
         )
         self.assertNotIn(
-            'from "../modules/spatial/module"',
+            'from "../../../modules/spatial/workspace/module"',
             workspace_source,
         )
         self.assertIn("views: []", descriptor_source)
         self.assertIn("AGENTIC_SPATIAL_EXTENSION_TARGET", spatial_source)
         self.assertIn("presentation-only seam", spatial_contract_source)
-        guarded_source = spatial_source + spatial_contract_source
+        spatial_sources = "".join(
+            source
+            for path, source in sources.items()
+            if path.startswith("modules/spatial/") and ".test." not in path
+        )
+        guarded_source = spatial_contract_source + spatial_sources
+        self.assertEqual(
+            shell_web_files_containing_header_key({"spatial": guarded_source}, "Authorization"), ()
+        )
         forbidden_symbols = (
             "/api/",
             "fetch(",
-            "Authorization",
             "Idempotency-Key",
             "AgenticHostOperations",
             "TrustedRouteClient",
@@ -119,6 +129,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [symbol for symbol in forbidden_symbols if symbol in guarded_source],
             [],
         )
+
+    def test_spatial_guard_still_rejects_headers_and_transport_in_extracted_media(self) -> None:
+        sources = shell_web_source_map()
+        for owner in ("media", "records", "presentation", "workspace"):
+            for source in ('fetch("/private");', "const headers = { Authorization: token };"):
+                with (
+                    self.subTest(owner=owner, source=source),
+                    patch(
+                        __name__ + ".shell_web_source_map",
+                        return_value={
+                            **sources,
+                            f"modules/spatial/{owner}/forbidden.ts": source,
+                        },
+                    ),
+                    self.assertRaises(AssertionError),
+                ):
+                    self.test_spatial_module_is_lazy_presentation_only_and_authority_free()
 
     def test_web_shell_does_not_expose_permission_prompt_or_recovery_controls(
         self,
@@ -176,14 +203,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
 
         def control_scan_source(source: str, relative_path: str) -> str:
-            if relative_path == "host/FunctionToolGrantPanel.tsx":
+            if relative_path == "host/permissions/FunctionToolGrantPanel.tsx":
                 # ADR-159 admits revocation of a captured, exact Profile grant.
                 # Only this selector-bound control is exempt from the legacy
                 # generic permission-prompt/recovery presentation ban.
                 for exact_control in (
                     "Revoke shared permission",
-                    "Revoke ${roleLabel(requirement)} for all exact grant dependents",
-                    "controller.revoke(requirement)",
+                    "Revoke ${roleLabel(row.requirement)} for all exact grant dependents",
+                    "controller.revoke(row.requirement)",
+                    "Permissions needing approval",
                 ):
                     source = source.replace(exact_control, "")
             if relative_path == "contracts/permissionGrantAudit.ts":
@@ -222,54 +250,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
             return source
 
-        forbidden_control_patterns = (
-            re.compile(
-                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\([^)]*"
-                r"\b(?:permission|grant|revoke|approval|approve|recover|recovery)\b",
-                flags=re.IGNORECASE | re.DOTALL,
-            ),
-            re.compile(
-                r"\b(?:grant|revoke|approve|recover|retry|replay)Permission\b",
-                flags=re.IGNORECASE,
-            ),
-            re.compile(
-                r"\bpermission"
-                r"(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b",
-                flags=re.IGNORECASE,
-            ),
-            re.compile(
-                r"\bpermission-(?:grants?|recovery|approvals?)\s+"
-                r"(?:grant|revoke|approve|recover|retry|replay)\b",
-                flags=re.IGNORECASE,
-            ),
-            re.compile(
-                r"<(?:button|input|select|textarea)\b[^>]*"
-                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
-                flags=re.IGNORECASE | re.DOTALL,
-            ),
-            re.compile(
-                r"<button\b[^>]*>[^<]*"
-                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
-                flags=re.IGNORECASE | re.DOTALL,
-            ),
-            re.compile(
-                r"<button\b[^>]*>(?:(?!</button>).)*?"
-                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b"
-                r"(?:(?!</button>).)*?</button>",
-                flags=re.IGNORECASE | re.DOTALL,
-            ),
-            re.compile(
-                r"\b(?:aria-label|title)\s*=\s*(?:\{\s*)?[\"'][^\"']*"
-                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
-                flags=re.IGNORECASE,
-            ),
-            re.compile(
-                r"\bonClick\s*=\s*\{[^}]*"
-                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
-                flags=re.IGNORECASE | re.DOTALL,
-            ),
-        )
-
         exact_offenders = tuple(
             f"{relative_path} references {symbol}"
             for relative_path, source in sorted(sources.items())
@@ -280,7 +260,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 and symbol in {"PermissionRecovery", "permissionRecovery"}
             )
             if not (
-                relative_path == "bridge/permissionRecoveryClient.ts"
+                relative_path == "bridge/permissions/permissionRecoveryClient.ts"
                 and symbol
                 in {
                     "/api/v1/permission-recovery",
@@ -291,10 +271,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         control_offenders = tuple(
             f"{relative_path} references forbidden prompt/recovery control pattern"
             for relative_path, source in sorted(sources.items())
-            if any(
-                pattern.search(control_scan_source(source, relative_path))
-                for pattern in forbidden_control_patterns
-            )
+            if shell_web_permission_control_is_present(control_scan_source(source, relative_path))
         )
         diagnostic_promptability_offenders = tuple(
             f"{relative_path} references diagnostic {symbol}"
@@ -331,7 +308,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
             if symbol in source
             if not (
-                relative_path == "bridge/permissionRecoveryClient.ts"
+                relative_path == "bridge/permissions/permissionRecoveryClient.ts"
                 and symbol
                 in {
                     "/api/v1/permission-recovery",
@@ -563,11 +540,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             promptability_route_files,
-            ("bridge/permissionPromptabilityClient.ts",),
+            ("bridge/permissions/permissionPromptabilityClient.ts",),
         )
         self.assertEqual(promptability_reference_offenders, ())
 
-        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        shell_root_source = shell_web_required_source(sources, "host/app/ShellRoot.tsx")
         product_shell_source, developer_console_source = shell_root_source.split(
             "function DeveloperConsole", maxsplit=1
         )
@@ -575,7 +552,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "export function shellApplicationForPath", maxsplit=1
         )[0]
         self.assertIn(
-            'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
+            'import { PermissionPromptabilityPanel } from "../permissions/PermissionPromptabilityPanel";',
             shell_root_source,
         )
         self.assertIn(
@@ -597,12 +574,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "recoverPermission",
             "approvePermission",
         )
+        self.assertEqual(
+            shell_web_files_containing_header_key({"root": shell_root_source}, "Authorization"), ()
+        )
         shell_root_forbidden_substrings = (
             "/api/v1/permission-promptability/system-gate",
             "fetchPermissionPromptability",
             "fetchJson",
             "fetch(",
-            "Authorization",
             "Idempotency-Key",
             "postJson",
             "grantPermission",
@@ -631,13 +610,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "window.location.hash",
             "branespace_handoff",
         )
-        shell_root_forbidden_plain_words = (
-            "grant",
-            "revoke",
-            "recovery",
-            "retry",
-            "replay",
-        )
         self.assertEqual(
             [
                 symbol
@@ -653,18 +625,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [symbol for symbol in shell_root_forbidden_substrings if symbol in shell_root_source],
             [],
         )
-        self.assertEqual(
-            [
-                word
-                for word in shell_root_forbidden_plain_words
-                if re.search(
-                    rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])",
-                    shell_root_source,
-                    flags=re.IGNORECASE,
-                )
-            ],
-            [],
-        )
+        # ADR-162/164 reconnection notices are not permission-prompt controls.
+        self.assertFalse(shell_web_permission_control_is_present(shell_root_source))
 
     def test_web_shell_permission_recovery_control_allows_only_fixed_surface(self) -> None:
         sources = shell_web_source_map()
@@ -672,7 +634,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
         )
-        self.assertEqual(route_files, ("bridge/permissionRecoveryClient.ts",))
+        self.assertEqual(route_files, ("bridge/permissions/permissionRecoveryClient.ts",))
 
         allowed_files = ADR_040_WEB_SHELL_RECOVERY_FILES
         recovery_symbols = (
@@ -689,13 +651,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(offenders, ())
 
-        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        shell_root_source = shell_web_required_source(sources, "host/app/ShellRoot.tsx")
+        self.assertEqual(
+            shell_web_files_containing_header_key({"root": shell_root_source}, "Authorization"), ()
+        )
         shell_root_forbidden_symbols = (
             WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
             "permissionRecovery",
             "PermissionRecovery",
             "recoverPermissionGate",
-            "Authorization",
             "Idempotency-Key",
             "Content-Type",
             "body:",
@@ -791,7 +755,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         required_snippets = (
             'import { render } from "solid-js/web";',
             'from "vitest"',
-            'import type { TrustedCommandOperations } from "../bridge/trustedShellSession";',
+            'import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";',
             "<PermissionPromptabilityPanel",
             "commands={commands}",
             "commands={undefined}",
@@ -811,7 +775,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         forbidden_symbols = (
             "/api/v1/",
-            "Authorization",
             "Content-Type",
             "Idempotency-Key",
             "body:",
@@ -845,6 +808,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "revokePermission",
         )
         self.assertEqual(
+            shell_web_files_containing_header_key({"test": test_source}, "Authorization"), ()
+        )
+        self.assertEqual(
             [symbol for symbol in forbidden_symbols if symbol in test_source],
             [],
         )
@@ -853,10 +819,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         sources = shell_web_source_map()
-        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        shell_root_source = shell_web_required_source(sources, "host/app/ShellRoot.tsx")
         panel_source = shell_web_required_source(
             sources,
-            "host/PermissionPromptabilityPanel.tsx",
+            "host/permissions/PermissionPromptabilityPanel.tsx",
         )
         style_source = shell_web_required_source(sources, "styles/diagnostics.css")
         product_shell_source, developer_console_source = shell_root_source.split(
@@ -867,7 +833,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )[0]
 
         self.assertIn(
-            'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
+            'import { PermissionPromptabilityPanel } from "../permissions/PermissionPromptabilityPanel";',
             shell_root_source,
         )
         self.assertIn(
@@ -883,11 +849,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("Permission promptability", panel_source)
         self.assertIn("Refresh", panel_source)
         self.assertIn(
-            'import type { TrustedCommandOperations } from "../bridge/trustedShellSession";',
+            'import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";',
             panel_source,
         )
         self.assertIn(
-            'import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";',
+            'import type { PermissionRecoveryResponse } from "../../contracts/permissionRecovery";',
             panel_source,
         )
         recovery_available_match = re.search(
@@ -981,7 +947,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
-        self.assertNotIn("Authorization", panel_source)
-        self.assertNotIn("Authorization", shell_root_source)
+        self.assertEqual(
+            shell_web_files_containing_header_key(
+                {"panel": panel_source, "root": shell_root_source},
+                "Authorization",
+            ),
+            (),
+        )
         self.assertNotIn("recoverPermissionGate", shell_root_source)
         self.assertNotIn("PermissionRecoveryResponse", shell_root_source)

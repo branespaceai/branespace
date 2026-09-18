@@ -48,19 +48,21 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             REPOSITORY_ROOT / "branespace/app/services/plugin_views",
             REPOSITORY_ROOT / "branespace/app/server/features/plugin_views",
             REPOSITORY_ROOT / "branespace/surfaces/http/features/plugin_views",
-            REPOSITORY_ROOT / "shell/web/src/bridge/domainRecordClient.ts",
-            REPOSITORY_ROOT / "shell/web/src/bridge/domainRecordContractValidation.ts",
-            REPOSITORY_ROOT / "shell/web/src/bridge/spatialSemanticRecordClient.ts",
-            REPOSITORY_ROOT / "shell/web/src/bridge/pluginViewClient.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/records/domainRecordClient.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/records/domainRecordContractValidation.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/relevance/spatialSemanticRecordClient.ts",
+            REPOSITORY_ROOT / "shell/web/src/bridge/plugins/pluginViewClient.ts",
             REPOSITORY_ROOT / "shell/web/src/contracts/domainRecords.ts",
             REPOSITORY_ROOT / "shell/web/src/contracts/pluginViews.ts",
-            REPOSITORY_ROOT / "shell/web/src/host/sandboxedPluginView.ts",
-            REPOSITORY_ROOT / "shell/web/src/modules/spatial/domainRecordPresentationHost.ts",
-            REPOSITORY_ROOT / "shell/web/src/modules/spatial/domain-records.css",
-            REPOSITORY_ROOT / "shell/web/src/modules/spatial/module.ts",
-            REPOSITORY_ROOT / "shell/web/src/modules/spatial/semanticParticleField.ts",
-            REPOSITORY_ROOT / "shell/web/src/modules/spatial/spatialConversation.ts",
+            REPOSITORY_ROOT / "shell/web/src/host/pluginViews",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/records",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/presentation",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/workspace",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/scene/semantics",
+            REPOSITORY_ROOT / "shell/web/src/modules/spatial/scene/conversation",
         )
+        for root in roots:
+            self.assertTrue(root.exists(), f"Missing guarded implementation path: {root}")
         implementation_files = tuple(
             sorted(
                 path
@@ -121,8 +123,8 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
         )
 
         self.assertTrue({"150", "151", "152", "154", "158"} <= spine_numbers)
-        self.assertIn("The next eligible number is `167`", " ".join(register.split()))
-        self.assertIn("The next eligible number is `167`", " ".join(legacy_map.split()))
+        self.assertIn("The next eligible number is `168`", " ".join(register.split()))
+        self.assertIn("The next eligible number is `168`", " ".join(legacy_map.split()))
 
     def test_manifest_families_are_exact_inert_and_domain_neutral(self) -> None:
         decisions = {number: _normalized_decision(number) for number in ADR_FILES}

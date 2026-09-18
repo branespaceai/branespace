@@ -8,7 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
+from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
 from branespace.kernel.domain.agent_tools.authority import (

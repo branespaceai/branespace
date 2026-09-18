@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AgenticRunDefaultsMutationError, type AgenticRunDefaultsOperations, type AgenticRunDefaultsSnapshot } from "../contracts/agenticRunDefaults";
 import { createAgenticRunDefaultsState } from "./agenticRunDefaultsState";
-import { createAgenticRunDefaultsOperations } from "../bridge/agenticRunDefaultsClient";
-import type { TrustedRouteClient } from "../bridge/trustedRouteClient";
+import { createAgenticRunDefaultsOperations } from "../bridge/agents/agenticRunDefaultsClient";
+import type { TrustedRouteClient } from "../bridge/transport/trustedRouteClient";
 
 const saved = (revision = 1, allowance = 4): AgenticRunDefaultsSnapshot => ({ revision,
   defaults: { computerAllowance: allowance, delegationLifetimeSeconds: 600, responseOperators: ["fixture.filter"] } });

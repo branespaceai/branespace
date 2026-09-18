@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.app.services.agent_runs.sequential.response_construction_operation_planning import (
+from branespace.app.services.agent_runs.sequential.construction.operation.planning import (
     _stage_selection,
 )
-from branespace.app.services.agent_runs.sequential.response_construction_preflight import (
+from branespace.app.services.agent_runs.sequential.construction.preparation.preflight import (
     _resolve_sequential_response_construction_preflight,
     _revalidate_sequential_response_construction_preflight,
 )

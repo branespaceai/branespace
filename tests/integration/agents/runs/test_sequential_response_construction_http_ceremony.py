@@ -6,25 +6,25 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential.http_response_construction_ceremony import (
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge import (
+    _open_approved_sequential_response_construction_initial_challenge,
+    _open_prepared_local_http_sequential_response_construction_run,
+)
+from branespace.app.services.agent_runs.sequential.construction.initial.challenge_contracts import (
+    PreparedLocalHttpSequentialResponseConstructionRun,
+    SequentialRunResponseConstructionInitialChallengePreparationState,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.attempt import (
+    _SequentialResponseConstructionPreparationAttemptOwner,
+)
+from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
+    _InitialChallengeRegistrationCustody,
+)
+from branespace.app.services.agent_runs.sequential.http.construction.ceremony import (
     _apply_verified_web_local_http_response_construction_decision,
     _classify_local_http_response_construction_decision,
     _preflight_local_http_response_construction_start,
     _prepare_and_register_local_http_response_construction_challenge,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge import (
-    _open_approved_sequential_response_construction_initial_challenge,
-    _open_prepared_local_http_sequential_response_construction_run,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_initial_challenge_contracts import (
-    PreparedLocalHttpSequentialResponseConstructionRun,
-    SequentialRunResponseConstructionInitialChallengePreparationState,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_attempt import (
-    _SequentialResponseConstructionPreparationAttemptOwner,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_preparation_owner import (
-    _InitialChallengeRegistrationCustody,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,

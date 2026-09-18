@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_sessions import function_tool_context as context
-from branespace.app.services.agent_sessions.function_tool_preparation import (
+from branespace.app.services.agent_sessions.context import function_tool_context as context
+from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     PreparedFunctionToolRunRoles,
 )
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (

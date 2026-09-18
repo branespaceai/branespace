@@ -1,0 +1,1 @@
+"""Sequential callbacks native implementation."""

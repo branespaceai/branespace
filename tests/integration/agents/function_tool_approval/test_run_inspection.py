@@ -50,7 +50,7 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
             _validate_move,
             inspect_function_tool_run,
         )
-        from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+        from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
             SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
         )
         from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (

@@ -12,33 +12,33 @@ from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerBootstrapSession,
     _open_agent_run_sequential_worker_response_construction_handoff,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_prepared_cleanup as prepared_cleanup,
+from branespace.app.services.agent_runs.sequential.construction.local_cli.runtime.fence import (
+    _open_local_cli_sequential_response_construction_runtime_fence,
 )
-from branespace.app.services.agent_runs.sequential import (
-    response_construction_production_cleanup as production_cleanup,
+from branespace.app.services.agent_runs.sequential.construction.preparation import (
+    cleanup as prepared_cleanup,
 )
-from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+from branespace.app.services.agent_runs.sequential.construction.production import (
+    cleanup as production_cleanup,
+)
+from branespace.app.services.agent_runs.sequential.construction.production.cleanup import (
+    _CLEANUP_GUARD,
+    _open_sequential_response_construction_prepared_execution_owner,
+    _SequentialResponseConstructionProductionCleanupCustody,
+)
+from branespace.app.services.agent_runs.sequential.construction.production.execution import (
+    _claim_initialized_local_cli_sequential_response_construction_production_execution,
+    _execute_local_cli_sequential_response_construction_production_owner,
+    _open_local_cli_sequential_response_construction_production_execution_owner,
+)
+from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
     _PREPARATION_GUARD,
     _open_sequential_agent_run_execution_response_construction_handoff,
     _SequentialAgentRunExecutionCustody,
     _SequentialPreparedExecution,
 )
-from branespace.app.services.agent_runs.sequential.foreground_execution import (
+from branespace.app.services.agent_runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_local_cli_runtime_fence import (
-    _open_local_cli_sequential_response_construction_runtime_fence,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_production_cleanup import (
-    _CLEANUP_GUARD,
-    _open_sequential_response_construction_prepared_execution_owner,
-    _SequentialResponseConstructionProductionCleanupCustody,
-)
-from branespace.app.services.agent_runs.sequential.response_construction_production_execution import (
-    _claim_initialized_local_cli_sequential_response_construction_production_execution,
-    _execute_local_cli_sequential_response_construction_production_owner,
-    _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,

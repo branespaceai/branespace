@@ -9,29 +9,34 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.sequential import http_challenge_custody
-from branespace.app.services.agent_runs.sequential import http_challenge_lane as lane_module
-from branespace.app.services.agent_runs.sequential import (
-    http_response_construction_release_custody as release_custody_module,
+from branespace.app.services.agent_runs.sequential.http.challenge import (
+    custody as http_challenge_custody,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+from branespace.app.services.agent_runs.sequential.http.challenge import lane as lane_module
+from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     HTTP_OWNER_UNAVAILABLE,
     SequentialHttpChallengeLaneState,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpResponseConstructionStartCommand,
     SequentialHttpStartCommand,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_idempotency_gates import (
+from branespace.app.services.agent_runs.sequential.http.challenge.idempotency_gates import (
     SequentialHttpResponseConstructionStartPreflight,
     _new_response_construction_start_preflight,
 )
-from branespace.app.services.agent_runs.sequential.http_challenge_lane import (
+from branespace.app.services.agent_runs.sequential.http.challenge.lane import (
     _SequentialHttpChallengeLane,
     _TypedReply,
 )
-from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+from branespace.app.services.agent_runs.sequential.http.challenge.lane_contracts import (
+    _ResponseConstructionStartPreflightEnvelope,
+)
+from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.http.construction import (
+    release_custody as release_custody_module,
 )
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandResultState,
@@ -214,6 +219,50 @@ def _minted(
 
 
 class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.TestCase):
+    def test_queued_and_issued_selected_preflights_share_one_capacity(self) -> None:
+        packet = _v2_packet()
+        value = _construction_input(packet)
+        command = SequentialHttpResponseConstructionStartCommand(packet)
+        lane = _lane(packet)
+
+        class Owner:
+            def preflight_response_construction_start(self, received, *, verified_authority_scope):
+                if received is not command or verified_authority_scope != _AUTHORITY_SCOPE:
+                    raise AssertionError("queued preflight changed authority")
+                return value
+
+        replies = [
+            lane.submit_response_construction_start_preflight(
+                command,
+                verified_authority_scope=_AUTHORITY_SCOPE,
+                idempotency_key=f"selected-capacity-{ordinal}",
+                expected_idempotency_input=value,
+            )
+            for ordinal in range(16)
+        ]
+        self.assertEqual(lane._start_preflight_pending, 16)
+        for ordinal, reply in enumerate(replies):
+            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
+                lane.submit_response_construction_start_preflight(
+                    command,
+                    verified_authority_scope=_AUTHORITY_SCOPE,
+                    idempotency_key="selected-capacity-overflow",
+                    expected_idempotency_input=value,
+                )
+            envelope = lane._commands.get_nowait()
+            self.assertIs(type(envelope), _ResponseConstructionStartPreflightEnvelope)
+            self.assertIs(envelope.reply, reply)
+            self.assertEqual(envelope.idempotency_key, f"selected-capacity-{ordinal}")
+            lane._handle_response_construction_start_preflight(Owner(), envelope)
+            issued = reply.take(abort_event=threading.Event(), max_wake_seconds=0.01)
+            self.assertIn(issued, lane._response_construction_release_state.start_preflights)
+            self.assertEqual(lane._start_preflight_pending, 15 - ordinal)
+            self.assertEqual(
+                len(lane._response_construction_release_state.start_preflights), ordinal + 1
+            )
+        self.assertEqual(lane._start_preflights, set())
+        self.assertTrue(lane._commands.empty())
+
     def test_secondary_registry_reclaim_preserves_durable_replay_and_later_success(
         self,
     ) -> None:
@@ -223,7 +272,7 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             packet = _v2_packet(challenge_ordinal=41)
             value = _construction_input(packet, invocation_ordinal=42)
             lane = _lane(packet)
-            capacity = release_custody_module._MAX_PENDING_PREFLIGHTS
+            capacity = release_custody_module._MAX_PENDING_IDEMPOTENCY_PREFLIGHTS
             for ordinal in range(capacity):
                 lane._register_response_construction_start_preflight(
                     _preflight(packet, key=f"pending-{ordinal}", value=value)

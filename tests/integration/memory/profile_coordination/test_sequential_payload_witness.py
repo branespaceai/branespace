@@ -318,7 +318,9 @@ class SequentialPayloadWitnessTests(unittest.TestCase):
         return plan, pair
 
     def test_outer_join_exit_cannot_hide_revocation_or_ref_drift(self):
-        from branespace.app.services.agent_runs.sequential import memory_outer_prebinding as outer
+        from branespace.app.services.agent_runs.sequential.memory.preparation import (
+            outer_prebinding as outer,
+        )
 
         validate = outer._require_sequential_outer_execution_values
         original_binding = self.values["binding"]
