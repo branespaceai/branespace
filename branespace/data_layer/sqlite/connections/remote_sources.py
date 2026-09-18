@@ -10,8 +10,8 @@ from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.remote_tools.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,

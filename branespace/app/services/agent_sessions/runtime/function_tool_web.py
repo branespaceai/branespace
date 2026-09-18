@@ -74,8 +74,8 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -260,7 +260,7 @@ class FunctionToolWebTurn:
                 [] if type(read_requests) is tuple and not read_requests else read_requests,
                 maximum_bytes=131_072,
             )
-            from branespace.kernel.domain.agent_tools.response_construction import (
+            from branespace.kernel.domain.agent_tools.authority.response_construction import (
                 construction_selection,
             )
 

@@ -8,7 +8,7 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

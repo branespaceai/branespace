@@ -5,8 +5,11 @@ from __future__ import annotations
 import sqlite3
 from functools import wraps
 
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetRecord,

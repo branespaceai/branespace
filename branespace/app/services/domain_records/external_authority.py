@@ -29,13 +29,13 @@ from branespace.app.services.connections.lifecycle.contract_resolution import (
 )
 from branespace.app.services.connections.lifecycle.dtos import ConnectionRecordResult
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.domain_record_facets import (
+from branespace.app.services.plugin_runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
 )
-from branespace.app.services.plugin_runtime.health import (
+from branespace.app.services.plugin_runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     PluginRuntimeLoadingResult,
     _ExactProviderRuntimeRouteSeal,
     _revalidate_exact_provider_runtime_route,

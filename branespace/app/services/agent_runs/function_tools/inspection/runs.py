@@ -27,8 +27,11 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection
     SQLiteFunctionToolRunReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.primitives import SIGNED_64_MAX, require_correlation_id
+from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    SIGNED_64_MAX,
+    require_correlation_id,
+)
 from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,

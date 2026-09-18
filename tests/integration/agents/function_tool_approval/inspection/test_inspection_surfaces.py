@@ -17,7 +17,7 @@ from branespace.app.cli.main import main
 from branespace.app.server.features.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
-from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority.scopes import FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices

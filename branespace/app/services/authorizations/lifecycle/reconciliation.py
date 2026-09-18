@@ -391,7 +391,7 @@ def reconcile_stopped_tool_credential_use(
         inspect_tool_custody_closure,
     )
     from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-    from branespace.kernel.domain.agent_tools.primitives import (
+    from branespace.kernel.domain.agent_tools.values.primitives import (
         require_correlation_id,
         tool_timestamp,
     )

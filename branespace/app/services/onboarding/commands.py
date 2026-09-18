@@ -60,11 +60,11 @@ from branespace.app.services.plugin_management.settings import (
 from branespace.app.services.plugin_management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.onboarding_expansion import (
+from branespace.app.services.plugin_runtime.mounted.onboarding_expansion import (
     ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
     expand_mounted_onboarding_runtime,

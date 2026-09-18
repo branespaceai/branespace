@@ -68,7 +68,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator

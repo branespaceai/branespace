@@ -6,9 +6,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id, require_digest
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    require_correlation_id,
+    require_digest,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 from .dtos import (

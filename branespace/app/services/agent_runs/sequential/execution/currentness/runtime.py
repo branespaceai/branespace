@@ -38,7 +38,7 @@ from branespace.app.services.plugin_runtime import (
     runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
 )
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.agents.agent_run_primitives import (

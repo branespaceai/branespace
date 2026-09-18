@@ -6,7 +6,10 @@ from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,

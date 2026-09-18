@@ -47,11 +47,11 @@ from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSetti
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

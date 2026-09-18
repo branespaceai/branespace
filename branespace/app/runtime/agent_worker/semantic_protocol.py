@@ -19,7 +19,7 @@ from branespace.app.runtime.agent_worker.protocol import (
     _require_exact_fields,
     _send_frame,
 )
-from branespace.kernel.domain.agent_tools.definitions import (
+from branespace.kernel.domain.agent_tools.declarations.definitions import (
     tool_definition_set_digest,
     validate_tool_definitions,
 )

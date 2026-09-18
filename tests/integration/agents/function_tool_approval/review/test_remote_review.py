@@ -40,8 +40,8 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
-from branespace.kernel.domain.agent_tools.approvals import TOOL_APPROVAL_EVENT_TYPE
-from branespace.kernel.domain.agent_tools.worker_values import ToolInvocationResult
+from branespace.kernel.domain.agent_tools.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolInvocationResult
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.permissions import RiskClass

@@ -20,7 +20,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (

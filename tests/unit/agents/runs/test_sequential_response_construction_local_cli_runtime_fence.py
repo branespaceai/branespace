@@ -35,12 +35,12 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,
 )

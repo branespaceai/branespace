@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
-from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.ports.transactions import TransactionScope
 

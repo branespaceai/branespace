@@ -6,19 +6,22 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     rematerialize_declaration,
 )
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,

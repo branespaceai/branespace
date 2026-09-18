@@ -4,13 +4,20 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta
 
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+    function_tool_initial_schemas,
+)
+from branespace.kernel.domain.agent_tools.authority.response_construction import (
+    construction_display,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.initial_consent import function_tool_initial_schemas
-from branespace.kernel.domain.agent_tools.response_construction import construction_display
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,

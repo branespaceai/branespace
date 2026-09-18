@@ -3,16 +3,16 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_authority_local_readiness_facets import (
     relevance_authority_local_readiness_runtime_facet_validation_failures_for,
 )
-from branespace.app.services.plugin_runtime.relevance_projection_planner_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_facets import (
     relevance_host_projection_planner_runtime_facet_validation_failures_for,
 )
-from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
     relevance_projection_worker_runtime_facet_validation_failures_for,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     RelevanceProviderRuntimeFacet,
 )
 from branespace.kernel.domain.relevance.query_v1 import (

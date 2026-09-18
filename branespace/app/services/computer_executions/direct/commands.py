@@ -10,7 +10,9 @@ from threading import TIMEOUT_MAX, Lock
 from typing import Any
 from uuid import UUID, uuid4
 
-from branespace.app.services.plugin_runtime.computer_mounts import MountedComputerResourceCatalog
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
+    MountedComputerResourceCatalog,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.computer.executions.execution_results import (
     ComputerExecutionDirectResult,

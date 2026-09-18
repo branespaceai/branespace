@@ -52,7 +52,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial import (
 from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

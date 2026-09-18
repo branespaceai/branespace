@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.initial_consent import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_PLAN_SCHEMA_ID,
     is_function_tool_variant,
 )

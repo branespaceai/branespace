@@ -13,16 +13,16 @@ from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapsh
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
-from branespace.app.services.plugin_runtime import (
-    queries,
-    runtime_loading,
-)
-from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerFacetValidationError,
     materialize_agent_run_sequential_worker_facets,
     typed_agent_run_sequential_worker_declarations_from_context,
 )
+from branespace.app.services.plugin_runtime.loading import (
+    queries,
+    runtime_loading,
+)
+from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,

@@ -46,8 +46,8 @@ from branespace.app.services.local_access.web_shell_presenter import (
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
-from branespace.kernel.domain.agent_tools.definitions import tool_definition_set_digest
-from branespace.kernel.domain.agent_tools.operations import RunToolLimits
+from branespace.kernel.domain.agent_tools.declarations.definitions import tool_definition_set_digest
+from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.agents.function_tool_approval.review import (

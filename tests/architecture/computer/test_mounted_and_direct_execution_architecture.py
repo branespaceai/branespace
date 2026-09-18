@@ -24,7 +24,7 @@ from tests.support.architecture.source_references import (
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody(self) -> None:
         allowed_paths = {
-            Path("app") / "services" / "plugin_runtime" / "mount.py",
+            Path("app/services/plugin_runtime/mounted/mount.py"),
             # The Memory-aware evidence leaf binds agent/model roles to one exact host.
             Path("app/services/agent_runs/memory_aware/outer_evidence.py"),
             # The composite owner revalidates that exact host before each effect.
@@ -48,7 +48,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-131 binds one secret-capable account catalog read to that host.
             Path("app/services/models/provider_account_catalog/queries.py"),
             # ADR-133 compares and publishes one closed onboarding generation.
-            Path("app/services/plugin_runtime/onboarding_expansion.py"),
+            Path("app/services/plugin_runtime/mounted/onboarding_expansion.py"),
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
             Path("app/services/memory/revectorizations/provider/checkpoints.py"),
             # ADR-121 validates the exact mounted host before reacquiring a context.
@@ -94,7 +94,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/connections/catalog/runtime_observation.py"),
             Path("app/services/connections/catalog/sources.py"),
             # ADR-016/118, amended by ADR-159: exact mounted generation invalidation.
-            Path("app/services/plugin_runtime/mounted_currentness.py"),
+            Path("app/services/plugin_runtime/mounted/mounted_currentness.py"),
         }
         offenders = []
 
@@ -244,7 +244,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
     def test_computer_mount_uses_only_the_exact_facet_and_host_scope(self) -> None:
-        mount_path = PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "computer_mounts.py"
+        mount_path = PACKAGE_ROOT / "app/services/plugin_runtime/computer/computer_mounts.py"
         mount_paths = (
             mount_path,
             mount_path.with_name("computer_mount_state.py"),
@@ -255,11 +255,11 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.app.runtime.computer.host",
             "branespace.app.runtime.computer.supervisor",
             "branespace.app.runtime.computer.close_evidence",
-            "branespace.app.services.plugin_runtime.computer_challenge_preparation_handoff",
-            "branespace.app.services.plugin_runtime.computer_facets",
-            "branespace.app.services.plugin_runtime.computer_mount_state",
-            "branespace.app.services.plugin_runtime.computer_stop_evidence",
-            "branespace.app.services.plugin_runtime.scopes",
+            "branespace.app.services.plugin_runtime.computer.computer_challenge_preparation_handoff",
+            "branespace.app.services.plugin_runtime.facets.computer_facets",
+            "branespace.app.services.plugin_runtime.computer.computer_mount_state",
+            "branespace.app.services.plugin_runtime.computer.computer_stop_evidence",
+            "branespace.app.services.plugin_runtime.mounted.scopes",
             "branespace.kernel.domain.computer.resources.computer_resources",
             "branespace.kernel.domain.computer.resources.execution_bindings",
             "branespace.kernel.domain.computer.resources.execution_limits_policies",
@@ -321,7 +321,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
     ) -> None:
         allowed_paths = {
             Path("app/runtime/computer/host.py"),
-            Path("app/services/plugin_runtime/computer_mount_state.py"),
+            Path("app/services/plugin_runtime/computer/computer_mount_state.py"),
         }
         offenders = []
         for path in (PACKAGE_ROOT / "app").rglob("*.py"):

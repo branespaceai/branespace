@@ -30,9 +30,9 @@ from branespace.app.services.plugin_management.lifecycle.commands import disable
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
-    runtime_loading,
 )
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.loading import runtime_loading
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _MountedRuntimeNamespaceChanged,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
@@ -279,12 +279,12 @@ def _computer_harness():
         manager = _FakeSupervisorManager()
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 return_value=_host_facts(),
             ),

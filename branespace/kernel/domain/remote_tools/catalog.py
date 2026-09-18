@@ -4,14 +4,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.json_values import (
+from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.values.json_values import (
     bounded_json_value,
     bounded_text,
     parse_bounded_json,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_CATALOG_TOOLS,
     AgentToolContractValidationError,
     require_digest,

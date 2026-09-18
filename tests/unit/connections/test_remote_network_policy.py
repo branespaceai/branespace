@@ -11,7 +11,9 @@ from branespace.app.services.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
     _exact_endpoint,
 )
-from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+from branespace.kernel.domain.agent_tools.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
 from tests.support.extensions.mcp_gateway import projection, public_dns
 
 

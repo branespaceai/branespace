@@ -17,7 +17,7 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveCallbackResult,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (

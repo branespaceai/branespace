@@ -67,10 +67,10 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScopeUnavailable,
 )
-from branespace.app.services.plugin_runtime.computer_mount_state import (
+from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
     MountedComputerResourcesUnavailable,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (

@@ -19,7 +19,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_entrypoint_imports_use_process_local_lock(self) -> None:
         import threading
 
-        from branespace.app.services.plugin_runtime import commands
+        from branespace.app.services.plugin_runtime.loading import commands
 
         self.assertIsInstance(commands._PLUGIN_RUNTIME_IMPORT_LOCK, type(threading.RLock()))
 

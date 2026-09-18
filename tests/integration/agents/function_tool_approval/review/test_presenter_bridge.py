@@ -17,7 +17,7 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_del
     FunctionToolOperationPresenter,
     FunctionToolPresenterUnavailable,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
 from tests.integration.agents.function_tool_approval.review import test_remote_review as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
 

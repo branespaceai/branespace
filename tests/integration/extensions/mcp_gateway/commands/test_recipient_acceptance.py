@@ -29,7 +29,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
+from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )

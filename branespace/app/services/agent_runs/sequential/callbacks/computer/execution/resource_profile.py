@@ -25,7 +25,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterSessionBinding,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     MountedComputerResourceCatalog,
     PreparedComputerResource,

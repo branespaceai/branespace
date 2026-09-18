@@ -62,8 +62,10 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
 )
-from branespace.kernel.domain.agent_tools.initial_consent import FUNCTION_TOOL_PLAN_SCHEMA_ID
-from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+)
+from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,

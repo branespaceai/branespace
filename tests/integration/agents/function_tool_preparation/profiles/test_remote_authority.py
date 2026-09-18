@@ -47,8 +47,8 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 )
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.authority.scopes import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope,
     sequential_function_tool_context_egress_scope_v4,

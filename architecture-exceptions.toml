@@ -74,14 +74,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "branespace/app/services/plugin_runtime"
-ceiling = 30
-owner = "ADR-133/ADR-147/ADR-148/ADR-154/ADR-156/ADR-160/ADR-161"
-reason = "Keep onboarding generation, native Agent-tool, external domain-record authority, fixed authorization profile publication, pure metadata-adapter and typed-resource compatibility publication, and exact relevance provider, readiness, planner, and maintenance-worker facets separate from generic runtime loading, mutable registration, contribution publication, lifecycle, and computer facets."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
 ceiling = 32
 owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-160/ADR-161/ADR-162/ADR-166/ADR-167"
@@ -619,7 +611,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/plugin_runtime/computer_mount_state.py"
+path = "branespace/app/services/plugin_runtime/computer/computer_mount_state.py"
 ceiling = 1054
 owner = "ADR-122/ADR-163"
 reason = "Keep generation-local computer mount custody and the host-private derivation and exact resolution of restart-stable logical selections in one locked state owner while the additive identity boundary stabilizes."
@@ -627,7 +619,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/app/services/plugin_runtime/computer_mounts.py"
+path = "branespace/app/services/plugin_runtime/computer/computer_mounts.py"
 ceiling = 1049
 owner = "ADR-122/ADR-163"
 reason = "Keep mounted computer registration, currentness, inspection, and restart-stable selection resolution in one runtime catalog facade without leaking private provider bindings into profile services."
@@ -655,14 +647,6 @@ path = "tests/unit/app/services/onboarding/test_runtime_reconciliation.py"
 ceiling = 1187
 owner = "ADR-146/ADR-163"
 reason = "Keep managed-foundation readiness, exact legacy lineage, duplicate-selection rejection, nonterminal fencing, restart-stable resolution, and no-op restart reconciliation proofs in one focused service matrix pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/kernel/domain/agent_tools"
-ceiling = 20
-owner = "ADR-159"
-reason = "Keep deterministic consent, invocation and response-construction identity contracts separate. The new closed host roles enforce initial approval and source/sink identity without moving operator or transport behavior into the kernel."
 review_by = 2026-10-31
 
 [[exceptions]]

@@ -27,9 +27,9 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore, run_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_PROPOSALS,
     MAX_TOOL_CALLS,
     require_correlation_id,

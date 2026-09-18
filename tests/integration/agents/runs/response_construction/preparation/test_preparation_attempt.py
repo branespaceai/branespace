@@ -33,7 +33,9 @@ from branespace.app.services.agent_runs.sequential.memory.preparation.initial_ow
 from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
     _LOCAL_CLI_SURFACE,
 )
-from branespace.app.services.plugin_runtime import computer_mounts as computer_mounts_module
+from branespace.app.services.plugin_runtime.computer import (
+    computer_mounts as computer_mounts_module,
+)
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
     _HANDLER_SOURCE,
     _PRIVATE_GOAL,

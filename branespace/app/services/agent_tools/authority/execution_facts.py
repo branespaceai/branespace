@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
-from branespace.kernel.domain.agent_tools.authority import ModelToolsAuthorityScope
+from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,

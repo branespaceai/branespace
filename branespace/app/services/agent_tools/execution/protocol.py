@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.definitions import validate_tool_definitions
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     validate_worker_tool_model_response,
     validate_worker_tool_request,
     validate_worker_tool_response,

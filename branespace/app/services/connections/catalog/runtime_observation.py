@@ -19,7 +19,7 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     lifecycle_records_for_home,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

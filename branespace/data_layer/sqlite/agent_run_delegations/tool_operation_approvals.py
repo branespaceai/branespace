@@ -16,20 +16,20 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
     ToolOperationApproval,
     replay_tool_approval_transition,
     tool_approval_transition_fact,
 )
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.execution.operations import (
     TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_INVOCATION_RESERVED_EVENT,
     ToolInvocationReservation,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_PROPOSALS,
     AgentToolContractValidationError,
     require_correlation_id,

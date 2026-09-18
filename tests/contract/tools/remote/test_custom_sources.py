@@ -4,7 +4,7 @@ import unittest
 import uuid
 from dataclasses import replace
 
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.remote_tools.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,

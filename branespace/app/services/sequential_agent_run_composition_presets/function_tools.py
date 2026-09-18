@@ -20,10 +20,12 @@ from branespace.app.services.computer_executions.direct.queries import (
 from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
 from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.computer_mount_state import (
+from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
     MountedComputerResourcesUnavailable,
 )
-from branespace.app.services.plugin_runtime.scopes import PluginRuntimeOperationScopeUnavailable
+from branespace.app.services.plugin_runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import (
@@ -38,7 +40,7 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.composition_presets import (
     new_preset_id,
     validate_preset_revision,

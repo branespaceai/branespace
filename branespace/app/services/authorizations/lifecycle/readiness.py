@@ -9,7 +9,7 @@ from branespace.app.services.authorizations.ceremony.review import require_saved
 from branespace.app.services.authorizations.ceremony.sources import inspect_oauth_discovery_source
 from branespace.app.services.authorizations.registration.sources import resolve_oauth_source_origin
 from branespace.app.services.connections.lifecycle.queries import list_connections
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
@@ -20,7 +20,7 @@ from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalo
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,

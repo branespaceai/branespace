@@ -13,19 +13,19 @@ from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
 )
-from branespace.app.services.plugin_runtime.computer_facets import (
-    ComputerProviderRuntimeFacet,
-    ComputerResourceResolverReference,
-)
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     ComputerResourcePreparationIdentity,
     MountedComputerResourceCatalog,
     mount_computer_resources,
 )
-from branespace.app.services.plugin_runtime.dtos import ProviderContractSidecarResult
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.facets.computer_facets import (
+    ComputerProviderRuntimeFacet,
+    ComputerResourceResolverReference,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import ProviderContractSidecarResult
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PluginRuntimeOperationScopeRegistry,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
@@ -416,7 +416,7 @@ def _host_facts(
 
 def _patched_host_facts():
     return patch(
-        "branespace.app.services.plugin_runtime.computer_mount_state."
+        "branespace.app.services.plugin_runtime.computer.computer_mount_state."
         "resolve_local_macos_computer_host_facts",
         return_value=_host_facts(),
     )

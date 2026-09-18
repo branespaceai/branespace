@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
@@ -19,23 +18,18 @@ from branespace.kernel.domain.agent_tools.authority import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.exchange import (
+from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.execution.exchange import (
     MALFORMED_PROPOSAL_CODES,
     ModelToolObservationFrame,
     ModelToolResultFrame,
     validate_tool_exchange,
 )
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import (
-    MAX_MODEL_ROUNDS,
-    MAX_PROPOSALS,
-    AgentToolContractValidationError,
-    require_correlation_id,
-    require_digest,
-    tool_timestamp,
-)
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
     ToolObservation,
@@ -43,6 +37,18 @@ from branespace.kernel.domain.agent_tools.worker_values import (
     ToolResultHandle,
     ToolTranscriptHandle,
     ValidatedToolProposal,
+)
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    MAX_MODEL_ROUNDS,
+    MAX_PROPOSALS,
+    AgentToolContractValidationError,
+    require_correlation_id,
+    require_digest,
+    tool_timestamp,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 

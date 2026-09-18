@@ -40,7 +40,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.spatial_semantic_neighborhoods import (
     SpatialSemanticNeighborhoodQuery,
     SpatialSemanticNeighborhoodService,

@@ -54,7 +54,7 @@ class OperationalRecovery:
         self.registry.seal()
 
     def require_current_plugin(self, connection, plugin_id):
-        from branespace.app.services.plugin_runtime.mounted_currentness import (
+        from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
             _require_mounted_runtime_current,
         )
 

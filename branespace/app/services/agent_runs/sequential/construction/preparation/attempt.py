@@ -30,13 +30,13 @@ from branespace.app.services.agent_runs.sequential.memory.preparation.bound_prep
 from branespace.app.services.agent_runs.sequential.preparation.initial.surface import (
     _SequentialPreparationSurface,
 )
-from branespace.app.services.plugin_runtime.computer_challenge_preparation_handoff import (
+from branespace.app.services.plugin_runtime.computer.computer_challenge_preparation_handoff import (
     _acknowledge_prepared_computer_resource_attempt,
     _claim_prepared_computer_resource_for_attempt,
     _PreparedComputerResourceChallengeHandoff,
     _revoke_prepared_computer_resource_handoff,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )

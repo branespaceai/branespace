@@ -17,9 +17,14 @@ from branespace.app.services.connections import update_connection
 from branespace.app.services.connections.catalog import authority as authority_module
 from branespace.app.services.connections.catalog import client_options as options_module
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers, runtime_loading
-from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
-from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime.loading import runtime_loading
+from branespace.app.services.plugin_runtime.loading.health import (
+    runtime_admission_unavailable_reason,
+)
+from branespace.kernel.domain.agent_tools.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from tests.support.connections.fixtures import last_event_sequence

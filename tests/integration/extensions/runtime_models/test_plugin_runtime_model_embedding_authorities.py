@@ -26,13 +26,13 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
     RuntimeRegistrationContext,
-    contribution_publication,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime import commands as plugin_runtime_commands
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.plugin_runtime.loading import commands as plugin_runtime_commands
+from branespace.app.services.plugin_runtime.loading import (
     contribution_materialization as plugin_runtime_materialization,
 )
+from branespace.app.services.plugin_runtime.loading import contribution_publication
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest

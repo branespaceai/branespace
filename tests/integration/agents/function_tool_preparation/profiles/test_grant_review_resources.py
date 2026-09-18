@@ -19,7 +19,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.plugins import active_generation_fences as fences
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

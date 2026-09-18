@@ -35,18 +35,23 @@ from branespace.data_layer.sqlite.database.manager import connect_database
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.run_admission import (
+    ToolLeafConsumerRequirement,
+)
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RESERVED_EVENT,
     TOOL_INVOCATION_SETTLED_EVENT,
     RunToolLimits,
 )
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
-from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from tests.contract.tools.agent.test_binding_authority import (

@@ -11,14 +11,17 @@ from uuid import uuid4
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
+    validate_function_tool_turn_run_bound,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.initial_consent import (
-    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
-    validate_function_tool_turn_run_bound,
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecision,

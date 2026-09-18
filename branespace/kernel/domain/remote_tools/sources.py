@@ -7,13 +7,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.facets import (
+from branespace.kernel.domain.agent_tools.declarations.facets import (
     AgentToolRemoteSourceBinding,
     remote_endpoint_field_projection_digest,
     validate_remote_source_content,
 )
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
 )

@@ -27,26 +27,29 @@ from branespace.app.services.agent_tools.execution.operations import (
 from branespace.app.services.agent_tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     materialize_function_tool_contributions,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
 )
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.requirement_normalization import (
-    AgentRunSequentialWorkerRuntimeFacet,
-)
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.facets import ModelToolContractCompatibility
-from branespace.kernel.domain.agent_tools.operations import RunToolLimits
-from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.declarations.facets import ModelToolContractCompatibility
+from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
 from branespace.kernel.domain.agents.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
@@ -332,7 +335,9 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
         self.outer, self.bindings, self.evidence = registered_evidence()
-        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+        from branespace.kernel.domain.agent_tools.authority.read_authority import (
+            TypedToolReadAuthorityScope,
+        )
 
         scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)

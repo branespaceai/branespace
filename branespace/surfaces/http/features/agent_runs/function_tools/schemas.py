@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.surfaces.http.features.agent_runs.sequential.schema_primitives import (
     CanonicalSha256,
     ExactOne,

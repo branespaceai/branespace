@@ -20,7 +20,7 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.contract.tools.agent.test_run_approvals import DEADLINE, ISSUED, NOW, OTHER_IDENTITY
 from tests.integration.agents.function_tools.admission import (

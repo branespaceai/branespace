@@ -22,7 +22,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
 )
-from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.kernel.domain.capabilities.contract_declarations import (

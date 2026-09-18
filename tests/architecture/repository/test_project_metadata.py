@@ -8,7 +8,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime.onboarding_expansion import (
+from branespace.app.services.plugin_runtime.mounted.onboarding_expansion import (
     ONBOARDING_RUNTIME_PLUGIN_IDS,
 )
 from tests.support.architecture.adr_corpus import (

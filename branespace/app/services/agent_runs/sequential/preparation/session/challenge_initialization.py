@@ -660,7 +660,9 @@ def _require_function_tool_consent(value, *, binding_digest, physical_resource_l
     from branespace.app.services.agent_runs.function_tools.preparation.initial import (
         PreparedFunctionToolInitialConsent,
     )
-    from branespace.kernel.domain.agent_tools.initial_consent import is_function_tool_variant
+    from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+        is_function_tool_variant,
+    )
 
     if (
         type(value) is not PreparedFunctionToolInitialConsent

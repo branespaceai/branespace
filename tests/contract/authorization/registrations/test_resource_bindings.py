@@ -7,7 +7,9 @@ import json
 import unittest
 from dataclasses import replace
 
-from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+from branespace.kernel.domain.agent_tools.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,

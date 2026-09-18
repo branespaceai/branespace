@@ -9,20 +9,23 @@ from branespace.data_layer.sqlite.agent_run_challenges.store import (
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
 )
-from branespace.kernel.domain.agent_tools.delegation_records import (
+from branespace.kernel.domain.agent_tools.authority.delegation_records import (
     TOOL_DELEGATION_PUBLISHED_EVENT,
     ToolDelegationPublication,
 )
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.execution.operations import (
     TOOL_INVOCATION_RESERVED_EVENT,
     ToolInvocationReservation,
 )
-from branespace.kernel.domain.agent_tools.primitives import MAX_TOOL_CALLS, require_correlation_id
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    MAX_TOOL_CALLS,
+    require_correlation_id,
+)
 
 
 class ToolDelegationPersistenceError(RuntimeError):

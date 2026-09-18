@@ -28,7 +28,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.domain_record_facets import (
+from branespace.app.services.plugin_runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

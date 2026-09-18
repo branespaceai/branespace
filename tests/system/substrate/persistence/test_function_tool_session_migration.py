@@ -16,7 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )

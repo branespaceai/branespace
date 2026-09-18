@@ -274,13 +274,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/services/computer_executions/direct/dtos.py",
             PACKAGE_ROOT / "app/services/connections/lifecycle/dtos.py",
             PACKAGE_ROOT / "app/services/conversations/contracts/dtos.py",
+            PACKAGE_ROOT / "app/services/plugin_runtime/loading/dtos.py",
         }
         for path in sorted(dto_paths):
             for imported_name in imported_module_names(path):
                 # Transport-neutral DTOs may name kernel domain contracts.
                 if imports_forbidden_prefix(imported_name, ("branespace.kernel.domain",)):
                     continue
-                if path == PACKAGE_ROOT / "app/services/plugin_runtime/dtos.py" and (
+                if path == PACKAGE_ROOT / "app/services/plugin_runtime/loading/dtos.py" and (
                     imports_forbidden_prefix(
                         imported_name, ("branespace.kernel.services.capabilities.registry",)
                     )

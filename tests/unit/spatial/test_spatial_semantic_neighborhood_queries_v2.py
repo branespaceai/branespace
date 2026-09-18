@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.spatial_semantic_neighborhoods import queries_v2 as subject
 from branespace.app.services.spatial_semantic_neighborhoods.dtos import (
     SpatialSemanticNeighborhoodProvider,

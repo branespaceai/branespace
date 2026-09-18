@@ -24,15 +24,15 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     lifecycle_records_for_home,
 )
 from branespace.app.services.plugin_management.settings import PluginSettingsQueryError
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
     RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
     RelevanceProjectionWorkerRuntimeFacet,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeFacet,
 )
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,

@@ -7,7 +7,7 @@ from threading import get_ident
 from branespace.app.runtime.oauth.resource_http import prepare_oauth_resource_address
 from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
 from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
-from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
+from branespace.kernel.domain.agent_tools.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,

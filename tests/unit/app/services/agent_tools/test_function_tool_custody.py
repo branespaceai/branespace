@@ -13,19 +13,21 @@ from branespace.app.services.agent_tools.execution.custody import (
     _KnownResultSeal,
     _ReleaseSeal,
 )
-from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.exchange import (
+from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.execution.exchange import (
     ModelToolObservationFrame,
     ModelToolResultFrame,
 )
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolHandle,
     ToolObservation,
     ToolProposalHandle,
@@ -33,6 +35,7 @@ from branespace.kernel.domain.agent_tools.worker_values import (
     ToolTranscriptHandle,
     ValidatedToolProposal,
 )
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.contract.tools.agent.test_binding_authority import (

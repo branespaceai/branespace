@@ -23,8 +23,10 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime import mounted_currentness as currentness
-from branespace.app.services.plugin_runtime.scopes import PluginRuntimeOperationScopeUnavailable
+from branespace.app.services.plugin_runtime.mounted import mounted_currentness as currentness
+from branespace.app.services.plugin_runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,

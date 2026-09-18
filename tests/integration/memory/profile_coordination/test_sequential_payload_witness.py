@@ -14,8 +14,11 @@ from branespace.app.services.agent_runs.function_tools.preparation.initial impor
 )
 from branespace.app.services.memory.operation_authority import caller_execution_identity as owner
 from branespace.app.services.memory.operation_authority import prepared_pair_snapshot as snapshot
-from branespace.kernel.domain.agent_tools.authority import ModelToolsAuthorityScope
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,

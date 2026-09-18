@@ -27,7 +27,8 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
 )
-from branespace.app.services.plugin_runtime import mount_plugin_runtime, mounted_currentness
+from branespace.app.services.plugin_runtime import mount_plugin_runtime
+from branespace.app.services.plugin_runtime.mounted import mounted_currentness
 from branespace.data_layer.sqlite.events.profile_preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )

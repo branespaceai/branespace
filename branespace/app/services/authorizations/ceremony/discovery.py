@@ -28,10 +28,10 @@ from branespace.app.services.authorizations.custody.pending import (
 )
 from branespace.app.services.authorizations.registration.clients import oauth_callback_uri
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.authorization_metadata import (
+from branespace.app.services.plugin_runtime.facets.authorization_metadata import (
     normalize_authorization_metadata,
 )
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.policy import remote_tool_policy_floor
+from branespace.kernel.domain.agent_tools.declarations.policy import remote_tool_policy_floor
+from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )

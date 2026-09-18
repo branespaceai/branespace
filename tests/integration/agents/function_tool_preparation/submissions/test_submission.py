@@ -75,7 +75,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns impo
 from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions import unit_of_work as transactions
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
 )

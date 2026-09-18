@@ -24,28 +24,30 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.run_admission import (
+    ToolLeafConsumerRequirement,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.execution.operations import (
     TOOL_INVOCATION_MOVE_TYPE,
     TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
     RunToolLimits,
     ToolInvocationReservation,
     tool_invocation_move_metadata,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_RESULT_BYTES,
     MAX_TOOL_OPERATION_SECONDS,
     require_correlation_id,
     tool_timestamp,
 )
-from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
-from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.transactions import TransactionScope

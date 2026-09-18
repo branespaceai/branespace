@@ -15,14 +15,16 @@ from branespace.app.services.plugin_runtime import (
     RuntimeRegistrationContext,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     materialize_function_tool_contributions,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.queries import runtime_inspection_from_loading_result
+from branespace.app.services.plugin_runtime.loading.queries import (
+    runtime_inspection_from_loading_result,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -30,8 +32,8 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
-from branespace.kernel.domain.agent_tools.policy import POLICY_CHOICES
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.declarations.policy import POLICY_CHOICES
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor

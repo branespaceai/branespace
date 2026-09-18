@@ -7,22 +7,22 @@ import unittest
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
 )
-from branespace.app.services.plugin_runtime.contribution_publication import (
-    RuntimeContribution,
-)
-from branespace.app.services.plugin_runtime.dtos import (
-    PluginRuntimeLoadResult,
-    PluginRuntimeLoadState,
-)
-from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_authority_local_readiness_facets import (
     RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID,
     RelevanceAuthorityLocalReadinessFacetValidationError,
     materialize_relevance_authority_local_readiness_runtime_facets,
     relevance_authority_local_readiness_runtime_facet_validation_failures_for,
     typed_relevance_authority_local_readiness_declarations_from_context,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     materialize_relevance_provider_runtime_facets,
+)
+from branespace.app.services.plugin_runtime.loading.contribution_publication import (
+    RuntimeContribution,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
 )
 from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,

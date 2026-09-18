@@ -17,10 +17,12 @@ from branespace.app.services.agent_tools.preparation.profile import (
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
 )
-from branespace.kernel.domain.agent_tools.remembered_approvals import REMEMBERED_TOOL_APPROVAL_EVENT
+from branespace.kernel.domain.agent_tools.authority.remembered_approvals import (
+    REMEMBERED_TOOL_APPROVAL_EVENT,
+)
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as fixture,
 )

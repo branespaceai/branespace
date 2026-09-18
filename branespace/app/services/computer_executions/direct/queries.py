@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import resolve_home

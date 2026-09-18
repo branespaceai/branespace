@@ -69,7 +69,7 @@ from branespace.app.services.connections.catalog.discovery import RemoteCatalogD
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
 )
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home

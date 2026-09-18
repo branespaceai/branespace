@@ -1,10 +1,33 @@
-from branespace.app.services.plugin_runtime.commands import (
-    record_plugin_runtime_observation,
-)
-from branespace.app.services.plugin_runtime.domain_record_facets import (
+from branespace.app.services.plugin_runtime.facets.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
+    ModelEmbeddingProviderRuntimeArtifactFacet,
+)
+from branespace.app.services.plugin_runtime.facets.relevance_authority_local_readiness_facets import (
+    RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID,
+    RelevanceAuthorityLocalReadinessRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_facets import (
+    RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
+    RelevanceHostProjectionPlannerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
+    RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
+    RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID,
+    RelevanceProjectionWorkerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
+    RelevanceProviderRouteSupport,
+    RelevanceProviderRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.loading.commands import (
+    record_plugin_runtime_observation,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
@@ -27,7 +50,7 @@ from branespace.app.services.plugin_runtime.dtos import (
     ProviderHandler,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.health import (
+from branespace.app.services.plugin_runtime.loading.health import (
     CALLER_RUNTIME_FAILED_REASON,
     RUNTIME_ACTIVATION_UNCERTAIN_REASON,
     RUNTIME_LIFECYCLE_UNCERTAIN_REASON,
@@ -35,7 +58,17 @@ from branespace.app.services.plugin_runtime.health import (
     plugin_runtime_contribution_failed,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.lifecycle import (
+from branespace.app.services.plugin_runtime.loading.queries import (
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    runtime_inspection_from_loading_result,
+)
+from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
+from branespace.app.services.plugin_runtime.loading.runtime_loading import (
+    inspect_plugin_runtime_loading,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.mounted.lifecycle import (
     AppLifecycleHookDeliveryResult,
     AppLifecycleHookDeliveryState,
     AppLifecycleHookHandlerReference,
@@ -44,16 +77,13 @@ from branespace.app.services.plugin_runtime.lifecycle import (
     PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
-from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
-    ModelEmbeddingProviderRuntimeArtifactFacet,
-)
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     current_runtime_loading_result,
     load_and_mount_plugin_runtime,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.onboarding_expansion import (
+from branespace.app.services.plugin_runtime.mounted.onboarding_expansion import (
     ONBOARDING_RUNTIME_EXPANSION_UNAVAILABLE,
     ONBOARDING_RUNTIME_PLUGIN_IDS,
     OnboardingRuntimeExpansionError,
@@ -61,37 +91,7 @@ from branespace.app.services.plugin_runtime.onboarding_expansion import (
     expand_mounted_onboarding_runtime,
     load_ephemeral_onboarding_runtime,
 )
-from branespace.app.services.plugin_runtime.queries import (
-    PluginRuntimeLoadingResult,
-    handler_ready_active_capabilities,
-    runtime_inspection_from_loading_result,
-)
-from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
-    RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID,
-    RelevanceAuthorityLocalReadinessRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.relevance_projection_planner_facets import (
-    RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
-    RelevanceHostProjectionPlannerRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
-    RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
-    RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID,
-    RelevanceProjectionWorkerRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
-    RelevanceProviderRouteSupport,
-    RelevanceProviderRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.requirement_normalization import (
-    AgentRunSequentialWorkerRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.runtime_loading import (
-    inspect_plugin_runtime_loading,
-    load_plugin_runtime_providers,
-)
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,

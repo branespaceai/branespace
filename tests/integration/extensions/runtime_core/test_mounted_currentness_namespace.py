@@ -14,13 +14,15 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime import mounted_currentness as currentness
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
-from branespace.app.services.plugin_runtime.scopes import PluginRuntimeOperationScopeUnavailable
+from branespace.app.services.plugin_runtime.mounted import mounted_currentness as currentness
+from branespace.app.services.plugin_runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,

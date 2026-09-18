@@ -19,13 +19,13 @@ from branespace.app.runtime.computer.proxy import (
 from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorManager,
 )
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     _require_mounted_plugin_runtime_stop_evidence,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,
     PluginRuntimeOperationScopeUnavailable,

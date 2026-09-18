@@ -1,6 +1,6 @@
 """Inert Agent-tool contribution values. Registration grants no authority."""
 
-from branespace.kernel.domain.agent_tools.facets import (
+from branespace.kernel.domain.agent_tools.declarations.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
     AgentToolRemoteSource,

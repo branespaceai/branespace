@@ -11,22 +11,22 @@ from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogObservationChanged,
 )
-from branespace.app.services.plugin_runtime.dtos import ProviderHandlerReference
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.dtos import ProviderHandlerReference
+from branespace.app.services.plugin_runtime.loading.queries import (
     _ExactProviderRuntimeRouteSeal,
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.bindings import (
+from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.policy import combine_agent_tool_policy
+from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.declarations.policy import combine_agent_tool_policy
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 

@@ -41,17 +41,20 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_del
 from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.exchange import ModelToolObservationFrame
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, parse_bounded_json
-from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.execution.exchange import ModelToolObservationFrame
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolInvocationResult,
     ToolObservation,
     ValidatedToolProposal,
     validate_worker_tool_model_response,
     validate_worker_tool_response,
 )
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    parse_bounded_json,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.models.model_inference_tools import (
     ModelAssistantOutput,

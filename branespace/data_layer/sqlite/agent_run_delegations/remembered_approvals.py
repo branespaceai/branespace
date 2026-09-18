@@ -5,18 +5,18 @@ from contextlib import nullcontext
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
-from branespace.kernel.domain.agent_tools.remembered_approvals import (
+from branespace.kernel.domain.agent_tools.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_EVENT,
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
 )
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 
 
 class RememberedToolApprovalUnavailable(RuntimeError):

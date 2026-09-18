@@ -23,7 +23,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodQuery,
     SpatialSemanticRecordNeighborhoodService,

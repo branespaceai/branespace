@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,

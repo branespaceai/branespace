@@ -25,9 +25,9 @@ from branespace.app.services.local_access.web_shell_presenter import (
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
     ToolOperationPresenterProof,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
-from branespace.kernel.domain.agent_tools.worker_values import ToolInvocationResult
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolInvocationResult
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest

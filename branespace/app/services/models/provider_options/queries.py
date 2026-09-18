@@ -19,10 +19,10 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.runtime_connection_context import (
     ModelProviderOptionsContext,
 )

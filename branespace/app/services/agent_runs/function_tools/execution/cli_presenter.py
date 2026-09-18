@@ -13,8 +13,8 @@ from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovalUnavailable,
     FunctionToolOperationReview,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.worker_values import ToolInvocationResult
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolInvocationResult
 
 _UNAVAILABLE = "tool_cli_presenter_unavailable"
 

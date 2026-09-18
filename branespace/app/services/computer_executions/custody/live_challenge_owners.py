@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
 
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )

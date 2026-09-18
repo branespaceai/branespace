@@ -10,7 +10,7 @@ from branespace.app.runtime.oauth.metadata_http import (
     PUBLIC_METADATA_POLICY_DIGEST,
     PUBLIC_METADATA_POLICY_ID,
 )
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

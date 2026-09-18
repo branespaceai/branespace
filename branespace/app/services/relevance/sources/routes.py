@@ -7,14 +7,17 @@ from typing import Any, NoReturn
 from branespace.app.services.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
+    RelevanceProviderRouteSupport,
+    RelevanceProviderRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     PluginRuntimeLoadingResult,
     _ExactProviderRuntimeRouteSeal,
     _ExactProviderRuntimeRouteUnavailable,
@@ -22,10 +25,7 @@ from branespace.app.services.plugin_runtime.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
-    RelevanceProviderRouteSupport,
-    RelevanceProviderRuntimeFacet,
-)
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     DomainRecordAuthorityKind,

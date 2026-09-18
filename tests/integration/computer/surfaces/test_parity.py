@@ -33,7 +33,7 @@ from branespace.app.services.computer_executions.custody.gates import (
 from branespace.app.services.computer_executions.persistence.operations import (
     read_durable_challenge,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -162,7 +162,7 @@ def _production_surface_fixture() -> Iterator[_ProductionSurfaceFixture]:
 
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),

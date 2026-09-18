@@ -33,7 +33,7 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
     ToolOperationPresenterProof,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     parse_sequential_run_challenge_packet,

@@ -10,7 +10,7 @@ from typing import Any
 from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,

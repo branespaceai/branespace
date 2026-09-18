@@ -63,49 +63,49 @@ def _schema():
         ModelInferenceProviderBindingContext,
         ModelInferenceProviderBindingContextBinding,
     )
-    from branespace.app.services.plugin_runtime.agent_tool_facets import (
+    from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
         AgentToolProviderAuthorityDescriptor,
         AgentToolProviderOption,
         AgentToolProviderOptionsResolverReference,
         FunctionToolRuntimeContribution,
     )
-    from branespace.app.services.plugin_runtime.dtos import (
+    from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
+        AgentRunSequentialWorkerHandlerRegistration,
+        AgentRunSequentialWorkerRuntimeFacet,
+    )
+    from branespace.app.services.plugin_runtime.loading.dtos import (
         ActivatedPluginManifestDigest,
         PluginRuntimeLoadResult,
         PluginRuntimeLoadState,
         ProviderContractSidecarResult,
         ProviderHandlerReference,
     )
-    from branespace.app.services.plugin_runtime.mount import (
-        MountedPluginRuntime,
-    )
-    from branespace.app.services.plugin_runtime.queries import (
+    from branespace.app.services.plugin_runtime.loading.queries import (
         PluginRuntimeLoadingResult,
     )
-    from branespace.app.services.plugin_runtime.requirement_normalization import (
-        AgentRunSequentialWorkerHandlerRegistration,
-        AgentRunSequentialWorkerRuntimeFacet,
+    from branespace.app.services.plugin_runtime.mounted.mount import (
+        MountedPluginRuntime,
     )
-    from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-    from branespace.kernel.domain.agent_tools.authority import (
+    from branespace.kernel.domain.agent_tools.authority.scopes import (
         ModelToolsAuthorityScope,
     )
-    from branespace.kernel.domain.agent_tools.bindings import (
+    from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+    from branespace.kernel.domain.agent_tools.declarations.bindings import (
         SavedToolBinding,
         SavedToolBindingSet,
     )
-    from branespace.kernel.domain.agent_tools.facets import (
+    from branespace.kernel.domain.agent_tools.declarations.facets import (
         AgentToolContractFamily,
         AgentToolProjection,
         AgentToolRemoteClient,
         AgentToolRemoteSource,
         ModelToolContractCompatibility,
     )
-    from branespace.kernel.domain.agent_tools.policy import (
+    from branespace.kernel.domain.agent_tools.declarations.policy import (
         AgentToolContractPolicy,
         AgentToolProviderPolicy,
     )
-    from branespace.kernel.domain.agent_tools.projections import (
+    from branespace.kernel.domain.agent_tools.declarations.projections import (
         AgentToolRequestProjection,
         AgentToolResponseProjection,
     )

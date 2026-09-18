@@ -472,7 +472,7 @@ class SequentialContractTests(unittest.TestCase):
             validate_agent_run_sequential_model_inference_intent_payload(invalid)
 
     def test_function_tool_model_facts_require_exact_profile_contract_and_scope(self) -> None:
-        from branespace.kernel.domain.agent_tools.authority import (
+        from branespace.kernel.domain.agent_tools.authority.scopes import (
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
             FUNCTION_TOOLS_PROFILE,

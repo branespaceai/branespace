@@ -34,15 +34,15 @@ from branespace.app.services.plugin_management.settings import (
 from branespace.app.services.plugin_management.settings.commands import (
     resolve_activated_plugin_settings_schema,
 )
-from branespace.app.services.plugin_runtime.model_embedding_artifact_facets import (
+from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.relevance_projection_planner_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_projection_planner_facets import (
     RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID,
     RelevanceHostProjectionPlannerRuntimeFacet,
 )
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,

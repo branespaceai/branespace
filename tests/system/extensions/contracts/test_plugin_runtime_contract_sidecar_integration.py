@@ -14,8 +14,8 @@ from branespace.app.services.capabilities.invocation_preflights import (
     inspect_capability_invocation_preflight,
 )
 from branespace.app.services.capabilities.invocations import invoke_capability_provider
-from branespace.app.services.plugin_runtime import commands, queries, runtime_loading
-from branespace.app.services.plugin_runtime.dtos import PluginRuntimeLoadState
+from branespace.app.services.plugin_runtime.loading import commands, queries, runtime_loading
+from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeLoadState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from tests.support.extensions.contract_sidecars import (

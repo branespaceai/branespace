@@ -8,12 +8,14 @@ from branespace.app.services.agent_runs.function_tools.preparation.launch_custod
 from branespace.data_layer.sqlite.agent_run_delegations.tool_delegations import (
     SQLiteToolDelegationStore,
 )
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
     ToolDelegationAllowance,
 )
-from branespace.kernel.domain.agent_tools.delegation_records import ToolDelegationPublication
-from branespace.kernel.domain.agent_tools.delegation_requests import (
+from branespace.kernel.domain.agent_tools.authority.delegation_records import (
+    ToolDelegationPublication,
+)
+from branespace.kernel.domain.agent_tools.authority.delegation_requests import (
     delegated_request_arguments,
     delegated_request_rendering_digest,
 )

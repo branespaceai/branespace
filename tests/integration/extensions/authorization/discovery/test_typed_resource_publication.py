@@ -9,10 +9,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.plugin_runtime.authorization_resources import (
+from branespace.app.services.plugin_runtime.facets.authorization_resources import (
     materialize_authorization_resources,
 )
-from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
+from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest

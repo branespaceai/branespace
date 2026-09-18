@@ -15,6 +15,8 @@ from branespace.app.services.plugin_runtime import (
     AgentRunModelRequirementDescriptor,
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
+)
+from branespace.app.services.plugin_runtime.loading import (
     contribution_materialization,
     runtime_loading,
 )

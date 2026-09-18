@@ -15,7 +15,7 @@ from branespace.app.services.domain_records.catalog import ActivatedDomainRecord
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
 )
-from branespace.app.services.plugin_runtime.relevance_projection_worker_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_projection_worker_facets import (
     RelevanceProjectionWorkerRuntimeFacet,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

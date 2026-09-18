@@ -75,10 +75,10 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScope,
 )
-from branespace.app.services.plugin_runtime.computer_challenge_preparation_handoff import (
+from branespace.app.services.plugin_runtime.computer.computer_challenge_preparation_handoff import (
     _open_prepared_computer_resource_challenge_handoff,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )

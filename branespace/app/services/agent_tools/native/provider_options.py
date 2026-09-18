@@ -9,7 +9,7 @@ from branespace.app.services.connections.lifecycle.contract_resolution import (
     resolve_activated_connection_type,
 )
 from branespace.app.services.connections.lifecycle.queries import resolve_global_default_connection
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AGENT_TOOL_CAPABILITIES,
     AGENT_TOOL_PROVIDER_OPTIONS_MAX_OPTIONS,
     AgentToolProviderAuthorityDescriptor,
@@ -18,12 +18,12 @@ from branespace.app.services.plugin_runtime.agent_tool_facets import (
     agent_tool_provider_options_query,
     validate_agent_tool_provider_options,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.runtime_connection_context import ModelProviderOptionsContext
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home

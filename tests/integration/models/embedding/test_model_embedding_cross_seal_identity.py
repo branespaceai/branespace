@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.services.models.embedding import bindings
-from branespace.app.services.plugin_runtime import queries as runtime_queries
+from branespace.app.services.plugin_runtime.loading import queries as runtime_queries
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from tests.support.models.embedding_provider import (

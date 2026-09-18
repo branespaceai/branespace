@@ -14,8 +14,8 @@ from branespace.app.services.plugin_runtime import (
     AgentRunModelRequirementDescriptor,
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
-    runtime_loading,
 )
+from branespace.app.services.plugin_runtime.loading import runtime_loading
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,

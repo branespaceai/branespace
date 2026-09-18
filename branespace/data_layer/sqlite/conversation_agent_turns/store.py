@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.agent_tools.initial_consent import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     validate_function_tool_turn_run_bound,
 )
 from branespace.kernel.domain.agents.composition_presets import (

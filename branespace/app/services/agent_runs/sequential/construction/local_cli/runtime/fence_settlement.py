@@ -12,13 +12,13 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     _MountedPluginRuntimeStopBinding,
     _require_mounted_plugin_runtime_stop_evidence,
     _require_mounted_plugin_runtime_stop_scope,
 )
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
     _PluginRuntimeStopEvidence,
 )

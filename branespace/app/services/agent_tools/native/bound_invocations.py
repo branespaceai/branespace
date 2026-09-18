@@ -30,17 +30,17 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOption,
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (

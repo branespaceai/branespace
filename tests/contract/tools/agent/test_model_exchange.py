@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.kernel.domain.agent_tools.facets import ModelToolContractCompatibility
+from branespace.kernel.domain.agent_tools.declarations.facets import ModelToolContractCompatibility
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )

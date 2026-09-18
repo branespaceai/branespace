@@ -29,7 +29,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import 
     SQLiteToolInvocationStore,
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.kernel.domain.agent_tools.worker_values import ToolResultHandle
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolResultHandle
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from tests.contract.tools.agent.test_policy_and_projections import package_payload
 from tests.contract.tools.agent.test_run_approvals import DEADLINE, NOW
@@ -81,7 +81,9 @@ class LocalFunctionToolExecutionTests(unittest.TestCase):
             tool_handler=self.read_document,
             document_package=local_package(),
         )
-        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+        from branespace.kernel.domain.agent_tools.authority.read_authority import (
+            TypedToolReadAuthorityScope,
+        )
 
         scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)

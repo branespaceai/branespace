@@ -31,15 +31,15 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.computer_facets import (
-    ComputerProviderRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourcePreparationIdentity,
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.facets.computer_facets import (
+    ComputerProviderRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _MountedRuntimeNamespaceChanged,
     _require_mounted_runtime_current,
 )

@@ -29,25 +29,37 @@ from branespace.app.services.agent_tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
 from branespace.app.services.connections.catalog.bindings import PreparedRemoteFunctionTool
-from branespace.app.services.plugin_runtime.dtos import AgentRunSequentialWorkerHandlerDeclaration
-from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.loading.dtos import (
+    AgentRunSequentialWorkerHandlerDeclaration,
+)
+from branespace.app.services.plugin_runtime.loading.health import (
+    runtime_admission_unavailable_reason,
+)
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.run_admission import (
+    ToolLeafConsumerRequirement,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
     require_identifier,
 )
-from branespace.kernel.domain.agent_tools.run_admission import ToolLeafConsumerRequirement
 from branespace.kernel.domain.agents.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )

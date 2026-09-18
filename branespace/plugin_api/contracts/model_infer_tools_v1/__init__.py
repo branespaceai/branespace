@@ -1,12 +1,12 @@
 """Exact tool-aware inference packages; no tool, model, or result-release authority."""
 
-from branespace.kernel.domain.agent_tools.definitions import validate_tool_definitions
-from branespace.kernel.domain.agent_tools.exchange import (
+from branespace.kernel.domain.agent_tools.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.agent_tools.execution.exchange import (
     ModelToolObservationFrame,
     ModelToolResultFrame,
     validate_tool_exchange,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.primitives import (
     AgentToolContractValidationError,
 )
 from branespace.kernel.domain.models.model_inference_tools import (

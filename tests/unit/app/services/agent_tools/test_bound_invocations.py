@@ -36,17 +36,17 @@ from branespace.app.services.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
     AgentToolProviderOption,
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
     SEQUENTIAL_IMAGE_GENERATION_BINDING_SCHEMA_ID,
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,

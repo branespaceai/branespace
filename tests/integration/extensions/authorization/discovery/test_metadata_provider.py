@@ -25,14 +25,14 @@ from branespace.app.services.authorizations.custody.metadata import (
     OAuthMetadataCustodyUnavailable,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.authorization_metadata import (
+from branespace.app.services.plugin_runtime.facets.authorization_metadata import (
     normalize_authorization_metadata,
     require_current_metadata_adapter,
 )
-from branespace.app.services.plugin_runtime.authorization_profiles import (
+from branespace.app.services.plugin_runtime.facets.authorization_profiles import (
     require_current_authorization_profile,
 )
-from branespace.app.services.plugin_runtime.dtos import PluginRuntimeLoadState
+from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeLoadState
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest

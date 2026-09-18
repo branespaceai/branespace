@@ -27,7 +27,7 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
     activation_statuses_for_home,
     lifecycle_records_for_home,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     RelevanceProviderRouteSupport,
     RelevanceProviderRuntimeFacet,
 )

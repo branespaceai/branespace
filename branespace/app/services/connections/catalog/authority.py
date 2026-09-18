@@ -34,11 +34,13 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.loading.health import (
+    runtime_admission_unavailable_reason,
+)
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.database.manager import (
@@ -49,12 +51,12 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.kernel.domain.agent_tools.facets import REMOTE_PACKAGE_COORDINATES
-from branespace.kernel.domain.agent_tools.json_values import bounded_text
-from branespace.kernel.domain.agent_tools.policy import combine_agent_tool_policy
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.agent_tools.declarations.policy import combine_agent_tool_policy
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_text
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,

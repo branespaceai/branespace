@@ -16,7 +16,7 @@ from branespace.app.runtime.oauth.writer_owner import OAuthWriterBusy, OAuthWrit
 from branespace.app.services.local_access.web_shell_presenter.client_setup_proof import (
     apply_client_setup_proof,
 )
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

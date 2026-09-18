@@ -16,7 +16,9 @@ from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 
 from branespace.app.services.connections.network.public_addresses import require_public_address
-from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+from branespace.kernel.domain.agent_tools.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
 
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 _PATH_ASCII = _UNRESERVED | frozenset(b"!$&'()*+,;=:@/")

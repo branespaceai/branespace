@@ -25,7 +25,7 @@ from branespace.app.services.plugin_management.settings import (
 from branespace.app.services.plugin_management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
-from branespace.app.services.plugin_runtime.computer_mount_state import (
+from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON,
     MountedComputerResourcesUnavailable,
 )

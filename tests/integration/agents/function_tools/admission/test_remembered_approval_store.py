@@ -17,15 +17,18 @@ from branespace.data_layer.sqlite.agent_run_delegations.remembered_approvals imp
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import (
+from branespace.kernel.domain.agent_tools.authority.approvals import (
     TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.remembered_approvals import (
+from branespace.kernel.domain.agent_tools.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
     remembered_tool_identity,
+)
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
 )
 from tests.contract.tools.agent.test_binding_authority import model_scope, remote_binding_payload
 from tests.contract.tools.agent.test_run_approvals import (

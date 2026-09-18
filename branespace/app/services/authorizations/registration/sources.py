@@ -27,11 +27,11 @@ from branespace.app.services.plugin_management.activated_contracts.queries impor
     list_activated_plugin_contracts,
 )
 from branespace.app.services.plugin_management.lifecycle.queries import activation_statuses_for_home
-from branespace.app.services.plugin_runtime.authorization_profiles import (
+from branespace.app.services.plugin_runtime.facets.authorization_profiles import (
     AuthorizationProfileRuntimeFacet,
     require_current_authorization_profile,
 )
-from branespace.app.services.plugin_runtime.authorization_resources import (
+from branespace.app.services.plugin_runtime.facets.authorization_resources import (
     AuthorizationResourceRuntimeFacet,
     require_current_authorization_resource,
 )
@@ -41,7 +41,9 @@ from branespace.data_layer.sqlite.connections.oauth_registrations import (
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
+from branespace.kernel.domain.agent_tools.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
 from branespace.kernel.domain.remote_tools.sources import CustomRemoteSource
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,

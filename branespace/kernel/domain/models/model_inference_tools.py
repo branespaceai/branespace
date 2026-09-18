@@ -4,16 +4,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.definitions import validate_tool_definitions
-from branespace.kernel.domain.agent_tools.exchange import (
+from branespace.kernel.domain.agent_tools.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.agent_tools.execution.exchange import (
     MALFORMED_PROPOSAL_CODES,
     validate_tool_exchange,
 )
-from branespace.kernel.domain.agent_tools.json_values import (
+from branespace.kernel.domain.agent_tools.values.json_values import (
     bounded_json_value,
     bounded_text,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_RESULT_BYTES,
     AgentToolContractValidationError,

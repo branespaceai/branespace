@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.initial_consent import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
     function_tool_challenge_schema,
     is_function_tool_variant,

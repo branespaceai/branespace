@@ -95,11 +95,11 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScope,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.bootstrap.home.paths import resolve_home

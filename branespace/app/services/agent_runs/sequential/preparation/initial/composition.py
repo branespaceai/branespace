@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from branespace.kernel.domain.agent_tools.initial_consent import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     is_function_tool_variant,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (

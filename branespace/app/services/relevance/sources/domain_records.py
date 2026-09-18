@@ -13,7 +13,7 @@ from branespace.app.services.domain_records.catalog import (
     DomainRecordCatalogUnavailable,
     resolve_activated_domain_record_type,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 
 from .catalog import (
     RelevanceSourceCatalogUnavailable,

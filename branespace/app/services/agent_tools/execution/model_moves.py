@@ -58,9 +58,9 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agent_tools.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.primitives import MAX_MODEL_ROUNDS, tool_timestamp
-from branespace.kernel.domain.agent_tools.worker_values import ToolTranscriptHandle
+from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolTranscriptHandle
+from branespace.kernel.domain.agent_tools.values.primitives import MAX_MODEL_ROUNDS, tool_timestamp
 from branespace.kernel.domain.agents.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )

@@ -12,7 +12,7 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
-from branespace.app.services.plugin_runtime.runtime_loading import (
+from branespace.app.services.plugin_runtime.loading.runtime_loading import (
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
 )
@@ -424,7 +424,7 @@ def register(context):
 
 def leaking_host_import_exception_source() -> str:
     return f"""
-from branespace.app.services.plugin_runtime.commands import RuntimeEntrypointImportError
+from branespace.app.services.plugin_runtime.loading.commands import RuntimeEntrypointImportError
 
 raise RuntimeEntrypointImportError({RUNTIME_BYTES_MARKER!r})
 """

@@ -20,7 +20,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_provider_database,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

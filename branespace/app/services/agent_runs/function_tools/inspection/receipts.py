@@ -17,17 +17,17 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_receipts import (
     SQLiteFunctionToolReceiptReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import (
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_PROPOSALS,
     SIGNED_64_MAX,
     require_correlation_id,

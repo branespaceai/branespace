@@ -145,7 +145,9 @@ class ClientSourceDiscoveryScalingTests(unittest.TestCase):
     def test_ineligible_borrow_still_pins_state_and_publication_identity(self):
         from dataclasses import replace
 
-        from branespace.app.services.plugin_runtime import mounted_currentness as currentness
+        from branespace.app.services.plugin_runtime.mounted import (
+            mounted_currentness as currentness,
+        )
 
         self.catalog._capture(str(uuid4()), **self.query)
         state = self.mounted._published_currentness

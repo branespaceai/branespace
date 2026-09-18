@@ -11,8 +11,11 @@ import hashlib
 from collections.abc import Callable
 from threading import current_thread
 
-from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id, require_digest
+from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    require_correlation_id,
+    require_digest,
+)
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
     CredentialReflectionBlocked,

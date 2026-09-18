@@ -15,7 +15,7 @@ from branespace.app.services.authorizations.lifecycle.readiness import (
     resolve_oauth_typed_authorization,
 )
 from branespace.app.services.connections import resolve_global_default_connection
-from branespace.app.services.plugin_runtime.mount import mount_plugin_runtime
+from branespace.app.services.plugin_runtime.mounted.mount import mount_plugin_runtime
 from branespace.data_layer.sqlite.authorizations.direct_invocations import (
     SQLiteDirectResourceInvocationStore,
 )
@@ -25,8 +25,8 @@ from branespace.data_layer.sqlite.authorizations.resource_use import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.projections import _validate_instance
+from branespace.kernel.domain.agent_tools.declarations.projections import _validate_instance
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )

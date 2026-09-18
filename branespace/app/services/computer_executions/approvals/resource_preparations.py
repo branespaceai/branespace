@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, NoReturn, final
 
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     PreparedComputerResource,
 )
 from branespace.kernel.domain.computer.resources.execution_bindings import (

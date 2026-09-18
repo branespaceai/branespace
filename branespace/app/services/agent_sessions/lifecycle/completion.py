@@ -431,7 +431,7 @@ def complete_sequential_turn(
                     actor_id=actor_id,
                 )
                 if construction_provenance is not None:
-                    from branespace.kernel.domain.agent_tools.response_construction import (
+                    from branespace.kernel.domain.agent_tools.authority.response_construction import (
                         CONSTRUCTION_EVENT,
                     )
 

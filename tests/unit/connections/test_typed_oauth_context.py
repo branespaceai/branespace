@@ -15,11 +15,11 @@ from branespace.app.services.agent_tools.execution.operations import (
 )
 from branespace.app.services.authorizations.custody import resource as protected_resource_context
 from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
-from branespace.kernel.domain.agent_tools.bindings import (
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
 )
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.execution.operations import (
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
 )

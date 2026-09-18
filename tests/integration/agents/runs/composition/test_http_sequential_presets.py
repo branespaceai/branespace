@@ -18,7 +18,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import ensure_home

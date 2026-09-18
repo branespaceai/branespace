@@ -37,9 +37,9 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.facets import REMOTE_PACKAGE_COORDINATES
-from branespace.kernel.domain.agent_tools.json_values import bounded_text
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_text
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,

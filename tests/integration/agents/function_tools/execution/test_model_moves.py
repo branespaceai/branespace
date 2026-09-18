@@ -65,13 +65,13 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
-from branespace.kernel.domain.agent_tools.operations import RunToolLimits
+from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
@@ -310,7 +310,9 @@ def register(context):
         job, run = self.job, self.run
         self.worker = str(uuid4())
         self.outer = _OuterSession()
-        from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+        from branespace.kernel.domain.agent_tools.authority.read_authority import (
+            TypedToolReadAuthorityScope,
+        )
 
         scope = TypedToolReadAuthorityScope(self.bindings.bindings[0])
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)

@@ -18,7 +18,7 @@ from branespace.app.services.agent_tools.preparation.agent import (
     require_function_tool_model_consumer,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )

@@ -44,7 +44,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.provider_registration_views import (
+from branespace.app.services.plugin_runtime.loading.provider_registration_views import (
     rematerialize_provider_handler_reference,
 )
 from branespace.bootstrap.home.paths import resolve_home

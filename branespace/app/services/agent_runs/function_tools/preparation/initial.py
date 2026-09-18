@@ -43,13 +43,13 @@ from branespace.app.services.agent_tools.authority.execution_facts import (
 from branespace.app.services.agent_tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
-from branespace.kernel.domain.agent_tools.authority import (
-    function_tool_profile_accepts_artifacts,
-)
-from branespace.kernel.domain.agent_tools.initial_consent import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_WARNING_ID,
     function_tool_initial_schemas,
     function_tool_request_schema_id,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator, AgentRunRequest
 from branespace.kernel.domain.agents.sequential_run_challenges import (

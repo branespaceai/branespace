@@ -21,17 +21,17 @@ from branespace.app.services.agent_tools.execution.operations import (
 from branespace.app.services.agent_tools.preparation.tools import (
     ResolvedTypedToolProjection,
 )
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.exchange import ModelToolResultFrame
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.primitives import MAX_RESULT_BYTES
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.execution.exchange import ModelToolResultFrame
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolHandle,
     ToolInvocationResult,
     ToolObservation,
     ToolProposalHandle,
 )
+from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
+from branespace.kernel.domain.agent_tools.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,

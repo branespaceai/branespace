@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
@@ -31,7 +31,10 @@ from branespace.kernel.domain.agent_tools.authority import (
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     ModelToolsAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )

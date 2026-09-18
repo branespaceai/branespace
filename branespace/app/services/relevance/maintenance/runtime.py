@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.data_layer.sqlite.database.manager import DatabaseConnection, DatabaseSessionFactory
 from branespace.data_layer.sqlite.relevance_projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,

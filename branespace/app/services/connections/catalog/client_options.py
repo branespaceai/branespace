@@ -28,8 +28,10 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import materialize_remote_sources
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+    materialize_remote_sources,
+)
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
     _MountedRuntimeNamespaceChanged,
     _require_mounted_runtime_current,
@@ -48,18 +50,18 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.facets import (
+from branespace.kernel.domain.agent_tools.declarations.facets import (
     REMOTE_PACKAGE_COORDINATES,
     AgentToolRemoteClientBinding,
     AgentToolRemoteEndpointProjection,
     AgentToolRemoteSourceBinding,
 )
-from branespace.kernel.domain.agent_tools.json_values import (
+from branespace.kernel.domain.agent_tools.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id
+from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,

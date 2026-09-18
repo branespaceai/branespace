@@ -29,12 +29,12 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
-    runtime_loading,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
 )
-from branespace.app.services.plugin_runtime.health import (
+from branespace.app.services.plugin_runtime.loading import runtime_loading
+from branespace.app.services.plugin_runtime.loading.health import (
     RUNTIME_SOURCE_UNCERTAIN_REASON,
     runtime_admission_unavailable_reason,
 )

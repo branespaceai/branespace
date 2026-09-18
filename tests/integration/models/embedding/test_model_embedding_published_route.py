@@ -27,11 +27,13 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
     enable_plugin,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _require_mounted_runtime_current,
 )
-from branespace.app.services.plugin_runtime.publication_metadata import RuntimePublicationMetadata
+from branespace.app.services.plugin_runtime.mounted.publication_metadata import (
+    RuntimePublicationMetadata,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,

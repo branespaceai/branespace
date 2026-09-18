@@ -23,7 +23,7 @@ from branespace.app.services.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
 from branespace.app.services.authorizations.custody.token import OAuthTokenCustody
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )

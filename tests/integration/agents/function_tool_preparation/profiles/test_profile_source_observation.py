@@ -15,10 +15,10 @@ from branespace.app.services.agent_runs.memory_aware.outer_evidence_values impor
 )
 from branespace.app.services.agent_tools.preparation import profile
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.app.services.plugin_runtime import mounted_currentness
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderOptionsResolverReference,
 )
+from branespace.app.services.plugin_runtime.mounted import mounted_currentness
 from branespace.kernel.domain.agents import sequential_session_metadata as metadata
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

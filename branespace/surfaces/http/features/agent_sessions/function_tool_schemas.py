@@ -7,8 +7,10 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.initial_consent import is_function_tool_variant
+from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+    is_function_tool_variant,
+)
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,

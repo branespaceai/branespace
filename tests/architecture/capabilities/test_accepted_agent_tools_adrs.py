@@ -225,7 +225,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("No retry or refresh occurs merely because rejection is recorded", text)
 
     def test_conversation_construction_matches_its_exact_consented_host_roles(self):
-        from branespace.kernel.domain.agent_tools.response_construction import (
+        from branespace.kernel.domain.agent_tools.authority.response_construction import (
             construction_display,
             validate_construction_display,
         )
@@ -261,7 +261,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
             TOOL_REMEMBERED_PRESENTER_PROOF_SCHEMA_ID,
         )
-        from branespace.kernel.domain.agent_tools.remembered_approvals import (
+        from branespace.kernel.domain.agent_tools.authority.remembered_approvals import (
             _FIELDS,
             REMEMBERED_TOOL_APPROVAL_SCHEMA,
         )
@@ -417,7 +417,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             MCP_BEARER_ADMISSION_PROTOCOL,
             McpBearerResponseCustody,
         )
-        from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+        from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
         from branespace.kernel.domain.governance.credential_response_policy import (
             BEARER_RESPONSE_GUARD_DIGEST,
         )
@@ -510,7 +510,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("gateway-selection clarification", (ADR_DIRECTORY / "README.md").read_text())
 
     def test_initial_turn_run_binding_matches_its_exact_companion(self) -> None:
-        from branespace.kernel.domain.agent_tools.initial_consent import (
+        from branespace.kernel.domain.agent_tools.authority.initial_consent import (
             FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
             validate_function_tool_turn_run_bound,
         )
@@ -528,7 +528,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn(FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE, manifest["event_types"])
 
     def test_initial_consent_variant_matches_its_exact_companion(self) -> None:
-        from branespace.kernel.domain.agent_tools.initial_consent import (
+        from branespace.kernel.domain.agent_tools.authority.initial_consent import (
             FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
         )
         from branespace.kernel.domain.agents.sequential_run_challenges import (
@@ -662,8 +662,10 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         self.assertIn("rather than its digest alone", " ".join(adr.split()))
 
     def test_remote_endpoint_commitment_is_exact_and_separate_from_field_provenance(self) -> None:
-        from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
-        from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
+        from branespace.kernel.domain.agent_tools.declarations.facets import (
+            AgentToolRemoteEndpointProjection,
+        )
+        from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
         from tests.support.extensions.mcp_gateway import projection
 
         endpoint = projection()

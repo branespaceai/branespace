@@ -40,7 +40,7 @@ from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

@@ -12,7 +12,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     RelevanceProviderRuntimeFacetValidationError,
 )
 from branespace.data_layer.sqlite.relevance_projections.provider_database import (

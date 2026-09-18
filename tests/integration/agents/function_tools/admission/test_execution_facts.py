@@ -24,7 +24,7 @@ from branespace.app.services.agent_tools.authority.execution_facts import (
     admit_function_tool_execution_facts,
     require_function_tool_execution_facts,
 )
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     ModelToolsAuthorityScope,

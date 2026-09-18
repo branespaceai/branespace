@@ -16,11 +16,11 @@ from typing import Any, NoReturn
 from branespace.app.services.capabilities.invocations.results import (
     provider_payload_contains_revealed_secret,
 )
-from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
+from branespace.app.services.plugin_runtime.facets.relevance_authority_local_readiness_facets import (
     RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID,
     RelevanceAuthorityLocalReadinessRuntimeFacet,
 )
+from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.runtime_connection_context import (
     ProviderInvocationContext,
     RuntimeConnection,

@@ -96,8 +96,10 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     Path("branespace/data_layer/sqlite/agent_run_delegations/remembered_approvals.py"): {
         "conversation_id"
     },
-    Path("branespace/kernel/domain/agent_tools/initial_consent.py"): {"conversation_id"},
-    Path("branespace/kernel/domain/agent_tools/remembered_approvals.py"): {"conversation_id"},
+    Path("branespace/kernel/domain/agent_tools/authority/initial_consent.py"): {"conversation_id"},
+    Path("branespace/kernel/domain/agent_tools/authority/remembered_approvals.py"): {
+        "conversation_id"
+    },
     Path("plugins/core.agent_runtime/plugin.json"): {"conversation_id"},
     # ADR-147: conversation-specific initiation and immutable accepted limits.
     Path("branespace/kernel/domain/agents/sequential_run_challenge_primitives.py"): {
@@ -437,9 +439,9 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
     def test_runtime_loading_keeps_source_only_callers_separate_from_runtime_outputs(
         self,
     ) -> None:
-        source = (PACKAGE_ROOT / "app/services/plugin_runtime/runtime_loading.py").read_text(
-            encoding="utf-8"
-        )
+        source = (
+            PACKAGE_ROOT / "app/services/plugin_runtime/loading/runtime_loading.py"
+        ).read_text(encoding="utf-8")
 
         self.assertIn("active_plugin_descriptor_from_activated_manifest", source)
         self.assertIn("activated.manifest.capabilities.requires", source)

@@ -37,13 +37,13 @@ from branespace.app.services.capabilities.invocations.queries import (
 )
 from branespace.app.services.models.inference.invocation_events import ModelInvocationEventContext
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     function_tool_profile_accepts_artifacts,
 )
-from branespace.kernel.domain.agent_tools.worker_values import ToolTranscriptHandle
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolTranscriptHandle
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,
 )

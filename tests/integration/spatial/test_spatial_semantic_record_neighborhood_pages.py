@@ -20,7 +20,7 @@ from branespace.app.services.domain_records.dtos import (
     DomainRecordSemanticSnapshot,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.dtos import ActivatedPluginManifestDigest
+from branespace.app.services.plugin_runtime.loading.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.spatial_semantic_neighborhoods.pagination import (
     SpatialSemanticPageCursorStore,
 )

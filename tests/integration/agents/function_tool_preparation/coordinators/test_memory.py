@@ -50,7 +50,7 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBindingSet
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

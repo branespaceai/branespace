@@ -4,7 +4,10 @@ import hashlib
 import json
 import unittest
 
-from branespace.kernel.domain.agent_tools.authority import (
+from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+    function_tool_request_schema_id,
+)
+from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
@@ -17,16 +20,18 @@ from branespace.kernel.domain.agent_tools.authority import (
     ToolUseAuthorityScope,
     function_tool_profile_accepts_artifacts,
 )
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.initial_consent import function_tool_request_schema_id
-from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.policy import (
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.declarations.policy import (
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
     remote_tool_policy_floor,
 )
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
 )

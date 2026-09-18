@@ -12,7 +12,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourcesUnavailable,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (

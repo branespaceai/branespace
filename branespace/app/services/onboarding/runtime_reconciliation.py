@@ -26,10 +26,10 @@ from branespace.app.services.plugin_management.settings.commands import (
     PluginSettingsContractResolutionError,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.computer_mount_state import (
+from branespace.app.services.plugin_runtime.computer.computer_mount_state import (
     MountedComputerResourcesUnavailable,
 )
-from branespace.app.services.plugin_runtime.scopes import (
+from branespace.app.services.plugin_runtime.mounted.scopes import (
     PluginRuntimeOperationScopeUnavailable,
 )
 from branespace.app.services.sequential_agent_run_composition_presets import (

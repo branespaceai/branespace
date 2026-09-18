@@ -1,8 +1,10 @@
 import unittest
 
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agent_tools.read_authority import TypedToolReadAuthorityScope
+from branespace.kernel.domain.agent_tools.authority.read_authority import (
+    TypedToolReadAuthorityScope,
+)
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 
 from .test_binding_authority import typed_binding_payload
 

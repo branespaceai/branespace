@@ -19,8 +19,8 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.primitives import tool_timestamp
+from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
+from branespace.kernel.domain.agent_tools.values.primitives import tool_timestamp
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )

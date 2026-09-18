@@ -28,7 +28,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.queries import (
+from branespace.app.services.plugin_runtime.loading.queries import (
     _ExactProviderRuntimeRouteSeal,
     _require_exact_provider_runtime_route_identity,
     _require_exact_provider_runtime_route_values,

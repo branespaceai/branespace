@@ -7,7 +7,9 @@ from contextlib import closing
 from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.plugin_runtime.queries import _revalidate_exact_provider_runtime_route
+from branespace.app.services.plugin_runtime.loading.queries import (
+    _revalidate_exact_provider_runtime_route,
+)
 from branespace.app.services.secrets.mcp_bearer_response import (
     MCP_NORMALIZED_RESPONSE_LIMIT,
     McpBearerResponseCustody,

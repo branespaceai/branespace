@@ -28,7 +28,9 @@ from branespace.app.services.agent_tools.execution.custody import ToolCustodyErr
 from branespace.app.services.agent_tools.execution.model import (
     _BoundFunctionToolModel,
 )
-from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+)
 from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )

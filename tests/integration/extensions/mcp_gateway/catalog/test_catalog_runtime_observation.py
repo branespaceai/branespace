@@ -27,8 +27,12 @@ from branespace.app.services.connections.catalog.discovery import (
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.app.services.plugin_runtime.queries import _ExactProviderRuntimeRouteUnavailable
-from branespace.app.services.plugin_runtime.scopes import PluginRuntimeOperationScopeUnavailable
+from branespace.app.services.plugin_runtime.loading.queries import (
+    _ExactProviderRuntimeRouteUnavailable,
+)
+from branespace.app.services.plugin_runtime.mounted.scopes import (
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore

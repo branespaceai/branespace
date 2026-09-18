@@ -11,11 +11,11 @@ from branespace.app.services.authorizations.registration.sources import (
     oauth_selection_parents,
     resolve_oauth_source_registration,
 )
-from branespace.app.services.plugin_runtime.authorization_metadata import (
+from branespace.app.services.plugin_runtime.facets.authorization_metadata import (
     AuthorizationMetadataRuntimeFacet,
     require_current_metadata_adapter,
 )
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
 )
 from branespace.data_layer.sqlite.connections.oauth_registration_selections import (

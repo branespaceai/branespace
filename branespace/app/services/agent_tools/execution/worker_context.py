@@ -13,15 +13,13 @@ from branespace.app.runtime.agent_worker.context import (
     _freeze_request,
     _freeze_settings,
 )
-from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.definitions import (
+from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.agent_tools.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agent_tools.json_values import bounded_json_value, parse_bounded_json
-from branespace.kernel.domain.agent_tools.primitives import require_correlation_id, require_digest
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
     ToolInvocationResult,
@@ -31,6 +29,14 @@ from branespace.kernel.domain.agent_tools.worker_values import (
     ToolResultHandle,
     ToolTranscriptHandle,
     ValidatedToolProposal,
+)
+from branespace.kernel.domain.agent_tools.values.json_values import (
+    bounded_json_value,
+    parse_bounded_json,
+)
+from branespace.kernel.domain.agent_tools.values.primitives import (
+    require_correlation_id,
+    require_digest,
 )
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,

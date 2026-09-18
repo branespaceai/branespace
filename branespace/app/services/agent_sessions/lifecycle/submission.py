@@ -60,7 +60,9 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority import function_tool_profile_accepts_artifacts
+from branespace.kernel.domain.agent_tools.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
+)
 from branespace.kernel.domain.agents.composition_presets import AgentRunCompositionPresetStatus
 from branespace.kernel.domain.agents.session_run_limits import (
     accepted_turn_event_payload,

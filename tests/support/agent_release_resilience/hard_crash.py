@@ -42,7 +42,7 @@ def run_owner(
     from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
         SequentialAgentRunCoordinator,
     )
-    from branespace.app.services.plugin_runtime import computer_mount_state
+    from branespace.app.services.plugin_runtime.computer import computer_mount_state
     from tests.support.agents.sequential_runtime import sequential_runtime_fixture
 
     exact_computer_writer = runtime_fixtures._write_computer_plugin

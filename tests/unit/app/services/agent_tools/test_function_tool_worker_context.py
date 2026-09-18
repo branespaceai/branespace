@@ -22,9 +22,12 @@ from branespace.app.services.agent_tools.execution.protocol import FunctionToolP
 from branespace.app.services.agent_tools.execution.worker_context import (
     _build_function_tool_worker_context,
 )
-from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding, SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.worker_values import (
+from branespace.kernel.domain.agent_tools.authority.scopes import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.agent_tools.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolHandle,
     ToolObservation,
     ToolResultHandle,

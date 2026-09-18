@@ -9,16 +9,20 @@ from branespace.app.services.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     validate_connection_settings_against_schema,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import FunctionToolRuntimeContribution
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
+    FunctionToolRuntimeContribution,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.kernel.domain.agent_tools.bindings import SavedToolBinding
-from branespace.kernel.domain.agent_tools.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.facets import (
+from branespace.app.services.plugin_runtime.loading.health import (
+    runtime_admission_unavailable_reason,
+)
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.agent_tools.declarations.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
     AgentToolRemoteClient,
@@ -28,11 +32,11 @@ from branespace.kernel.domain.agent_tools.facets import (
     AgentToolRemoteSourceBinding,
     ModelToolContractCompatibility,
 )
-from branespace.kernel.domain.agent_tools.policy import (
+from branespace.kernel.domain.agent_tools.declarations.policy import (
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
-from branespace.kernel.domain.agent_tools.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.remote_tools.sources import (
     CustomRemoteSource,
     CustomRemoteSourceContent,

@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,

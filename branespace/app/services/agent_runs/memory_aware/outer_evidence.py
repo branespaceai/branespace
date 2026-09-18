@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
-from branespace.app.services.plugin_runtime.mounted_currentness import (
+from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
     _PublishedRuntimeParticipant,
 )

@@ -12,7 +12,7 @@ from branespace.app.services.agent_runs.sequential.construction.preparation.pref
     _resolve_sequential_response_construction_preflight,
     _revalidate_sequential_response_construction_preflight,
 )
-from branespace.kernel.domain.agent_tools import response_construction as contract
+from branespace.kernel.domain.agent_tools.authority import response_construction as contract
 from branespace.kernel.domain.agents.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_TEXT_SUBJECT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID,

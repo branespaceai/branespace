@@ -9,7 +9,7 @@ from branespace.app.services.agent_tools import (
     resolve_agent_tool_provider_option,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
 )
 from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME

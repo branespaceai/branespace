@@ -1,6 +1,6 @@
 import unittest
 
-from branespace.kernel.domain.agent_tools.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.agents.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )

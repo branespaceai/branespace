@@ -7,28 +7,28 @@ from typing import Any
 
 from branespace.app.services.domain_records.authority import ResolvedDomainRecordAuthority
 from branespace.app.services.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.plugin_runtime import (
+from branespace.app.services.plugin_runtime.facets import (
     relevance_authority_local_readiness_facets as readiness_facet_module,
 )
-from branespace.app.services.plugin_runtime import relevance_provider_facets as facet_module
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.facets import relevance_provider_facets as facet_module
+from branespace.app.services.plugin_runtime.facets.relevance_authority_local_readiness_facets import (
+    RelevanceAuthorityLocalReadinessRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
+    RelevanceProviderRouteSupport,
+    RelevanceProviderRuntimeFacet,
+)
+from branespace.app.services.plugin_runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
     ProviderHandlerReference,
 )
-from branespace.app.services.plugin_runtime.mount import (
+from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.plugin_runtime.mounted.mount import (
     MountedPluginRuntime,
     mount_plugin_runtime,
-)
-from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult
-from branespace.app.services.plugin_runtime.relevance_authority_local_readiness_facets import (
-    RelevanceAuthorityLocalReadinessRuntimeFacet,
-)
-from branespace.app.services.plugin_runtime.relevance_provider_facets import (
-    RelevanceProviderRouteSupport,
-    RelevanceProviderRuntimeFacet,
 )
 from branespace.app.services.relevance.sources.routes import (
     ActivatedRelevanceSource,

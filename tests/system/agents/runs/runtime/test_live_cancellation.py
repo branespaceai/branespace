@@ -33,7 +33,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.cancellat
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (

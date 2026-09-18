@@ -8,7 +8,7 @@ from branespace.app.services.onboarding.agent_tool_selection import (
     StandardAgentToolSelectionAmbiguous,
     resolve_standard_agent_tool_selections,
 )
-from branespace.app.services.plugin_runtime.agent_tool_facets import (
+from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,
 )
 

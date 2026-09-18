@@ -17,8 +17,7 @@ from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.operations import (
+from branespace.kernel.domain.agent_tools.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_INVOCATION_MOVE_TYPE,
@@ -35,14 +34,15 @@ from branespace.kernel.domain.agent_tools.operations import (
     validate_tool_invocation_dispatch_fact,
     validate_tool_invocation_settlement_fact,
 )
-from branespace.kernel.domain.agent_tools.primitives import (
+from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
+from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
+from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_RESULT_BYTES,
     MAX_TOOL_CALLS,
     require_correlation_id,
     require_digest,
 )
-from branespace.kernel.domain.agent_tools.worker_values import ToolObservation
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.transactions import TransactionScope

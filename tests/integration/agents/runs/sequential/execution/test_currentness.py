@@ -71,10 +71,10 @@ from branespace.app.services.plugin_runtime import (
     ProviderContractSidecarResult,
     mount_plugin_runtime,
 )
-from branespace.app.services.plugin_runtime.computer_mounts import (
+from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.app.services.plugin_runtime.requirement_normalization import (
+from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.data_layer.sqlite.agent_run_delegations.store import (
@@ -656,12 +656,12 @@ def _currentness_harness(*, computer_allowance: int = 1) -> Iterator[_Harness]:
         stage = SimpleNamespace(artifacts=(SimpleNamespace(path="runtime.py"),))
         with (
             patch(
-                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
             patch(
-                "branespace.app.services.plugin_runtime.computer_mount_state."
+                "branespace.app.services.plugin_runtime.computer.computer_mount_state."
                 "resolve_local_macos_computer_host_facts",
                 return_value=_host_facts(),
             ),

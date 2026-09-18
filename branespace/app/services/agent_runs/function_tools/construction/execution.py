@@ -48,7 +48,9 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection
     read_function_tool_observation,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.response_construction import CONSTRUCTION_DISCLOSURE
+from branespace.kernel.domain.agent_tools.authority.response_construction import (
+    CONSTRUCTION_DISCLOSURE,
+)
 from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
