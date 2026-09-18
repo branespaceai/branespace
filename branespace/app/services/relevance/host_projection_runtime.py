@@ -7,18 +7,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
-from branespace.data_layer.sqlite.database.manager import DatabaseSessionFactory
+from branespace.data_layer.sqlite.database.manager import DatabaseConnection, DatabaseSessionFactory
 from branespace.data_layer.sqlite.relevance_projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
 )
 from branespace.kernel.ports.relevance_projections import RelevanceHostProjectionCoordinationRecord
 from branespace.kernel.ports.secrets import SecretVault
 
+from .canonical_sources import canonical_source_corpus_revision
 from .host_projection_contracts import (
     RelevanceHostProjectionEmbeddingPreplanResolver,
     RelevanceHostProjectionMaintenanceAttempt,
@@ -156,7 +158,10 @@ class RelevanceExactRecoveryTarget:
         return record
 
 
-def require_current_recovery_target(owner, record) -> None:
+def require_current_recovery_target(
+    owner: RelevanceHostProjectionMaintenanceService,
+    record: RelevanceHostProjectionCoordinationRecord,
+) -> None:
     """Recheck mounted binding and live grants before acquiring this exact Job."""
     try:
         if record.inflight_operation is not None:
@@ -167,6 +172,68 @@ def require_current_recovery_target(owner, record) -> None:
             )
     except Exception as exc:
         raise RelevanceExactRecoveryUnavailable("indexing recovery is unavailable") from exc
+
+
+def read_recovery_record(
+    connection: DatabaseConnection, job_id: str
+) -> RelevanceHostProjectionCoordinationRecord | None:
+    """Read exact maintenance evidence using the caller's transaction custody."""
+    return SQLiteRelevanceHostProjectionCoordinationStore(connection).get(job_id)
+
+
+def current_promotion_is_complete(
+    owner: RelevanceHostProjectionMaintenanceService,
+    record: RelevanceHostProjectionCoordinationRecord,
+) -> bool:
+    """Revalidate the exact completed promotion against live authority and source."""
+    if (
+        record.lifecycle_state is not RelevanceHostProjectionLifecycleState.PROMOTED
+        or record.inflight_operation is not None
+        or record.checkpoint.coverage is not RelevanceHostProjectionCoverageState.COMPLETE
+    ):
+        return False
+    prepared = owner._planner.prepare_for_record(
+        record, require_maintenance_authorization=owner._require_authorization
+    )
+    if prepared.source_coordinate.corpus_revision != record.checkpoint.target_corpus_revision:
+        return False
+    with owner._database_sessions.readonly() as connection:
+        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        current = store.get(record.job_id)
+        payload = record.authorization.payload
+        blocked = store.get_build_for_source(
+            source_authority_id=payload["source_authority_id"],
+            source_corpus_id=payload["source_corpus_id"],
+            source_plugin_id=payload["source_plugin_id"],
+        )
+        return (
+            current == record
+            and blocked is None
+            and store.get_promoted_for_route(record.maintenance_route_digest) == record
+        )
+
+
+def promotion_metadata_is_current(
+    connection: DatabaseConnection, record: RelevanceHostProjectionCoordinationRecord
+) -> bool:
+    """Fence source and promotion facts inside the caller's resolution transaction."""
+    store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+    payload = record.authorization.payload
+    return (
+        record.lifecycle_state is RelevanceHostProjectionLifecycleState.PROMOTED
+        and record.inflight_operation is None
+        and record.checkpoint.coverage is RelevanceHostProjectionCoverageState.COMPLETE
+        and canonical_source_corpus_revision(connection, record)
+        == record.checkpoint.target_corpus_revision
+        and store.get(record.job_id) == record
+        and store.get_build_for_source(
+            source_authority_id=payload["source_authority_id"],
+            source_corpus_id=payload["source_corpus_id"],
+            source_plugin_id=payload["source_plugin_id"],
+        )
+        is None
+        and store.get_promoted_for_route(record.maintenance_route_digest) == record
+    )
 
 
 def run_maintenance_attempt(

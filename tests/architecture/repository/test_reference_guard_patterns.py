@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from tests.support.architecture.boundary_references import (
+    invocation_storage_and_mutation_import_offenders,
     runtime_loading_symbol_references,
     trace_storage_and_mutation_import_offenders,
 )
 from tests.support.architecture.paths import (
     python_source_and_plugin_manifest_files_under,
+    repository_source_and_plugin_manifest_files,
     write_temporary_source,
 )
 from tests.support.architecture.python_ast import (
@@ -191,6 +194,37 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 Path("plugin_a") / "runtime.py",
             ),
         )
+
+    def test_repository_source_inventory_keeps_owned_files_and_ignores_nested_checkouts(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True, capture_output=True)
+            (root / ".gitignore").write_text(".worktrees/\n", encoding="utf-8")
+            (root / ".worktrees").mkdir()
+            for name in (
+                "tracked.py",
+                "untracked.py",
+                ".worktrees/ignored.py",
+                ".worktrees/owned.py",
+            ):
+                (root / name).write_text("core.message.authored_by\n", encoding="utf-8")
+            (root / "plugin.json").write_text("{}", encoding="utf-8")
+            (root / "package.json").write_text("{}", encoding="utf-8")
+            subprocess.run(
+                ["git", "add", "--force", "tracked.py", ".worktrees/owned.py"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+            )
+
+            files = repository_source_and_plugin_manifest_files(project_root=root)
+
+            self.assertEqual(
+                tuple(path.relative_to(root).as_posix() for path in files),
+                (".worktrees/owned.py", "plugin.json", "tracked.py", "untracked.py"),
+            )
 
     def test_runtime_context_assembly_role_claim_offenders_detect_runtime_manifest(
         self,
@@ -419,6 +453,11 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                             "connect_existing_database, database_path, inspect_database"
                         ),
                         "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                        (
+                            "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+                            "import SQLiteDirectResourceInvocationStore"
+                        ),
+                        "from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork",
                     )
                 ),
                 encoding="utf-8",
@@ -455,3 +494,103 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                 ),
             ],
         )
+
+
+class OAuthStorageArchitectureGuardTests(unittest.TestCase):
+    def test_oauth_dispatch_storage_is_limited_to_exact_owner_and_members(self) -> None:
+        allowed_imports = "\n".join(
+            (
+                (
+                    "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+                    "import SQLiteDirectResourceInvocationStore"
+                ),
+                (
+                    "from branespace.data_layer.sqlite.authorizations.resource_use "
+                    "import prepare_resource_fences, require_resource_reservation"
+                ),
+                "from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path",
+                "from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork",
+            )
+        )
+        cases = (
+            ("oauth.py", allowed_imports, False),
+            ("queries.py", allowed_imports, True),
+            ("nested/oauth.py", allowed_imports, True),
+            (
+                "oauth.py",
+                "import branespace.data_layer.sqlite.authorizations.direct_invocations as store",
+                True,
+            ),
+            ("oauth.py", "from branespace import data_layer", True),
+            (
+                "oauth.py",
+                "from branespace.data_layer.sqlite.authorizations.direct_invocations import *",
+                True,
+            ),
+            (
+                "oauth.py",
+                "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                True,
+            ),
+            ("oauth.py", allowed_imports + "\nappend_event()", True),
+            (
+                "oauth.py",
+                "from branespace.app.services.permissions.commands import grant_permission",
+                True,
+            ),
+        )
+        for relative, source, rejected in cases:
+            with (
+                self.subTest(path=relative, source=source),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+
+                offenders = invocation_storage_and_mutation_import_offenders(
+                    (path,), invocation_root=root
+                )
+
+                self.assertEqual(bool(offenders), rejected, offenders)
+
+    def test_direct_settlement_trace_imports_do_not_escape_command_owner(self) -> None:
+        store_import = (
+            "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+            "import SQLiteDirectResourceInvocationStore"
+        )
+        cases = (
+            ("commands.py", store_import, False),
+            ("queries.py", store_import, True),
+            ("nested/commands.py", store_import, True),
+            (
+                "commands.py",
+                "import branespace.data_layer.sqlite.authorizations.direct_invocations as store",
+                True,
+            ),
+            (
+                "commands.py",
+                "from branespace.data_layer.sqlite.authorizations.direct_invocations import *",
+                True,
+            ),
+            (
+                "commands.py",
+                "from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore",
+                True,
+            ),
+            ("commands.py", store_import + "\ngrant_permission()", True),
+        )
+        for relative, source, rejected in cases:
+            with (
+                self.subTest(path=relative, source=source),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(source, encoding="utf-8")
+
+                offenders = trace_storage_and_mutation_import_offenders((path,), trace_root=root)
+
+                self.assertEqual(bool(offenders), rejected, offenders)

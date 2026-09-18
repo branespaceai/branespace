@@ -49,7 +49,7 @@ def _read(home: Path, problem_key: str) -> OperationalFailure | None:
 
         return read_active_failure(home, problem_key)
     except Exception:
-        _unavailable(home)
+        # No captured revision means no later resolution, not a lost report.
         return None
 
 

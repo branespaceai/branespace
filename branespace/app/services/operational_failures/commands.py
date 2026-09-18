@@ -51,11 +51,13 @@ def record_observation(home, observation, connection=None):
 
 
 def read_active_failure(home, problem_key, connection=None):
+    """Capture an optional prior revision; None supplies no resolution proof."""
     try:
         with operational_connection(home, connection, readonly=True) as opened:
             return SQLiteOperationalFailureStore(opened).get_active(problem_key)
     except Exception:
-        mark_reporting_unavailable(home)
+        # A lookup loses no new observation. Skip conditional resolution; later
+        # failures still publish independently and status validates its own read.
         return None
 
 

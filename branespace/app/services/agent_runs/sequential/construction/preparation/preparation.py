@@ -267,6 +267,7 @@ def _prepare_sequential_run_response_construction(
         worker_facet = _exact_worker_facet(
             runtime=runtime,
             agent_provider_id=agent_provider_id,
+            execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
         )
         from branespace.app.services.agent_runs.sequential.memory.preparation.outer_prebinding import (
             _resolve_sequential_outer_evidence,
@@ -343,6 +344,8 @@ def _prepare_sequential_run_response_construction(
             memory_fields=(
                 _memory_disabled_binding_fields() if memory is None else memory.binding_fields()
             ),
+            image_generation=None,
+            web_search=None,
         )
         prepare_result, computer_plan = _prepare_result_and_computer_plan(
             selection=exact_selection,

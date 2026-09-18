@@ -23,6 +23,9 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.lifecycle import deliver_app_lifecycle_signal
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.operational_failures.reporting_health import (
+    require_reporting_complete,
+)
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.capabilities.capability_invocations import (
@@ -446,6 +449,65 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(reached, ["b-healthy"])
         self.assertEqual(len(self.active()), 1)
         self.assertEqual(self.active()[0].operation, "app.lifecycle.ready")
+
+    async def deliver_lifecycle_hook(self, handler):
+        descriptor = AppLifecycleHookDescriptor("same-hook", PLUGIN, "app.lifecycle.ready")
+        return await deliver_app_lifecycle_signal(
+            home=self.home,
+            signal_name=descriptor.signal_name,
+            descriptors=(descriptor,),
+            handlers=(
+                AppLifecycleHookHandlerReference(
+                    descriptor.hook_id, PLUGIN, descriptor.signal_name, handler
+                ),
+            ),
+        )
+
+    def test_failed_prior_lookup_preserves_success_and_unresolved_lifecycle_failure(self) -> None:
+        async def broken(context):
+            raise RuntimeError("private hook failure")
+
+        async def healthy(context):
+            return None
+
+        self.assertEqual(asyncio.run(self.deliver_lifecycle_hook(broken)).failed_count, 1)
+        prior = self.active()[0]
+        with patch(
+            "branespace.app.services.operational_failures.commands.read_active_failure",
+            side_effect=RuntimeError("optional prior lookup unavailable"),
+        ):
+            result = asyncio.run(self.deliver_lifecycle_hook(healthy))
+        self.assertEqual(result.delivered_count, 1)
+        self.assertEqual(result.failed_count, 0)
+        self.assertEqual(self.active(), (prior,))
+        require_reporting_complete(self.home)
+
+    def test_failed_prior_lookup_still_records_newer_lifecycle_failure(self) -> None:
+        async def broken(context):
+            raise RuntimeError("private hook failure")
+
+        self.assertEqual(asyncio.run(self.deliver_lifecycle_hook(broken)).failed_count, 1)
+        prior = self.active()[0]
+        concurrent_results = []
+
+        async def succeeds_after_new_failure(context):
+            # A newer delivery finishes while the older successful hook is in flight.
+            concurrent_results.append(await self.deliver_lifecycle_hook(broken))
+
+        with patch(
+            "branespace.app.services.operational_failures.commands.read_active_failure",
+            side_effect=RuntimeError("optional prior lookup unavailable"),
+        ):
+            result = asyncio.run(self.deliver_lifecycle_hook(succeeds_after_new_failure))
+        self.assertEqual(result.delivered_count, 1)
+        self.assertEqual(result.failed_count, 0)
+        self.assertEqual(concurrent_results[0].failed_count, 1)
+        self.assertEqual(concurrent_results[0].delivered_count, 0)
+        (current,) = self.active()
+        self.assertEqual(current.failure_id, prior.failure_id)
+        self.assertEqual(current.revision, prior.revision + 1)
+        self.assertEqual(current.diagnostic_code, "plugin_unavailable")
+        require_reporting_complete(self.home)
 
     def test_repeated_runtime_load_failure_deduplicates_and_other_plugins_load(self) -> None:
         root = self.root / "plugins"

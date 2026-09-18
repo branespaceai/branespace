@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
+from tools.architecture_guard import git_owned_paths
 from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
@@ -25,6 +26,18 @@ PLUGIN_SOURCE_ROOTS = (
     PROJECT_ROOT / "plugins",
     PROJECT_ROOT / "tests" / "fixtures" / "plugin_catalog",
 )
+
+
+def repository_source_and_plugin_manifest_files(
+    *, project_root: Path = PROJECT_ROOT
+) -> tuple[Path, ...]:
+    """Inspect owned tracked and visible untracked sources, not ignored checkouts."""
+    return tuple(
+        path
+        for relative in git_owned_paths(project_root)
+        if (path := project_root / relative).is_file()
+        and (path.suffix == ".py" or path.name == "plugin.json")
+    )
 
 
 def python_source_and_plugin_manifest_files_under(root: Path) -> tuple[Path, ...]:

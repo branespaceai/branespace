@@ -431,10 +431,13 @@ def trace_storage_and_mutation_import_offenders(
 ) -> list[str]:
     allowed_data_layer_members_by_trace_path = {
         Path("commands.py"): {
+            # ADR-160 reuses the canonical direct-resource settlement trace.
+            "branespace.data_layer.sqlite.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
             "branespace.data_layer.sqlite.database.manager.connect_existing_database",
             "branespace.data_layer.sqlite.database.manager.database_path",
             "branespace.data_layer.sqlite.database.manager.inspect_database",
             "branespace.data_layer.sqlite.events.store.SQLiteEventStore",
+            "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",
         },
         Path("queries.py"): {
             "branespace.data_layer.sqlite.database.manager.database_path",
@@ -540,4 +543,81 @@ def forbidden_call_references(
             offenders.append(
                 f"{path.relative_to(PACKAGE_ROOT)} calls {node.func.attr} on line {node.lineno}"
             )
+    return offenders
+
+
+def invocation_storage_and_mutation_import_offenders(
+    invocation_paths: tuple[Path, ...], *, invocation_root: Path
+) -> list[str]:
+    oauth_data_layer_members = {
+        "branespace.data_layer.sqlite.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
+        "branespace.data_layer.sqlite.authorizations.resource_use.prepare_resource_fences",
+        "branespace.data_layer.sqlite.authorizations.resource_use.require_resource_reservation",
+        "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+        "branespace.data_layer.sqlite.database.manager.database_path",
+        "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",
+    }
+    forbidden_import_roots = (
+        "branespace.app.server",
+        "branespace.app.services.permissions.commands",
+        "branespace.app.services.plugin_management.lifecycle.commands",
+        "branespace.kernel.ports.events",
+        "branespace.kernel.ports.permissions",
+        "branespace.kernel.services.events",
+        "branespace.kernel.services.permissions.grants",
+        "branespace.kernel.services.runtime",
+        "branespace.surfaces.http",
+        "plugins",
+    )
+    forbidden_symbols = (
+        "EventAppender",
+        "EventBus",
+        "EventPublisher",
+        "InMemoryEventBus",
+        "PermissionGrantService",
+        "PermissionGrantStore",
+        "PublishingEventAppender",
+        "PublishingTransactionManager",
+        "SQLiteEventStore",
+        "SQLitePermissionGrantStore",
+        "SQLitePluginLifecycleStore",
+        "SQLiteRuntimeStore",
+        "RuntimeService",
+        "activate_plugin",
+        "append_event",
+        "create_job",
+        "create_run",
+        "create_move",
+        "disable_plugin",
+        "enable_plugin",
+        "grant_permission",
+        "install_plugin",
+        "record_plugin_runtime_observation",
+    )
+    offenders = []
+
+    for path in invocation_paths:
+        # ADR-160's typed OAuth dispatcher owns its exact durable reservation/fences.
+        allowed_members = (
+            oauth_data_layer_members if path == invocation_root / "oauth.py" else set()
+        )
+        for reference in data_layer_import_member_references(path):
+            if reference.module_name not in allowed_members:
+                offenders.append(
+                    f"{path.relative_to(invocation_root)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        for reference in broad_data_layer_import_references(path):
+            offenders.append(
+                f"{path.relative_to(invocation_root)} imports "
+                f"{reference.module_name} on line {reference.lineno}"
+            )
+        for reference in import_references(path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{path.relative_to(invocation_root)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(path, forbidden_symbols))
+
     return offenders

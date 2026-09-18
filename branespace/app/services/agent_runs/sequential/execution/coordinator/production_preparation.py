@@ -587,8 +587,8 @@ def _launch_and_prepare_sequential_response_construction_execution(
             computer=launch.computer,
             computer_process_gates=computer_process_gates,
             model=launch.model,
-            image_generation=launch.image_generation,
-            web_search=launch.web_search,
+            image_generation=None,
+            web_search=None,
             memory_currentness=(None if memory_runtime is None else memory_runtime.currentness),
             memory_recall_owner=(None if memory_runtime is None else memory_runtime.recall_owner),
             memory_recall_revalidate=(

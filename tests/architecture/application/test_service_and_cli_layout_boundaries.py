@@ -19,6 +19,31 @@ from tests.support.architecture.source_references import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_operational_recovery_uses_public_relevance_owner_contracts(self) -> None:
+        path = PACKAGE_ROOT / "app/services/operational_failures/relevance.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        private_access = [
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr.startswith("_")
+        ]
+        private_imports = [
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and (node.module or "").startswith("branespace.app.services.relevance")
+            for alias in node.names
+            if alias.name.startswith("_")
+        ]
+        storage_imports = [
+            name
+            for name in imported_module_names(path)
+            if imports_forbidden_prefix(name, ("branespace.data_layer",))
+        ]
+        self.assertEqual(private_access, [])
+        self.assertEqual(private_imports, [])
+        self.assertEqual(storage_imports, [])
+
     def test_production_sources_do_not_import_repository_test_support(self) -> None:
         offenders = []
         for path in python_source_files():

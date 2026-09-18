@@ -249,8 +249,9 @@ def _profile_grants(args, resources, home, roots, mounted, catalog):
     key = _key(args)
     if args.setup_action == "authorize-all":
         _confirm(
-            "Review Profile permissions. This starts no Run. Conversation disclosure "
-            "is reviewed again by run-tools for its exact runtime.",
+            "Review Profile permissions. This starts no Run. Reviewed permissions survive "
+            "ordinary restarts while their exact scope is unchanged; "
+            "run-tools checks current authority.",
             asdict(review),
             "AUTHORIZE " + review.grant_requirements_snapshot_id,
         )

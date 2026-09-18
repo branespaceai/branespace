@@ -12,8 +12,6 @@ from uuid import uuid4
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.relevance import (
-    _canonical_source_revision,
-    _promotion_metadata_is_current,
     capture_active_failure,
     current_promotion_proves_resolution,
     execute_indexing_action,
@@ -23,6 +21,7 @@ from branespace.app.services.operational_failures.relevance import (
     reconcile_existing_indexing_failures,
     report_maintenance_attempt,
 )
+from branespace.app.services.relevance.canonical_sources import canonical_source_corpus_revision
 from branespace.app.services.relevance.host_projection_contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
 )
@@ -31,6 +30,7 @@ from branespace.app.services.relevance.host_projection_contracts import (
 )
 from branespace.app.services.relevance.host_projection_runtime import (
     RelevanceExactRecoveryUnavailable,
+    promotion_metadata_is_current,
 )
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.domain_records.store import SQLiteDomainRecordProjectionStore
@@ -69,7 +69,7 @@ class RelevanceOperationalFailureTests(TestCase):
         # and failure observations below use the real SQLite stores.
         self.source_revision = 1
         source = patch(
-            "branespace.app.services.operational_failures.relevance._canonical_source_revision",
+            "branespace.app.services.relevance.host_projection_runtime.canonical_source_corpus_revision",
             side_effect=lambda *_: self.source_revision,
         )
         source.start()
@@ -131,7 +131,17 @@ class RelevanceOperationalFailureTests(TestCase):
             ),
         )
         self.assertEqual(commands.read_active_failure(self.home, failure.problem_key).revision, 1)
-        status, resolved, evidence = execute_indexing_action(service, failure, failure.actions[0])
+        # Recovery can use the owner's declared operations without its private state.
+        public_owner = SimpleNamespace(
+            read_recovery_record=service.read_recovery_record,
+            read_exact_recovery_target=service.read_exact_recovery_target,
+            require_current_recovery_target=service.require_current_recovery_target,
+            current_promotion_is_complete=service.current_promotion_is_complete,
+            run_exact=service.run_exact,
+        )
+        status, resolved, evidence = execute_indexing_action(
+            public_owner, failure, failure.actions[0]
+        )
         self.assertEqual((status, resolved), ("succeeded", True))
         self.assertEqual(evidence[0].target_id, first.job_id)
         self.assertEqual(self._record(first.job_id).lifecycle_state, Lifecycle.PROMOTED)
@@ -196,6 +206,22 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertFalse(
             current_promotion_proves_resolution(service, self._record(first.job_id), retained)
         )
+
+    def test_failed_prior_lookup_keeps_episode_active_after_successful_promotion(self):
+        first = self._create(metadata(1), target=1)
+        service = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        failure = self._fail_before_dispatch(service, first)
+        for _ in range(3):
+            service.run_once()
+        calls = len(service.requests)
+        with patch.object(
+            commands, "read_active_failure", side_effect=RuntimeError("private-read-error")
+        ) as read:
+            self.assertEqual(service.run_once().state, State.PROMOTED)
+        read.assert_called_once_with(self.home, failure.problem_key)
+        self.assertEqual(len(service.requests), calls)
+        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
+        require_reporting_complete(self.home)
 
     def test_startup_imports_only_retained_uncertainty_and_is_idempotent(self):
         first = self._create(metadata(1), target=1)
@@ -333,6 +359,7 @@ class RelevanceOperationalFailureTests(TestCase):
             home=self.home, mounted_runtime=None, maintenance_service=owner
         )
         inspect = recovery._inspect
+        validated_jobs = []
 
         def source_advances(*args):
             proof = inspect(*args)
@@ -340,11 +367,21 @@ class RelevanceOperationalFailureTests(TestCase):
             self.source_revision = 2
             return proof
 
+        def validate_in_writer(connection, current):
+            self.assertTrue(connection.in_transaction)
+            validated_jobs.append(current.job_id)
+            return promotion_metadata_is_current(connection, current)
+
         with (
             patch.object(recovery, "require_current_plugin"),
             patch.object(recovery, "_inspect", side_effect=source_advances),
+            patch(
+                "branespace.app.services.operational_failures.relevance.promotion_metadata_is_current",
+                side_effect=validate_in_writer,
+            ),
         ):
             result = recovery.recover(**values)
+        self.assertEqual(validated_jobs, [record.job_id])
         self.assertFalse(result.resolved)
         self.assertTrue(result.failure.active)
         self.assertEqual(result.failure.last_request.status, "succeeded")
@@ -425,7 +462,7 @@ class CanonicalRelevanceRevisionTests(TestCase):
             ).corpus_revision()
             self.assertEqual(revision, 2)
             self.assertGreater(event_sequence, revision)
-            self.assertEqual(_canonical_source_revision(connection, record), revision)
+            self.assertEqual(canonical_source_corpus_revision(connection, record), revision)
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=revision)
         failure = self._fail_before_dispatch(owner, record)
         recovery = OperationalRecovery(
@@ -442,11 +479,30 @@ class CanonicalRelevanceRevisionTests(TestCase):
         self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
         promoted = self._record(record.job_id)
         with commands.operational_connection(self.home) as connection:
-            self.assertTrue(_promotion_metadata_is_current(connection, promoted))
-        create_record()
+            self.assertTrue(promotion_metadata_is_current(connection, promoted))
+        advance = SQLiteDomainRecordProjectionStore.advance_corpus_revision
+        writer_revisions = []
+
+        def advance_and_check_writer(store, **values):
+            revision = advance(store, **values)
+            connection = store._connection
+            self.assertTrue(connection.in_transaction)
+            # A fresh session sees revision 2 until this real create commits.
+            with commands.operational_connection(self.home, readonly=True) as reader:
+                self.assertEqual(canonical_source_corpus_revision(reader, promoted), 2)
+            self.assertEqual(canonical_source_corpus_revision(connection, promoted), 3)
+            self.assertFalse(promotion_metadata_is_current(connection, promoted))
+            writer_revisions.append(revision)
+            return revision
+
+        with patch.object(
+            SQLiteDomainRecordProjectionStore, "advance_corpus_revision", advance_and_check_writer
+        ):
+            create_record()
+        self.assertEqual(writer_revisions, [3])
         with commands.operational_connection(self.home) as connection:
-            self.assertEqual(_canonical_source_revision(connection, promoted), 3)
-            self.assertFalse(_promotion_metadata_is_current(connection, promoted))
+            self.assertEqual(canonical_source_corpus_revision(connection, promoted), 3)
+            self.assertFalse(promotion_metadata_is_current(connection, promoted))
 
     def test_message_source_uses_corpus_revision_not_event_sequence(self):
         record = SimpleNamespace(
@@ -478,4 +534,4 @@ class CanonicalRelevanceRevisionTests(TestCase):
                     (revision, accepted.sequence),
                 )
                 self.assertGreater(accepted.sequence, revision)
-                self.assertEqual(_canonical_source_revision(connection, record), revision)
+                self.assertEqual(canonical_source_corpus_revision(connection, record), revision)

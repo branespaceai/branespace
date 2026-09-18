@@ -672,3 +672,218 @@ final metrics and logs are retained under
 including its exact fixture limits and restart comparisons, is under
 `/private/tmp/branespace-third-recovery-rehearsal.4f8ki32q`. These are disposable R&D
 diagnostics, not canonical release evidence.
+
+## Existing failure closeout after CLI relocation
+
+The CLI regrouping was committed as `e8b7002b`. This R&D follow-up addresses the
+eight failures reproduced with the pre-regrouping CLI and test definitions.
+
+Two original response-construction scenarios failed because shared preparation
+helpers gained required execution-profile and native-tool arguments, while the
+generic ADR-125 callers were not updated. After repairing preparation, an actual
+launch exposed a second mismatch: its generic launch composition has no native
+tool attributes. The callers now select the original generic profile explicitly
+and pass absent native roles. The ordinary native-tool path is unchanged.
+The existing preparation regression also checks the exact profile and absence
+of native bindings. Independent review confirmed that existing validation rejects
+mismatched native roles and preserves approval, currentness, Memory, cleanup and
+uncertain-outcome fences. No automatic retry or new authority was introduced.
+
+The Profile-grant failure was a stale expectation. Accepted ADR-159's v4
+disclosure scope preserves reviewed intent across ordinary runtime remounts;
+fresh Run custody remains mandatory. The CLI test now checks stable exact grants,
+fresh binding/review identities, explicit context-grant revocation, unchanged
+independent grants, and absence of new Jobs, Runs or provider effects. Permission
+review wording now explains that persistence. Grant implementation is unchanged.
+
+Five architecture failures were stale checks. ADR-160's OAuth dispatcher and
+settlement trace now have exact owner/member allowances, with negative tests for
+other owners, broad imports and unrelated mutations. The frozen local-main
+bridge still rejects context authority, while later Accepted ADRs can use their
+explicit Agentic context contracts. Relation guards now inspect Git-owned files,
+including visible untracked sources, without recursing into ignored checkouts.
+A regression proves that even a tracked file under an ignored directory remains
+inspected. Import analysis retains its existing static limitations; these guards
+do not resolve relative import levels or dynamic imports.
+
+The inventory adds four architecture regressions: 9,987 tests in 1,077 modules.
+Module assignments, support policy and the live-test exclusion are unchanged.
+No source file or directory was added, no structural exception was introduced,
+and no limit was raised. Edited Python files remain below 1,000 lines. Existing
+overfull parent directories are unchanged.
+
+Remaining structural totals are 81 sources above 1,000 lines, 59 directories
+above 15 entries, nine directory-shape findings and 106 recorded exceptions.
+The native guard still reports 34 ledger, 16 legacy package-width, one legacy
+package-shape and 25 unexcepted source-length errors; these categories overlap.
+The operational unavailable-marker and relevance-owner debts described above
+remain separate follow-ups.
+
+### Closeout verification
+
+All eight original failures now pass. The following checks cover 76 distinct
+tests; the strengthened preparation scenario was also rerun after its new
+assertions were added.
+
+| Check | Result |
+| --- | --- |
+| Original real CLI construction scenarios, Memory disabled/bound | 2 pass, 25.181 s |
+| Construction preparation, initial approval/denial/drift, HTTP execution/duplicate/restart | 15 pass, 193.538 s |
+| Strengthened generic-profile preparation regression | 1 repeated case passes, 12.352 s |
+| Capability/conversation/reference guards and unchanged SQL boundary | 49 pass |
+| CLI grants, real remount/semantic changes/historical isolation, v3/v4 contracts | 8 pass |
+| Inventory policy | 2 pass; inventory validation passes |
+| Ten changed Python files | Ruff lint and format checks pass |
+| Final diff | Scope and whitespace checks pass |
+
+The two construction verification commands were:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.system.agents.runs.test_cli_sequential_response_construction_runtime.SequentialResponseConstructionCliRealRuntimeTests.test_real_main_zero_stage_makes_one_canonical_disclosure_handoff \
+  tests.system.agents.runs.test_cli_sequential_response_construction_memory_runtime -q
+.venv/bin/python -B -m unittest \
+  tests.integration.agents.runs.test_sequential_response_construction_preparation \
+  tests.integration.agents.runs.test_sequential_response_construction_initial_challenge \
+  tests.system.agents.runs.test_sequential_response_construction_public_http_runtime -q
+```
+
+Exact remaining commands and outcomes are retained in
+`/tmp/branespace-failure-debt-verification.json`,
+`/tmp/branespace-stale-guards-result.json` and the grant evidence directory named
+there. Content-free failure traces are under the disposable directory named by
+`/tmp/branespace-failure-debt-current.txt`. Fresh disposable fixtures were used;
+no uncertain existing operation was replayed. No full Python/Shell suite,
+release qualification, live provider test, commit or push was performed in
+this closeout pass.
+
+## Optional operational lookup recovery
+
+This R&D pass closes the prospective read-only poisoning described above. A
+lookup before model, runtime, lifecycle or relevance work captures an existing
+failure's revision only for possible later conditional resolution. If that
+lookup fails, no new observation has been lost. Its three adapters now return
+no captured evidence without writing the persistent unavailable marker.
+Successful work therefore leaves the uncaptured episode unresolved; a failed
+operation still publishes its own observation. No post-operation revision lookup
+or retry was added.
+
+The change does not classify database error strings or add a recovery state
+machine. Status independently validates its current read. With a real SQLite
+exclusive lock, HTTP status returns 503; after unlocking, the same endpoint
+returns Normal without a restart, new events or a marker. A corrupt payload
+still returns 503; an explicit canonical projection rebuild restores Alternate
+with the original unresolved failure. The lookup itself repairs nothing.
+
+Lost publication remains different: failure to record an observation during the
+same database lock creates the existing empty, private marker, and healthy reads
+and restart cannot clear it. Lost reporting context, required evidence reads,
+resolution failures and incomplete reconciliation retain their safeguards.
+Independent review found only the three intended production function changes,
+with no authority, execution, unknown-outcome or revision-fence change.
+
+Six regressions cover real HTTP/SQLite behavior, successful relevance promotion
+with a missed capture, and lifecycle delivery with a newer failure arriving
+before an older successful delivery returns. Five defect scenarios reproduced
+the persistent-marker failure before the fix; the sixth protects lost
+publication. All 40 status/relevance/HTTP/ADR checks and all 15 fallback checks
+pass. Ruff and formatting pass for the six edited Python files; all are below
+1,000 lines, and their directories contain seven, four and five entries.
+No new source file, directory, exception, limit or dependency was introduced.
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.integration.operational_failures.test_status \
+  tests.integration.operational_failures.test_relevance \
+  tests.integration.operational.test_http_operational \
+  tests.architecture.repository.test_accepted_operational_failure_adr -v
+.venv/bin/python -m unittest \
+  tests.integration.substrate.status.test_operational_fallback
+.venv/bin/python -B tools/test_tiers.py validate
+```
+
+The first command passes 40 tests in 39.503 s; the second passes 15 in 11.859 s.
+Both inventory-policy tests also pass (3.464 s), for 57 distinct passing checks.
+The inventory is now 9,993 tests in 1,077 modules, with the same module assignments,
+support policy and live exclusion. Exact commands, baseline/after logs and
+inventory-policy evidence are linked from
+`/tmp/branespace-status-recovery-verification.json`.
+
+Existing empty markers remain intentionally untouched: they cannot distinguish
+an old failed lookup from a genuinely unrecorded failure. A failed startup
+reconciliation/audit also still withholds status until a fresh successful
+initialization; status reads do not rerun that work. This pass does not claim
+recovery from either condition. Relevance's private-owner coupling remains
+separate debt. No live home was changed, and no full Python/Shell suite, release
+qualification, commit or push was performed.
+
+## Relevance recovery ownership
+
+This R&D pass closes the private-owner coupling identified above. Operational
+recovery now calls public operations on the existing relevance maintenance
+owner. Relevance owns exact-record reads, current authority checks, bounded
+startup enumeration and promotion proof. Canonical source selection lives in
+the existing canonical-source module. Operational recovery retains failure
+identity, evidence, action mapping and the original-Job guard for unknown
+outcomes. This restores the existing ADR-161/ADR-167 ownership boundary without
+a new architecture decision, package, protocol or dependency.
+
+The final proof still uses the supplied writer connection inside the failure
+resolution transaction. It does not open another session. A real domain-record
+creation regression proves that the check sees the writer's uncommitted corpus
+revision while a separate reader still sees the prior revision. A second check
+verifies that source advancement between preliminary proof and result recording
+leaves the episode unresolved. The exact recovery test also runs through a view
+that exposes only the owner's public operations.
+
+The new architecture check rejects private attribute access, private relevance
+imports and direct storage imports in the operational adapter. It fails on the
+original adapter and passes after the change. AST comparisons confirm unchanged
+failure identity, evidence, action and observation construction, including the
+canonical digest body. A further 36 comparisons verify the relocated source and
+proof rules and unchanged existing maintenance methods. Independent review
+found no supported production regression; its transaction-custody challenge
+led to the real uncommitted-write test above. Exact acquisition generation,
+binding, grants, unknown outcomes and the previous optional-lookup fix remain
+intact.
+
+The broader consumer run exposed one pre-existing incomplete test double in
+generation currentness. Running saved pre-refactor modules reproduced the same
+missing `source_authority_id` error. Its shared coordinate fixture now supplies
+the existing source identity contract, and its route supplies the source plugin
+identity. All test assertions remain unchanged. Removing duplicated fixture
+construction keeps that already oversized file at its existing 1,183-line
+ceiling; no exception was added or expanded.
+
+### Ownership verification
+
+| Check | Result |
+| --- | --- |
+| Operational relevance integration module and new boundary check | 15 pass, 22.674 s |
+| Strengthened exact recovery/source race, maintenance consumers, application boundaries and operational ADR checks | 50 pass and the pre-existing fixture error, 412.728 s |
+| Corrected generation-currentness class | 3 pass, 32.187 s; formerly failing case passes again on final source, 10.587 s |
+| Final real writer-transaction regression | 1 pass, 11.279 s |
+| Inventory policy | 2 pass, 3.595 s; inventory validation passes |
+| Seven affected Python files | Ruff lint and format checks pass |
+| Final diff | Scope and whitespace checks pass |
+
+These runs cover 65 distinct tests with passing results after the fixture
+correction. The wider run was not repeated wholesale after that test-only fix.
+Exact commands and logs are recorded in
+`/tmp/branespace-relevance-ownership-verification.json`; independent equivalence
+and fixture evidence is under
+`/tmp/branespace-relevance-recovery-owner.3ilrld`. These are disposable R&D
+diagnostics, not release evidence.
+
+The inventory adds one architecture test: 9,994 tests in 1,077 modules, preserving
+all previous identities, module assignments, support policy and live exclusions.
+The four affected production modules contain 317, 197, 955 and 383 lines; the
+architecture and operational integration modules contain 925 and 537 lines.
+No files or directories were added. The existing 33-entry relevance service
+directory, 19-entry relevance integration directory and wider structural debt
+remain unchanged. No global limit or exception ledger changed.
+
+This closes relevance recovery ownership. Existing unavailable markers and
+failed startup initialization retain the limitations recorded in the preceding
+section. No live home was changed, and no full Python/Shell suite, release
+qualification, live provider test, commit or push was performed.

@@ -1,19 +1,17 @@
 """Content-free maintenance observations and exact existing-owner recovery."""
 
+import hashlib
 from contextlib import suppress
 
 from branespace.app.services.relevance.host_projection_contracts import (
     RelevanceHostProjectionMaintenanceState as AttemptState,
 )
-from branespace.app.services.relevance.host_projection_contracts import (
-    _canonical_digest,
+from branespace.app.services.relevance.host_projection_runtime import (
+    RelevanceExactRecoveryTarget,
+    promotion_metadata_is_current,
+    read_recovery_record,
 )
-from branespace.data_layer.sqlite.relevance_projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RelevanceHostProjectionCoverageState,
-)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
@@ -39,6 +37,10 @@ _FAILURE_REASONS = frozenset(
         "relevance.maintenance.route_drifted_after_receipt",
     }
 )
+
+
+def _canonical_digest(payload):
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
 
 
 def problem_key(record):
@@ -76,21 +78,13 @@ def evidence_for_record(record):
     return (FailureEvidence(RelationTargetType.JOB, record.job_id, digest),)
 
 
-def _record(owner, job_id):
-    with owner._database_sessions.readonly() as connection:
-        record = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(job_id)
-    if record is None:
-        raise ValueError("indexing recovery evidence unavailable")
-    return record
-
-
 def capture_active_failure(owner, record):
-    from .commands import mark_reporting_unavailable, read_active_failure
+    from .commands import read_active_failure
 
     try:
-        return read_active_failure(owner._app_home, problem_key(record))
+        return read_active_failure(owner.app_home, problem_key(record))
     except Exception:
-        mark_reporting_unavailable(owner._app_home)
+        # Promotion may proceed, but cannot resolve an uncaptured episode.
         return None
 
 
@@ -147,93 +141,24 @@ def _observation(record, reason_code, *, preserve_unknown=False):
 
 def current_promotion_proves_resolution(owner, record, failure):
     """A current complete promotion cannot settle some older unknown operation."""
-    if record.lifecycle_state is not Lifecycle.PROMOTED or (
-        record.inflight_operation is not None
-        or record.checkpoint.coverage is not RelevanceHostProjectionCoverageState.COMPLETE
-        or problem_key(record) != failure.problem_key
-        or (
-            failure.outcome == "outcome_unknown"
-            and not any(
-                item.target_type is RelationTargetType.JOB and item.target_id == record.job_id
-                for item in failure.evidence
-            )
+    if problem_key(record) != failure.problem_key or (
+        failure.outcome == "outcome_unknown"
+        and not any(
+            item.target_type is RelationTargetType.JOB and item.target_id == record.job_id
+            for item in failure.evidence
         )
     ):
         return False
-    prepared = owner._planner.prepare_for_record(
-        record, require_maintenance_authorization=owner._require_authorization
-    )
-    if prepared.source_coordinate.corpus_revision != record.checkpoint.target_corpus_revision:
-        return False
-    with owner._database_sessions.readonly() as connection:
-        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
-        current = store.get(record.job_id)
-        payload = record.authorization.payload
-        blocked = store.get_build_for_source(
-            source_authority_id=payload["source_authority_id"],
-            source_corpus_id=payload["source_corpus_id"],
-            source_plugin_id=payload["source_plugin_id"],
-        )
-        return (
-            current == record
-            and blocked is None
-            and store.get_promoted_for_route(record.maintenance_route_digest) == record
-        )
-
-
-def _canonical_source_revision(connection, record) -> int:
-    from branespace.data_layer.sqlite.domain_records.store import SQLiteDomainRecordProjectionStore
-    from branespace.data_layer.sqlite.relevance_projections.message_source import (
-        MESSAGE_SOURCE_AUTHORITY_ID,
-        MESSAGE_SOURCE_CORPUS_ID,
-        SQLiteMessageRelevanceSource,
-    )
-
-    payload = record.authorization.payload
-    source = (payload["source_authority_id"], payload["source_corpus_id"])
-    if source == (MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID):
-        corpus_revision, _event_sequence = SQLiteMessageRelevanceSource(
-            connection
-        ).current_revision()
-    elif source == ("kernel.domain_records/core_local", "kernel.domain_records"):
-        corpus_revision, _event_sequence = SQLiteDomainRecordProjectionStore(
-            connection
-        ).corpus_revision()
-    else:
-        raise ValueError("indexing source is not owned by this maintenance host")
-    if type(corpus_revision) is not int or corpus_revision < 0:
-        raise ValueError("indexing source revision is invalid")
-    return corpus_revision
-
-
-def _promotion_metadata_is_current(connection, record):
-    """Fence canonical source and promotion facts inside the resolution writer transaction."""
-    store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
-    payload = record.authorization.payload
-    return (
-        record.lifecycle_state is Lifecycle.PROMOTED
-        and record.inflight_operation is None
-        and record.checkpoint.coverage is RelevanceHostProjectionCoverageState.COMPLETE
-        and _canonical_source_revision(connection, record)
-        == record.checkpoint.target_corpus_revision
-        and store.get(record.job_id) == record
-        and store.get_build_for_source(
-            source_authority_id=payload["source_authority_id"],
-            source_corpus_id=payload["source_corpus_id"],
-            source_plugin_id=payload["source_plugin_id"],
-        )
-        is None
-        and store.get_promoted_for_route(record.maintenance_route_digest) == record
-    )
+    return owner.current_promotion_is_complete(record)
 
 
 def indexing_resolution_is_current(connection, action, evidence):
-    record = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(action.target_id)
+    record = read_recovery_record(connection, action.target_id)
     return (
         record is not None
         and record.authorization_digest == action.binding_id
         and evidence_for_record(record) == evidence
-        and _promotion_metadata_is_current(connection, record)
+        and promotion_metadata_is_current(connection, record)
     )
 
 
@@ -242,10 +167,10 @@ def _resolve_promotion(owner, record, captured):
 
     from .commands import operational_connection, service_for_connection
 
-    with operational_connection(owner._app_home) as connection:
+    with operational_connection(owner.app_home) as connection:
         service, transactions, _ = service_for_connection(connection)
         with transactions.transaction() as scope:
-            if not _promotion_metadata_is_current(connection, record):
+            if not promotion_metadata_is_current(connection, record):
                 return
             with suppress(OperationalFailureConflict):
                 service.resolve_failure(
@@ -262,20 +187,20 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
     try:
         if attempt.job_id is None:
             if attempt.reason_code in _FAILURE_REASONS:
-                mark_reporting_unavailable(owner._app_home)
+                mark_reporting_unavailable(owner.app_home)
             return
-        record = _record(owner, attempt.job_id)
+        record = owner.read_recovery_record(attempt.job_id)
         if attempt.state is AttemptState.PROMOTED:
             if captured is not None and current_promotion_proves_resolution(
                 owner, record, captured
             ):
                 _resolve_promotion(owner, record, captured)
         elif attempt.reason_code in _FAILURE_REASONS:
-            record_observation(owner._app_home, _observation(record, attempt.reason_code))
+            record_observation(owner.app_home, _observation(record, attempt.reason_code))
         elif attempt.state is AttemptState.RECOVERED and captured is not None:
             # The prior exact receipt is now known, while complete availability may still lag.
             record_observation(
-                owner._app_home,
+                owner.app_home,
                 _observation(
                     record,
                     "indexing_failed",
@@ -283,18 +208,13 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
                 ),
             )
     except Exception:
-        mark_reporting_unavailable(owner._app_home)
+        mark_reporting_unavailable(owner.app_home)
 
 
 def preflight_indexing_action(owner, action):
     from dataclasses import replace
 
-    from branespace.app.services.relevance.host_projection_runtime import (
-        RelevanceExactRecoveryTarget,
-        require_current_recovery_target,
-    )
-
-    record = _record(owner, action.target_id)
+    record = owner.read_recovery_record(action.target_id)
     if record.lifecycle_state is Lifecycle.PROMOTED:
         # The exact old Job may have completed while a prior recovery receipt
         # was pending. This branch admits only reading its current proof.
@@ -304,18 +224,17 @@ def preflight_indexing_action(owner, action):
             or replace(expected, expected_revision=action.expected_revision) != action
         ):
             raise ValueError("indexing recovery action changed")
-        require_current_recovery_target(owner, record)
+        owner.require_current_recovery_target(record)
         return record
-    with owner._database_sessions.readonly() as connection:
-        record = RelevanceExactRecoveryTarget(
-            action.target_id, action.binding_id, action.expected_revision
-        ).require_record(SQLiteRelevanceHostProjectionCoordinationStore(connection))
+    record = owner.read_exact_recovery_target(
+        RelevanceExactRecoveryTarget(action.target_id, action.binding_id, action.expected_revision)
+    )
     expected = _observation(
         record, "indexing_failed", preserve_unknown=action.mode == "reconcile"
     ).actions
     if len(expected) != 1 or expected[0] != action:
         raise ValueError("indexing recovery action changed")
-    require_current_recovery_target(owner, record)
+    owner.require_current_recovery_target(record)
     return record
 
 
@@ -337,7 +256,7 @@ def execute_indexing_action(owner, failure, action):
             authorization_digest=record.authorization_digest,
             acquisition_generation=record.acquisition_generation,
         )
-        record = _record(owner, record.job_id)
+        record = owner.read_recovery_record(record.job_id)
         if attempt.state is AttemptState.PROMOTED:
             resolved = current_promotion_proves_resolution(owner, record, failure)
             return (
@@ -359,7 +278,7 @@ def execute_indexing_action(owner, failure, action):
 
 def inspect_indexing_recovery(owner, failure, action):
     """Read an old exact owner's proof without acquiring or replaying its work."""
-    record = _record(owner, action.target_id)
+    record = owner.read_recovery_record(action.target_id)
     payload = record.authorization.payload
     if (
         record.authorization_digest != action.binding_id
@@ -373,21 +292,16 @@ def inspect_indexing_recovery(owner, failure, action):
 
 def reconcile_existing_indexing_failures(owner):
     """Startup-only admission of exact retained uncertain operation metadata."""
-    from branespace.data_layer.sqlite.relevance_projections._records import (
-        list_unresolved_operational_records,
-    )
-
     from .commands import mark_reporting_unavailable, record_observation
 
     try:
         after = ""
         while True:
-            with owner._database_sessions.readonly() as connection:
-                records = list_unresolved_operational_records(connection, after_job_id=after)
+            records = owner.list_unresolved_recovery_records(after_job_id=after)
             for record in records:
                 if (
                     record_observation(
-                        owner._app_home,
+                        owner.app_home,
                         _observation(
                             record, "relevance.maintenance.embedding_effect_outcome_unknown"
                         ),
@@ -399,5 +313,5 @@ def reconcile_existing_indexing_failures(owner):
                 return True
             after = records[-1].job_id
     except Exception:
-        mark_reporting_unavailable(owner._app_home)
+        mark_reporting_unavailable(owner.app_home)
         return False

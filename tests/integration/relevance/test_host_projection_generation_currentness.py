@@ -965,19 +965,19 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
 
         service._resolve_host_local_execution_binding = resolve_binding
 
-        def scoped_coordinate(scope_digest):
+        def scoped_coordinate(scope_digest=None):
             return SimpleNamespace(
+                source_authority_id="kernel.domain_records/core_local",
+                source_corpus_id="kernel.domain_records",
                 corpus_revision=1,
                 maintenance_authority_scope_digest=scope_digest,
                 maintenance_route_digest=lambda _route: maintenance_route_digest,
+                with_maintenance_authority_scope_digest=scoped_coordinate,
             )
 
-        coordinate = SimpleNamespace(
-            corpus_revision=1,
-            maintenance_route_digest=lambda _route: maintenance_route_digest,
-            with_maintenance_authority_scope_digest=scoped_coordinate,
-        )
+        coordinate = scoped_coordinate()
         discovered = SimpleNamespace(scope_facts=SimpleNamespace(host_source_coordinate=coordinate))
+        route = SimpleNamespace(dataset=SimpleNamespace(source_plugin_id="crm.records"))
 
         def matches_promoted_scope(record, *, coordinate, **_kwargs):
             return (
@@ -997,7 +997,7 @@ class HostProjectionGenerationCurrentnessTests(unittest.TestCase):
         ):
             projection = service._resolve_host_local_projection(
                 discovered,
-                sealed_route=object(),
+                sealed_route=route,
             )
         self.assertEqual(selected_records, [projection["promoted_record"]])
         self.assertEqual(

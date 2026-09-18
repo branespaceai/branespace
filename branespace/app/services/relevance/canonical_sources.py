@@ -36,6 +36,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
+from branespace.kernel.ports.relevance_projections import RelevanceHostProjectionCoordinationRecord
 
 from .routes import ActivatedRelevanceSource
 
@@ -100,6 +101,27 @@ def canonical_source_revision(connection: DatabaseConnection, source: ActivatedR
     if is_message_source(source):
         return SQLiteMessageRelevanceSource(connection).current_revision()
     return SQLiteDomainRecordProjectionStore(connection).corpus_revision()
+
+
+def canonical_source_corpus_revision(
+    connection: DatabaseConnection, record: RelevanceHostProjectionCoordinationRecord
+) -> int:
+    """Read the exact admitted host source's corpus revision, never event sequence."""
+    payload = record.authorization.payload
+    source = (payload["source_authority_id"], payload["source_corpus_id"])
+    if source == (MESSAGE_SOURCE_AUTHORITY_ID, MESSAGE_SOURCE_CORPUS_ID):
+        corpus_revision, _event_sequence = SQLiteMessageRelevanceSource(
+            connection
+        ).current_revision()
+    elif source == ("kernel.domain_records/core_local", "kernel.domain_records"):
+        corpus_revision, _event_sequence = SQLiteDomainRecordProjectionStore(
+            connection
+        ).corpus_revision()
+    else:
+        raise ValueError("indexing source is not owned by this maintenance host")
+    if type(corpus_revision) is not int or corpus_revision < 0:
+        raise ValueError("indexing source revision is invalid")
+    return corpus_revision
 
 
 def canonical_claims_are_current(

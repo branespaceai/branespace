@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from tests.support.architecture.boundary_references import (
+    invocation_storage_and_mutation_import_offenders,
     trace_storage_and_mutation_import_offenders,
 )
 from tests.support.architecture.http_routes import (
@@ -464,59 +465,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_invocations_do_not_import_http_sql_or_mutation_paths(
         self,
     ) -> None:
-        invocation_paths = tuple(
-            sorted((PACKAGE_ROOT / "app/services/capabilities/invocations").rglob("*.py"))
+        invocation_root = PACKAGE_ROOT / "app/services/capabilities/invocations"
+        invocation_paths = tuple(sorted(invocation_root.rglob("*.py")))
+        self.assertEqual(
+            invocation_storage_and_mutation_import_offenders(
+                invocation_paths, invocation_root=invocation_root
+            ),
+            [],
         )
-        forbidden_import_roots = (
-            "branespace.app.server",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.plugin_management.lifecycle.commands",
-            "branespace.data_layer",
-            "branespace.kernel.ports.events",
-            "branespace.kernel.ports.permissions",
-            "branespace.kernel.services.events",
-            "branespace.kernel.services.permissions.grants",
-            "branespace.kernel.services.runtime",
-            "branespace.surfaces.http",
-            "plugins",
-        )
-        forbidden_symbols = (
-            "EventAppender",
-            "EventBus",
-            "EventPublisher",
-            "InMemoryEventBus",
-            "PermissionGrantService",
-            "PermissionGrantStore",
-            "PublishingEventAppender",
-            "PublishingTransactionManager",
-            "SQLiteEventStore",
-            "SQLitePermissionGrantStore",
-            "SQLitePluginLifecycleStore",
-            "SQLiteRuntimeStore",
-            "RuntimeService",
-            "activate_plugin",
-            "append_event",
-            "create_job",
-            "create_run",
-            "create_move",
-            "disable_plugin",
-            "enable_plugin",
-            "grant_permission",
-            "install_plugin",
-            "record_plugin_runtime_observation",
-        )
-        offenders = []
-
-        for path in invocation_paths:
-            for reference in import_references(path):
-                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            offenders.extend(text_symbol_references(path, forbidden_symbols))
-
-        self.assertEqual(offenders, [])
 
     def test_capability_invocation_traces_confine_storage_and_mutation_imports(
         self,

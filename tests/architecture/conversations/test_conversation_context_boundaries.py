@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.support.architecture.http_routes import (
     registered_http_route_path_methods,
@@ -13,7 +14,9 @@ from tests.support.architecture.paths import (
     PROJECT_ROOT,
     python_source_and_plugin_manifest_files_under,
     python_source_files,
+    repository_source_and_plugin_manifest_files,
 )
+from tests.support.architecture.source_references import text_symbol_references
 from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
@@ -199,7 +202,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "active_conversation_id",
             "context_composition",
             "compose_context",
-            "conversation_context",
             "memory_retrieval",
             "agent_inbox",
         )
@@ -224,6 +226,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
         relation_reference_paths = set()
+
+        # ADR-147/148/159 admit explicit conversation-context authority for durable
+        # Agentic turns. ADR-088/095's frozen local-main bridge gains none of it.
+        offenders.extend(
+            text_symbol_references(
+                PACKAGE_ROOT / "app/services/conversations/main_conversation.py",
+                ("conversation_context",),
+            )
+        )
 
         for path in python_source_files():
             relative = path.relative_to(PROJECT_ROOT)
@@ -329,6 +340,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{relative} contains {term}")
 
         self.assertEqual(offenders, [])
+
+    def test_local_main_context_guard_rejects_context_authority_leaking_into_bridge(self) -> None:
+        owner = PACKAGE_ROOT / "app/services/conversations/main_conversation.py"
+        read_text = Path.read_text
+
+        def source_with_context(path, *args, **kwargs):
+            source = read_text(path, *args, **kwargs)
+            return (
+                source + "\nconversation_context_authority = object()\n"
+                if path == owner
+                else source
+            )
+
+        with (
+            patch.object(Path, "read_text", source_with_context),
+            self.assertRaisesRegex(
+                AssertionError, "main_conversation.py references conversation_context"
+            ),
+        ):
+            self.test_local_main_conversation_adds_no_http_shell_context_or_transcript_surface()
 
     def test_context_preview_adds_no_kernel_http_shell_provider_or_model_turn_drift(
         self,
@@ -492,7 +523,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         offenders: list[str] = []
-        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+        for path in repository_source_and_plugin_manifest_files():
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
             if path == allowed_manifest_path:
@@ -516,7 +547,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         offenders: list[str] = []
-        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+        for path in repository_source_and_plugin_manifest_files():
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
             if path in {allowed_manifest_path, allowed_contract_path}:

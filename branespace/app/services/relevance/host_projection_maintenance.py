@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
@@ -94,6 +94,9 @@ from .host_projection_worker_protocol import (
 from .host_projection_worker_protocol import (
     core_effect_unresolved_digest as _core_effect_unresolved_digest,
 )
+
+if TYPE_CHECKING:
+    from .host_projection_runtime import RelevanceExactRecoveryTarget
 
 
 class RelevanceHostProjectionMaintenanceService:
@@ -325,6 +328,55 @@ class RelevanceHostProjectionMaintenanceService:
     def run_once_more_work(self) -> bool:
         """Boolean adapter for :class:`RelevanceHostProjectionMaintenanceWorker`."""
         return self.run_once().more_work
+
+    @property
+    def app_home(self) -> Path:
+        """The resolved home bound to this maintenance owner."""
+        return self._app_home
+
+    def read_recovery_record(self, job_id: str) -> RelevanceHostProjectionCoordinationRecord:
+        """Read one exact retained Job without acquiring maintenance work."""
+        from .host_projection_runtime import read_recovery_record
+
+        with self._database_sessions.readonly() as connection:
+            record = read_recovery_record(connection, job_id)
+        if record is None:
+            raise ValueError("indexing recovery evidence unavailable")
+        return record
+
+    def list_unresolved_recovery_records(
+        self, *, after_job_id: str = ""
+    ) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]:
+        """Read the next bounded page for startup observation, without dispatch."""
+        from branespace.data_layer.sqlite.relevance_projections._records import (
+            list_unresolved_operational_records,
+        )
+
+        with self._database_sessions.readonly() as connection:
+            return list_unresolved_operational_records(connection, after_job_id=after_job_id)
+
+    def read_exact_recovery_target(
+        self, target: RelevanceExactRecoveryTarget
+    ) -> RelevanceHostProjectionCoordinationRecord:
+        """Read only the target's exact authorization and acquisition generation."""
+        with self._database_sessions.readonly() as connection:
+            return target.require_record(SQLiteRelevanceHostProjectionCoordinationStore(connection))
+
+    def require_current_recovery_target(
+        self, record: RelevanceHostProjectionCoordinationRecord
+    ) -> None:
+        """Require current route and authority for this retained recovery record."""
+        from .host_projection_runtime import require_current_recovery_target
+
+        require_current_recovery_target(self, record)
+
+    def current_promotion_is_complete(
+        self, record: RelevanceHostProjectionCoordinationRecord
+    ) -> bool:
+        """Check live promotion proof before final transaction-affine validation."""
+        from .host_projection_runtime import current_promotion_is_complete
+
+        return current_promotion_is_complete(self, record)
 
     def _drive_acquired(
         self,

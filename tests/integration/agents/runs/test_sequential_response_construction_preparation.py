@@ -44,6 +44,9 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.surface i
     _SequentialPreparationSurface,
 )
 from branespace.kernel.domain.agents import sequential_response_construction as contract
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.agents.sequential_response_construction_challenge_plan_validation import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
 )
@@ -154,6 +157,15 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
                             with self.assertRaises(TypeError):
                                 copier(claimed)
                         plan = prepare_result.plan.payload
+                        self.assertEqual(
+                            plan["execution_profile"],
+                            AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                        )
+                        self.assertEqual(
+                            binding.payload["execution_profile"], plan["execution_profile"]
+                        )
+                        self.assertNotIn("image_generation_binding", binding.payload)
+                        self.assertNotIn("web_search_binding", binding.payload)
                         packet = prepare_result.challenge_packet
                         descriptor = packet.safe_computer_resource_descriptor.payload
                         self.assertEqual(

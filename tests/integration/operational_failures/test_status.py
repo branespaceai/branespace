@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import (
+    read_active_failure,
     record_observation,
     service_for_connection,
 )
@@ -276,6 +277,71 @@ class OperationalStatusTests(unittest.TestCase):
             self.store.rebuild()
         with self.assertRaises(OperationalStatusUnavailable):
             self.endpoint().status()
+
+    def test_busy_prior_lookup_recovers_http_status_without_writing_or_restarting(self):
+        endpoint = self.endpoint()
+        before = self.events.list_events()
+        with (
+            _client(endpoint) as client,
+            patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0),
+        ):
+            self.connection.execute("BEGIN EXCLUSIVE")
+            try:
+                self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
+                unavailable = client.get(STATUS, headers=AUTHORIZATION)
+                self.assertEqual(unavailable.status_code, 503, unavailable.text)
+                self.assertEqual(unavailable.headers["cache-control"], "no-store")
+            finally:
+                self.connection.rollback()
+            restored = client.get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json()["mode"], "normal")
+        self.assertFalse((self.home / "operational-status-unavailable").exists())
+        self.assertEqual(self.events.list_events(), before)
+        self.assertEqual(self.endpoint().status()["mode"], "normal")
+
+    def test_lost_publication_after_busy_lookup_still_withholds_normal(self):
+        endpoint = self.endpoint()
+        before = self.events.list_events()
+        with patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0):
+            self.connection.execute("BEGIN EXCLUSIVE")
+            try:
+                self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
+                self.assertIsNone(record_observation(self.home, self.observation))
+            finally:
+                self.connection.rollback()
+        # A healthy read cannot prove that the failed publication was recovered.
+        self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
+        self.assertEqual((self.home / "operational-status-unavailable").read_bytes(), b"")
+        self.assertEqual(self.events.list_events(), before)
+        for current in (endpoint, self.endpoint()):
+            with self.assertRaises(OperationalStatusUnavailable):
+                current.status()
+
+    def test_corrupt_prior_lookup_does_not_turn_status_healthy_or_poison_rebuild(self):
+        failure = self.observe()
+        endpoint = self.endpoint()
+        before = self.events.list_events()
+        self.connection.execute(
+            "UPDATE operational_failures SET payload_json=? WHERE failure_id=?",
+            ('{"private-corrupt-payload": true}', failure.failure_id),
+        )
+        self.assertIsNone(
+            read_active_failure(self.home, failure.problem_key, connection=self.connection)
+        )
+        with _client(endpoint) as client:
+            unavailable = client.get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(unavailable.status_code, 503, unavailable.text)
+            self.assertNotIn("private", unavailable.text)
+            with self.transactions.transaction():
+                self.store.rebuild()
+            restored = client.get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json()["mode"], "alternate")
+            self.assertEqual(restored.json()["unresolved_count"], 1)
+        self.assertFalse((self.home / "operational-status-unavailable").exists())
+        self.assertEqual(self.store.get(failure.failure_id), failure)
+        self.assertEqual(self.events.list_events(), before)
 
     def test_reporting_marker_withholds_http_normal_but_keeps_recorded_history_inspectable(self):
         failure = self.observe()
