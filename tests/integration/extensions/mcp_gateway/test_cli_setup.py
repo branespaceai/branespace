@@ -6,7 +6,7 @@ import unittest
 from contextlib import ExitStack, closing, nullcontext, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from branespace.app.cli.commands import agent_tool_setup
+from branespace.app.cli.commands.agentic import agent_tool_setup
 from branespace.app.cli.main import main
 from branespace.app.services.connections import remote_recipient_review
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
@@ -73,7 +73,7 @@ class RemoteToolSetupCliTests(unittest.TestCase):
                 agent_tool_setup, "load_and_mount_plugin_runtime", mounted_with_test_transport
             ),
             patch(
-                "branespace.app.cli.commands.agent_tool_setup.open_local_computer_execution_controlling_terminal",
+                "branespace.app.cli.commands.agentic.agent_tool_setup.open_local_computer_execution_controlling_terminal",
                 Terminal,
             ),
             patch.object(

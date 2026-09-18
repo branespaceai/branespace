@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import parse_positive_cli_int
+from branespace.app.cli.commands.common.administration import parse_positive_cli_int
 from branespace.app.cli.sequential import function_tool_presets
 from branespace.app.services.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetCommandError,

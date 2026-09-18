@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace import __version__
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.runtime.environment import (
     REQUIRED_PYTHON_SERIES,
     is_virtual_environment,

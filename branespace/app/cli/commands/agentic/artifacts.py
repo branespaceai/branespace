@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.services.artifacts import (
     DEFAULT_ARTIFACT_MEDIA_TYPE,
     ArtifactImportError,

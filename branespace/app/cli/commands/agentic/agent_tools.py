@@ -8,9 +8,9 @@ import sys
 from dataclasses import asdict
 from uuid import uuid4
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
-from branespace.app.cli.commands.agent_tool_consents import register_consent_parsers
-from branespace.app.cli.commands.agent_tool_setup import register_setup_parsers
+from branespace.app.cli.commands.agentic.agent_tool_consents import register_consent_parsers
+from branespace.app.cli.commands.agentic.agent_tool_setup import register_setup_parsers
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.services.connections.remote_sources import (
     CustomRemoteSourceCommands,
     RemoteSourceInventory,

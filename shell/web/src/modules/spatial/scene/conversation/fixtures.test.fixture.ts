@@ -100,7 +100,7 @@ export function pointerEvent(
     bubbles: true,
     cancelable: true,
     button,
-    buttons: type === "pointerup" ? 0 : 1 << button,
+    buttons: type === "pointerup" ? 0 : (1 << button),
     clientX: point[0],
     clientY: point[1],
   });

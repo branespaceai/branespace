@@ -46,7 +46,7 @@ def invoke_local_cli_sequential_response_construction(
 ) -> int:
     """Run one explicitly selected response-construction v2 CLI invocation."""
 
-    from branespace.app.cli.commands.computer_executions import (
+    from branespace.app.cli.commands.agentic.computer_executions import (
         _resource_record_payloads,
         _select_current_generation_resource,
     )

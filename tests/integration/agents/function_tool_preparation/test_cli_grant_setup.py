@@ -38,7 +38,7 @@ class TypedProfileGrantCliTests(unittest.TestCase):
             redirect_stdout(out),
             redirect_stderr(err),
             patch(
-                "branespace.app.cli.commands.agent_tool_setup.open_local_computer_execution_controlling_terminal",
+                "branespace.app.cli.commands.agentic.agent_tool_setup.open_local_computer_execution_controlling_terminal",
                 Terminal,
             ),
         ):

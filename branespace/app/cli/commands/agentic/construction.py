@@ -12,7 +12,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, TextIO
 
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     plugin_source_roots_from_args,
     reject_json_constant,
 )

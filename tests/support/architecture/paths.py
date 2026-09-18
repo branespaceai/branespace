@@ -16,7 +16,7 @@ HTTP_FEATURES_ROOT = HTTP_SURFACE_ROOT / "features"
 HTTP_TRANSPORT_ROOT = HTTP_SURFACE_ROOT / "transport"
 
 ADMIN_CLI_PATHS = (
-    PACKAGE_ROOT / "app/cli/commands/administration.py",
+    PACKAGE_ROOT / "app/cli/commands/common/administration.py",
     PACKAGE_ROOT / "app/cli/main/__init__.py",
     PACKAGE_ROOT / "app/cli/presenters/rendering_admin.py",
 )

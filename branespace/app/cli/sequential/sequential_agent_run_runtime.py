@@ -10,7 +10,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from branespace.app.cli.commands.computer_executions import (
+from branespace.app.cli.commands.agentic.computer_executions import (
     _resource_record_payloads,
     _select_current_generation_resource,
 )

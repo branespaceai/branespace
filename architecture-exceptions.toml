@@ -122,14 +122,6 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "package_direct_children"
-path = "branespace/app/cli/commands"
-ceiling = 21
-owner = "ADR-159/ADR-160"
-reason = "Keep controlling-terminal tool setup, noninteractive remembered-consent inspection/revocation, and OAuth ceremonies in focused command adapters over shared application services."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
 path = "tools/web_shell_acceptance_phases"
 ceiling = 32
 owner = "ADR-126/ADR-134/ADR-140"

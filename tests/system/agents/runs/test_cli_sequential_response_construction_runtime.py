@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli.commands import computer_executions as computer_cli
+from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     _SequentialRunLiveSigintControl,

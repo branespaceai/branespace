@@ -108,7 +108,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
             first_source = Path(temp_dir) / "plugins"
             second_source = Path(temp_dir) / "external-plugins"
             with patch(
-                "branespace.app.cli.commands.spatial."
+                "branespace.app.cli.commands.common.spatial."
                 "query_spatial_semantic_neighborhood_from_local_operator",
                 return_value=_ready_result(),
             ) as query_neighborhood:
@@ -154,7 +154,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
 
     def test_neighborhood_rejects_neighbor_limit_before_service_composition(self) -> None:
         with patch(
-            "branespace.app.cli.commands.spatial.query_spatial_semantic_neighborhood_from_local_operator"
+            "branespace.app.cli.commands.common.spatial.query_spatial_semantic_neighborhood_from_local_operator"
         ) as query_neighborhood:
             code, stdout, stderr = self.run_cli(
                 [
@@ -197,7 +197,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
             edges=(),
         )
         with patch(
-            "branespace.app.cli.commands.spatial.query_spatial_semantic_neighborhood_from_local_operator",
+            "branespace.app.cli.commands.common.spatial.query_spatial_semantic_neighborhood_from_local_operator",
             return_value=unavailable,
         ):
             code, stdout, stderr = self.run_cli(["spatial", "neighborhood", FOCUS_SESSION_ID])
@@ -232,7 +232,7 @@ class SpatialSemanticNeighborhoodCliTests(LocalCliTestCase):
             with (
                 self.subTest(state=result.state),
                 patch(
-                    "branespace.app.cli.commands.spatial."
+                    "branespace.app.cli.commands.common.spatial."
                     "query_spatial_semantic_neighborhood_from_local_operator",
                     return_value=result,
                 ),

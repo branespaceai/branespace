@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
-from branespace.app.cli.commands import construction
+from branespace.app.cli.commands.agentic import construction
 from branespace.app.services.construction_flows.exact_subject_operation import (
     EXACT_CONSTRUCTION_SUBJECT_CLI_ACTOR_ID,
     EXACT_CONSTRUCTION_SUBJECT_COMMAND,

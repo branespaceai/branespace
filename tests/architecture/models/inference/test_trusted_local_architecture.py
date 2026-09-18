@@ -222,7 +222,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                     )
 
     def test_model_inference_cli_does_not_accept_raw_payload_or_defaults(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "agents.py"
         source = cli_path.read_text(encoding="utf-8")
         command_start = source.index(
             'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
@@ -371,7 +371,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                     source = source.replace("MODEL_CATALOG", "ACCOUNT_LISTING")
                     source = source.replace("model_catalog", "account_listing")
                     source = source.replace("model catalog", "account listing")
-                if relative == Path("branespace/app/cli/commands/agents.py"):
+                if relative == Path("branespace/app/cli/commands/agentic/agents.py"):
                     source = source.replace(
                         "Perform one bounded provider-account model catalog read.",
                         "Perform one bounded provider-account listing read.",
@@ -448,7 +448,7 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
         self.assertNotIn("ai.branespace.core.local_model_caller", source)
 
     def test_model_commands_still_require_explicit_caller_id(self) -> None:
-        source = (PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py").read_text(
+        source = (PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "agents.py").read_text(
             encoding="utf-8"
         )
         model_start = source.index(
@@ -486,7 +486,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
     def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
         self,
     ) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agents.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "agents.py"
         source = cli_path.read_text(encoding="utf-8")
         authority_start = source.index(
             "model_inference_authority_parser = model_inference_subcommands.add_parser("
@@ -702,7 +702,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                     source = source.replace("MODEL_CATALOG", "ACCOUNT_LISTING")
                     source = source.replace("model_catalog", "account_listing")
                     source = source.replace("model catalog", "account listing")
-                if relative == Path("branespace/app/cli/commands/agents.py"):
+                if relative == Path("branespace/app/cli/commands/agentic/agents.py"):
                     source = source.replace(
                         "Perform one bounded provider-account model catalog read.",
                         "Perform one bounded provider-account listing read.",

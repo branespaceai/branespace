@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.commands.web_shell import _open_browser_url
+from branespace.app.cli.commands.common.web_shell import _open_browser_url
 from branespace.app.cli.main import main, parse_args
 from branespace.app.runtime.web_shell_control import (
     WebShellControlResult,
@@ -53,11 +53,14 @@ class WebShellCliTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control",
                     side_effect=WebShellControlUnavailableError("not running"),
                 ),
-                patch("branespace.app.cli.commands.web_shell.launch_web_shell", side_effect=launch),
-                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
+                patch(
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
+                    side_effect=launch,
+                ),
+                patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
                 contextlib.redirect_stdout(stdout),
                 contextlib.redirect_stderr(stderr),
             ):
@@ -76,11 +79,11 @@ class WebShellCliTests(unittest.TestCase):
             secret_cause = WebShellLaunchError(TRUSTED_URL)
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control",
                     side_effect=WebShellControlUnavailableError("not running"),
                 ),
                 patch(
-                    "branespace.app.cli.commands.web_shell.launch_web_shell",
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
                     side_effect=secret_cause,
                 ),
                 contextlib.redirect_stdout(stdout),
@@ -111,14 +114,14 @@ class WebShellCliTests(unittest.TestCase):
             control.calls = 0
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control",
                     side_effect=control,
                 ) as request_control,
                 patch(
-                    "branespace.app.cli.commands.web_shell.launch_web_shell",
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
                     side_effect=WebShellRuntimeAlreadyActiveError("won race"),
                 ),
-                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
+                patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
             ):
                 result = main(_argv(root))
 
@@ -162,10 +165,10 @@ class WebShellCliTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control",
                     side_effect=control,
                 ) as request_control,
-                patch("branespace.app.cli.commands.web_shell._open_browser_url") as open_url,
+                patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
             ):
                 self.assertEqual(
                     main(
@@ -216,9 +219,9 @@ class WebShellCliTests(unittest.TestCase):
             stderr = io.StringIO()
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control"
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control"
                 ) as request_control,
-                patch("branespace.app.cli.commands.web_shell.launch_web_shell") as launch,
+                patch("branespace.app.cli.commands.common.web_shell.launch_web_shell") as launch,
                 contextlib.redirect_stderr(stderr),
             ):
                 self.assertEqual(main([*_argv(root), "--rebind-origin"]), 1)
@@ -244,14 +247,14 @@ class WebShellCliTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.cli.commands.web_shell.request_installed_runtime_control",
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control",
                     side_effect=control,
                 ),
                 patch(
-                    "branespace.app.cli.commands.web_shell.wait_for_web_shell_runtime_exit"
+                    "branespace.app.cli.commands.common.web_shell.wait_for_web_shell_runtime_exit"
                 ) as wait,
                 patch(
-                    "branespace.app.cli.commands.web_shell.launch_web_shell",
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
                     side_effect=start,
                 ),
             ):
@@ -269,9 +272,9 @@ class WebShellCliTests(unittest.TestCase):
 
     def test_edge_uses_the_named_macos_controller(self) -> None:
         with (
-            patch("branespace.app.cli.commands.web_shell.sys.platform", "darwin"),
+            patch("branespace.app.cli.commands.common.web_shell.sys.platform", "darwin"),
             patch(
-                "branespace.app.cli.commands.web_shell.webbrowser.MacOSXOSAScript",
+                "branespace.app.cli.commands.common.web_shell.webbrowser.MacOSXOSAScript",
                 create=True,
             ) as controller_type,
         ):

@@ -473,7 +473,7 @@ server.shutdown();server.server_close();connection.close()
         module_names = (
             "branespace.app.runtime.oauth_writer_owner",
             "branespace.app.services.authorizations.reconciliation",
-            "branespace.app.cli.commands.oauth_authorizations",
+            "branespace.app.cli.commands.common.oauth_authorizations",
         )
         paths = {name: importlib.import_module(name).__file__ for name in module_names}
         launch = """

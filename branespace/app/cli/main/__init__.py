@@ -6,8 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from branespace import __version__
-from branespace.app.cli.commands import (
-    administration,
+from branespace.app.cli.commands.agentic import (
     agent_sessions,
     agent_tools,
     agents,
@@ -18,14 +17,17 @@ from branespace.app.cli.commands import (
     conversation_parsers,
     conversations,
     memory,
+)
+from branespace.app.cli.commands.agentic.computer_executions import (
+    has_malformed_computer_execution_leaf,
+    is_computer_execution_cli_argv,
+)
+from branespace.app.cli.commands.common import (
+    administration,
     onboarding,
     plugin_registries,
     spatial,
     web_shell,
-)
-from branespace.app.cli.commands.computer_executions import (
-    has_malformed_computer_execution_leaf,
-    is_computer_execution_cli_argv,
 )
 from branespace.app.cli.main import backups, node
 from branespace.app.cli.sequential import sequential_agent_runs
@@ -191,8 +193,8 @@ def build_parser() -> argparse.ArgumentParser:
         run_conversations_main_inspect=conversations.run_conversations_main_inspect,
         run_conversations_main_window=conversations.run_conversations_main_window,
         run_conversations_context_preview=conversations.run_conversations_context_preview,
-        run_conversations_create_text_message=(conversations.run_conversations_create_text_message),
-        run_conversations_append_text_message=(conversations.run_conversations_append_text_message),
+        run_conversations_create_text_message=conversations.run_conversations_create_text_message,
+        run_conversations_append_text_message=conversations.run_conversations_append_text_message,
         run_conversations_append_capability_result_message=(
             conversations.run_conversations_append_capability_result_message
         ),
@@ -224,13 +226,13 @@ def build_parser() -> argparse.ArgumentParser:
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
         add_agent_run_authority_arguments=add_agent_run_authority_arguments,
-        add_memory_aware_agent_run_profile_arguments=(add_memory_aware_agent_run_profile_arguments),
+        add_memory_aware_agent_run_profile_arguments=add_memory_aware_agent_run_profile_arguments,
         add_memory_aware_agent_run_authority_arguments=(
             add_memory_aware_agent_run_authority_arguments
         ),
         run_agent_runs_invoke=agents.run_agent_runs_invoke,
-        run_agent_runs_sequential_invoke=(sequential_agent_runs.run_agent_runs_sequential_invoke),
-        run_agent_runs_sequential_approve=(sequential_agent_runs.run_agent_runs_sequential_approve),
+        run_agent_runs_sequential_invoke=sequential_agent_runs.run_agent_runs_sequential_invoke,
+        run_agent_runs_sequential_approve=sequential_agent_runs.run_agent_runs_sequential_approve,
         run_agent_runs_inspect=sequential_agent_runs.run_agent_runs_inspect,
         run_agent_runs_authority_grant=agents.run_agent_runs_authority_grant,
         run_agent_runs_authority_revoke=agents.run_agent_runs_authority_revoke,
@@ -256,7 +258,7 @@ def build_parser() -> argparse.ArgumentParser:
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
         add_model_embedding_authority_arguments=add_model_embedding_authority_arguments,
         run_model_provider_options_list=agents.run_model_provider_options_list,
-        run_model_provider_account_catalog_list=(agents.run_model_provider_account_catalog_list),
+        run_model_provider_account_catalog_list=agents.run_model_provider_account_catalog_list,
         run_model_inference_invoke=agents.run_model_inference_invoke,
         run_model_inference_authority_grant=agents.run_model_inference_authority_grant,
         run_model_inference_authority_revoke=agents.run_model_inference_authority_revoke,
@@ -268,7 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
         subcommands,
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
-        run_capability_invocations_preflight=(capabilities.run_capability_invocations_preflight),
+        run_capability_invocations_preflight=capabilities.run_capability_invocations_preflight,
         run_capability_invocations_invoke=capabilities.run_capability_invocations_invoke,
         run_capability_invocations_traces=capabilities.run_capability_invocations_traces,
     )

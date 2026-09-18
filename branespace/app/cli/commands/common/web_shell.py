@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.runtime.web_shell_control import (
     WEB_SHELL_CONTROL_BROWSER_TARGETS,
     WebShellControlRequest,

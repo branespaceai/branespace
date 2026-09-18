@@ -10,7 +10,7 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from uuid import uuid4
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.runtime.computer_execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )

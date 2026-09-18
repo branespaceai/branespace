@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli.commands import computer_executions as computer_cli
+from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
 from branespace.app.services.agent_runs.sequential.construction.initial.challenge_presenter import (
     LocalSequentialRunResponseConstructionInitialChallengePresenter,

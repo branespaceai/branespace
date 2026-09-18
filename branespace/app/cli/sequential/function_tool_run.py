@@ -11,7 +11,7 @@ from dataclasses import asdict
 from threading import Event
 from uuid import uuid4
 
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     parse_positive_cli_int,
     plugin_source_roots_from_args,
 )

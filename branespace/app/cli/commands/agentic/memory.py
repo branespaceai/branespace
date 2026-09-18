@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.cli.presenters.rendering_memory import (
     memory_revectorization_cancel_cli_succeeded,
     memory_revectorization_start_cli_succeeded,

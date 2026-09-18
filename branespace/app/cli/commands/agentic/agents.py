@@ -6,11 +6,11 @@ from collections.abc import Callable
 from typing import Any
 
 import branespace.app.services.agent_runs.memory_aware as memory_agent_runs
-from branespace.app.cli.commands import (
+from branespace.app.cli.commands.agentic import (
     model_embedding_presets,
     model_provider_catalog,
 )
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     parse_positive_cli_int,
     plugin_source_roots_from_args,
 )

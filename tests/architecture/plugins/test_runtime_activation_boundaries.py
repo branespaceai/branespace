@@ -553,7 +553,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_cli_does_not_compose_plugin_lifecycle_install_dependencies(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "administration.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "common" / "administration.py"
         forbidden_symbols = (
             "SQLiteEventStore",
             "SQLitePluginLifecycleStore",
@@ -571,7 +571,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_cli_does_not_compose_plugin_lifecycle_change_dependencies(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "administration.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "common" / "administration.py"
         forbidden_symbols = (
             "SQLiteEventStore",
             "SQLitePluginLifecycleStore",
@@ -590,7 +590,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_cli_does_not_compose_plugin_list_dependencies(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "administration.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "common" / "administration.py"
         forbidden_symbols = (
             "discover_source_plugins",
             "PluginLifecycleReadError",
@@ -610,7 +610,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_cli_does_not_compose_plugin_preflight_dependencies(self) -> None:
-        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "administration.py"
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "commands" / "common" / "administration.py"
         forbidden_symbols = (
             "build_activation_preflight_report",
             "discover_activation_manifest_candidates",

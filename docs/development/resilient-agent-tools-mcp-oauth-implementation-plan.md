@@ -7396,7 +7396,7 @@ arguments, results, provider bodies, callback queries, credentials, or hidden
 reasoning.
 
 Expected CLI seams are
-`branespace/app/cli/commands/agent_sessions.py`, a focused connection-
+`../../branespace/app/cli/commands/agentic/agent_sessions.py`, a focused connection-
 authorization command module rather than further growing
 `commands/administration.py`, the sequential preset parsers/runtime under
 `branespace/app/cli/sequential`, and their presenters. CLI code performs no

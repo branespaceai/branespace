@@ -592,7 +592,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         public_output_paths = (
             PACKAGE_ROOT / "app/services/capabilities/invocations/dtos.py",
             PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
-            PACKAGE_ROOT / "app" / "cli" / "commands" / "capabilities.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
             PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_invocations.py",
         )
         trace_public_output_paths = (

@@ -459,8 +459,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         checked_paths = (
             PACKAGE_ROOT / "app" / "services" / "conversations" / "context_model_turns.py",
-            PACKAGE_ROOT / "app" / "cli" / "commands" / "conversation_parsers.py",
-            PACKAGE_ROOT / "app" / "cli" / "commands" / "conversations.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "conversation_parsers.py",
+            PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "conversations.py",
             PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_conversations.py",
         )
         forbidden_terms = (

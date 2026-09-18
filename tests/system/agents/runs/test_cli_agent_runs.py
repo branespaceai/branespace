@@ -353,7 +353,7 @@ class AgentRunCliTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.cli.commands.agents.invoke_agent_run",
+            "branespace.app.cli.commands.agentic.agents.invoke_agent_run",
             return_value=result,
         ) as invoke:
             code, stdout, stderr = self.run_cli(
@@ -412,7 +412,7 @@ class AgentRunCliTests(unittest.TestCase):
                     ),
                 )
                 with patch(
-                    "branespace.app.cli.commands.agents.invoke_agent_run",
+                    "branespace.app.cli.commands.agentic.agents.invoke_agent_run",
                     return_value=result,
                 ):
                     code, stdout, stderr = self.run_cli(
@@ -477,7 +477,7 @@ class AgentRunCliTests(unittest.TestCase):
         source_root = Path("/tmp/agent-run-cli-plugins")
         cases = (
             (
-                "branespace.app.cli.commands.agents.invoke_agent_run",
+                "branespace.app.cli.commands.agentic.agents.invoke_agent_run",
                 self.invoke_args(app_home, source_root),
                 "Agent run invocation failed.\n",
             ),
@@ -487,12 +487,12 @@ class AgentRunCliTests(unittest.TestCase):
                 "Agent run inspection failed.\n",
             ),
             (
-                "branespace.app.cli.commands.agents.grant_agent_run_authority",
+                "branespace.app.cli.commands.agentic.agents.grant_agent_run_authority",
                 self.agent_authority_args("grant", app_home, source_root),
                 "Agent run authority grant failed.\n",
             ),
             (
-                "branespace.app.cli.commands.agents.revoke_agent_run_authority",
+                "branespace.app.cli.commands.agentic.agents.revoke_agent_run_authority",
                 self.agent_authority_args("revoke", app_home, source_root),
                 "Agent run authority revoke failed.\n",
             ),

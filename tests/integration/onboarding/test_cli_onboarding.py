@@ -88,7 +88,7 @@ class OnboardingCliTests(LocalCliTestCase):
         with (
             patch("sys.stdin", stdin),
             patch(
-                "branespace.app.cli.commands.onboarding.apply_onboarding",
+                "branespace.app.cli.commands.common.onboarding.apply_onboarding",
                 return_value=result,
             ) as apply,
         ):
@@ -112,7 +112,7 @@ class OnboardingCliTests(LocalCliTestCase):
         )
         with (
             patch("sys.stdin", stdin),
-            patch("branespace.app.cli.commands.onboarding.apply_onboarding") as apply,
+            patch("branespace.app.cli.commands.common.onboarding.apply_onboarding") as apply,
         ):
             code, stdout, stderr = self.run_cli(_apply_args())
 
@@ -130,7 +130,7 @@ class OnboardingCliTests(LocalCliTestCase):
             restart_required=True,
         )
         with patch(
-            "branespace.app.cli.commands.onboarding.prepare_onboarding_provider",
+            "branespace.app.cli.commands.common.onboarding.prepare_onboarding_provider",
             return_value=result,
         ) as prepare:
             code, stdout, stderr = self.run_cli(
@@ -163,7 +163,7 @@ class OnboardingCliTests(LocalCliTestCase):
             completed_steps=("plugin:ai.branespace.core.models",),
         )
         with patch(
-            "branespace.app.cli.commands.onboarding.apply_onboarding",
+            "branespace.app.cli.commands.common.onboarding.apply_onboarding",
             side_effect=unknown,
         ) as apply:
             code, stdout, stderr = self.run_cli(_apply_args(include_stdin=False))

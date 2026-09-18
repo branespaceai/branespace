@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.cli.commands.capabilities import run_capability_invocations_invoke
+from branespace.app.cli.commands.agentic.capabilities import run_capability_invocations_invoke
 from branespace.app.services.capabilities.invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
@@ -515,11 +515,11 @@ class ConstructionTransformGenericExclusionTests(unittest.TestCase):
             redirect_stdout(stdout),
             redirect_stderr(stderr),
             patch(
-                "branespace.app.cli.commands.capabilities.json.loads",
+                "branespace.app.cli.commands.agentic.capabilities.json.loads",
                 side_effect=AssertionError("payload JSON must not be parsed"),
             ) as parse_payload,
             patch(
-                "branespace.app.cli.commands.capabilities.plugin_source_roots_from_args",
+                "branespace.app.cli.commands.agentic.capabilities.plugin_source_roots_from_args",
                 side_effect=AssertionError("plugin roots must not be inspected"),
             ) as source_roots,
         ):

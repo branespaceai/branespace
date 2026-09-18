@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     parse_positive_cli_int,
     plugin_source_roots_from_args,
 )

@@ -360,7 +360,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         found = status_result(job_state="completed")
         with (
             patch(
-                "branespace.app.cli.commands.memory.get_memory_revectorization_status",
+                "branespace.app.cli.commands.agentic.memory.get_memory_revectorization_status",
                 return_value=found,
             ) as status,
             patch(

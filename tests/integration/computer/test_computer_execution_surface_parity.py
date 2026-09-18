@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.cli.commands import computer_executions as computer_cli
+from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,

@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     parse_positive_cli_int,
     plugin_source_roots_from_args,
 )

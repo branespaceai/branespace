@@ -4,7 +4,7 @@ import asyncio
 import json
 import sys
 
-from branespace.app.cli.commands.administration import plugin_source_roots_from_args
+from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.server.application.main import DEFAULT_SERVER_PORT
 from branespace.app.services.authorizations.commands import (
     connect_from_controlling_terminal,

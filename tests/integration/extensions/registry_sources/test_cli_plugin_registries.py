@@ -57,7 +57,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
     def test_list_is_local_and_marks_the_recommendation_uncontacted(self) -> None:
         with (
             patch(
-                "branespace.app.cli.commands.plugin_registries.list_plugin_registry_sources",
+                "branespace.app.cli.commands.common.plugin_registries.list_plugin_registry_sources",
                 return_value=PluginRegistrySourceListResult(
                     recommended=recommendation(),
                     sources=(),
@@ -66,7 +66,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
                 ),
             ) as list_sources,
             patch(
-                "branespace.app.cli.commands.plugin_registries.probe_plugin_registry_source"
+                "branespace.app.cli.commands.common.plugin_registries.probe_plugin_registry_source"
             ) as probe,
         ):
             code, stdout, stderr = self.run_cli(
@@ -88,7 +88,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         redacted_source = source()
         with (
             patch(
-                "branespace.app.cli.commands.plugin_registries.get_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",
                 return_value=redacted_source,
             ) as get_source,
             patch(
@@ -148,7 +148,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
             acquisition_unavailable_reason=PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON,
         )
         with patch(
-            "branespace.app.cli.commands.plugin_registries.probe_plugin_registry_source",
+            "branespace.app.cli.commands.common.plugin_registries.probe_plugin_registry_source",
             return_value=result,
         ) as probe:
             code, stdout, stderr = self.run_cli(
@@ -172,7 +172,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
     def test_add_supplies_exact_probe_confirmation_and_local_cli_origin(self) -> None:
         with patch(
-            "branespace.app.cli.commands.plugin_registries.create_plugin_registry_source",
+            "branespace.app.cli.commands.common.plugin_registries.create_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=True),
         ) as create_source:
             code, stdout, stderr = self.run_cli(
@@ -218,13 +218,13 @@ class PluginRegistryCliTests(LocalCliTestCase):
         )
         with (
             patch(
-                "branespace.app.cli.commands.plugin_registries.create_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.create_plugin_registry_source",
                 side_effect=PluginRegistrySourceCommandOutcomeUnknown(
                     "transaction outcome is unknown; inspect authoritative state."
                 ),
             ) as ambiguous_create,
             patch(
-                "branespace.app.cli.commands.plugin_registries.list_plugin_registry_sources",
+                "branespace.app.cli.commands.common.plugin_registries.list_plugin_registry_sources",
                 return_value=reconciled_list,
             ) as list_sources,
         ):
@@ -259,7 +259,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
     def test_replace_requires_and_forwards_explicit_enablement(self) -> None:
         with patch(
-            "branespace.app.cli.commands.plugin_registries.replace_plugin_registry_source",
+            "branespace.app.cli.commands.common.plugin_registries.replace_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=False),
         ) as replace_source:
             code, stdout, stderr = self.run_cli(
@@ -290,13 +290,13 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
         with (
             patch(
-                "branespace.app.cli.commands.plugin_registries.replace_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.replace_plugin_registry_source",
                 side_effect=PluginRegistrySourceCommandOutcomeUnknown(
                     "transaction outcome is unknown; inspect authoritative state."
                 ),
             ),
             patch(
-                "branespace.app.cli.commands.plugin_registries.get_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",
                 return_value=source(),
             ) as inspect_source,
         ):
@@ -325,7 +325,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
     def test_delete_supplies_revision_and_local_cli_origin(self) -> None:
         with patch(
-            "branespace.app.cli.commands.plugin_registries.delete_plugin_registry_source",
+            "branespace.app.cli.commands.common.plugin_registries.delete_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=True),
         ) as delete_source:
             code, stdout, stderr = self.run_cli(
@@ -350,13 +350,13 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
         with (
             patch(
-                "branespace.app.cli.commands.plugin_registries.delete_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.delete_plugin_registry_source",
                 side_effect=PluginRegistrySourceCommandOutcomeUnknown(
                     "transaction outcome is unknown; inspect authoritative state."
                 ),
             ) as ambiguous_delete,
             patch(
-                "branespace.app.cli.commands.plugin_registries.get_plugin_registry_source",
+                "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",
                 return_value=source(),
             ) as inspect_source,
         ):
@@ -380,7 +380,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
 
     def test_catalog_is_explicit_browsing_and_enforces_the_page_size_bound(self) -> None:
         with patch(
-            "branespace.app.cli.commands.plugin_registries.list_plugin_registry_catalog",
+            "branespace.app.cli.commands.common.plugin_registries.list_plugin_registry_catalog",
             return_value=catalog_page(),
         ) as catalog:
             code, stdout, stderr = self.run_cli(
@@ -412,7 +412,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         self.assertIn("Browsing only: plugin acquisition and installation", stdout)
 
         with patch(
-            "branespace.app.cli.commands.plugin_registries.list_plugin_registry_catalog"
+            "branespace.app.cli.commands.common.plugin_registries.list_plugin_registry_catalog"
         ) as bounded_catalog:
             bound_code, bound_stdout, bound_stderr = self.run_cli(
                 [

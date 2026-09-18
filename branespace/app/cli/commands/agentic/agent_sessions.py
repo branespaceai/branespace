@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import (
+from branespace.app.cli.commands.common.administration import (
     parse_positive_cli_int,
     plugin_source_roots_from_args,
 )
@@ -334,7 +334,7 @@ def run_watch(args: argparse.Namespace) -> int:
                 last_revision = turn.revision
             if turn.state in {"cancelled", "completed", "failed", "outcome_unknown"}:
                 return 0
-            if timeout_seconds > 0.0 and time.monotonic() - started >= timeout_seconds:
+            if 0.0 < timeout_seconds <= time.monotonic() - started:
                 print(
                     "Agentic session watch timed out; Core work was not cancelled.", file=sys.stderr
                 )

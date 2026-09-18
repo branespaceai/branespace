@@ -6,7 +6,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import parse_positive_cli_int
+from branespace.app.cli.commands.common.administration import parse_positive_cli_int
 from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
 from branespace.app.services.plugin_registry.contracts import (
     REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,

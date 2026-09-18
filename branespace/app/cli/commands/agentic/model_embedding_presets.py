@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from branespace.app.cli.commands.administration import parse_positive_cli_int
+from branespace.app.cli.commands.common.administration import parse_positive_cli_int
 from branespace.app.cli.presenters.rendering_agents import (
     print_model_embedding_target_preset_default_mutation_result,
     print_model_embedding_target_preset_list_result,

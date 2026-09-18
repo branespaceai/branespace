@@ -174,7 +174,7 @@ class AcceptedConstructionOperatorAdrTests(unittest.TestCase):
         self.assertNotIn("ADR-141", adr_125)
 
     def test_dedicated_cli_is_the_only_production_surface(self) -> None:
-        cli_path = PACKAGE_ROOT / "app/cli/commands/construction.py"
+        cli_path = PACKAGE_ROOT / "app/cli/commands/agentic/construction.py"
         operation_path = PACKAGE_ROOT / "app/services/construction_flows/exact_subject_operation.py"
         evidence_path = PACKAGE_ROOT / "app/services/construction_flows/exact_subject_evidence.py"
         cli = cli_path.read_text(encoding="utf-8")
