@@ -60,7 +60,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
     ComputerExecutionResponse,
 )
-from tests.support.computer.execution_resources import (
+from tests.support.computer.resources.execution import (
     HOST_GENERATION_ID,
     RESOURCE_REFERENCE,
     _limits,

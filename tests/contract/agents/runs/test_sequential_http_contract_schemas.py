@@ -66,7 +66,7 @@ from branespace.surfaces.http.features.agent_runs.sequential.schemas import (
     SequentialRunStartResultResponse,
     profile_aware_agent_run_inspection_response,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

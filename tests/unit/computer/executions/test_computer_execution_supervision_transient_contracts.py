@@ -30,7 +30,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
 )
-from tests.support.computer.direct_supervision import (
+from tests.support.computer.supervision.direct import (
     CHALLENGE_ID,
     RESOURCE_REFERENCE,
     _plan,

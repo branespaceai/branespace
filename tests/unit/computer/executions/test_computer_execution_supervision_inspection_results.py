@@ -52,7 +52,7 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_DIRECT_POLICY_SCHEMA_ID,
     COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
-from tests.support.computer.direct_supervision import (
+from tests.support.computer.supervision.direct import (
     CHALLENGE_ID,
     DIGEST_2,
     DIGEST_6,

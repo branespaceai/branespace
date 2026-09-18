@@ -11,15 +11,15 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
 
-from branespace.data_layer.sqlite.authorizations.registration_selections import (
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.connections.oauth_registration_selections import (
     RegistrationSelectionConflict,
     RegistrationSelectionUnavailable,
     SQLiteAuthorizationRegistrationSelectionStore,
 )
-from branespace.data_layer.sqlite.authorizations.registrations import (
+from branespace.data_layer.sqlite.connections.oauth_registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (

@@ -36,7 +36,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     ComputerExecutionOperationState,
     ComputerExecutionSupervisionValidationError,
 )
-from tests.support.computer.direct_supervision import (
+from tests.support.computer.supervision.direct import (
     CHALLENGE_ID,
     DIGEST_2,
     INTENT_EVENT_ID,

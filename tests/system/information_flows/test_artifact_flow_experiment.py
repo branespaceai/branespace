@@ -17,7 +17,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from tests.support.computer.supervisor import _OPERATION_ID, _SupervisorFixture
+from tests.support.computer.supervision.supervisor import _OPERATION_ID, _SupervisorFixture
 from tests.system.information_flows import artifact_publication_experiment as publication_module
 from tests.system.information_flows.artifact_flow_experiment import (
     ARTIFACT_GATE_PROTOCOL_ID,

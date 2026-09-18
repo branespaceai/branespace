@@ -21,7 +21,7 @@ from branespace.app.services.plugin_runtime.scopes import (
 from branespace.kernel.domain.computer.resources.resource_declarations import (
     ComputerResourceDescriptorDeclaration,
 )
-from tests.support.computer.runtime_mounts import (
+from tests.support.computer.resources.mounts import (
     HOST_GENERATION_TWO,
     PLUGIN_ID,
     PROVIDER_ID,

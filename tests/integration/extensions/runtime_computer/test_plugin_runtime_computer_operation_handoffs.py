@@ -18,7 +18,7 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
 from branespace.app.services.plugin_runtime.scopes import (
     PluginRuntimeOperationScope,
 )
-from tests.support.computer.runtime_mounts import (
+from tests.support.computer.resources.mounts import (
     _facet,
     _FakeSupervisorManager,
     _FakeSupervisorProxy,

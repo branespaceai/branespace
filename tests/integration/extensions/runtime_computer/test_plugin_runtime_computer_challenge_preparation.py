@@ -22,7 +22,7 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     computer_resource_physical_lock_id,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from tests.support.computer.runtime_mounts import (
+from tests.support.computer.resources.mounts import (
     HOST_GENERATION_ONE,
     HOST_GENERATION_TWO,
     PLUGIN_ID,

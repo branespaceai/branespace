@@ -4,7 +4,7 @@ import sqlite3
 import unittest
 
 from branespace.data_layer.sqlite.database.manager import load_migrations
-from tests.support.computer.execution_sqlite import _ComputerExecutionSQLiteFixtureMixin
+from tests.support.computer.persistence.sqlite import _ComputerExecutionSQLiteFixtureMixin
 
 
 class SequentialRunComputerReservationMigrationTests(

@@ -11,12 +11,12 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.authorizations.registrations import (
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.connections.oauth_registrations import (
     RegistrationPersistenceUnavailable,
     RegistrationPublicationConflict,
     SQLiteAuthorizationRegistrationStore,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,

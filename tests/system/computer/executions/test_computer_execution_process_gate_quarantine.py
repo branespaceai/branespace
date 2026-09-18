@@ -11,7 +11,7 @@ from branespace.app.services.computer_executions.process_gates import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
-from tests.support.computer.process_gates import (
+from tests.support.computer.supervision.gates import (
     _PHYSICAL_LOCK_A,
     _PHYSICAL_LOCK_B,
     _acquire_physical,

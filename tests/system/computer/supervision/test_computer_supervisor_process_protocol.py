@@ -18,14 +18,14 @@ from branespace.app.runtime.computer_supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
 )
-from tests.support.computer.supervisor import (
+from tests.support.computer.supervision.lifecycle import (
+    _wait_for_exact_custody_terminal,
+)
+from tests.support.computer.supervision.supervisor import (
     _OPERATION_ID,
     _declaration,
     _request,
     _SupervisorFixture,
-)
-from tests.support.computer.supervisor_lifecycle import (
-    _wait_for_exact_custody_terminal,
 )
 
 

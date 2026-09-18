@@ -60,7 +60,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     validate_sequential_run_challenge_prepare_result,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

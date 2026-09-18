@@ -48,7 +48,7 @@ from branespace.kernel.domain.agents.sequential_contracts import (
 from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _DIGEST = "sha256:" + ("a" * 64)
 _OTHER_DIGEST = "sha256:" + ("b" * 64)

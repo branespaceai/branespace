@@ -14,10 +14,10 @@ from unittest.mock import patch
 import branespace.app.runtime.computer_supervisor as supervisor_module
 import branespace.app.runtime.computer_supervisor_proxy as _proxy
 from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
-from tests.support.computer.supervisor import _SupervisorFixture
-from tests.support.computer.supervisor_lifecycle import (
+from tests.support.computer.supervision.lifecycle import (
     ComputerProviderSupervisorUnavailableError,
 )
+from tests.support.computer.supervision.supervisor import _SupervisorFixture
 
 
 class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):

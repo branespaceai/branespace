@@ -62,7 +62,7 @@ from tests.integration.agents.runs.sequential.http.test_challenge_custody import
     _safe_close,
     _start_preflight_and_reservation,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
 
 _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS + 0.75

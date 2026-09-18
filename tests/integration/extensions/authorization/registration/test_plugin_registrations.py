@@ -26,7 +26,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
-from branespace.data_layer.sqlite.authorizations.registrations import (
+from branespace.data_layer.sqlite.connections.oauth_registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

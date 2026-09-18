@@ -29,7 +29,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
     derive_computer_selection_id,
 )
-from tests.support.computer.runtime_mounts import (
+from tests.support.computer.resources.mounts import (
     ARTIFACT_REVISION,
     HOST_GENERATION_ONE,
     HOST_GENERATION_TWO,

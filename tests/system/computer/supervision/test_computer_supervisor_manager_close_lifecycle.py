@@ -10,14 +10,14 @@ from unittest.mock import patch
 import branespace.app.runtime.computer_supervisor as supervisor_module
 import branespace.app.runtime.computer_supervisor_proxy as _proxy
 from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
-from tests.support.computer.supervisor import _SupervisorFixture
-from tests.support.computer.supervisor_lifecycle import (
+from tests.support.computer.supervision.lifecycle import (
     _REAL_THREAD_EVENT,
     _THREAD_TIMEOUT_SECONDS,
     _capture_call,
     _require_clean_thread_outcome,
     _require_unavailable_outcome,
 )
+from tests.support.computer.supervision.supervisor import _SupervisorFixture
 
 
 class _ObservedCloseCycleEvent:

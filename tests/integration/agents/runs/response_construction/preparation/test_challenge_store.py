@@ -51,7 +51,7 @@ from branespace.kernel.ports.sequential_run_challenges import (
     SequentialRunChallengePersistenceError,
     SequentialRunChallengePreparationState,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     _prepared_challenge as _prepared_direct_challenge,
 )
 

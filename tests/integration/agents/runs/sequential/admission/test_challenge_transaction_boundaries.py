@@ -26,7 +26,7 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
     _ISSUED,
     _prepared_fixture,
 )
-from tests.support.computer.execution_persistence import _CloseFailingConnection
+from tests.support.computer.persistence.execution import _CloseFailingConnection
 
 
 class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):

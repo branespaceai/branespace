@@ -18,7 +18,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
 )
-from tests.support.computer.direct_supervision import (
+from tests.support.computer.supervision.direct import (
     AUTHORITY_ID,
     EXPIRES_AT,
     ISSUED_AT,

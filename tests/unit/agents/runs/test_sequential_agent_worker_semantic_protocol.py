@@ -39,7 +39,7 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 
 class SequentialAgentWorkerSemanticProtocolTests(unittest.TestCase):

@@ -21,15 +21,15 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     ComputerExecutionRequest,
 )
-from tests.support.computer.supervisor import (
+from tests.support.computer.supervision.lifecycle import (
+    _exact_custody,
+    _wait_for_exact_custody_terminal,
+)
+from tests.support.computer.supervision.supervisor import (
     _OPERATION_ID,
     _PROVIDER_ID,
     _request,
     _SupervisorFixture,
-)
-from tests.support.computer.supervisor_lifecycle import (
-    _exact_custody,
-    _wait_for_exact_custody_terminal,
 )
 
 

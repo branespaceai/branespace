@@ -61,7 +61,7 @@ from branespace.surfaces.http.features.agent_runs.sequential.schema_primitives i
     MAX_HTTP_PREPARE_START_BODY_BYTES,
     MAX_PREPARE_REQUEST_BYTES,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
 
 BASE = "/api/v1/agent-runs"

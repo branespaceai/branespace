@@ -79,12 +79,12 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _initialize,
     _initialized_home,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,
     _ComputerExecutionSQLiteFixtureMixin,
     _prepared_challenge,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     _uuid as _computer_uuid,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT

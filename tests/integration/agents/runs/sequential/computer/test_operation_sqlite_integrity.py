@@ -63,7 +63,7 @@ from tests.integration.agents.runs.sequential.computer.test_operation_sqlite_pro
     _request,
     _SequentialRunComputerOperationSQLiteFixture,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,
     _prepared_challenge,
     _uuid,

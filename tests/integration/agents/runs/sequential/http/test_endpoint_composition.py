@@ -71,7 +71,7 @@ from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     SequentialComputerOperationApprovalQueryState,
     SequentialRunChallengePreparationState,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _AUTHORITY_SCOPE = "app_home:/private/tmp/brane"
 _SHELL_ORIGIN = "http://127.0.0.1:8766"

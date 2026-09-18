@@ -122,7 +122,7 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _initialize,
 )
 from tests.support.agents.sequential_worker import stage_sequential_worker_recipe
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 
 class SequentialAgentTerminalizationTests(unittest.TestCase):

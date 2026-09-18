@@ -30,7 +30,7 @@ from branespace.app.runtime.agent_run_worker_semantic_protocol import (
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.support.agents.sequential_worker import stage_sequential_worker_recipe
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 RUN_ID = "00000000-0000-4000-8000-000000000021"
 SESSION_ID = "00000000-0000-4000-8000-000000000022"

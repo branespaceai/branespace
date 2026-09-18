@@ -88,7 +88,7 @@ from tests.support.agents.sequential_runtime import (
     AGENT_VERSION,
     COMPUTER_PLUGIN_ID,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     _PROVENANCE_BY_CHALLENGE_ID,
     _prepared_challenge,
 )

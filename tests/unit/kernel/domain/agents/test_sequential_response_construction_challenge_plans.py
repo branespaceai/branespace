@@ -38,7 +38,7 @@ from branespace.kernel.domain.agents.sequential_run_challenge_primitives import 
     SequentialRunChallengeValidationError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

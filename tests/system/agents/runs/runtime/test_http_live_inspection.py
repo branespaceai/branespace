@@ -77,7 +77,7 @@ from tests.support.agents.sequential_runtime import (
     AGENT_PROVIDER_ID,
     sequential_runtime_fixture,
 )
-from tests.support.computer.runtime_mounts import _patched_host_facts
+from tests.support.computer.resources.mounts import _patched_host_facts
 from tests.support.models import provider_options as model_fixtures
 
 _MODEL_SENTINEL = "LIVE_MODEL_CONTENT_MUST_STAY_TRANSIENT"

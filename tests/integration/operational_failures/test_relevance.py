@@ -47,8 +47,8 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
-from tests.integration.relevance import test_host_projection_maintenance_service as fixtures
-from tests.integration.relevance._host_projection_fixtures import metadata
+from tests.integration.relevance.maintenance import test_service as fixtures
+from tests.integration.relevance.maintenance._fixtures import metadata
 
 
 class RelevanceOperationalFailureTests(TestCase):

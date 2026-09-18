@@ -16,7 +16,7 @@ from branespace.app.runtime import computer_supervisor_worker as worker_module
 from branespace.app.runtime.computer_supervisor import (
     ComputerProviderSupervisorManager,
 )
-from tests.support.computer.supervisor import _SupervisorFixture
+from tests.support.computer.supervision.supervisor import _SupervisorFixture
 
 _FORK_RESULT_SECONDS = 3.0
 _PARENT_LOSS_STATUS = 72

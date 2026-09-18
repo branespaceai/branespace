@@ -1,6 +1,6 @@
 schema_version = 2
 test_count = 9998
-test_id_sha256 = "922424ced214fa07eed47ff3ec1fe5f8987fefa91352e4cf1526f6e27b84b2b6"
+test_id_sha256 = "5e8f190e1a73255132b1f34793d66a92b65958b2997a6512b0e90f61da7e95d1"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -21,7 +21,7 @@ test_id_sha256 = "78b31c0fe6014b73b33dd666bc90e9d102006eb16a5177dd708a2436e091bf
 
 [lanes.integration]
 test_count = 5612
-test_id_sha256 = "231aeacb5920f357703e9958c49720afb1b14ba16efb44ef9026c84fb43e215b"
+test_id_sha256 = "eba6338a7725e52b336310eaead792914149d235d6108b2937f3563ed9144557"
 
 [lanes.system]
 test_count = 760
@@ -29,7 +29,7 @@ test_id_sha256 = "7daddd0d4e0330863bf137870cf451329141608b133a87423326ed94f2d1a8
 
 [lanes.extended]
 test_count = 6372
-test_id_sha256 = "3686661a8a7fc824060d3e8f942230b4729ea82b7a435259a174a46c74adef30"
+test_id_sha256 = "cc698c2d9dadb32081019cc36710c6b25e1d6acac1fd8efccd94bfea670d5337"
 
 [lanes.live]
 test_count = 1
@@ -424,23 +424,23 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.capabilities.invocations.test_http_capability_invocation_traces" = "integration"
 "tests.integration.capabilities.invocations.test_http_capability_invocations" = "integration"
 "tests.integration.capabilities.routing.test_capability_route_inspection" = "integration"
-"tests.integration.computer.test_cli_computer_executions" = "integration"
-"tests.integration.computer.test_computer_challenge_persistence" = "integration"
-"tests.integration.computer.test_computer_execution_persistence" = "integration"
-"tests.integration.computer.test_computer_execution_persistence_reservations" = "integration"
-"tests.integration.computer.test_computer_execution_presenter_orchestration" = "integration"
-"tests.integration.computer.test_computer_execution_presenter_packets" = "integration"
-"tests.integration.computer.test_computer_execution_presenter_persistence" = "integration"
-"tests.integration.computer.test_computer_execution_service_admission" = "integration"
-"tests.integration.computer.test_computer_execution_service_gate_recovery" = "integration"
-"tests.integration.computer.test_computer_execution_service_lifecycle" = "integration"
-"tests.integration.computer.test_computer_execution_service_preparation" = "integration"
-"tests.integration.computer.test_computer_execution_service_queries" = "integration"
-"tests.integration.computer.test_computer_execution_sqlite_challenges" = "integration"
-"tests.integration.computer.test_computer_execution_sqlite_projections" = "integration"
-"tests.integration.computer.test_computer_execution_sqlite_quarantine" = "integration"
-"tests.integration.computer.test_computer_execution_surface_parity" = "integration"
-"tests.integration.computer.test_http_computer_executions" = "integration"
+"tests.integration.computer.persistence.test_challenges" = "integration"
+"tests.integration.computer.persistence.test_reservations" = "integration"
+"tests.integration.computer.persistence.test_service" = "integration"
+"tests.integration.computer.persistence.test_sqlite_challenges" = "integration"
+"tests.integration.computer.persistence.test_sqlite_projections" = "integration"
+"tests.integration.computer.persistence.test_sqlite_quarantine" = "integration"
+"tests.integration.computer.service.test_admission" = "integration"
+"tests.integration.computer.service.test_gate_recovery" = "integration"
+"tests.integration.computer.service.test_lifecycle" = "integration"
+"tests.integration.computer.service.test_preparation" = "integration"
+"tests.integration.computer.service.test_queries" = "integration"
+"tests.integration.computer.surfaces.test_cli" = "integration"
+"tests.integration.computer.surfaces.test_http" = "integration"
+"tests.integration.computer.surfaces.test_parity" = "integration"
+"tests.integration.computer.surfaces.test_presenter_orchestration" = "integration"
+"tests.integration.computer.surfaces.test_presenter_packets" = "integration"
+"tests.integration.computer.surfaces.test_presenter_persistence" = "integration"
 "tests.integration.connections.test_cli_connections_and_secrets" = "integration"
 "tests.integration.connections.test_connection_commands" = "integration"
 "tests.integration.connections.test_connection_lifecycle_service" = "integration"
@@ -727,22 +727,22 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.operational_failures.test_tool_uncertainty" = "integration"
 "tests.integration.plugin_views.test_http_plugin_views" = "integration"
 "tests.integration.plugin_views.test_plugin_view_catalog" = "integration"
-"tests.integration.relevance.test_contextual_feedback" = "integration"
-"tests.integration.relevance.test_host_projection_coordination_sqlite" = "integration"
-"tests.integration.relevance.test_host_projection_generation_currentness" = "integration"
-"tests.integration.relevance.test_host_projection_maintenance_authorization" = "integration"
-"tests.integration.relevance.test_host_projection_maintenance_service" = "integration"
-"tests.integration.relevance.test_host_projection_migration" = "integration"
-"tests.integration.relevance.test_http_relevance_federation" = "integration"
-"tests.integration.relevance.test_http_relevance_federation_integrity" = "integration"
-"tests.integration.relevance.test_indexing_attention_http" = "integration"
-"tests.integration.relevance.test_maintenance_authorization_ceremony" = "integration"
-"tests.integration.relevance.test_message_relevance_source" = "integration"
-"tests.integration.relevance.test_message_relevance_workflow" = "integration"
-"tests.integration.relevance.test_relevance_authorization_ceremony" = "integration"
-"tests.integration.relevance.test_relevance_provider_database" = "integration"
-"tests.integration.relevance.test_relevance_query_operations_sqlite" = "integration"
-"tests.integration.relevance.test_server_production_relevance_composition" = "integration"
+"tests.integration.relevance.context.test_feedback" = "integration"
+"tests.integration.relevance.context.test_message_source" = "integration"
+"tests.integration.relevance.context.test_message_workflow" = "integration"
+"tests.integration.relevance.federation.test_authorization_ceremony" = "integration"
+"tests.integration.relevance.federation.test_http" = "integration"
+"tests.integration.relevance.federation.test_integrity" = "integration"
+"tests.integration.relevance.federation.test_query_operations_sqlite" = "integration"
+"tests.integration.relevance.maintenance.test_authorization" = "integration"
+"tests.integration.relevance.maintenance.test_authorization_ceremony" = "integration"
+"tests.integration.relevance.maintenance.test_coordination_sqlite" = "integration"
+"tests.integration.relevance.maintenance.test_generation_currentness" = "integration"
+"tests.integration.relevance.maintenance.test_indexing_attention_http" = "integration"
+"tests.integration.relevance.maintenance.test_migration" = "integration"
+"tests.integration.relevance.maintenance.test_service" = "integration"
+"tests.integration.relevance.runtime.test_provider_database" = "integration"
+"tests.integration.relevance.runtime.test_server_composition" = "integration"
 "tests.integration.spatial.test_cli_spatial_semantic_neighborhoods" = "integration"
 "tests.integration.spatial.test_disposable_spatial_semantic_neighborhood_rehearsal" = "integration"
 "tests.integration.spatial.test_http_spatial_semantic_neighborhood_pages" = "integration"

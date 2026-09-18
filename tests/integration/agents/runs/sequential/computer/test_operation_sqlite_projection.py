@@ -89,7 +89,7 @@ from branespace.kernel.ports.computer_executions import (
 from tests.support.agents.sequential_operation_inspection import (
     assert_private_operation_inspection,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,
     _ComputerExecutionSQLiteFixtureMixin,
     _prepared_challenge,

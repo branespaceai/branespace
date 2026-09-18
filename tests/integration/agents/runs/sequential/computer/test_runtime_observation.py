@@ -55,7 +55,7 @@ from tests.support.agents.sequential_runtime import (
     COMPUTER_PLUGIN_ID,
     _write_computer_plugin,
 )
-from tests.support.computer.runtime_mounts import _FakeSupervisorManager, _host_facts
+from tests.support.computer.resources.mounts import _FakeSupervisorManager, _host_facts
 from tests.support.memory.operation_plan_dependencies import (
     _build_dependency_fixture,
     _retention_dependency,

@@ -39,7 +39,7 @@ from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     SequentialRunMemoryBoundOptionProjection,
     SequentialRunModelOptionProjection,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/agent-runs/sequential/composition-options"

@@ -18,7 +18,7 @@ from branespace.app.runtime.computer_supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
 )
-from tests.support.computer.supervisor import (
+from tests.support.computer.supervision.supervisor import (
     _OPERATION_ID,
     _request,
     _SupervisorFixture,

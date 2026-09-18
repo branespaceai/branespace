@@ -12,7 +12,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import 
 )
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
 from branespace.data_layer.sqlite.authorizations.publications import BINDING_PUBLISHED
-from branespace.data_layer.sqlite.authorizations.registration_selections import (
+from branespace.data_layer.sqlite.connections.oauth_registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row

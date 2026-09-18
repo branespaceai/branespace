@@ -75,7 +75,7 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _prepared_fixture,
 )
-from tests.support.computer.resource_descriptors import _declaration, _descriptor
+from tests.support.computer.resources.descriptors import _declaration, _descriptor
 
 _APPROVED_AT = "2026-08-01T12:00:01Z"
 _CONSUMED_AT = "2026-08-01T12:00:02Z"

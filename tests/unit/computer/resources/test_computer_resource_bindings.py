@@ -41,14 +41,14 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
-from tests.support.computer.resource_bindings import (
+from tests.support.computer.resources.bindings import (
     _HOST_GENERATION_ID,
     _OTHER_RESOURCE_REFERENCE,
     _binding,
     _mounted_resource,
     _windows_declaration,
 )
-from tests.support.computer.resource_descriptors import (
+from tests.support.computer.resources.descriptors import (
     _ARTIFACT_REVISION,
     _MANIFEST_DIGEST,
     _RESOURCE_REFERENCE,

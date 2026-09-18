@@ -47,7 +47,7 @@ from branespace.kernel.ports.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalCompareAndSetError,
     SequentialComputerOperationApprovalPersistenceError,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,
     _ComputerExecutionSQLiteFixtureMixin,
     _prepared_challenge,

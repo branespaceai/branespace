@@ -80,10 +80,10 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _computer_profile,
     _initialized_home,
 )
-from tests.support.computer.execution_sqlite import (
+from tests.support.computer.persistence.sqlite import (
     _prepared_challenge as _prepared_direct_challenge,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _GOAL = "PRIVATE_GOAL_SENTINEL_7c9f4b"

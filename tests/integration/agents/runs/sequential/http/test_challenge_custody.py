@@ -86,7 +86,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from tests.support.agents.sequential_http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.command_idempotency import initialize_home
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"

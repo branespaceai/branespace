@@ -20,7 +20,7 @@ from branespace.kernel.domain.computer.resources.resource_declarations import (
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
 )
-from tests.support.computer.runtime_mounts import (
+from tests.support.computer.resources.mounts import (
     _declaration,
     _facet,
     _FakeSupervisorManager,

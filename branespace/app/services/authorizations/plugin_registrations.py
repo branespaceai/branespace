@@ -9,7 +9,7 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.data_layer.sqlite.authorizations.registrations import (
+from branespace.data_layer.sqlite.connections.oauth_registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore

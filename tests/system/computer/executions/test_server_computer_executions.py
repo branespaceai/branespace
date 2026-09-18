@@ -55,8 +55,8 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.surfaces.http.features.computer_executions.contracts import (
     ComputerExecutionPreparationState,
 )
-from tests.support.computer.direct_http import _prepare_result
-from tests.support.computer.process_gates import _PHYSICAL_LOCK_A, _operation_id
+from tests.support.computer.supervision.gates import _PHYSICAL_LOCK_A, _operation_id
+from tests.support.computer.surfaces.http import _prepare_result
 
 _AUTHORITY_SCOPE = "bearer:computer-execution-server-fixture"
 _IDEMPOTENCY_KEY = "computer-execution-server-request"

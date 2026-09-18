@@ -11,13 +11,17 @@ import branespace.app.runtime.computer_supervisor as supervisor_module
 import branespace.app.runtime.computer_supervisor_protocol as _protocol
 import branespace.app.runtime.computer_supervisor_proxy as _proxy
 from branespace.app.runtime.computer_supervisor import ComputerProviderSupervisorManager
-from tests.support.computer.supervisor import _OPERATION_ID, _request, _SupervisorFixture
-from tests.support.computer.supervisor_lifecycle import (
+from tests.support.computer.supervision.lifecycle import (
     _THREAD_TIMEOUT_SECONDS,
     ComputerProviderSupervisorOutcomeUnknownError,
     ComputerProviderSupervisorUnavailableError,
     _capture_call,
     _require_clean_thread_outcome,
+)
+from tests.support.computer.supervision.supervisor import (
+    _OPERATION_ID,
+    _request,
+    _SupervisorFixture,
 )
 
 

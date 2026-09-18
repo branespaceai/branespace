@@ -58,7 +58,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/integration/relevance/test_host_projection_generation_currentness.py"
+path = "tests/integration/relevance/maintenance/test_generation_currentness.py"
 ceiling = 1183
 owner = "ADR-156/ADR-157/ADR-161"
 reason = "Keep host-projection generation fencing, source-change invalidation, maintenance admission, failure recovery, and restart currentness in one relevance integration matrix while the authority-affine projection protocol stabilizes."
@@ -190,14 +190,6 @@ path = "tests/integration/extensions/lifecycle/test_http_plugins.py"
 ceiling = 1024
 owner = "ADR-016/ADR-040/ADR-164"
 reason = "Keep the exact lifecycle and runtime-inspection HTTP conformance matrix, including the mounted Core-generation witness, together pending fixture extraction."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/integration/computer"
-ceiling = 17
-owner = "ADR-123"
-reason = "Keep the delegated-computer shared-reservation persistence proof separate from direct challenge, execution, presentation, and supervision integration suites."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -727,14 +719,6 @@ path = "branespace/kernel/services"
 ceiling = 17
 owner = "ADR-156/ADR-161/ADR-166"
 reason = "Keep generic assessment event admission separate from provider relevance and storage adapters; messages and domain records are concrete consumers."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/integration/relevance"
-ceiling = 17
-owner = "ADR-156/ADR-161/ADR-166"
-reason = "Keep feedback transactions, immutable message-source changes and paged whole-focus workflow proofs separate from provider routing and maintenance fixtures."
 review_by = 2026-10-31
 
 [[exceptions]]

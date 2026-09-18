@@ -118,7 +118,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding as _disabled_binding,
 )
-from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
     _TOKEN,
