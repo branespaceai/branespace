@@ -171,7 +171,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/data_layer/sqlite"
-ceiling = 34
+ceiling = 32
 owner = "ADR-140/ADR-143/ADR-150/ADR-156/ADR-160/ADR-161/ADR-162/ADR-166/ADR-167"
 reason = "Keep bounded spatial candidates, irreversible archived-session deletion custody, canonical domain records, relevance query operations, host-local projection coordination, event-backed browser-binding state, and canonical external-authorization registration slots as explicit SQLite adapters rather than widening durable Agent Session or generic message stores. Generic contextual assessment projections and idempotency receipts use their own persistence adapter. Owner approved the bounded ADR-167 operational-status integration budget on 2026-09-18; no global limit change."
 review_by = 2026-10-31

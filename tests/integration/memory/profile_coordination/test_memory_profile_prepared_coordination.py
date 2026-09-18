@@ -66,7 +66,7 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             disable_plugin,
             enable_plugin,
         )
-        from branespace.data_layer.sqlite import profile_preparation_changes as changes
+        from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
         from tests.support.memory.operation_plans import _total_calls
 

@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 9994
-test_id_sha256 = "87f4b93c279926bf30286e7284a3b044ce39ea7946e4e8909be0d2b7872bee76"
+test_count = 9995
+test_id_sha256 = "c65abc278b98c8d986308e5422c4a27a4ca7823522985244056747dbebe76719"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2213
-test_id_sha256 = "50b958c30497062ce428083be809efc09fc6fa870974d0cc33b21259a91ad720"
+test_count = 2214
+test_id_sha256 = "3f8efd189dba83684a60f4c798b5b660270be8a66abdc5e0e0c7bb08c01122ab"
 
 [lanes.contract]
 test_count = 916
@@ -16,8 +16,8 @@ test_count = 492
 test_id_sha256 = "f4f0469817da8be3233a0f7ce07fb7bd64619f6cda305c96da754fc68926f56c"
 
 [lanes.fast]
-test_count = 3621
-test_id_sha256 = "79d33aeafa39bba17f230375a0f3ed9c007d7515d9f30a6e355fbd94e6fb0ce9"
+test_count = 3622
+test_id_sha256 = "3174f08f47a563836f64c655db9637dd8da24cf5f75032dbe7d0e8a0ecb419a3"
 
 [lanes.integration]
 test_count = 5612
@@ -953,10 +953,10 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.services.plugin_runtime.test_relevance_projection_planner_facets" = "unit"
 "tests.unit.app.services.plugin_runtime.test_relevance_projection_worker_facets" = "unit"
 "tests.unit.app.services.plugin_runtime.test_relevance_provider_facets" = "unit"
-"tests.unit.app.services.relevance.host_projection.test_planner_protocol" = "unit"
 "tests.unit.app.services.relevance.test_authority_local_readiness" = "unit"
 "tests.unit.app.services.relevance.test_coordinator" = "unit"
 "tests.unit.app.services.relevance.test_federation" = "unit"
+"tests.unit.app.services.relevance.test_host_projection_planner_protocol" = "unit"
 "tests.unit.app.services.relevance.test_invocations" = "unit"
 "tests.unit.app.services.relevance.test_maintenance_worker" = "unit"
 "tests.unit.app.services.relevance.test_materialization" = "unit"

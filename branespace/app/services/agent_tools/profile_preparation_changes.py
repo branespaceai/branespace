@@ -11,7 +11,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.profile_preparation_changes import (
+from branespace.data_layer.sqlite.events.profile_preparation_changes import (
     ProfilePreparationChangeCursor,
     ProfilePreparationChangeReader,
     ProfilePreparationChanges,

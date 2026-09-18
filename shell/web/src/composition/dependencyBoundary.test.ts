@@ -39,7 +39,7 @@ describe("production composition dependency boundary", () => {
     const productionFiles = parsed.fileNames.filter(
       (file) => file.startsWith(sourceRoot) && !isTestSource(file),
     );
-    expect(productionFiles).toContain(resolve(sourceRoot, "main.tsx"));
+    expect(productionFiles).toContain(resolve(sourceRoot, "bootstrap/main.tsx"));
     const violations: string[] = [];
     for (const file of productionFiles) {
       const source = ts.sys.readFile(file);

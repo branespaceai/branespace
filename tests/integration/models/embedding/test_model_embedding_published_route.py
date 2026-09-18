@@ -32,12 +32,12 @@ from branespace.app.services.plugin_runtime.mounted_currentness import (
     _require_mounted_runtime_current,
 )
 from branespace.app.services.plugin_runtime.publication_metadata import RuntimePublicationMetadata
-from branespace.data_layer.sqlite import profile_preparation_changes as changes
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
 )
+from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
 from branespace.data_layer.sqlite.events import store as event_store
 from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

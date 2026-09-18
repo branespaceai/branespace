@@ -11,7 +11,7 @@ const PRODUCT_SHELL = css("product-shell.css");
 const THEMES = css("themes.css");
 const UI_PRIMITIVES = css("ui-primitives.css");
 const VITE_CONFIG = source("vite.config.ts");
-const PRODUCTION_SERVER = source("server.mjs");
+const PRODUCTION_SERVER = source("serving/server.mjs");
 
 describe("System settings semantic theme contract", () => {
   test("keeps bundled fonts compatible with the strict production Shell CSP", () => {

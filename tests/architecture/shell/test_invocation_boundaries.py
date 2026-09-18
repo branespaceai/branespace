@@ -47,7 +47,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "bootstrap/trustedShellBootstrap.ts",
         )
-        main_source = shell_web_required_source(sources, "main.tsx")
+        main_source = shell_web_required_source(sources, "bootstrap/main.tsx")
         bridge_source = shell_web_required_source(
             sources,
             "bridge/authority/shellAuthorityClient.ts",
@@ -89,7 +89,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("commandHandoff === presenterHandoff", launch_source)
         self.assertLess(
             main_source.index("captureAndScrubLaunchFragment("),
-            main_source.index('import("./bootstrap/startShell")'),
+            main_source.index('import("./startShell")'),
         )
         self.assertLess(
             bootstrap_source.index("await redeemShellAuthorityHandoff("),

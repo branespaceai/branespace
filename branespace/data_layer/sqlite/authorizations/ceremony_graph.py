@@ -7,8 +7,8 @@ from collections import defaultdict
 from json import dumps
 from uuid import UUID, uuid5
 
-from branespace.data_layer.sqlite._dependency_memo import _ReplayReader
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore, brane_from_row
+from branespace.data_layer.sqlite.database._dependency_memo import _ReplayReader
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore, relation_from_rows
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (

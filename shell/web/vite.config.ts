@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { defineConfig, loadEnv, type ViteDevServer } from "vite";
 import solid from "vite-plugin-solid";
-import { validateDevelopmentShellProxy } from "./devShellProxy";
+import { validateDevelopmentShellProxy } from "./serving/devShellProxy";
 
 const PLUGIN_VIEW_HOST_PATH = "/plugin-view-host.html";
 const PLUGIN_VIEW_HOST_BYTES = readFileSync(

@@ -140,8 +140,13 @@ def main():
             continue
         if label == "Web Shell server":
             # Other tools also run files named server.mjs from a project cwd.
+            # Also recognize a process started before the source relocation.
+            shell_server_paths = {
+                root / "shell/web/server.mjs",
+                root / "shell/web/serving/server.mjs",
+            }
             words = shlex.split(initial[pid]["args"])
-            if not any((Path(cwd) / word).resolve() == root / "shell/web/server.mjs"
+            if not any((Path(cwd) / word).resolve() in shell_server_paths
                        for word in words[1:] if word.endswith("server.mjs")):
                 continue
         services[pid] = label

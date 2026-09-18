@@ -49,7 +49,7 @@ describe("Vite browser-binding proxy boundary", () => {
       });
       const backendPort = (backend.address() as { port: number }).port;
       vite = await createViteServer({
-        configFile: fileURLToPath(new URL("./vite.config.ts", import.meta.url)),
+        configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
         cacheDir,
         logLevel: "silent",
         server: {

@@ -610,7 +610,7 @@ class CatalogReadMemoTests(unittest.TestCase):
             self.assertEqual(calls, [])
 
     def test_batch_column_schema_changes_reconstruct_and_capture_limit_falls_back(self):
-        from branespace.data_layer.sqlite._dependency_memo import _DependencyMemo
+        from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 
         expected = self.reserve()
         original = SQLiteCatalogOperationStore._replay_lineage

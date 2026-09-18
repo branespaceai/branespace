@@ -1,4 +1,4 @@
-import { captureAndScrubLaunchFragment } from "./bootstrap/launchFragment";
+import { captureAndScrubLaunchFragment } from "./launchFragment";
 
 const launch = captureAndScrubLaunchFragment(
   window.location,
@@ -38,4 +38,4 @@ if (root instanceof HTMLElement) {
   root.replaceChildren(shellRoot);
 }
 
-void import("./bootstrap/startShell").then(({ startShell }) => startShell(launch));
+void import("./startShell").then(({ startShell }) => startShell(launch));

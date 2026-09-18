@@ -122,6 +122,27 @@ class StopDevServicesTests(unittest.TestCase):
         self.assertNotIn("Stopping", stopped.stdout)
         self.assertIsNone(process.poll())
 
+    @unittest.skipUnless(shutil.which("node"), "requires Node for the Shell server regression")
+    def test_current_and_previous_shell_server_paths_are_identified_and_stopped(self):
+        for relative in ("shell/web/serving/server.mjs", "shell/web/server.mjs"):
+            with self.subTest(path=relative):
+                server = self.root / relative
+                server.parent.mkdir(parents=True, exist_ok=True)
+                server.write_text(
+                    "import net from 'node:net';\n"
+                    "const s = net.createServer();\n"
+                    "s.listen(0, '127.0.0.1', () => console.log(JSON.stringify({port:s.address().port})));\n"
+                )
+                process, ready = self.start([shutil.which("node"), str(server)])
+                preview = self.run_stop(ready["port"], "--dry-run")
+                self.assertEqual(preview.returncode, 0, preview.stderr)
+                self.assertIn("Would stop Web Shell server", preview.stdout)
+                self.assertIsNone(process.poll())
+                stopped = self.run_stop(ready["port"])
+                self.assertEqual(stopped.returncode, 0, stopped.stderr)
+                self.assertIn("Stopping Web Shell server", stopped.stdout)
+                self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -30,13 +30,13 @@ ADR_149_LOGICAL_FORGET_PRESENTATION = (
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_local_production_shell_serves_module_workers_under_its_csp(self) -> None:
-        server_source = (SHELL_WEB_ROOT / "server.mjs").read_text(encoding="utf-8")
+        server_source = (SHELL_WEB_ROOT / "serving/server.mjs").read_text(encoding="utf-8")
 
         self.assertIn('".mjs": "text/javascript; charset=utf-8"', server_source)
         self.assertIn("worker-src 'self'", server_source)
 
     def test_node_shell_server_keeps_parent_script_authority_closed(self) -> None:
-        server_source = (SHELL_WEB_ROOT / "server.mjs").read_text(encoding="utf-8")
+        server_source = (SHELL_WEB_ROOT / "serving/server.mjs").read_text(encoding="utf-8")
 
         self.assertIn(
             'const PLUGIN_VIEW_HOST = join(DIST_DIRECTORY, "plugin-view-host.html")',

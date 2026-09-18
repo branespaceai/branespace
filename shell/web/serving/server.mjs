@@ -5,7 +5,7 @@ import { dirname, extname, join, normalize, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
-const DIST_DIRECTORY = resolve(process.env.BRANESPACE_SHELL_DIST || join(SCRIPT_DIRECTORY, "dist"));
+const DIST_DIRECTORY = resolve(process.env.BRANESPACE_SHELL_DIST || join(SCRIPT_DIRECTORY, "../dist"));
 const HOST = process.env.BRANESPACE_SHELL_HOST || "127.0.0.1";
 const PORT = exactPort(process.env.BRANESPACE_SHELL_PORT || "4173", "BRANESPACE_SHELL_PORT");
 const CORE_ORIGIN = exactCoreOrigin(process.env.BRANESPACE_CORE_ORIGIN || "http://127.0.0.1:8765");

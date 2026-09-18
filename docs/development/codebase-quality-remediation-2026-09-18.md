@@ -887,3 +887,86 @@ This closes relevance recovery ownership. Existing unavailable markers and
 failed startup initialization retain the limitations recorded in the preceding
 section. No live home was changed, and no full Python/Shell suite, release
 qualification, live provider test, commit or push was performed.
+
+## Mixed-directory review and first structural fixes
+
+The preceding recovery work was committed as `b36ad309`. This R&D pass reviewed
+all nine remaining mixed directories and removed three source/test layout
+violations. The established checker still reports the other six; review does
+not create an exception or declare them compliant.
+
+| Directory | Disposition |
+| --- | --- |
+| `branespace/data_layer/sqlite` | Resolved mixing: dependency memo moved to `database/`; canonical profile-change reader moved to `events/`. Existing width debt remains. |
+| `tests/unit/app/services/relevance` | Resolved mixing: the sole nested planner test joins the parent as `test_host_projection_planner_protocol.py`; 14 files. |
+| `shell/web/src` | Resolved mixing: entrypoint joins `bootstrap/`; the KaTeX declaration joins its Agentic workspace consumer. Eight child directories, no direct files. |
+| `shell/web` | Proxy, proxy tests and Node server moved into `serving/`. Seven root files retain npm/Vite/HTML entrypoint and documentation roles; 11 total entries. Exact convention review remains open. |
+| Repository root | Retain packaging, legal, configuration and discovery paths. Metadata mixing is justified for review; width and strict-policy findings remain. |
+| `.github` | Retain `SECURITY.md` beside `workflows/`; both have established consumer/discovery roles. No blanket Markdown exemption. |
+| `docs/adr` | Retain the sole register, decision identities, legacy map and exact `companions/` convention. Reorganization requires coordinated governance/path review. |
+| `docs/release` | Retain exact source/bundle members and integration-contract links. A clean regroup would change pinned contract bytes; handle with the release contract. |
+| `tools` | Genuine layout debt remains. Regrouping requires coordinated command admission, source-digest and isolated-execution changes; a path-only edit is insufficient. |
+
+The three Python files moved byte for byte; 17 consumers received import-path
+updates, with normalized AST equivalence across all 20 affected files. Cold
+imports retain shared type identity. The five Shell moves preserve their bodies
+apart from required relative paths. Bootstrap still scrubs the launch fragment
+before the dynamic Shell import, and the Node server's default asset root still
+resolves to `shell/web/dist`. The installed pinned artifact uses the separate
+Python server under `shell/runtime`, so its members and validators are unchanged.
+
+The stop-services helper recognizes both exact repository-owned Node server
+paths. This preserves cleanup of a process launched before relocation without
+matching unrelated `server.mjs` processes. Its new regression starts disposable
+listeners, verifies dry-run behavior, and stops each exact fixture. Existing
+unrelated-process rejection remains covered. Independent challenge review found
+no supported regression and reproduced 15 mechanical-equivalence checks.
+
+The tools review produced a cohesive 51-file relocation map, but also demonstrated
+why it must be a separate contract-aware change. Exact release/zero-skip command
+paths select isolated-execution checks; blindly renaming a release command can
+make it fall into ordinary-command classification. Acceptance procedures hash
+their complete command records, and accessibility probe digests include source
+paths as well as bytes. Future regrouping must update those exact rules and
+their negative tests together, preserve historical evidence identities, and
+avoid permissive basename aliases or automatic requalification. The map and
+reference analysis are under `/tmp/branespace-tools-regroup-analysis.json` and
+`/tmp/branespace-tools-reference-analysis.json`.
+
+### Structural verification
+
+| Check | Result |
+| --- | --- |
+| Planner, source coordinates, profile changes, real SQLite memo rollback/currentness, Memory and relevance HTTP consumers | 41 pass |
+| Import/core boundaries and architecture-guard cases | 55 pass |
+| Inventory policy after final test addition | 2 pass, 3.660 s; inventory validation passes |
+| Shell startup/transport/presentation interaction cases | 24 pass |
+| Shell architecture checks | 3 pass |
+| Development-service process fixtures | 4 pass, including both old/new Shell paths |
+| TypeScript, disposable Vite build, real Node serving | Typecheck/build pass; four HTTP checks pass with the default asset path |
+| Changed Python sources and final diff | Ruff lint/format pass for 23 files; whitespace/scope review passes |
+
+The focused results cover 105 Python tests and 24 Shell tests. The first combined
+architecture run encountered one inventory mismatch while the new stop-services
+test was being added; refreshing the final inventory and rerunning its two
+policy tests resolved it. No production failure was involved. The build retains
+its existing chunk-size warning; the focused Shell run reports a dependency
+sourcemap warning. Exact commands, logs and review evidence are indexed by
+`/tmp/branespace-mixed-layout-verification.json`.
+
+All previous test identities are retained except the eight planner cases'
+module-path relocation; one process regression is added. Inverting the move
+and removing that addition reproduces every prior count and digest. The final
+inventory has 9,995 tests in 1,077 modules, with categories, support policy and
+live exclusion unchanged.
+
+Mixed-directory findings decrease from nine to six, and the sole legacy
+Python-package shape violation is gone. The existing SQLite package ceiling
+decreases from 34 to 32. All destination leaves contain at most 15 entries;
+no source-size violation or exception is introduced. The wider totals remain
+81 oversized sources, 59 overfull directories and 106 exceptions. The native
+guard remains red for six directory-shape, 59 directory-width, 34 ledger,
+16 legacy package-width and 25 unexcepted source-length findings; categories
+overlap. No exclusion or global limit changed. This structural batch remains
+uncommitted; no full Python/Shell suite, live provider, release qualification,
+repin, canonical artifact or push was performed, and no live home was changed.

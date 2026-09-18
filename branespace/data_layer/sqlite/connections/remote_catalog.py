@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from itertools import permutations
 
-from branespace.data_layer.sqlite._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore, brane_from_row
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     RecipientAcceptancePersistenceError,
@@ -16,6 +15,7 @@ from branespace.data_layer.sqlite.connections.recipient_acceptance import (
 )
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.database._dependency_memo import _DependencyMemo
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore, relation_from_rows

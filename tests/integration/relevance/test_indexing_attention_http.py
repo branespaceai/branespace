@@ -74,7 +74,7 @@ from tests.unit.app.services.relevance._route_fixtures import (
     selection,
     source,
 )
-from tests.unit.app.services.relevance.host_projection.test_planner_protocol import (
+from tests.unit.app.services.relevance.test_host_projection_planner_protocol import (
     _target,
     _vector_space,
 )

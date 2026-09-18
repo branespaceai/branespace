@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "serve:production": "node server.mjs",
+    "serve:production": "node serving/server.mjs",
     "typecheck": "tsc --noEmit",
     "test:interaction": "vitest run --environment jsdom"
   },
