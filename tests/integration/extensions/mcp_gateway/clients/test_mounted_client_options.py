@@ -9,10 +9,12 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.connections import contract_resolution as connection_contracts
 from branespace.app.services.connections import create_connection
-from branespace.app.services.connections import remote_client_options as options_owner
-from branespace.app.services.connections.remote_sources import create_custom_remote_source
+from branespace.app.services.connections.catalog import client_options as options_owner
+from branespace.app.services.connections.catalog.sources import create_custom_remote_source
+from branespace.app.services.connections.lifecycle import (
+    contract_resolution as connection_contracts,
+)
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,

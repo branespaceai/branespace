@@ -9,7 +9,7 @@ from uuid import uuid4
 from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
 )
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_authority as fixture

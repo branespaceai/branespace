@@ -1,35 +1,4 @@
-from .capability_result_messages import append_capability_result_message
-from .capability_result_provenance_queries import (
-    inspect_capability_invocation_message_links,
-    inspect_message_capability_result_provenance,
-)
-from .commands import (
-    CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
-    CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
-    CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
-    CONVERSATION_CONTEXT_PREVIEW_COMMAND,
-    CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
-    CONVERSATION_MAIN_ENSURE_COMMAND,
-    CONVERSATION_MODEL_TURN_COMMAND,
-    CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
-    ConversationCommandError,
-    append_text_message,
-    create_text_message,
-)
-from .context_model_turns import (
-    CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON,
-    CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON,
-    run_context_bound_conversation_model_turn,
-)
-from .context_preview import (
-    DEFAULT_CONTEXT_MESSAGE_LIMIT,
-    DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
-    MAX_CONTEXT_MESSAGE_LIMIT,
-    MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
-    preview_context_for_conversation,
-)
-from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
-from .dtos import (
+from .contracts.dtos import (
     CapabilityInvocationMessageLinksInspectResult,
     CapabilityInvocationModelRequestLinksInspectResult,
     CapabilityInvocationTraceInspectResult,
@@ -62,32 +31,63 @@ from .dtos import (
     TextMessageCreationResult,
     TurnStepChainInspectResult,
 )
-from .main_conversation import (
+from .contracts.identities import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
+from .messages.capability_result_messages import append_capability_result_message
+from .messages.commands import (
+    CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
+    CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
+    CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
+    CONVERSATION_CONTEXT_PREVIEW_COMMAND,
+    CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
+    CONVERSATION_MAIN_ENSURE_COMMAND,
+    CONVERSATION_MODEL_TURN_COMMAND,
+    CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
+    ConversationCommandError,
+    append_text_message,
+    create_text_message,
+)
+from .messages.main_conversation import (
     ensure_local_main_conversation,
     inspect_local_main_conversation,
     read_local_main_conversation_latest_window,
     read_local_main_conversation_older_window,
 )
-from .model_capability_causality import (
-    inspect_capability_invocation_model_request_links,
-    inspect_model_invocation_capability_request_links,
-    record_model_capability_request_causality,
-)
-from .model_provenance_queries import (
-    inspect_message_model_provenance,
-    inspect_model_invocation_message_links,
-)
-from .model_turns import (
-    CONVERSATION_MODEL_TURN_COMPLETED_REASON,
-    run_conversation_model_turn,
-)
-from .queries import (
+from .messages.queries import (
     inspect_conversation,
     inspect_message,
     list_conversations,
     window_conversation_messages,
 )
-from .turn_step_chain import inspect_turn_step_chain
+from .provenance.capability_result_provenance_queries import (
+    inspect_capability_invocation_message_links,
+    inspect_message_capability_result_provenance,
+)
+from .provenance.model_capability_causality import (
+    inspect_capability_invocation_model_request_links,
+    inspect_model_invocation_capability_request_links,
+    record_model_capability_request_causality,
+)
+from .provenance.model_provenance_queries import (
+    inspect_message_model_provenance,
+    inspect_model_invocation_message_links,
+)
+from .provenance.turn_step_chain import inspect_turn_step_chain
+from .turns.context_model_turns import (
+    CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON,
+    CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON,
+    run_context_bound_conversation_model_turn,
+)
+from .turns.context_preview import (
+    DEFAULT_CONTEXT_MESSAGE_LIMIT,
+    DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
+    MAX_CONTEXT_MESSAGE_LIMIT,
+    MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    preview_context_for_conversation,
+)
+from .turns.model_turns import (
+    CONVERSATION_MODEL_TURN_COMPLETED_REASON,
+    run_conversation_model_turn,
+)
 
 __all__ = [
     "CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND",

@@ -10,7 +10,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveLifecycleSnapshot,
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (

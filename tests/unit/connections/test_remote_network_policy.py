@@ -6,7 +6,7 @@ import unittest
 from threading import Event
 from unittest.mock import patch
 
-from branespace.app.services.connections.remote_network_policy import (
+from branespace.app.services.connections.network.policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
     _exact_endpoint,

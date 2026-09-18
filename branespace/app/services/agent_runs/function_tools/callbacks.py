@@ -34,7 +34,7 @@ from branespace.app.services.agent_tools.function_tool_operation_approval import
     FunctionToolOperationApprovalOutcomeUnknown,
 )
 from branespace.app.services.agent_tools.function_tool_protocol import FunctionToolProtocolState
-from branespace.app.services.connections.remote_tool_execution import RemoteFunctionToolExecutor
+from branespace.app.services.connections.execution.tools import RemoteFunctionToolExecutor
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )

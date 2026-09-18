@@ -19,7 +19,7 @@ from branespace.app.services.agent_tools import function_tool_profile_preparatio
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.connections import remote_catalog_bindings as remote
+from branespace.app.services.connections.catalog import bindings as remote
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )

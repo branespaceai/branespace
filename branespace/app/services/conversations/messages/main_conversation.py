@@ -36,19 +36,19 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.services.branes.service import BraneRegistryService
 
+from ..contracts.dtos import LocalMainConversationResult, LocalMainConversationWindowResult
+from ..contracts.identities import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+    CORE_CONVERSATIONS_PLUGIN_ID,
+)
 from .commands import (
     CONVERSATION_MAIN_ENSURE_COMMAND,
     ConversationCommandError,
     _require_core_conversations_source_contract,
     require_conversation_command_allowed,
 )
-from .contracts import (
-    CORE_CONVERSATION_BRANE_TYPE,
-    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-    CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
-    CORE_CONVERSATIONS_PLUGIN_ID,
-)
-from .dtos import LocalMainConversationResult, LocalMainConversationWindowResult
 from .queries import conversation_window_message, validate_cursor, validate_limit
 
 LOCAL_MAIN_WINDOW_LATEST_MODE = "latest"

@@ -12,11 +12,11 @@ from threading import Thread
 from unittest.mock import patch
 
 from branespace.app.services.connections import create_connection, update_connection
-from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
-from branespace.app.services.connections.remote_catalog_context import (
+from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.connections.catalog.context import (
     RemoteCatalogContextUnavailable,
 )
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )

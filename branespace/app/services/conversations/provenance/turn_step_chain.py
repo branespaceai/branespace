@@ -6,13 +6,13 @@ from pathlib import Path
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.events import require_non_empty
 
-from .capability_result_provenance_queries import inspect_capability_invocation_message_links
-from .contracts import CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE
-from .dtos import (
+from ..contracts.dtos import (
     ModelCapabilityRequestCausalityRelationResult,
     TerminalModelInvocationEventInspectResult,
     TurnStepChainInspectResult,
 )
+from ..contracts.identities import CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE
+from .capability_result_provenance_queries import inspect_capability_invocation_message_links
 from .model_capability_causality import inspect_model_invocation_capability_request_links
 from .model_provenance_queries import inspect_model_invocation_message_links
 

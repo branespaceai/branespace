@@ -10,8 +10,8 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.domain_records.external_authority as external
-from branespace.app.services.connections.contract_resolution import ResolvedConnectionType
-from branespace.app.services.connections.dtos import (
+from branespace.app.services.connections.lifecycle.contract_resolution import ResolvedConnectionType
+from branespace.app.services.connections.lifecycle.dtos import (
     ConnectionDefaultResolutionResult,
     ConnectionRecordResult,
 )

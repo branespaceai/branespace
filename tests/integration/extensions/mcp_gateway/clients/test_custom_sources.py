@@ -12,11 +12,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.connections import create_connection, disable_connection
-from branespace.app.services.connections.remote_client_options import (
+from branespace.app.services.connections.catalog.client_options import (
     RemoteToolClientOptionsCatalog,
     RemoteToolClientOptionsUnavailable,
 )
-from branespace.app.services.connections.remote_sources import (
+from branespace.app.services.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceConflict,
     create_custom_remote_source,
@@ -320,7 +320,7 @@ class CustomRemoteSourceTests(unittest.TestCase):
             with (
                 self.subTest(origin=origin),
                 patch(
-                    "branespace.app.services.connections.remote_sources.resolve_home",
+                    "branespace.app.services.connections.catalog.sources.resolve_home",
                     side_effect=AssertionError("home accessed"),
                 ),
                 self.assertRaises(CustomRemoteSourceCommandError),

@@ -11,7 +11,7 @@ from branespace.app.services.agent_tools.function_tool_options import FunctionTo
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.connections.remote_sources import CustomRemoteSourceCommands
+from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,

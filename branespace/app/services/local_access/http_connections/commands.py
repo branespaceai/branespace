@@ -21,11 +21,11 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     validate_connection_settings_non_secret_metadata,
 )
-from branespace.app.services.connections.secret_cleanup import SecretCleanupVault
+from branespace.app.services.connections.lifecycle.secret_cleanup import SecretCleanupVault
 from branespace.app.services.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
     complete_command_idempotency,

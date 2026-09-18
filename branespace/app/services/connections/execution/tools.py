@@ -26,16 +26,16 @@ from branespace.app.services.agent_tools.function_tool_local_execution import (
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     RemoteFunctionToolUnavailable,
 )
-from branespace.app.services.connections.remote_network_policy import (
-    CatalogNetworkPolicy,
-    RemoteNetworkPolicyUnavailable,
-)
-from branespace.app.services.connections.remote_tool_credentials import (
+from branespace.app.services.connections.execution.credentials import (
     MCP_NORMALIZED_TOOL_RESPONSE_LIMIT,
     create_tool_bearer_custody,
+)
+from branespace.app.services.connections.network.policy import (
+    CatalogNetworkPolicy,
+    RemoteNetworkPolicyUnavailable,
 )
 from branespace.kernel.domain.agent_tools.approvals import ToolOperationApproval
 from branespace.kernel.domain.agent_tools.arguments import AgentToolArgumentsSchema

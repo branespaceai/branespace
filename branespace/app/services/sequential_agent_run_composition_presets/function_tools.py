@@ -17,8 +17,8 @@ from branespace.app.services.agent_tools.function_tool_options import (
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
-from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.plugin_runtime.computer_mount_state import (
     MountedComputerResourcesUnavailable,

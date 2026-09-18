@@ -10,7 +10,7 @@ from uuid import uuid4
 from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.connections.remote_sources import CustomRemoteSourceOutcomeUnknown
+from branespace.app.services.connections.catalog.sources import CustomRemoteSourceOutcomeUnknown
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork

@@ -29,7 +29,7 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.integrity 
 from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )

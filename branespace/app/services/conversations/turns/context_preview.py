@@ -32,18 +32,21 @@ from branespace.kernel.domain.substrate.objects import (
     StoredObject,
 )
 
-from .commands import (
-    CONVERSATION_CONTEXT_PREVIEW_COMMAND,
-    require_conversation_command_allowed,
-)
-from .contracts import CORE_CONVERSATION_BRANE_TYPE, CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
-from .dtos import (
+from ..contracts.dtos import (
     ContextPreviewContentResult,
     ContextPreviewMessageResult,
     ContextPreviewResult,
     MessageContentObjectResult,
 )
-from .queries import conversation_window_message, text_blocks, validate_limit
+from ..contracts.identities import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+)
+from ..messages.commands import (
+    CONVERSATION_CONTEXT_PREVIEW_COMMAND,
+    require_conversation_command_allowed,
+)
+from ..messages.queries import conversation_window_message, text_blocks, validate_limit
 
 CONTEXT_PREVIEW_MODE_LATEST = "latest"
 DEFAULT_CONTEXT_MESSAGE_LIMIT = 20

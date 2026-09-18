@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     _move_evidence,
 )
-from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope
+from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.agent_run_delegations.tool_receipts import (
     SQLiteFunctionToolReceiptReader,

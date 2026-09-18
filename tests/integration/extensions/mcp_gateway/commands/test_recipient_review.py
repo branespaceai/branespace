@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.connections import create_connection, update_connection
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )

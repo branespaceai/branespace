@@ -21,16 +21,16 @@ from branespace.app.services.agent_tools.function_tool_profile_preparation impor
 )
 from branespace.app.services.agent_tools.function_tool_selection import saved_tool_connection_ids
 from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )

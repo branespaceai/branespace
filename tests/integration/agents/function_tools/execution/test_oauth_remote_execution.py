@@ -22,7 +22,7 @@ from branespace.app.services.agent_tools.function_tool_local_execution import (
 from branespace.app.services.agent_tools.function_tool_options import FunctionToolOptionsCatalog
 from branespace.app.services.authorizations import refresh_attempt
 from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
-from branespace.app.services.connections.remote_sources import CustomRemoteSourceCommands
+from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,

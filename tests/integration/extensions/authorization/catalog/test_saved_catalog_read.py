@@ -11,8 +11,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.authorizations import resource_authorization
-from branespace.app.services.connections import remote_catalog_discovery as discovery
 from branespace.app.services.connections import update_connection
+from branespace.app.services.connections.catalog import discovery
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE

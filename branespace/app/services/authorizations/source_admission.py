@@ -17,7 +17,7 @@ from branespace.app.services.authorizations.plugin_registrations import (
     registration_from_declaration,
     validate_plugin_registration_declarations,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     _resolve_connection_type_from_activated,
     resolve_activated_connection_type,

@@ -207,7 +207,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         expected_relation_reference_paths = frozenset(
             {
-                Path("branespace/app/services/conversations/contracts.py"),
+                Path("branespace/app/services/conversations/contracts/identities.py"),
                 Path("plugins/core.conversations/plugin.json"),
             }
         )
@@ -231,7 +231,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         # Agentic turns. ADR-088/095's frozen local-main bridge gains none of it.
         offenders.extend(
             text_symbol_references(
-                PACKAGE_ROOT / "app/services/conversations/main_conversation.py",
+                PACKAGE_ROOT / "app/services/conversations/messages/main_conversation.py",
                 ("conversation_context",),
             )
         )
@@ -342,7 +342,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_local_main_context_guard_rejects_context_authority_leaking_into_bridge(self) -> None:
-        owner = PACKAGE_ROOT / "app/services/conversations/main_conversation.py"
+        owner = PACKAGE_ROOT / "app/services/conversations/messages/main_conversation.py"
         read_text = Path.read_text
 
         def source_with_context(path, *args, **kwargs):
@@ -413,7 +413,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{relative} contains {term}")
 
         model_turn_source = (
-            PACKAGE_ROOT / "app" / "services" / "conversations" / "model_turns.py"
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "turns/model_turns.py"
         ).read_text(encoding="utf-8")
         for term in (
             "context_preview",
@@ -437,7 +437,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "prepare_model_inference_provider_invocation",
         )
         context_preview_source = (
-            PACKAGE_ROOT / "app" / "services" / "conversations" / "context_preview.py"
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "turns/context_preview.py"
         ).read_text(encoding="utf-8")
         for term in provider_terms:
             if term in context_preview_source:
@@ -489,7 +489,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         checked_paths = (
-            PACKAGE_ROOT / "app" / "services" / "conversations" / "context_model_turns.py",
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "turns/context_model_turns.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "conversation_parsers.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "conversations.py",
             PACKAGE_ROOT / "app" / "cli" / "presenters" / "rendering_conversations.py",
@@ -539,7 +539,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         relation_type = "core.message.generated_by_capability_invocation"
         allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
         allowed_contract_path = (
-            PROJECT_ROOT / "branespace" / "app" / "services" / "conversations" / "contracts.py"
+            PROJECT_ROOT
+            / "branespace"
+            / "app"
+            / "services"
+            / "conversations"
+            / "contracts/identities.py"
         )
         allowed_non_runtime_roots = (
             PROJECT_ROOT / "docs",

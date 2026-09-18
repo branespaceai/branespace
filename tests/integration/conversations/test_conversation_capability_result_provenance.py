@@ -10,7 +10,7 @@ from branespace.app.services.conversations import (
     inspect_capability_invocation_message_links,
     inspect_message_capability_result_provenance,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
 from branespace.kernel.domain.agents.capability_invocation_traces import (

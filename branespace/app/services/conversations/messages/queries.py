@@ -44,13 +44,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectValidationError,
 )
 
-from .contracts import (
-    CORE_CONVERSATION_BRANE_TYPE,
-    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-    CORE_MESSAGE_BRANE_TYPE,
-    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-)
-from .dtos import (
+from ..contracts.dtos import (
     ConversationInspectResult,
     ConversationListEntryResult,
     ConversationListResult,
@@ -59,6 +53,12 @@ from .dtos import (
     ConversationWindowMessageResult,
     MessageContentObjectResult,
     MessageInspectResult,
+)
+from ..contracts.identities import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_MESSAGE_BRANE_TYPE,
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 
 DEFAULT_CONVERSATION_LIMIT = 50

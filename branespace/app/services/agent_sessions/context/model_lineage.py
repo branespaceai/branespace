@@ -15,10 +15,10 @@ from branespace.app.services.agent_sessions.lifecycle.command_support import (
     _SESSION_OPERATION_ERRORS,
     AGENT_SESSION_ACTOR_ID,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
-from branespace.app.services.conversations.message_graph import (
+from branespace.app.services.conversations.messages.message_graph import (
     MessageGraphWriteError,
     record_message_model_invocation_relations_in_current_transaction,
 )

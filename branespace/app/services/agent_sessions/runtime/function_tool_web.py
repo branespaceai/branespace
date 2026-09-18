@@ -56,7 +56,7 @@ from branespace.app.services.agent_sessions.runtime.function_tool_preparation im
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     RemoteFunctionToolPreparationExpired,
 )
 from branespace.app.services.local_access.web_shell_presenter import (

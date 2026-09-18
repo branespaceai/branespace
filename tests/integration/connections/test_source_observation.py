@@ -9,9 +9,9 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from branespace.app.services.agent_tools.provider_options import _connection_is_ready
-from branespace.app.services.connections import contract_resolution as contracts
 from branespace.app.services.connections import disable_connection
-from branespace.app.services.connections import queries as defaults
+from branespace.app.services.connections.lifecycle import contract_resolution as contracts
+from branespace.app.services.connections.lifecycle import queries as defaults
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime.agent_tool_facets import (
     AgentToolProviderAuthorityDescriptor,

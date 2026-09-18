@@ -18,7 +18,7 @@ from branespace.app.services.authorizations.source_admission import (
     current_oauth_profile,
     validate_oauth_source_connection,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     resolve_activated_connection_type,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime

@@ -16,7 +16,7 @@ from branespace.app.services.connections import (
     disable_connection,
     update_connection,
 )
-from branespace.app.services.connections.remote_client_options import (
+from branespace.app.services.connections.catalog.client_options import (
     RemoteToolClientOptionsCatalog,
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
@@ -36,7 +36,7 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
 
 OWNER = "ai.branespace.integration.mcp"
-MODULE = "branespace.app.services.connections.remote_client_options"
+MODULE = "branespace.app.services.connections.catalog.client_options"
 ENDPOINT = "https://mcp.example/endpoint"
 
 

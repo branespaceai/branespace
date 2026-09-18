@@ -34,12 +34,12 @@ from branespace.app.services.authorizations.registration_selections import (
     inspect_oauth_registration_selection,
 )
 from branespace.app.services.connections import create_connection, update_connection
-from branespace.app.services.connections.contract_resolution import (
-    resolve_activated_connection_type,
-)
-from branespace.app.services.connections.remote_sources import (
+from branespace.app.services.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceCommands,
+)
+from branespace.app.services.connections.lifecycle.contract_resolution import (
+    resolve_activated_connection_type,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import (

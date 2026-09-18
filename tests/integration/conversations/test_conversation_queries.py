@@ -13,7 +13,7 @@ from branespace.app.services.conversations import (
     list_conversations,
     window_conversation_messages,
 )
-from branespace.app.services.conversations.commands import create_text_message
+from branespace.app.services.conversations.messages.commands import create_text_message
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database

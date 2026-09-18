@@ -8,7 +8,7 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.connections import remote_catalog_credentials as credentials
+from branespace.app.services.connections.catalog import credentials
 from branespace.data_layer.sqlite.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
     SQLiteAuthorizationCeremonyStore,

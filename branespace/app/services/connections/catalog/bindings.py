@@ -7,7 +7,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogObservationChanged,
 )

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections.commands import (
+from branespace.app.services.connections.lifecycle.commands import (
     create_connection,
     set_global_default_connection,
 )

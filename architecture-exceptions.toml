@@ -17,14 +17,6 @@ reason = "Keep exact typed leaf grants, remembered-consent management, and Run a
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services/connections"
-ceiling = 19
-owner = "ADR-074/ADR-159/ADR-160"
-reason = "Keep exact static catalog and tool credential release, and their distinct reflection transaction semantics, separate from one-call provider contexts, discovery, recipient review, and ordinary connection management. The two concrete host network policies share only the unchanged pure public-IP classifier; their admission, DNS and transports remain separate. Catalog reflection permits rejection; a dispatched tool remains uncertain. These are host-only custody compositions, with no shared vault or plugin-facing resolver."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/web_shell/supervisor.py"
 ceiling = 1395

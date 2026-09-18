@@ -6,7 +6,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     resolve_activated_connection_type,
 )
 from branespace.app.services.plugin_runtime import (

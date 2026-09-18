@@ -10,7 +10,7 @@ from branespace.app.services.conversations import (
     inspect_model_invocation_capability_request_links,
     record_model_capability_request_causality,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore

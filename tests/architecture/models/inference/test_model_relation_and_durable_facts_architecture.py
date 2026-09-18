@@ -88,7 +88,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         relation_type = "core.model_invocation.requested_capability_invocation"
         allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
         allowed_contract_path = (
-            PROJECT_ROOT / "branespace" / "app" / "services" / "conversations" / "contracts.py"
+            PROJECT_ROOT
+            / "branespace"
+            / "app"
+            / "services"
+            / "conversations"
+            / "contracts/identities.py"
         )
         allowed_non_runtime_roots = (
             PROJECT_ROOT / "docs",

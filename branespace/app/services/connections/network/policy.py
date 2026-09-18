@@ -15,7 +15,7 @@ from queue import Empty, Queue
 from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 
-from branespace.app.services.connections.public_addresses import require_public_address
+from branespace.app.services.connections.network.public_addresses import require_public_address
 from branespace.kernel.domain.agent_tools.facets import AgentToolRemoteEndpointProjection
 
 _UNRESERVED = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")

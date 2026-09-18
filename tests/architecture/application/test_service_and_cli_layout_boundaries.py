@@ -354,39 +354,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/plugin_registry_sources"): {
                 "recommendations.py",
             },
-            Path("app/services/conversations"): {
-                "capability_result_messages.py",
-                "capability_result_provenance_queries.py",
-                "context_model_turns.py",
-                "context_preview.py",
-                "contracts.py",
-                "main_conversation.py",
-                "message_graph.py",
-                "model_capability_causality.py",
-                "model_provenance_queries.py",
-                "model_turns.py",
-                "relation_shapes.py",
-                "turn_step_chain.py",
-            },
-            Path("app/services/connections"): {
-                "contract_resolution.py",
-                "default_credentials.py",
-                "onboarding.py",
-                "public_addresses.py",
-                "remote_catalog_authority.py",
-                "remote_catalog_bindings.py",
-                "remote_catalog_context.py",
-                "remote_catalog_credentials.py",
-                "remote_catalog_discovery.py",
-                "remote_catalog_runtime_observation.py",
-                "remote_client_options.py",
-                "remote_network_policy.py",
-                "remote_recipient_review.py",
-                "remote_sources.py",
-                "remote_tool_credentials.py",
-                "remote_tool_execution.py",
-                "secret_cleanup.py",
-            },
             Path("app/services/local_access/http_command_authority"): {
                 "service.py",
             },
@@ -510,43 +477,95 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for module_name in sorted(module_names - package_allowed_modules):
                 unexpected_modules.append(f"{relative_package}/{module_name}")
 
-        computer_root = service_root / "computer_executions"
-        computer_leaves = {
-            "approvals": {
+        grouped_service_modules = {
+            "computer_executions/approvals": {
                 "packets.py",
                 "presenter.py",
                 "rendering.py",
                 "resource_preparations.py",
             },
-            "custody": {
+            "computer_executions/custody": {
                 "gates.py",
                 "live_challenge_owners.py",
                 "primitives.py",
             },
-            "direct": {
+            "computer_executions/direct": {
                 "commands.py",
                 "dtos.py",
                 "lifecycle.py",
                 "queries.py",
                 "results.py",
             },
-            "persistence": {
+            "computer_executions/persistence": {
                 "challenge_access.py",
                 "dtos.py",
                 "operations.py",
                 "proofs.py",
             },
-        }
-        self.assertEqual(
-            {path.relative_to(computer_root).as_posix() for path in computer_root.rglob("*.py")},
-            {"__init__.py"}
-            | {f"{leaf}/__init__.py" for leaf in computer_leaves}
-            | {
-                f"{leaf}/{module}"
-                for leaf, modules in computer_leaves.items()
-                for module in modules
+            "connections/catalog": {
+                "authority.py",
+                "bindings.py",
+                "client_options.py",
+                "context.py",
+                "credentials.py",
+                "discovery.py",
+                "recipient_review.py",
+                "runtime_observation.py",
+                "sources.py",
             },
-        )
+            "connections/execution": {
+                "credentials.py",
+                "tools.py",
+            },
+            "connections/lifecycle": {
+                "commands.py",
+                "contract_resolution.py",
+                "default_credentials.py",
+                "dtos.py",
+                "onboarding.py",
+                "queries.py",
+                "secret_cleanup.py",
+            },
+            "connections/network": {
+                "policy.py",
+                "public_addresses.py",
+            },
+            "conversations/contracts": {
+                "dtos.py",
+                "identities.py",
+            },
+            "conversations/messages": {
+                "capability_result_messages.py",
+                "commands.py",
+                "main_conversation.py",
+                "message_graph.py",
+                "queries.py",
+            },
+            "conversations/provenance": {
+                "capability_result_provenance_queries.py",
+                "model_capability_causality.py",
+                "model_provenance_queries.py",
+                "relation_shapes.py",
+                "turn_step_chain.py",
+            },
+            "conversations/turns": {
+                "context_model_turns.py",
+                "context_preview.py",
+                "model_turns.py",
+            },
+        }
+        for service in ("computer_executions", "connections", "conversations"):
+            root = service_root / service
+            expected = {f"{service}/__init__.py"} | {
+                f"{leaf}/{module}"
+                for leaf, modules in grouped_service_modules.items()
+                if leaf.startswith(f"{service}/")
+                for module in modules | {"__init__.py"}
+            }
+            self.assertEqual(
+                {path.relative_to(service_root).as_posix() for path in root.rglob("*.py")},
+                expected,
+            )
 
         session_root = service_root / "agent_sessions"
         session_leaves = {
@@ -917,6 +936,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             *(PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"),
             PACKAGE_ROOT / "app/services/agent_sessions/contracts/dtos.py",
             PACKAGE_ROOT / "app/services/computer_executions/direct/dtos.py",
+            PACKAGE_ROOT / "app/services/connections/lifecycle/dtos.py",
+            PACKAGE_ROOT / "app/services/conversations/contracts/dtos.py",
         }
         for path in sorted(dto_paths):
             for imported_name in imported_module_names(path):

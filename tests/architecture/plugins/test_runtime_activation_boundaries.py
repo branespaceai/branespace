@@ -344,7 +344,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agent_tools/bound_invocations.py"),
             Path("app/services/agent_tools/provider_options.py"),
             # ADR-159: prepared MCP catalog metadata retains exact opaque handler custody.
-            Path("app/services/connections/remote_catalog_bindings.py"),
+            Path("app/services/connections/catalog/bindings.py"),
             # ADR-121/159: detached Recall/Observe configuration preserves opaque identity.
             Path("app/services/memory/operation_authority/prepared_pair_snapshot.py"),
         }

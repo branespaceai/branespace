@@ -17,11 +17,11 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_remote_tool_client,
     resolve_remote_tool_source,
 )
-from branespace.app.services.connections.contract_resolution import (
-    resolve_activated_connection_type,
-)
-from branespace.app.services.connections.remote_catalog_runtime_observation import (
+from branespace.app.services.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
+)
+from branespace.app.services.connections.lifecycle.contract_resolution import (
+    resolve_activated_connection_type,
 )
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,

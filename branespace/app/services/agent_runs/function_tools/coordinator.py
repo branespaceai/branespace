@@ -98,7 +98,7 @@ from branespace.app.services.agent_tools.function_tool_operations import (
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.connections.remote_tool_execution import RemoteFunctionToolExecutor
+from branespace.app.services.connections.execution.tools import RemoteFunctionToolExecutor
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )

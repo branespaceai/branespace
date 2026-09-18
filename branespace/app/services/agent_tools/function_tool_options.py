@@ -20,11 +20,11 @@ from branespace.app.services.authorizations.resource_authorization import (
     OAuthResourceAuthorization,
     ready_oauth_typed_authorizations,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     RemoteCatalogToolOrigin,
     remote_catalog_binding_choices,
 )
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.models.provider_options import resolve_model_provider_option
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,

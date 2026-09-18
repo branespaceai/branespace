@@ -45,14 +45,14 @@ from branespace.kernel.services.plugins.contract_catalog import (
     PluginContractKind,
 )
 
-from .contracts import (
+from ..contracts.dtos import TextMessageAppendResult, TextMessageCreationResult
+from ..contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_CONVERSATIONS_PLUGIN_ID,
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
-from .dtos import TextMessageAppendResult, TextMessageCreationResult
 from .message_graph import MessageGraphWriteError, record_text_blocks_message_for_conversation
 
 CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_message"

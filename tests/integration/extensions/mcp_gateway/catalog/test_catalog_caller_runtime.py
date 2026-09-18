@@ -13,9 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.connections import remote_catalog_authority as authority_module
-from branespace.app.services.connections import remote_client_options as options_module
 from branespace.app.services.connections import update_connection
+from branespace.app.services.connections.catalog import authority as authority_module
+from branespace.app.services.connections.catalog import client_options as options_module
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers, runtime_loading
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason

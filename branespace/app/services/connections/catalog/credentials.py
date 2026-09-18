@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
 from branespace.app.services.plugin_runtime.queries import _revalidate_exact_provider_runtime_route

@@ -28,7 +28,7 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
 )
-from branespace.app.services.connections.remote_catalog_bindings import PreparedRemoteFunctionTool
+from branespace.app.services.connections.catalog.bindings import PreparedRemoteFunctionTool
 from branespace.app.services.plugin_runtime.dtos import AgentRunSequentialWorkerHandlerDeclaration
 from branespace.app.services.plugin_runtime.health import runtime_admission_unavailable_reason
 from branespace.app.services.plugin_runtime.queries import PluginRuntimeLoadingResult

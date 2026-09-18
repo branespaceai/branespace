@@ -60,12 +60,12 @@ from branespace.app.services.agent_tools.profile_preparation_index import (
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolCatalogChanged,
     prepare_remote_function_tools,
 )
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
 )

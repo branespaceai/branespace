@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     validate_connection_settings_against_schema,
 )

@@ -33,7 +33,7 @@ from branespace.app.services.agent_tools.function_tool_remembered_consent import
     publish_remembered_consent,
     require_remembered_consent,
 )
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.app.services.local_access.web_shell_presenter import (

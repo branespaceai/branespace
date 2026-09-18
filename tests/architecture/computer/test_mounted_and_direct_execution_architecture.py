@@ -89,10 +89,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/authorizations/discovery_attempt.py"),
             Path("app/services/authorizations/client_registrations.py"),
             # ADR-159/160: command-local MCP catalog and authorization observations.
-            Path("app/services/connections/remote_catalog_authority.py"),
-            Path("app/services/connections/remote_client_options.py"),
-            Path("app/services/connections/remote_catalog_runtime_observation.py"),
-            Path("app/services/connections/remote_sources.py"),
+            Path("app/services/connections/catalog/authority.py"),
+            Path("app/services/connections/catalog/client_options.py"),
+            Path("app/services/connections/catalog/runtime_observation.py"),
+            Path("app/services/connections/catalog/sources.py"),
             # ADR-016/118, amended by ADR-159: exact mounted generation invalidation.
             Path("app/services/plugin_runtime/mounted_currentness.py"),
         }

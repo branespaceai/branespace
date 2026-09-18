@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.function_tools.receipts import (
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json

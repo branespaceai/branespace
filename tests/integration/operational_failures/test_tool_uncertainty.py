@@ -9,7 +9,7 @@ from uuid import uuid4
 from branespace.app.services.agent_tools.function_tool_local_execution import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.connections.remote_tool_execution import (
+from branespace.app.services.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
 from branespace.app.services.operational_failures.commands import service_for_connection

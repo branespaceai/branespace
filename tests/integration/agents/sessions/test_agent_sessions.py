@@ -40,7 +40,7 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )

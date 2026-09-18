@@ -16,7 +16,7 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_BRANE_TYPE,

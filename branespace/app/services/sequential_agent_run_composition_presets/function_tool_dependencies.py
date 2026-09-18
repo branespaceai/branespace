@@ -11,7 +11,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.connections.remote_catalog_bindings import remote_tool_invocation_scope
+from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,

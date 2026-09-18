@@ -18,7 +18,7 @@ from branespace.app.services.agent_runs.function_tools.initial_preparation impor
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path

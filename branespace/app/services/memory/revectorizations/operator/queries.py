@@ -5,7 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     resolve_activated_connection_type,
 )

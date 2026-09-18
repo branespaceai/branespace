@@ -72,13 +72,13 @@ OAUTH_ROUTE_METHODS = frozenset(
 # ADR-159/160 compose registered runtime and credential custody here. These
 # are effect owners, not the inert connection lifecycle service.
 REMOTE_EFFECT_COMPOSITION = {
-    "remote_catalog_authority.py",
-    "remote_catalog_bindings.py",
-    "remote_catalog_discovery.py",
-    "remote_client_options.py",
-    "remote_sources.py",
-    "remote_catalog_credentials.py",
-    "remote_tool_credentials.py",
+    "catalog/authority.py",
+    "catalog/bindings.py",
+    "catalog/client_options.py",
+    "catalog/credentials.py",
+    "catalog/discovery.py",
+    "catalog/sources.py",
+    "execution/credentials.py",
 }
 
 
@@ -204,9 +204,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             # ADR-159/160: this exact catalog comparison owner may load and
             # revalidate the registered runtime. SDKs and dynamic loaders stay
             # forbidden here, and inert connection CRUD retains the full guard.
-            if path == (
-                PACKAGE_ROOT / "app/services/connections/remote_catalog_runtime_observation.py"
-            ):
+            if path == (PACKAGE_ROOT / "app/services/connections/catalog/runtime_observation.py"):
                 forbidden_prefixes = tuple(
                     prefix
                     for prefix in forbidden_prefixes
@@ -226,7 +224,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_catalog_observation_runtime_allowance_still_rejects_sdk_and_loaders(self) -> None:
-        path = PACKAGE_ROOT / "app/services/connections/remote_catalog_runtime_observation.py"
+        path = PACKAGE_ROOT / "app/services/connections/catalog/runtime_observation.py"
         for module in ("openai", "subprocess", "importlib", "runpy"):
             with (
                 self.subTest(module=module),
@@ -312,16 +310,17 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
             PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
         )
+        connection_root = PACKAGE_ROOT / "app/services/connections"
         app_service_paths = tuple(
             path
-            for path in sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
-            if path.name
+            for path in sorted(connection_root.rglob("*.py"))
+            if path.relative_to(connection_root).as_posix()
             not in {
-                "default_credentials.py",
-                "onboarding.py",
-                "secret_cleanup.py",
+                "lifecycle/default_credentials.py",
+                "lifecycle/onboarding.py",
+                "lifecycle/secret_cleanup.py",
             }
-            and path.name not in REMOTE_EFFECT_COMPOSITION
+            and path.relative_to(connection_root).as_posix() not in REMOTE_EFFECT_COMPOSITION
         )
         data_layer_paths = tuple(
             sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
@@ -457,8 +456,8 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "services" / "secrets" / "service.py",
         )
         connection_secret_paths = (
-            PACKAGE_ROOT / "app" / "services" / "connections" / "onboarding.py",
-            PACKAGE_ROOT / "app" / "services" / "connections" / "secret_cleanup.py",
+            PACKAGE_ROOT / "app" / "services" / "connections" / "lifecycle/onboarding.py",
+            PACKAGE_ROOT / "app" / "services" / "connections" / "lifecycle/secret_cleanup.py",
         )
         app_secret_paths = tuple(
             sorted((PACKAGE_ROOT / "app" / "services" / "secrets").glob("*.py"))

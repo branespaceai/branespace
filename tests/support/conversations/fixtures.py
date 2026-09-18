@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_CONVERSATIONS_PLUGIN_ID,

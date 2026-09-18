@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.connections.remote_client_options import (
+from branespace.app.services.connections.catalog.client_options import (
     RemoteToolClientSelectionOutcomeUnknown,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState

@@ -6,7 +6,7 @@ from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     ResolvedConnectionType,
 )

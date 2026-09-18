@@ -8,12 +8,12 @@ from pathlib import Path
 from unittest.mock import PropertyMock, patch
 from uuid import uuid4
 
-from branespace.app.services.connections import contract_resolution
-from branespace.app.services.connections import remote_catalog_authority as authority_owner
-from branespace.app.services.connections import remote_client_options as options_owner
-from branespace.app.services.connections.remote_catalog_runtime_observation import (
+from branespace.app.services.connections.catalog import authority as authority_owner
+from branespace.app.services.connections.catalog import client_options as options_owner
+from branespace.app.services.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
 )
+from branespace.app.services.connections.lifecycle import contract_resolution
 from branespace.app.services.plugin_management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,

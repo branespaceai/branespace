@@ -45,12 +45,12 @@ from branespace.app.services.agent_tools.function_tool_preparation import (
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.connections.remote_tool_execution import (
+from branespace.app.services.connections.execution.tools import (
     RemoteFunctionToolExecutor,
     RemoteToolExecutionUnavailable,
     RemoteToolSettlementUnavailable,
 )
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
@@ -802,7 +802,7 @@ class OAuthRemoteCustodyClosureTests(unittest.TestCase):
                 side_effect=RuntimeError("fixture cleanup failed"),
             ) as attempted,
             patch(
-                "branespace.app.services.connections.remote_tool_execution.logging.Logger.warning",
+                "branespace.app.services.connections.execution.tools.logging.Logger.warning",
                 side_effect=RuntimeError("fixture logging observer failed"),
             ) as logging_attempted,
             self.assertRaises(ToolInvocationOutcomeUnknown),

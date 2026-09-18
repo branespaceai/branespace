@@ -11,10 +11,10 @@ from branespace.app.services.conversations import (
     append_text_message,
     create_text_message,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
-from branespace.app.services.conversations.message_graph import (
+from branespace.app.services.conversations.messages.message_graph import (
     record_message_model_invocation_relation,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
@@ -345,7 +345,7 @@ class ConversationCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.conversations.commands.SQLiteRelationStore.create_relation",
+                    "branespace.app.services.conversations.messages.commands.SQLiteRelationStore.create_relation",
                     side_effect=BraneValidationError("forced relation failure."),
                 ),
                 self.assertRaisesRegex(
@@ -382,7 +382,7 @@ class ConversationCommandTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.conversations.commands.SQLiteRelationStore.create_relation",
+                    "branespace.app.services.conversations.messages.commands.SQLiteRelationStore.create_relation",
                     side_effect=BraneValidationError("forced relation failure."),
                 ),
                 self.assertRaisesRegex(

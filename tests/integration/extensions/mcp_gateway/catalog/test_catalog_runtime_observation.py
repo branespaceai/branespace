@@ -18,10 +18,10 @@ from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
     verify_plugin_runtime_artifact_stage,
 )
-from branespace.app.services.connections import remote_catalog_runtime_observation as observed
-from branespace.app.services.connections import remote_client_options as options_module
 from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog import client_options as options_module
+from branespace.app.services.connections.catalog import runtime_observation as observed
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
 )

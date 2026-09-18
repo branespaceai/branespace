@@ -18,7 +18,7 @@ from branespace.app.services.connections import (
     onboard_connection,
     resolve_default_connection_credential_contract,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     validate_connection_settings_non_secret_metadata,
 )

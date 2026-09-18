@@ -11,7 +11,7 @@ from branespace.app.services.connections import (
     ConnectionQueryError,
     resolve_global_default_connection,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
 )

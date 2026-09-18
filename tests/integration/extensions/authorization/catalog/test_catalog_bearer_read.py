@@ -7,7 +7,7 @@ import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.app.services.connections import remote_catalog_credentials as credentials
+from branespace.app.services.connections.catalog import credentials
 from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 

@@ -15,12 +15,12 @@ from branespace.app.services.conversations import (
     run_context_bound_conversation_model_turn,
     window_conversation_messages,
 )
-from branespace.app.services.conversations.context_model_turns import (
+from branespace.app.services.conversations.contracts.identities import (
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+)
+from branespace.app.services.conversations.turns.context_model_turns import (
     CONVERSATION_CONTEXT_MODEL_TURN_INPUT_PROVENANCE_NOT_RECORDED_REASON,
     CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
-)
-from branespace.app.services.conversations.contracts import (
-    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
@@ -48,7 +48,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.conversations.context_model_turns.resolve_home"
+                    "branespace.app.services.conversations.turns.context_model_turns.resolve_home"
                 ) as resolve_home,
                 self.assertRaisesRegex(
                     ConversationCommandError,
@@ -329,7 +329,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(message_text_blocks(window), ("prior context", "provider fails"))
 
     def test_input_provenance_failure_prevents_output_message(self) -> None:
-        import branespace.app.services.conversations.context_model_turns as service
+        import branespace.app.services.conversations.turns.context_model_turns as service
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
@@ -374,7 +374,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(message_text_blocks(window), ("prior context", "no output should persist"))
 
     def test_input_provenance_batch_failure_rolls_back_all_input_relations(self) -> None:
-        import branespace.app.services.conversations.message_graph as message_graph
+        import branespace.app.services.conversations.messages.message_graph as message_graph
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
@@ -449,7 +449,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         )
 
     def test_missing_terminal_event_is_reported_before_provider_failure(self) -> None:
-        import branespace.app.services.conversations.context_model_turns as service
+        import branespace.app.services.conversations.turns.context_model_turns as service
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), provider_raises=True)

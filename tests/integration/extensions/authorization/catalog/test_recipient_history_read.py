@@ -7,8 +7,9 @@ from contextlib import closing
 from unittest.mock import patch
 
 from branespace.app.services.authorizations import resource_authorization
-from branespace.app.services.connections import remote_catalog_context, remote_catalog_credentials
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog import context as remote_catalog_context
+from branespace.app.services.connections.catalog import credentials as remote_catalog_credentials
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.data_layer.sqlite.authorizations import resource_use

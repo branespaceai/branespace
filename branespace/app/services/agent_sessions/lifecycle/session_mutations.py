@@ -33,7 +33,7 @@ from branespace.app.services.agent_sessions.lifecycle.command_support import (
     _timestamp_milliseconds,
 )
 from branespace.app.services.agent_sessions.projections.queries import _summary
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore

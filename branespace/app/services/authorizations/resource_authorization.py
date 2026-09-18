@@ -8,7 +8,7 @@ from branespace.app.services.authorizations.callback_attempt import _inspection_
 from branespace.app.services.authorizations.discovery_review import require_saved_ceremony_inputs
 from branespace.app.services.authorizations.discovery_sources import inspect_oauth_discovery_source
 from branespace.app.services.authorizations.source_admission import resolve_oauth_source_origin
-from branespace.app.services.connections.queries import list_connections
+from branespace.app.services.connections.lifecycle.queries import list_connections
 from branespace.app.services.plugin_runtime.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,

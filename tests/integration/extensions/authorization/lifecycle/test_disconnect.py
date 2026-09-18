@@ -20,7 +20,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_connection_deletion_waits_for_proven_oauth_cleanup(self):
         from contextlib import closing
 
-        from branespace.app.services.connections.commands import (
+        from branespace.app.services.connections.lifecycle.commands import (
             ConnectionCommandError,
             delete_connection,
         )

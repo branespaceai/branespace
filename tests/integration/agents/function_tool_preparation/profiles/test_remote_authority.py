@@ -26,8 +26,8 @@ from branespace.app.services.agent_tools.function_tool_profile_preparation impor
     prepare_function_tool_profile,
 )
 from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,

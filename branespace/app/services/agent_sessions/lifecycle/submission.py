@@ -38,8 +38,8 @@ from branespace.app.services.agent_sessions.lifecycle.completion_graph import (
     _create_relation,
     _participant,
 )
-from branespace.app.services.conversations.contracts import CORE_CONVERSATION_BRANE_TYPE
-from branespace.app.services.conversations.message_graph import (
+from branespace.app.services.conversations.contracts.identities import CORE_CONVERSATION_BRANE_TYPE
+from branespace.app.services.conversations.messages.message_graph import (
     MessageGraphWriteError,
     record_message_graph_in_current_transaction,
     store_text_blocks_content,

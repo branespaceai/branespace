@@ -25,26 +25,26 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.ports.secrets import SecretVault
 
-from .commands import (
+from ..contracts.dtos import ContextBoundConversationModelTurnResult
+from ..contracts.identities import (
+    CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+)
+from ..messages.commands import (
     CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
     _require_core_conversations_source_contract,
     _require_existing_conversation,
     _require_initialized_database,
     require_conversation_command_allowed,
 )
-from .context_preview import ContextPreviewResult, preview_context_for_conversation
-from .contracts import (
-    CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
-    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-)
-from .dtos import ContextBoundConversationModelTurnResult
-from .message_graph import (
+from ..messages.message_graph import (
     MessageGraphRecord,
     MessageGraphWriteError,
     record_message_model_invocation_relations,
     record_text_blocks_message_for_conversation,
     record_text_blocks_message_with_model_invocation_relation_for_conversation,
 )
+from .context_preview import ContextPreviewResult, preview_context_for_conversation
 from .model_turns import (
     _explicit_provider_id,
     _optional_str_attribute,

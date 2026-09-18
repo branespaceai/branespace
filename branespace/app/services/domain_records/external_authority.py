@@ -22,12 +22,12 @@ from branespace.app.services.connections import (
     ConnectionQueryError,
     resolve_global_default_connection,
 )
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     ResolvedConnectionType,
     resolve_activated_connection_type,
 )
-from branespace.app.services.connections.dtos import ConnectionRecordResult
+from branespace.app.services.connections.lifecycle.dtos import ConnectionRecordResult
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.plugin_runtime.domain_record_facets import (
     DomainRecordExternalAuthorityDescriptor,

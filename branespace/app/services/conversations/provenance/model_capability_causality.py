@@ -53,19 +53,7 @@ from branespace.kernel.domain.substrate.events import (
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
 
-from .capability_result_provenance_queries import (
-    capability_trace_event_not_found,
-    inspect_capability_invocation_trace_event,
-)
-from .commands import (
-    CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
-    ConversationCommandError,
-    _require_core_conversations_source_contract,
-    _require_initialized_database,
-    require_conversation_command_allowed,
-)
-from .contracts import CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE
-from .dtos import (
+from ..contracts.dtos import (
     CapabilityInvocationModelRequestLinksInspectResult,
     CapabilityInvocationTraceInspectResult,
     ModelCapabilityRequestCausalityRecordResult,
@@ -73,11 +61,25 @@ from .dtos import (
     ModelInvocationCapabilityRequestLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
 )
+from ..contracts.identities import (
+    CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+)
+from ..messages.commands import (
+    CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
+    ConversationCommandError,
+    _require_core_conversations_source_contract,
+    _require_initialized_database,
+    require_conversation_command_allowed,
+)
+from ..messages.queries import MAX_CONVERSATION_LIMIT
+from .capability_result_provenance_queries import (
+    capability_trace_event_not_found,
+    inspect_capability_invocation_trace_event,
+)
 from .model_provenance_queries import (
     inspect_terminal_model_invocation_event,
     terminal_event_not_found,
 )
-from .queries import MAX_CONVERSATION_LIMIT
 from .relation_shapes import (
     RelationParticipantShape,
     participant_for_shape,

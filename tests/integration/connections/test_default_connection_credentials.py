@@ -241,7 +241,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
             vault = MemorySecretVault()
             with patch(
-                "branespace.app.services.connections.default_credentials."
+                "branespace.app.services.connections.lifecycle.default_credentials."
                 "resolve_global_default_connection",
                 side_effect=ConnectionQueryError("private database detail"),
             ):
@@ -508,7 +508,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.contract_resolution."
+                    "branespace.app.services.connections.lifecycle.contract_resolution."
                     "read_plugin_lifecycle_records",
                     side_effect=PluginLifecycleReadError("private lifecycle detail"),
                 ),

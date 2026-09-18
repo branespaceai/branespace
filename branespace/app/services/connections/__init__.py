@@ -1,4 +1,4 @@
-from .commands import (
+from .lifecycle.commands import (
     CONNECTION_CREATE_COMMAND,
     CONNECTION_DEFAULT_SET_COMMAND,
     CONNECTION_DELETE_COMMAND,
@@ -11,7 +11,7 @@ from .commands import (
     set_global_default_connection,
     update_connection,
 )
-from .default_credentials import (
+from .lifecycle.default_credentials import (
     DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
     DefaultConnectionCredentialError,
     DefaultConnectionCredentialOutcomeUnknown,
@@ -20,7 +20,7 @@ from .default_credentials import (
     inspect_default_connection_credential,
     resolve_default_connection_credential_contract,
 )
-from .dtos import (
+from .lifecycle.dtos import (
     ConnectionCommandResult,
     ConnectionDefaultResolutionResult,
     ConnectionDefaultResult,
@@ -31,11 +31,11 @@ from .dtos import (
     DefaultConnectionCredentialConfigureResult,
     DefaultConnectionCredentialStatusResult,
 )
-from .onboarding import (
+from .lifecycle.onboarding import (
     CONNECTION_ONBOARD_COMMAND,
     onboard_connection,
 )
-from .queries import (
+from .lifecycle.queries import (
     ConnectionQueryError,
     get_connection,
     list_connections,

@@ -9,11 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.remote_catalog_discovery import (
+from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryUnavailable,
 )

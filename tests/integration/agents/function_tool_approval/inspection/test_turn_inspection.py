@@ -27,8 +27,8 @@ from branespace.app.services.agent_sessions.lifecycle.command_support import _br
 from branespace.app.services.agent_sessions.lifecycle.completion_graph import (
     _record_turn_execution_relation,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.conversations.message_graph import (
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
+from branespace.app.services.conversations.messages.message_graph import (
     record_message_graph_in_current_transaction,
     store_text_blocks_content,
 )

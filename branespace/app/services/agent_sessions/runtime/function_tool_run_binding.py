@@ -9,7 +9,7 @@ from __future__ import annotations
 from contextlib import closing
 
 from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_BRANE_TYPE,

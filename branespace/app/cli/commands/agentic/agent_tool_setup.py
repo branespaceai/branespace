@@ -17,8 +17,8 @@ from branespace.app.runtime.computer.execution_terminal import (
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
-from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,

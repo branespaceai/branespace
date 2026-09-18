@@ -17,7 +17,7 @@ from branespace.app.services.agent_tools.function_tool_local_execution import (
 from branespace.app.services.agent_tools.function_tool_operation_approval import (
     FunctionToolOperationApprovals,
 )
-from branespace.app.services.connections.remote_tool_execution import (
+from branespace.app.services.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (
@@ -72,7 +72,7 @@ class StaticRemoteToolExecutionTests(unittest.TestCase):
         self.f.base.catalog._vault = None
         with (
             patch(
-                "branespace.app.services.connections.remote_tool_credentials.default_secret_vault_registry",
+                "branespace.app.services.connections.execution.credentials.default_secret_vault_registry",
                 return_value=self.vault,
             ) as factory,
             patch.object(self.vault, "read_secret", checked_read),

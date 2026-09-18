@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.conversations.model_capability_causality as causality_service
+import branespace.app.services.conversations.provenance.model_capability_causality as causality_service
 from branespace.app.services.conversations import (
     ConversationCommandError,
     record_model_capability_request_causality,

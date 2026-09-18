@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from threading import current_thread
 
-from branespace.app.services.connections.remote_catalog_credentials import (
+from branespace.app.services.connections.catalog.credentials import (
     create_catalog_bearer_custody,
 )
 from branespace.app.services.secrets.mcp_bearer_response import MCP_NORMALIZED_RESPONSE_LIMIT

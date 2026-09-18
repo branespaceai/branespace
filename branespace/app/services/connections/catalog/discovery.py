@@ -17,16 +17,16 @@ from threading import Event, RLock
 from branespace.app.services.authorizations.resource_authorization import (
     _resolve_saved_catalog_snapshot,
 )
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     CATALOG_CALLER,
     CATALOG_CAPABILITY,
     RemoteCatalogAuthority,
 )
-from branespace.app.services.connections.remote_catalog_context import _CatalogContext
-from branespace.app.services.connections.remote_catalog_runtime_observation import (
+from branespace.app.services.connections.catalog.context import _CatalogContext
+from branespace.app.services.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
 )
-from branespace.app.services.connections.remote_network_policy import (
+from branespace.app.services.connections.network.policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
 )

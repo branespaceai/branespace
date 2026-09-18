@@ -14,8 +14,8 @@ from branespace.app.services.agent_tools.function_tool_options import (
     FunctionToolOptionsUnavailable,
 )
 from branespace.app.services.connections import create_connection
-from branespace.app.services.connections.remote_catalog_authority import RemoteCatalogAuthority
-from branespace.app.services.connections.remote_catalog_discovery import RemoteCatalogDiscovery
+from branespace.app.services.connections.catalog.authority import RemoteCatalogAuthority
+from branespace.app.services.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,

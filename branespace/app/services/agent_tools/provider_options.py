@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.connections.contract_resolution import (
+from branespace.app.services.connections.lifecycle.contract_resolution import (
     resolve_activated_connection_type,
 )
-from branespace.app.services.connections.queries import resolve_global_default_connection
+from branespace.app.services.connections.lifecycle.queries import resolve_global_default_connection
 from branespace.app.services.plugin_runtime.agent_tool_facets import (
     AGENT_TOOL_CAPABILITIES,
     AGENT_TOOL_PROVIDER_OPTIONS_MAX_OPTIONS,

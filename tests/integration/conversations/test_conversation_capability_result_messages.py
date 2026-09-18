@@ -12,7 +12,7 @@ from branespace.app.services.conversations import (
     create_text_message,
     window_conversation_messages,
 )
-from branespace.app.services.conversations.contracts import (
+from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
 )
@@ -41,7 +41,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
             with (
                 self.subTest(command_origin=command_origin),
                 patch(
-                    "branespace.app.services.conversations.capability_result_messages.resolve_home"
+                    "branespace.app.services.conversations.messages.capability_result_messages.resolve_home"
                 ) as resolve_home,
                 self.assertRaisesRegex(
                     ConversationCommandError,

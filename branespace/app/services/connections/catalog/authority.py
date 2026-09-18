@@ -13,13 +13,13 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
-from branespace.app.services.connections.remote_client_options import (
+from branespace.app.services.connections.catalog.client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,
     RemoteToolClientOptionsCatalog,
     RemoteToolClientSelection,
 )
-from branespace.app.services.connections.remote_recipient_review import (
+from branespace.app.services.connections.catalog.recipient_review import (
     StaticRecipientCandidate,
     prepare_static_recipient,
     recipient_review,
@@ -364,7 +364,7 @@ class RemoteCatalogAuthority:
 
                 if action == "authorize" and requirement.recipient is not None:
                     if origin == LOCAL_CLI_COMMAND_ORIGIN and self._cli and proof is None:
-                        from branespace.app.services.connections.remote_recipient_review import (
+                        from branespace.app.services.connections.catalog.recipient_review import (
                             confirm_static_recipient_on_controlling_terminal,
                         )
 

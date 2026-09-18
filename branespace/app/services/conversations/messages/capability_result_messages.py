@@ -23,6 +23,8 @@ from branespace.kernel.domain.substrate.events import (
 )
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 
+from ..contracts.dtos import CapabilityResultMessageAppendResult
+from ..contracts.identities import CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE
 from .commands import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
     ConversationCommandError,
@@ -31,8 +33,6 @@ from .commands import (
     _require_initialized_database,
     require_conversation_command_allowed,
 )
-from .contracts import CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE
-from .dtos import CapabilityResultMessageAppendResult
 from .message_graph import (
     MessageGraphWriteError,
     record_text_blocks_message_with_capability_invocation_relation_for_conversation,

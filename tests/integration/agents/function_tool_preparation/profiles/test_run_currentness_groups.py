@@ -38,7 +38,7 @@ from branespace.app.services.agent_tools.function_tool_leaf_authority import (
 from branespace.app.services.agent_tools.function_tool_profile_preparation import (
     prepare_function_tool_profile,
 )
-from branespace.app.services.connections.remote_catalog_bindings import (
+from branespace.app.services.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolUnavailable,
 )

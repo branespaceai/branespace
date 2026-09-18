@@ -17,7 +17,7 @@ from branespace.app.services.connections import (
     get_connection,
     onboard_connection,
 )
-from branespace.app.services.connections.secret_cleanup import (
+from branespace.app.services.connections.lifecycle.secret_cleanup import (
     is_generated_connection_secret_ref_shape,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import (
@@ -202,7 +202,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
             with patch(
-                "branespace.app.services.connections.commands.new_connection_id",
+                "branespace.app.services.connections.lifecycle.commands.new_connection_id",
                 return_value=connection_id,
             ):
                 created = create_connection(
@@ -399,7 +399,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.secret_cleanup.SQLiteEventStore",
+                    "branespace.app.services.connections.lifecycle.secret_cleanup.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(ConnectionCommandError) as context,
@@ -656,7 +656,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.onboarding.SQLiteEventStore",
+                    "branespace.app.services.connections.lifecycle.onboarding.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(SecretCommandError) as context,

@@ -111,7 +111,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.onboarding.default_secret_vault_registry",
+                    "branespace.app.services.connections.lifecycle.onboarding.default_secret_vault_registry",
                     return_value=vault,
                 ),
                 patch("sys.stdin", io.StringIO('{"api_key":"sk-test"}')),

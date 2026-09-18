@@ -37,7 +37,7 @@ from branespace.kernel.domain.substrate.objects import (
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 
-from .contracts import (
+from ..contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_BRANE_TYPE,

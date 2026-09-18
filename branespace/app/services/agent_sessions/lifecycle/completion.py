@@ -37,7 +37,7 @@ from branespace.app.services.agent_sessions.lifecycle.sequential_completion impo
     require_sequential_completion_execution_profile,
 )
 from branespace.app.services.agent_sessions.lifecycle.turn_state import _cancel_current_turn
-from branespace.app.services.conversations.message_graph import (
+from branespace.app.services.conversations.messages.message_graph import (
     MessageGraphWriteError,
     record_message_graph_in_current_transaction,
     store_text_blocks_content,

@@ -37,8 +37,8 @@ from branespace.app.services.agent_tools.function_tool_operation_approval import
 from branespace.app.services.agent_tools.function_tool_operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.connections.remote_network_policy import RemoteNetworkPolicyUnavailable
-from branespace.app.services.connections.remote_tool_execution import RemoteFunctionToolExecutor
+from branespace.app.services.connections.execution.tools import RemoteFunctionToolExecutor
+from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,

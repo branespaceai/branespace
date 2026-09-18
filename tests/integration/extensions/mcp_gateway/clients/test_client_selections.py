@@ -8,16 +8,16 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.connections import update_connection
-from branespace.app.services.connections.remote_catalog_authority import (
+from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.connections.remote_catalog_discovery import (
-    RemoteCatalogDiscoveryUnavailable,
-)
-from branespace.app.services.connections.remote_client_options import (
+from branespace.app.services.connections.catalog.client_options import (
     RemoteToolClientOptionsConflict,
     RemoteToolClientOptionsUnavailable,
     RemoteToolClientSelectionOutcomeUnknown,
+)
+from branespace.app.services.connections.catalog.discovery import (
+    RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.data_layer.sqlite.connections.remote_client_selections import (
     SQLiteRemoteClientSelectionStore,
