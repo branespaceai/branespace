@@ -26,21 +26,11 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     SIGNED_64_MAX,
     require_correlation_id,
 )
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    canonical_limit,
-    exact_array,
-    exact_object,
-    freeze,
-    literal,
-    schema,
-    sha256,
-    strict_json_snapshot,
-)
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     _DISPLAYED_PLAN_FIELDS,
     _HMAC_PATTERN,
     _PREPARE_REQUEST_V2_FIELDS,
@@ -50,6 +40,16 @@ from branespace.kernel.domain.agents.sequential_run_challenge_primitives import 
     _validate_agent_request,
     _validate_common_displayed_plan_fields,
     _validate_common_prepare_fields,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    canonical_limit,
+    exact_array,
+    exact_object,
+    freeze,
+    literal,
+    schema,
+    sha256,
+    strict_json_snapshot,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 

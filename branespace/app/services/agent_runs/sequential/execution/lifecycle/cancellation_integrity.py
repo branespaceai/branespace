@@ -12,17 +12,17 @@ from branespace.app.services.agent_runs.sequential.execution.currentness.contrac
 from branespace.app.services.agent_runs.sequential.execution.currentness.currentness import (
     SequentialAgentExecutionCurrentnessCustody,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApproval,
-    SequentialComputerOperationApprovalInvalidationCode,
-    SequentialComputerOperationApprovalState,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
     SequentialRunDelegationState,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApproval,
+    SequentialComputerOperationApprovalInvalidationCode,
+    SequentialComputerOperationApprovalState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     validate_sequential_agent_run_job_metadata,
 )

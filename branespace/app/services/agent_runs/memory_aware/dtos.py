@@ -7,7 +7,7 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationProfileValidationError,
     validate_memory_operation_profile_id,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,

@@ -15,11 +15,11 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grant_snapshot,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_INVOKE_COMMAND,

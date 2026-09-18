@@ -3,10 +3,10 @@ from __future__ import annotations
 import unittest
 import uuid
 
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_move_metadata_payload,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_SCHEMA_VERSION,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )

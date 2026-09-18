@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import NoReturn
 
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
 from tests.system.information_flows.linear_flow_experiment import (

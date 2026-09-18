@@ -19,21 +19,26 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
 from branespace.app.services.agent_runs.sequential.memory.execution.callback_contracts import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     parse_capability_invocation_trace_payload_union,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    SequentialRunDelegationTerminalReason,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
@@ -48,27 +53,22 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     validate_sequential_run_computer_execution_terminal_intent,
     validate_sequential_run_computer_terminal_operation,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_model_inference_intent_payload,
     validate_agent_run_sequential_model_input_selection_payload,
     validate_agent_run_sequential_move_metadata_payload,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
     SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
     sequential_native_tool_intent_payload,
     sequential_native_tool_relation_participants,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    SequentialRunDelegationTerminalReason,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_computer_binding_digest,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState

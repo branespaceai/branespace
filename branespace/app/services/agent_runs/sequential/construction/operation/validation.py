@@ -11,25 +11,25 @@ from branespace.app.services.agent_runs.sequential.construction.session.consumed
     _SequentialRunResponseConstructionOperationFacts,
     _SequentialRunResponseConstructionPlanSeal,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     agent_run_sequential_response_construction_adapter_identity,
     agent_run_sequential_response_construction_operation_id,
     agent_run_sequential_response_construction_profile_identity,
     agent_run_sequential_response_construction_stage_id,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     sequential_run_response_construction_plan_fingerprint,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     revalidate_sequential_run_response_construction_supervised_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

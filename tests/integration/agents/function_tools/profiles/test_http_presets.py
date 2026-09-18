@@ -39,7 +39,7 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )

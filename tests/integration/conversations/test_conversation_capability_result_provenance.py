@@ -13,7 +13,7 @@ from branespace.app.services.conversations import (
 from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

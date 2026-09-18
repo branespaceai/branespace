@@ -44,31 +44,31 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialMoveFactRows,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
     validate_agent_run_sequential_observation_terminal_payload,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, MoveState, RunState
 from branespace.kernel.domain.memory.memory_operation_invocations import (

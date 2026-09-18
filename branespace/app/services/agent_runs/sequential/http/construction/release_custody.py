@@ -20,11 +20,11 @@ from branespace.app.services.agent_runs.sequential.http.commands.idempotency imp
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
 )
 
 from .idempotency import (

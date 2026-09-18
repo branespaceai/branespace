@@ -40,7 +40,7 @@ from branespace.app.services.agent_runs.sequential.http.construction.transport_d
     _SequentialHttpResponseConstructionResponseDestination,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,

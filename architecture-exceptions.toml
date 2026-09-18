@@ -81,14 +81,6 @@ reason = "Keep bounded spatial candidates, irreversible archived-session deletio
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "branespace/kernel/domain/agents"
-ceiling = 52
-owner = "ADR-138/ADR-144/ADR-147/ADR-148/ADR-165"
-reason = "Keep conversation-history authority, Agent-authored artifact facts, native-tool bindings and facts, recorded job metadata, durable session-turn values, saved presets, and closed Agent Run contracts as explicit kernel values without widening existing authority shapes. ADR-165 adds only bounded skill context wiring or its focused contract proof here; resource management and engine semantics remain in their dedicated owners."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/onboarding/OnboardingWizard.interaction.test.tsx"
 ceiling = 1724

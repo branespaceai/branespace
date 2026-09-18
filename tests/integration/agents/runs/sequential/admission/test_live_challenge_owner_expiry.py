@@ -40,7 +40,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
 from branespace.data_layer.sqlite.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
     sequential_run_cli_approval_phrase,
 )

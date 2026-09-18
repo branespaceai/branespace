@@ -31,14 +31,7 @@ from branespace.app.services.agent_runs.core import (
 from branespace.app.services.agent_runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
-    AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
-    AgentRunSequentialCommandResult,
-    AgentRunSequentialCommandResultState,
-    revalidate_agent_run_sequential_command_result,
-    serialize_agent_run_sequential_command_result,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
     SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
@@ -46,6 +39,13 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunPrepareRequest,
     validate_sequential_run_approval_decision_result_payload,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
+    AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
+    AgentRunSequentialCommandResult,
+    AgentRunSequentialCommandResultState,
+    revalidate_agent_run_sequential_command_result,
+    serialize_agent_run_sequential_command_result,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -365,7 +365,7 @@ def sequential_agent_run_response_construction_selection_from_args(
 ) -> Any:
     """Normalize presence-selected CLI values to the one exact v2 selection."""
 
-    from branespace.kernel.domain.agents.sequential_response_construction import (
+    from branespace.kernel.domain.agents.construction.sequential_response_construction import (
         AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
         AgentRunSequentialResponseConstructionSelection,
     )

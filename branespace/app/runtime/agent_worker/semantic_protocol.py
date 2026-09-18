@@ -23,14 +23,14 @@ from branespace.kernel.domain.agent_tools.declarations.definitions import (
     tool_definition_set_digest,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_computer_plan_payload,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,

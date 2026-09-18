@@ -9,11 +9,11 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
     validate_preset_id,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,

@@ -52,14 +52,16 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunChallengeToken,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import SequentialRunChallengeToken
 from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.tools.image_generation_v2 import (

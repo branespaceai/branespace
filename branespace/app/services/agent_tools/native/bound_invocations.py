@@ -46,7 +46,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     read_scoped_permission_grant_snapshot,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (

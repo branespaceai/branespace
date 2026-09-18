@@ -10,7 +10,9 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
     require_digest,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import _HMAC_PATTERN
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
+    _HMAC_PATTERN,
+)
 
 TOOL_DELEGATION_PUBLISHED_EVENT = "kernel.agent_tool.delegation.published"
 _FIELDS = frozenset(

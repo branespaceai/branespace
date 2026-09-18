@@ -8,15 +8,15 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import RFC_4122, UUID, uuid4
 
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalPacket,
     SequentialComputerOperationApprovalState,
     validate_sequential_computer_operation_approval_packet_record,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,

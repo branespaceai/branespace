@@ -36,10 +36,10 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures

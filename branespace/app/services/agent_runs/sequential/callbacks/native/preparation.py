@@ -10,7 +10,7 @@ from branespace.app.services.agent_tools import (
     resolve_agent_tool_provider_option,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SEQUENTIAL_IMAGE_GENERATION_BINDING_SCHEMA_ID,
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
     SequentialNativeToolBinding,

@@ -34,11 +34,11 @@ from branespace.data_layer.sqlite.plugins.migrations import (
     plugin_database_path,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState

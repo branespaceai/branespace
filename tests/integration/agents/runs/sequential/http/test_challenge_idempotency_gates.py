@@ -26,15 +26,15 @@ from branespace.app.services.agent_runs.sequential.http.challenge.custody import
 from branespace.app.services.agent_runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResult,
     AgentRunSequentialCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
 )

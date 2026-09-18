@@ -39,13 +39,13 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_authors_artifacts,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AgentSessionRecord,
     AgentSessionTurnAttachment,

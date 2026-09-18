@@ -40,7 +40,9 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
-from branespace.kernel.domain.agents import sequential_response_construction as contract
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as contract,
+)
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionAdmissionReason,
 )

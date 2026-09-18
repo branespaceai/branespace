@@ -17,7 +17,7 @@ from branespace.app.services.memory.operation_invocations.fanout_types import (
     _MemoryRecallFanoutLaneResult,
     _MemoryRecallFanoutResult,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,

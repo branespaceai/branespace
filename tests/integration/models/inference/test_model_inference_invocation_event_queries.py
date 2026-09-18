@@ -22,7 +22,7 @@ from branespace.app.services.models.inference.invocation_events import (
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_latest_event_sequence
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,

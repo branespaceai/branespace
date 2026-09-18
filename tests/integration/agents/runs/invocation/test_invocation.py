@@ -36,8 +36,8 @@ from branespace.data_layer.sqlite.runtime.store import (
     read_moves_for_run,
     read_runs_for_job,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
     AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,

@@ -32,11 +32,11 @@ from branespace.kernel.domain.agent_tools.declarations.policy import (
 )
 from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
-)
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunChallengeValidationError,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope

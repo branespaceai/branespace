@@ -519,10 +519,10 @@ def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
 def _legacy_tool_job_binding(database, approval):
     from branespace.data_layer.sqlite.events.store import SQLiteEventStore
     from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-    from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
         validate_recorded_sequential_agent_run_job_metadata,
     )
-    from branespace.kernel.domain.agents.sequential_session_metadata import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
         SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     )
     from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

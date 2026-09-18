@@ -7,23 +7,23 @@ from typing import Any
 
 from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactProviderResult,
     AgentRunArtifactResponse,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunResponse,
 )
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_intent_payload_for_initiator,
     build_agent_run_bound_contextual_model_inference_request,
     build_agent_run_bound_model_inference_request,
 )
-from branespace.kernel.domain.agents.agent_run_outcomes import (
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     classify_agent_run_handler_outcome,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
     AgentRunContractValidationError,

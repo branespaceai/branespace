@@ -11,7 +11,7 @@ from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperati
 from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     is_function_tool_variant,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
 )

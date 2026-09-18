@@ -50,10 +50,12 @@ from branespace.kernel.domain.agent_tools.declarations.definitions import AgentT
 from branespace.kernel.domain.agent_tools.declarations.facets import ModelToolContractCompatibility
 from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
 from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass

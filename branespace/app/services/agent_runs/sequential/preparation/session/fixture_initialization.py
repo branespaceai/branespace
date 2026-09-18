@@ -4,20 +4,20 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerLimits,
-    SequentialRunComputerPolicy,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
 

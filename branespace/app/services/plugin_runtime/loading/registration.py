@@ -8,18 +8,18 @@ from typing import Any
 from branespace.app.runtime.computer.recipe import (
     validate_computer_execution_handler,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-    AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,

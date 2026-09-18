@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
     AgentRunSequentialCommandNamespace,

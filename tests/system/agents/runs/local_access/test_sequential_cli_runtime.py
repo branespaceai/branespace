@@ -26,16 +26,16 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SequentialRunPrepareRequest,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResultState,
     parse_agent_run_sequential_command_result,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-    SequentialRunPrepareRequest,
 )
 
 CHALLENGE_ID = "00000000-0000-4000-8000-000000000101"

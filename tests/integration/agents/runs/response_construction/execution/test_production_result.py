@@ -52,10 +52,10 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
 )
 from tests.integration.agents.runs.response_construction.preparation import (

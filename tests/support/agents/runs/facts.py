@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import (

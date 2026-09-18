@@ -38,27 +38,27 @@ from branespace.app.services.agent_runs.sequential.http.commands.idempotency imp
 from branespace.app.services.agent_runs.sequential.http.construction import (
     release_custody as release_custody_module,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandResultState,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-    SequentialHttpStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_LOCAL_HTTP_SINK_ADAPTER_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plan_validation import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plan_validation import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_PREPARE_REQUEST_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareRequest,
     new_sequential_run_response_construction_challenge_packet,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
+    SequentialHttpStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeToken,
 )
 from branespace.kernel.domain.governance.command_idempotency import (

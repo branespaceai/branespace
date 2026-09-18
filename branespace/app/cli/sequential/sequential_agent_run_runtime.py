@@ -53,7 +53,11 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunPrepareRequest,
+    parse_sequential_run_prepare_request,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     AgentRunSequentialCommandNamespace,
@@ -61,10 +65,6 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     AgentRunSequentialCommandResultState,
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SequentialRunPrepareRequest,
-    parse_sequential_run_prepare_request,
 )
 
 _GATE_SHUTDOWN_TIMEOUT_SECONDS = 5.0

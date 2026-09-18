@@ -25,7 +25,7 @@ from branespace.app.services.agent_runs.sequential.http.commands.sqlite_metadata
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
 )
 from tests.integration.agents.runs.response_construction.http.test_approval_source import (

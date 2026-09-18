@@ -34,19 +34,19 @@ from branespace.app.services.plugin_runtime import (
     runtime_admission_unavailable_reason,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
@@ -140,7 +140,7 @@ class _AgentRunMemoryAwareOuterInvocationCustody:
         from branespace.app.services.agent_runs.memory_aware.context import (
             AgentRunMemoryAwareProviderInvocationContext,
         )
-        from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
+        from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 
         with self.__lock:
             if (

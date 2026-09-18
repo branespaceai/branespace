@@ -15,15 +15,15 @@ from branespace.app.services.local_access.command_idempotency import reserve_com
 from branespace.app.services.local_access.http_memory_aware_agent_runs.commands import (
     idempotency_selector_payload,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
     AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
     AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,

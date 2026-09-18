@@ -9,7 +9,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.kernel.domain.agents.session_turns import validate_uuid
+from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     MAX_SPATIAL_CANDIDATE_SESSIONS,
     MAX_SPATIAL_CANDIDATE_TURNS,

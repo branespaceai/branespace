@@ -35,8 +35,8 @@ from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_JOB_TYPE
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
     validate_agent_run_sequential_observation_terminal_payload,
 )

@@ -22,7 +22,7 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )

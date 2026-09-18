@@ -16,7 +16,7 @@ from branespace.app.services.agent_runs.memory_aware.dtos import (
     _AgentRunMemoryRecallHostSlot,
 )
 from branespace.app.services.models.inference.dtos import BoundModelInferenceInvocationResult
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.substrate.events import Event

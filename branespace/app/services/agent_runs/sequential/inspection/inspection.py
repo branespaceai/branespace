@@ -35,34 +35,34 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.terminaliz
     SEQUENTIAL_RUNTIME_EVENT_SOURCE,
     SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     parse_capability_invocation_trace_payload_union,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
-    validate_agent_run_sequential_move_metadata_payload,
-    validate_agent_run_sequential_terminal_closure_payload,
-)
-from branespace.kernel.domain.agents.sequential_inspection_contracts import (
-    AgentRunSequentialInspection,
-    AgentRunSequentialMoveInspectionItem,
-    AgentRunSequentialMovePage,
-)
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
+    validate_agent_run_sequential_move_metadata_payload,
+    validate_agent_run_sequential_terminal_closure_payload,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_inspection_contracts import (
+    AgentRunSequentialInspection,
+    AgentRunSequentialMoveInspectionItem,
+    AgentRunSequentialMovePage,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import (

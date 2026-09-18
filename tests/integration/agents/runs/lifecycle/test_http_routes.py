@@ -16,7 +16,7 @@ from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import read_jobs
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.substrate.status import (

@@ -37,7 +37,7 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     read_scoped_permission_grant_snapshot,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,

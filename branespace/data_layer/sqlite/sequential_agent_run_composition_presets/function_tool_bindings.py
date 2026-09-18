@@ -10,7 +10,7 @@ from branespace.kernel.domain.agent_tools.declarations.bindings import (
     SavedToolBindingSet,
 )
 from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,

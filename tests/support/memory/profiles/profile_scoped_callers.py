@@ -39,13 +39,13 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.memory.memory_operation_authority import (

@@ -14,7 +14,7 @@ from branespace.app.services.agent_runs.sequential.construction.initial.challeng
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_TEXT,
     sequential_run_response_construction_cli_approval_phrase,
 )

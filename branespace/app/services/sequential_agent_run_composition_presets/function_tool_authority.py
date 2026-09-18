@@ -42,8 +42,8 @@ from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snap
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.authority.scopes import ToolUseAuthorityScope
 from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
-from branespace.kernel.domain.agents.composition_presets import validate_preset_revision
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_function_tool_context_egress_scope_v4,
 )

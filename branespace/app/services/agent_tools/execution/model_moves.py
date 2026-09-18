@@ -61,23 +61,23 @@ from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.agent_tools.execution.worker_values import ToolTranscriptHandle
 from branespace.kernel.domain.agent_tools.values.primitives import MAX_MODEL_ROUNDS, tool_timestamp
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     MOVE_TYPES,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState

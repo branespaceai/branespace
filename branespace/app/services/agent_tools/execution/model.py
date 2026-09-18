@@ -44,11 +44,11 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.agent_tools.execution.worker_values import ToolTranscriptHandle
-from branespace.kernel.domain.agents.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
-)
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
+)
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,

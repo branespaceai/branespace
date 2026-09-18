@@ -33,7 +33,7 @@ from branespace.app.services.agent_runs.sequential.http.owner.live_execution imp
 from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
 )
 

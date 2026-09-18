@@ -33,16 +33,16 @@ from branespace.data_layer.sqlite.conversation_agent_turns.store import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContractValidationError,
     AgentRunInitiator,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
     agent_run_execution_profile_uses_conversation_history,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_SELECTED_TURN_LIMIT,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,

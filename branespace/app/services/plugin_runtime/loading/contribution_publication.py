@@ -3,13 +3,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,
 )

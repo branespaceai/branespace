@@ -8,7 +8,7 @@ import re
 import unittest
 from dataclasses import MISSING, fields
 
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
 )
 from branespace.kernel.domain.capabilities.contract_declarations import (
@@ -531,7 +531,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         from branespace.kernel.domain.agent_tools.authority.initial_consent import (
             FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
         )
-        from branespace.kernel.domain.agents.sequential_run_challenges import (
+        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
             SequentialRunApprovalDecision,
         )
         from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent

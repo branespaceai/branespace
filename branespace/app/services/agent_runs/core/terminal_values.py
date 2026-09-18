@@ -2,14 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.services.agent_runs import (
     AgentRunLifecycleIdentity,

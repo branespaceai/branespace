@@ -62,31 +62,31 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeOperationScope,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_custody import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionChallengePacket,
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     new_prepared_sequential_run_response_construction_challenge,
     validate_sequential_run_response_construction_approval_result_challenge,
     validate_sequential_run_response_construction_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,

@@ -28,11 +28,11 @@ from branespace.app.services.agent_sessions.runtime import function_tool_executi
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalPacket,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalPacket,
 )
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.coordinators import (

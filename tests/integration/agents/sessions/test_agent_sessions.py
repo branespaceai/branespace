@@ -62,25 +62,25 @@ from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetDocumentV4,
+)
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
     AgentRunArtifactPublication,
     AgentRunNativeImageArtifactDrafts,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_is_contextual,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
-    SequentialAgentRunCompositionPresetDocumentV4,
-)
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
     AGENT_SESSION_DELETED_EVENT_TYPE,

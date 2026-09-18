@@ -10,23 +10,23 @@ from typing import Protocol
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
     SequentialRunDelegationScope,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

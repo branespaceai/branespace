@@ -43,12 +43,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     revoke_sequential_run_delegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )

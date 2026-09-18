@@ -21,19 +21,19 @@ from branespace.app.services.agent_sessions.projections.provider_failures import
     provider_failure_code_from_validated_sequential_inspection,
     read_agent_session_turn_provider_failure_code,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MOVE_INSPECTION_ITEM_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_MOVE_PAGE_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Move, Run

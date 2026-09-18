@@ -4,18 +4,13 @@ import unittest
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_FAILURE_REASON_PRECEDENCE,
-    AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.domain.agents.memory_aware_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     agent_run_memory_aware_failure_closure_payload,
     agent_run_memory_aware_job_metadata_payload,
     agent_run_memory_aware_model_inference_intent_payload,
@@ -27,7 +22,7 @@ from branespace.kernel.domain.agents.memory_aware_facts import (
     parse_agent_run_memory_aware_move_metadata_payload,
     parse_agent_run_memory_selection_recorded_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_FAILURE_CLOSURE_FIELDS,
     AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE,
     AGENT_RUN_MEMORY_AWARE_JOB_METADATA_FIELDS,
@@ -35,6 +30,11 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_MOVE_METADATA_FIELDS,
     AGENT_RUN_MEMORY_SELECTION_RECORDED_FIELDS,
     AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_FAILURE_REASON_PRECEDENCE,
+    AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_MAX_ITEM_COUNT,

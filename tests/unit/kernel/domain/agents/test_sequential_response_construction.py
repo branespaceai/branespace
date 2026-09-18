@@ -4,12 +4,14 @@ import unittest
 from dataclasses import replace
 from typing import Any
 
-from branespace.kernel.domain.agents import sequential_response_construction as contract
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as contract,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

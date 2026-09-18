@@ -9,7 +9,7 @@ from threading import current_thread, get_ident
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     revoke_live_computer_challenge_owner,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
 )
 

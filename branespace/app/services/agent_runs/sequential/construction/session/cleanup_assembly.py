@@ -500,11 +500,11 @@ def _terminal_phase_identity_result_is_exact(
     identity: object,
     result: object,
 ) -> bool:
-    from branespace.kernel.domain.agents.sequential_command_results import (
-        AgentRunSequentialObservationLaneState,
-    )
-    from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
         AgentRunSequentialResponseConstructionCommandResult,
+    )
+    from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+        AgentRunSequentialObservationLaneState,
     )
 
     full_identity = (

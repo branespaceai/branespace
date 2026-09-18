@@ -16,7 +16,7 @@ from branespace.app.services.agent_runs.memory_aware.dtos import (
     AgentRunMemoryRecallSlot,
 )
 from branespace.app.services.models.inference.dtos import BoundModelInferenceInvocationResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_BOUND_MODEL_ATTEMPT_STATES,
 )
 from branespace.kernel.domain.models.model_inference import ModelInferenceRequest

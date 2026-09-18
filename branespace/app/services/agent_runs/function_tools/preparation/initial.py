@@ -51,8 +51,11 @@ from branespace.kernel.domain.agent_tools.authority.initial_consent import (
 from branespace.kernel.domain.agent_tools.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator, AgentRunRequest
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunInitiator,
+    AgentRunRequest,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
     SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
@@ -66,12 +69,12 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     generate_sequential_run_presenter_nonce,
     new_sequential_run_challenge_packet,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

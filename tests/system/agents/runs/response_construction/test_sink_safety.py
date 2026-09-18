@@ -28,11 +28,11 @@ from branespace.app.services.agent_runs.sequential.construction.operation.operat
 from branespace.app.services.agent_runs.sequential.construction.operation.source import (
     SequentialResponseConstructionSourceUnavailable,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
 from tests.system.agents.runs.response_construction.test_operation import (

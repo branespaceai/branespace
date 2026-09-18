@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from branespace.kernel.domain.agents.session_turns import validate_uuid
+from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.domain.substrate.objects import ObjectId
 
 

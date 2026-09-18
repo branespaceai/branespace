@@ -4,14 +4,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
+    AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
-    AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
 )
 from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,

@@ -20,7 +20,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     mount_plugin_runtime,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.memory.memory_operations import (

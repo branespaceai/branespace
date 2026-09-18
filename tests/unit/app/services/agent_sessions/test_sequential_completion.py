@@ -13,10 +13,10 @@ from branespace.app.services.agent_sessions.lifecycle.completion import (
     _require_proven_sequential_completion,
     _require_sequential_completion_execution_profile,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,

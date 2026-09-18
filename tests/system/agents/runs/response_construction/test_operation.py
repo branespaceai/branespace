@@ -75,16 +75,10 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
-from branespace.kernel.domain.agents import sequential_response_construction as contract
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as contract,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionApprovalDecision,
     SequentialRunResponseConstructionDisplayedPlan,
     SequentialRunResponseConstructionPrepareRequest,
@@ -92,24 +86,32 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
     new_sequential_run_response_construction_challenge_packet,
     sequential_run_response_construction_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     approve_sequential_run_response_construction_challenge,
     consume_sequential_run_response_construction_challenge,
     decide_sequential_run_response_construction_challenge_verified_web,
     new_prepared_sequential_run_response_construction_challenge,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     parse_agent_run_sequential_response_construction_command_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_plans import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
     SequentialRunDisplayedPlan,
     sequential_run_plan_commitment,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,

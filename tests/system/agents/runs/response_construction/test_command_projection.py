@@ -16,17 +16,17 @@ from branespace.app.services.agent_runs.sequential.execution.coordinator.results
 from branespace.app.services.agent_runs.sequential.execution.foreground.command_projection import (
     _SequentialExecutionStrictReadbackEvidence,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_challenge_store import (
     _v1_challenge,

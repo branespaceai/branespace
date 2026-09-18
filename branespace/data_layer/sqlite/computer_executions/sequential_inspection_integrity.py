@@ -7,13 +7,13 @@ import sqlite3
 from branespace.data_layer.sqlite.computer_executions.evidence import (
     list_shared_quarantining_physical_resource_lock_ids,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApproval,
-    SequentialComputerOperationApprovalState,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApproval,
+    SequentialComputerOperationApprovalState,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
 from branespace.kernel.ports.computer.computer_executions import (

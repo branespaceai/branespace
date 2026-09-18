@@ -38,10 +38,10 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,

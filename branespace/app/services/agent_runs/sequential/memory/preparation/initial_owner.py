@@ -61,15 +61,15 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeState,
     validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

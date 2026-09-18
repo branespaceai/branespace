@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetValidationError,
     new_preset_id,

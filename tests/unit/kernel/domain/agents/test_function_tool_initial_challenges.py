@@ -23,7 +23,7 @@ from branespace.kernel.domain.agent_tools.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecision,
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,

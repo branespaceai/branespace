@@ -36,7 +36,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (

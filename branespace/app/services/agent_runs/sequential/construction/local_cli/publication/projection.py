@@ -15,7 +15,7 @@ from branespace.app.services.agent_runs.sequential.execution.coordinator.results
 from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SequentialTerminalizationResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AgentRunSequentialDisclosureDisposition,

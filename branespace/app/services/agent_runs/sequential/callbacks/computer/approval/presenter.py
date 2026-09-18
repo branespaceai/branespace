@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_canc
 from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalPacket,
 )
 

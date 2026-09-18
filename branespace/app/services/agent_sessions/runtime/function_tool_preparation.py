@@ -38,11 +38,13 @@ from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime, PluginRuntimeOperationScope
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
     SequentialRunChallengeToken,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+)
 
 _UNAVAILABLE = "function_tool_run_roles_unavailable"
 

@@ -38,7 +38,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
     require_digest,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

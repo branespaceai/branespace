@@ -24,10 +24,12 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import AgentRunMemoryAwareBinding
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
 from branespace.kernel.domain.memory.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 
 __all__: tuple[str, ...] = ()

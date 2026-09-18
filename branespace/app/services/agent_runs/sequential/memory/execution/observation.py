@@ -7,11 +7,11 @@ from threading import RLock, get_ident
 from typing import Protocol
 from uuid import UUID
 
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
     validate_agent_run_sequential_observation_terminal_payload,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )

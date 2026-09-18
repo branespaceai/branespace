@@ -61,22 +61,22 @@ from branespace.bootstrap.adapters.secrets.registry import (
     default_secret_vault_registry,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
     AgentRunSequentialCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunSupervisedChallenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
     SequentialRunPrepareRequest,

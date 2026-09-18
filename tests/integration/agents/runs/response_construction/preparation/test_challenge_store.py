@@ -31,17 +31,19 @@ from branespace.data_layer.sqlite.database.manager import (
     run_migrations,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents import sequential_response_construction as construction
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as construction,
+)
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     invalidate_sequential_run_response_construction_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunSupervisedChallenge,
 )

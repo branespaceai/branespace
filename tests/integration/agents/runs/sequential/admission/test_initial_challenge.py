@@ -47,7 +47,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SequentialRunApprovalDecision,
@@ -64,7 +64,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_challenge_packet,
     sequential_run_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (

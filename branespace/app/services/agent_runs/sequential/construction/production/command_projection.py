@@ -14,19 +14,12 @@ from branespace.app.services.agent_runs.sequential.execution.foreground.command_
     _SequentialExecutionStrictReadbackEvidence,
     _strictly_read_sequential_execution_evidence,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialObservationLaneState,
-)
-from branespace.kernel.domain.agents.sequential_contract_primitives import uuid
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     revalidate_sequential_run_response_construction_supervised_challenge,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AgentRunSequentialDisclosureDisposition,
@@ -34,8 +27,15 @@ from branespace.kernel.domain.agents.sequential_response_construction_command_re
     AgentRunSequentialResponseConstructionCommandResultState,
     revalidate_agent_run_sequential_response_construction_command_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialObservationLaneState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import uuid
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
 )
 
 _PROJECTION_INVALID = "selected sequential Run command-result projection is invalid."

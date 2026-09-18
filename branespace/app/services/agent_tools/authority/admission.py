@@ -60,10 +60,10 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
     require_identifier,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     SequentialAgentRunBinding,
 )

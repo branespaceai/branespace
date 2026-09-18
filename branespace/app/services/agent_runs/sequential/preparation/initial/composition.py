@@ -5,7 +5,11 @@ from __future__ import annotations
 from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     is_function_tool_variant,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunPrepareResult,
+    parse_sequential_run_prepare_result,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
@@ -15,11 +19,7 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SequentialRunPrepareResult,
-    parse_sequential_run_prepare_result,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 

@@ -16,7 +16,7 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.terminaliz
 from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunNativeImageArtifactDrafts,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like

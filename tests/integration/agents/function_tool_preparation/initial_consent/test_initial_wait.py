@@ -25,7 +25,7 @@ from branespace.app.services.connections.catalog import bindings as remote
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from tests.integration.agents.function_tool_preparation.initial_consent import test_owner as fixture

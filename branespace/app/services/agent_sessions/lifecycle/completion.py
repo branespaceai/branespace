@@ -54,23 +54,23 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
     AgentRunArtifactPublication,
     AgentRunArtifactResponse,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContractValidationError,
     AgentRunResponse,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_authors_artifacts,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialContractValidationError,
     AgentRunSequentialResponse,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,

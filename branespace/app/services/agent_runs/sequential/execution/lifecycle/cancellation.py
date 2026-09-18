@@ -25,13 +25,13 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.terminaliz
     SequentialLifecycleFreezer,
     SequentialTerminalizationResult,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
     revoke_sequential_run_delegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     validate_sequential_agent_run_job_metadata,
 )

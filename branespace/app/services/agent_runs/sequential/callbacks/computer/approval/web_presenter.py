@@ -38,7 +38,10 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalPacket,
@@ -46,9 +49,6 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
     approve_sequential_computer_operation_approval,
     deny_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SequentialRunApprovalDecisionValue,
 )
 
 from .approval import (

@@ -5,7 +5,7 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
     validate_agent_run_authority_scope_payload,
@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     validate_agent_run_response_payload,
     validate_agent_run_runtime_requirement_payload,
 )
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_failure_closure_payload,
     agent_run_job_metadata_payload,
     agent_run_model_inference_intent_payload,
@@ -25,7 +25,7 @@ from branespace.kernel.domain.agents.agent_run_facts import (
     parse_agent_run_move_metadata_payload,
     validate_agent_run_narrowed_model_request_payload,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AGENT_PROVIDER_CLASS,
 )
 from branespace.kernel.domain.substrate.branes import (

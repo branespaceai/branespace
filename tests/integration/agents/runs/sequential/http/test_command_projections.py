@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.sequential.http.commands.metadata import
 from branespace.app.services.agent_runs.sequential.http.commands.projections import (
     project_sequential_http_cancellation_control_result,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
     AgentRunSequentialObservationLaneState,
 )

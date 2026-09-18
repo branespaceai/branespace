@@ -26,7 +26,7 @@ from branespace.app.services.agent_runs.sequential.http.construction.ceremony im
     _preflight_local_http_response_construction_start,
     _prepare_and_register_local_http_response_construction_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
 )

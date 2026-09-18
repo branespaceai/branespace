@@ -10,7 +10,7 @@ from uuid import UUID
 from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunNativeImageArtifactDrafts,
 )
 

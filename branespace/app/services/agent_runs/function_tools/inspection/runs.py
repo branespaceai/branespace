@@ -32,7 +32,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     SIGNED_64_MAX,
     require_correlation_id,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
 )

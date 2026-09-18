@@ -9,8 +9,8 @@ from branespace.app.services.agent_runs.memory_aware.authority import (
     _AgentRunMemoryAwareAuthorityState,
     _inspect_agent_run_memory_aware_outer_authority,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

@@ -33,7 +33,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns impo
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible

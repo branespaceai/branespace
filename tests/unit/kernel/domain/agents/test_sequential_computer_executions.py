@@ -2,7 +2,21 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    SequentialRunDelegationScope,
+    SequentialRunDelegationState,
+    SequentialRunDelegationTerminalReason,
+    SequentialRunDelegationValidationError,
+    clear_sequential_run_delegation_active_operation,
+    expire_sequential_run_delegation_at_access,
+    new_active_sequential_run_delegation,
+    quarantine_sequential_run_delegation_outcome_unknown,
+    reserve_sequential_run_delegation_operation,
+    revoke_sequential_run_delegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_LIMITS_SCHEMA_ID,
@@ -27,21 +41,7 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     validate_sequential_run_computer_operation_record_payload,
     validate_sequential_run_computer_terminal_operation,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SequentialRunDelegationScope,
-    SequentialRunDelegationState,
-    SequentialRunDelegationTerminalReason,
-    SequentialRunDelegationValidationError,
-    clear_sequential_run_delegation_active_operation,
-    expire_sequential_run_delegation_at_access,
-    new_active_sequential_run_delegation,
-    quarantine_sequential_run_delegation_outcome_unknown,
-    reserve_sequential_run_delegation_operation,
-    revoke_sequential_run_delegation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_computer_binding_digest,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (

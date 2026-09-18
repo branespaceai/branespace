@@ -18,7 +18,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
 )
 from branespace.kernel.domain.extensions.runtime import Move

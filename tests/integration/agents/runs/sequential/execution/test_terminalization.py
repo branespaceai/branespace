@@ -86,11 +86,11 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunProviderResult
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
     clear_sequential_run_delegation_active_operation,
@@ -99,7 +99,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     reserve_sequential_run_delegation_operation,
     revoke_sequential_run_delegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     validate_sequential_agent_run_job_metadata,
 )

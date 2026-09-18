@@ -21,27 +21,27 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     sequential_run_response_construction_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SEQUENTIAL_RUN_DELEGATION_SCOPE_SCHEMA_ID,
     SequentialRunDelegationScope,
     new_active_sequential_run_delegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,

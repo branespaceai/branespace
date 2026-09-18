@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+    SequentialRunDelegationScope,
+    new_active_sequential_run_delegation,
+    reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     sequential_run_computer_execution_relation_participants,
     sequential_run_computer_operation_request_commitment,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_PLAN_SCHEMA_ID,
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
@@ -30,12 +36,6 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
     validate_sequential_computer_operation_approval_for_t1,
     validate_sequential_computer_operation_approval_packet_record,
     validate_sequential_computer_operation_approval_plan_delegation,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
-    SequentialRunDelegationScope,
-    new_active_sequential_run_delegation,
-    reserve_sequential_run_delegation_operation,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,

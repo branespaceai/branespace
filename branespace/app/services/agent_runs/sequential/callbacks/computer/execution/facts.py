@@ -23,7 +23,14 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
 from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    clear_sequential_run_delegation_active_operation,
+    quarantine_sequential_run_delegation_outcome_unknown,
+    reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
@@ -37,13 +44,6 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     create_intent_sequential_run_computer_operation,
     sequential_run_computer_execution_relation_participants,
     terminalize_sequential_run_computer_operation,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    clear_sequential_run_delegation_active_operation,
-    quarantine_sequential_run_delegation_outcome_unknown,
-    reserve_sequential_run_delegation_operation,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,

@@ -37,11 +37,11 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-)
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractReferenceDirection,

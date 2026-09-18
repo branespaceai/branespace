@@ -42,7 +42,7 @@ from branespace.app.services.models.provider_account_catalog import (
     ModelProviderAccountCatalogResult,
 )
 from branespace.app.services.models.provider_options import ModelProviderOptionsResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AUTHORITY_GRANT_COMMAND,
     AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
 )

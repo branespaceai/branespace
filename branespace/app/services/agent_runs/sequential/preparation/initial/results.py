@@ -12,14 +12,14 @@ from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterSessionBinding,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunPrepareResult,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SequentialRunPrepareResult,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 

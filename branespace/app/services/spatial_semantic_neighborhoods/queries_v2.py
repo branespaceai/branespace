@@ -44,7 +44,7 @@ from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
     read_spatial_semantic_candidate_snapshot,
     read_spatial_semantic_focus_page,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_session_title,
     validate_timestamp,

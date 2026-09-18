@@ -29,7 +29,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AUTHORITY_GRANT_COMMAND,
     AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
     AGENT_RUN_CAPABILITY_NAME,

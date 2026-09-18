@@ -19,7 +19,7 @@ from branespace.kernel.domain.agent_tools.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

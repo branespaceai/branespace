@@ -45,20 +45,22 @@ from branespace.app.services.plugin_runtime.mounted.scopes import (
 from branespace.app.services.sequential_agent_run_composition_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
 )
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetDocumentV5,
     SequentialAgentRunMemoryMode,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
 )
-from branespace.kernel.domain.agents.session_run_limits import SequentialConversationRunLimits
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnState,

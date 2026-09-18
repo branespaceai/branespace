@@ -20,20 +20,20 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     validate_agent_run_initiator_payload,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     AgentRunSequentialModelInferenceIntent,
     AgentRunSequentialModelInputSelection,
     AgentRunSequentialMoveMetadata,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,

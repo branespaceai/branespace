@@ -14,7 +14,7 @@ from branespace.app.cli.sequential.sequential_response_construction_output impor
     LocalCliSequentialResponseConstructionOutputReceipt,
     LocalCliSequentialResponseConstructionOutputState,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES,
 )
 

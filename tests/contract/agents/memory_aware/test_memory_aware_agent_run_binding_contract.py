@@ -5,22 +5,18 @@ import unittest
 from dataclasses import FrozenInstanceError
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_AGENT_DIRECT_EGRESS_CLASS,
-    AGENT_RUN_AGENT_PROVIDER_CLASS,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     agent_run_memory_aware_authority_scope_digest,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
     validate_agent_run_memory_aware_authority_scope_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
     agent_run_memory_aware_binding_digest,
     validate_agent_run_memory_aware_binding_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_FIELDS,
     AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
     AGENT_RUN_MEMORY_AWARE_BINDING_FIELDS,
@@ -29,6 +25,10 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_OBSERVE_PROVIDER_ROLE,
     AGENT_RUN_MEMORY_RECALL_PROVIDER_ROLE,
     AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_AGENT_DIRECT_EGRESS_CLASS,
+    AGENT_RUN_AGENT_PROVIDER_CLASS,
 )
 from branespace.kernel.domain.memory.memory_operation_authority import (
     MEMORY_OBSERVE_AUTHORITY_SCOPE_SCHEMA_ID,

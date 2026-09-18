@@ -40,10 +40,12 @@ from branespace.data_layer.sqlite.computer_executions.sequential_operations impo
     SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegationState,
+)
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.extensions.runtime.service import RuntimeService

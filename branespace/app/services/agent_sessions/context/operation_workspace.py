@@ -12,7 +12,7 @@ from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_MAX_AGGREGATE_CONTENT_BYTES,
     AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES,
     AGENT_RUN_ARTIFACT_MAX_COUNT,
@@ -21,10 +21,10 @@ from branespace.kernel.domain.agents.agent_run_artifacts import (
     AgentRunArtifactPublication,
     AgentRunNativeImageArtifactDrafts,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AgentRunContractValidationError,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     validate_uuid,
 )

@@ -36,11 +36,11 @@ from branespace.app.services.agent_runs.memory_aware.profile_preparation import 
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_INVOKE_COMMAND,
     AgentRunContractValidationError,
 )
@@ -391,10 +391,10 @@ def _memory_aware_result_metadata(
     binding: object,
     authority_scope: object,
 ) -> _MemoryAwareAgentRunResultMetadata:
-    from branespace.kernel.domain.agents.memory_aware_authority import (
+    from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
         AgentRunMemoryAwareAuthorityScope,
     )
-    from branespace.kernel.domain.agents.memory_aware_bindings import (
+    from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
         AgentRunMemoryAwareBinding,
     )
 

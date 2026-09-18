@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,

@@ -63,14 +63,14 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

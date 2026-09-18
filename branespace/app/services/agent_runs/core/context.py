@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Any
 
 from branespace.app.services.models.inference.dtos import BoundModelInferenceInvocationResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_ACCEPTED_BOUND_MODEL_CALLBACK_ATTEMPTS,
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,

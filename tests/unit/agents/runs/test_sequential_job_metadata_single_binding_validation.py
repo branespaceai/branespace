@@ -3,8 +3,10 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from branespace.kernel.domain.agents import sequential_session_metadata as metadata_module
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.contracts import (
+    sequential_session_metadata as metadata_module,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from tests.contract.tools.agent.test_binding_authority import DIGEST

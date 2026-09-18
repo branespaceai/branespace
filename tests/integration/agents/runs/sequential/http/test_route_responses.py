@@ -6,10 +6,10 @@ from types import MappingProxyType
 
 from fastapi import HTTPException
 
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
 )

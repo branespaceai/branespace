@@ -13,7 +13,11 @@ from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalState,
@@ -24,10 +28,6 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
     expire_sequential_computer_operation_approval,
     invalidate_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_payload,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
 )
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalActiveError,

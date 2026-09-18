@@ -22,11 +22,13 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import AgentRunMemoryAwareBinding
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CAPABILITY_CONTRACT_SCHEMA_LANGUAGE,
 )

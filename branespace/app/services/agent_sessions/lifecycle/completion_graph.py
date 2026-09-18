@@ -11,10 +11,10 @@ from branespace.app.services.agent_sessions.contracts.errors import (
 from branespace.app.services.artifacts.publication import (
     record_artifact_graph_in_current_transaction,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,

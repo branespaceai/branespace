@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets impor
     SQLiteSequentialAgentRunCompositionPresetStore,
     read_sequential_agent_run_composition_preset,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetDocumentV5,
 )

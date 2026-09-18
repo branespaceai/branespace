@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
 )

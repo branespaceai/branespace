@@ -33,9 +33,13 @@ from branespace.data_layer.sqlite.conversation_agent_turns.run_limits import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.sequential_run_challenges import SequentialRunPrepareRequest
-from branespace.kernel.domain.agents.session_run_limits import run_limits_from_accepted_event
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnValidationError
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunPrepareRequest,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    run_limits_from_accepted_event,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.sessions.test_agent_sessions import (
     TEST_COMPUTER_SELECTION_ID,

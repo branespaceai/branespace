@@ -66,15 +66,15 @@ from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_PLAN_SCHEMA_ID,
 )
 from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeState,
     new_prepared_sequential_run_challenge,
     sequential_run_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (

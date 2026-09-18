@@ -30,17 +30,17 @@ from branespace.data_layer.sqlite.events.profile_preparation_changes import (
     ProfilePreparationChangesUnavailable,
     read_profile_preparation_changes,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AgentRunContractValidationError,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AgentRunMemoryAwareContractValidationError,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AgentRunContractValidationError,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     validate_runtime_artifact_plugin_id,

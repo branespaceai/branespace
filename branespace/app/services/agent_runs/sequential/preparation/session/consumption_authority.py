@@ -32,11 +32,11 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

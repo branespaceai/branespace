@@ -71,12 +71,14 @@ from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
 from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
-from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegationState
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass

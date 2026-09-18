@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,

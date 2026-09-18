@@ -17,7 +17,7 @@ from branespace.app.runtime.agent_worker.session import (
 from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,

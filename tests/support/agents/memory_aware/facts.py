@@ -5,11 +5,27 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
+    AgentRunMemoryAwareAuthorityScope,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    agent_run_memory_aware_failure_closure_payload,
+    agent_run_memory_aware_job_metadata_payload,
+    agent_run_memory_aware_model_inference_intent_payload,
+    agent_run_memory_aware_move_metadata_payload,
+    agent_run_memory_selection_recorded_payload,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
@@ -21,27 +37,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MOVE_TYPE,
     AGENT_RUN_RISK_CLASS,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
-    AgentRunMemoryAwareAuthorityScope,
-)
-from branespace.kernel.domain.agents.memory_aware_bindings import (
-    AgentRunMemoryAwareBinding,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    agent_run_memory_aware_failure_closure_payload,
-    agent_run_memory_aware_job_metadata_payload,
-    agent_run_memory_aware_model_inference_intent_payload,
-    agent_run_memory_aware_move_metadata_payload,
-    agent_run_memory_selection_recorded_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,

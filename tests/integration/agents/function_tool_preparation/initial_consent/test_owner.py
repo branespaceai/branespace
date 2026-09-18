@@ -40,7 +40,7 @@ from branespace.app.services.agent_sessions.context.function_tool_context import
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )

@@ -6,14 +6,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_EXECUTION_PROFILE,
-    AGENT_RUN_RUNTIME_REQUIREMENT_SCHEMA_ID,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_ACCEPTED_BASE_BLOCK_REGISTRATION_ATTEMPTS,
     AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_MODEL_CALLBACK_ATTEMPTS,
     AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_RECALL_CALLBACK_ATTEMPTS,
@@ -35,10 +28,17 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
     AgentRunMemoryAwareContractValidationError,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
     agent_run_memory_aware_runtime_requirement_digest,
     validate_agent_run_memory_aware_runtime_requirement_payload,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_RUNTIME_REQUIREMENT_SCHEMA_ID,
 )
 
 MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST = (

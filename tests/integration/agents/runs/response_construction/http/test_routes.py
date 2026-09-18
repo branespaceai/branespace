@@ -4,13 +4,13 @@ import unittest
 
 from fastapi import HTTPException
 
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     new_sequential_run_approval_decision_result,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.agent_runs.sequential.contracts import (

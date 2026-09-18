@@ -7,22 +7,17 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
 
-from branespace.kernel.domain.agents import sequential_response_construction as construction
-from branespace.kernel.domain.agents import (
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as construction,
+)
+from branespace.kernel.domain.agents.construction import (
     sequential_response_construction_challenge_custody as custody_module,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_custody import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
     SequentialRunResponseConstructionConsumedChallengeClaim,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_DISPLAYED_PLAN_SCHEMA_ID,
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_PREPARE_REQUEST_SCHEMA_ID,
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
@@ -33,7 +28,7 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
     new_sequential_run_response_construction_challenge_packet,
     sequential_run_response_construction_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
@@ -48,7 +43,7 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
     validate_sequential_run_response_construction_approval_result_challenge,
     validate_sequential_run_response_construction_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
@@ -60,6 +55,13 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     new_sequential_run_approval_decision_result,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from tests.support.computer.resources.descriptors import _descriptor
 

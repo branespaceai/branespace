@@ -23,18 +23,18 @@ from branespace.app.services.local_access.command_idempotency import (
     read_command_idempotency,
     reserve_command_idempotency,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
     sequential_http_construction_start_request_digest,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
-    AgentRunSequentialResponseConstructionCommandResultState,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,

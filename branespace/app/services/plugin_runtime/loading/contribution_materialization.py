@@ -7,11 +7,11 @@ from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapsh
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance as _RuntimeArtifactImportProvenance,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,

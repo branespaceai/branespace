@@ -25,7 +25,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPe
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.services.composition_presets.sequential_agent_run import (

@@ -25,15 +25,12 @@ from branespace.app.services.construction_flows.contracts import (
     _ConstructionSinkResult,
     _ConstructionSubjectSnapshot,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialObservationLaneState,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
     AgentRunSequentialPublicResponseDisclosure,
     AgentRunSequentialPublicTextSubject,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AgentRunSequentialDisclosureDisposition,
@@ -41,6 +38,9 @@ from branespace.kernel.domain.agents.sequential_response_construction_command_re
     AgentRunSequentialResponseConstructionCommandResultState,
     canonical_agent_run_sequential_response_construction_command_result_bytes,
     revalidate_agent_run_sequential_response_construction_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialObservationLaneState,
 )
 from branespace.kernel.domain.construction_flows.executions import (
     ConstructionFlowOutcome,

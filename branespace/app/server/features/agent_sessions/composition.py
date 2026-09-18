@@ -35,13 +35,13 @@ from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
     AgentSessionSequentialRunner,
     AgentSessionSequentialRunResult,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_is_contextual,
     agent_run_execution_profile_is_live_sequential,
     agent_run_execution_profile_is_sequential,
 )
-from branespace.kernel.domain.agents.session_run_limits import captured_run_limits
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_run_limits import captured_run_limits
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnAttachment,

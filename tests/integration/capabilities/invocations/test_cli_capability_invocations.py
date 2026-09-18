@@ -10,11 +10,11 @@ from branespace.app.services.capabilities.invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
 from branespace.app.services.capabilities.invocations.dtos import CapabilityProviderInvocationResult
-from branespace.kernel.domain.agents.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,

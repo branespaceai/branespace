@@ -209,7 +209,7 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
         self.assertEqual((receipt.state, seen), ("denied", []))
         self.complete(result)
         with patch(
-            "branespace.kernel.domain.agents.sequential_session_metadata."
+            "branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata."
             "agent_run_sequential_contract_digest",
             return_value="sha256:" + "f" * 64,
         ):

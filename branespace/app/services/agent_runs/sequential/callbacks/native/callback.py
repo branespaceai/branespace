@@ -19,17 +19,17 @@ from branespace.app.services.agent_tools.native.bound_invocations import (
     invoke_bound_image_generation,
     invoke_bound_web_search,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
     parse_capability_invocation_trace_payload_union,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AgentRunSequentialMoveMetadata,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
     SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,

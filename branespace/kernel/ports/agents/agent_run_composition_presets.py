@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetRecord,

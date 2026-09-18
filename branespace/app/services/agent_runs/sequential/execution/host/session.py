@@ -72,7 +72,7 @@ from branespace.app.services.agent_runs.sequential.memory.execution.callback imp
     SequentialMemoryRecallResult,
     SequentialMemoryRecallUnavailable,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialMemoryRecallSizeShadow,
     AgentRunSequentialModelCallbackResult,
 )

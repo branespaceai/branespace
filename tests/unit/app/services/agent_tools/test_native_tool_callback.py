@@ -27,12 +27,12 @@ from branespace.app.services.agent_sessions.context.operation_workspace import (
 from branespace.app.services.agent_tools.native import bound_invocations
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_MAX_AGGREGATE_CONTENT_BYTES,
     AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES,
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState

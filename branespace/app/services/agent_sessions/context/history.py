@@ -30,7 +30,7 @@ from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     CompletedConversationTurnCandidate,
 )
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_TURN_LIMIT,

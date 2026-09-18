@@ -9,7 +9,7 @@ from branespace.data_layer.sqlite.events.store import (
     EventReadResult,
     read_event_results_by_type_after,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,

@@ -14,17 +14,17 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     ProviderHandlerReference,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunModelRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.memory.memory_operation_authority import (
     MemoryObserveAuthorityScope,

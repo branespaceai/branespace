@@ -11,13 +11,13 @@ from typing import NoReturn
 from branespace.app.services.agent_runs.sequential.construction.production.thread_guard import (
     _open_sequential_response_construction_production_thread_guard,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
 )
 
 from .handoff import (

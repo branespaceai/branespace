@@ -12,7 +12,7 @@ from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeP
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.computer.resources.resource_descriptors import (

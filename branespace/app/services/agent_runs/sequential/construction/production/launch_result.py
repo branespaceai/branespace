@@ -27,7 +27,7 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.terminaliz
 from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
 )
 

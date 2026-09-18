@@ -18,7 +18,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_digest,
     tool_timestamp,
 )
-from branespace.kernel.domain.agents.composition_presets import validate_preset_id
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 
 REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.remembered_approval.v1"
 REMEMBERED_TOOL_APPROVAL_EVENT = "kernel.agent_tool.remembered_approval.transitioned"

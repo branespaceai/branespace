@@ -6,13 +6,21 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    parse_agent_run_memory_aware_failure_closure_payload,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE,
+    AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_failure_closure_payload_for_initiator,
     agent_run_model_inference_relation_participants,
     parse_agent_run_failure_closure_payload,
     validate_agent_run_model_inference_relation,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
@@ -24,19 +32,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_RISK_CLASS,
     AgentRunContractValidationError,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload_union,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    parse_agent_run_memory_aware_failure_closure_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE,
-    AgentRunMemoryAwareContractValidationError,
 )
 from branespace.kernel.domain.capabilities.provider_failures import (
     CapabilityProviderFailureCode,

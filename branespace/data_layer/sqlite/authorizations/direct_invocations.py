@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE as SOURCE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE as EVENT,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (

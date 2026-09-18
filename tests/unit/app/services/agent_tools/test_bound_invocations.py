@@ -47,7 +47,7 @@ from branespace.app.services.plugin_runtime.loading.dtos import (
     ProviderHandlerReference,
 )
 from branespace.app.services.plugin_runtime.mounted.mount import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SEQUENTIAL_IMAGE_GENERATION_BINDING_SCHEMA_ID,
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
     SequentialNativeToolBinding,

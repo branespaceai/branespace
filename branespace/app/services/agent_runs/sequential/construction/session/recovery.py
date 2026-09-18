@@ -17,12 +17,14 @@ from branespace.app.services.agent_runs.sequential.construction.initial.currentn
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegation
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

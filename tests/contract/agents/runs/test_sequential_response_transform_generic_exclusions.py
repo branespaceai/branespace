@@ -29,7 +29,7 @@ from branespace.app.services.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
 from branespace.app.services.plugin_runtime import ProviderHandlerReference
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (

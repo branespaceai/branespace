@@ -105,28 +105,28 @@ from branespace.app.services.plugin_runtime.facets.requirement_normalization imp
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.plugin_settings.store import read_plugin_settings
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunInitiator,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
+    SequentialRunChallengeToken,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_WORKER_SETTINGS_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
-    SequentialRunChallengeToken,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialWorkerSettings,
 )
 from branespace.kernel.domain.governance.commands import (

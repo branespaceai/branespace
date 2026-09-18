@@ -62,10 +62,10 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_challenge_store import (

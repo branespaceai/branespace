@@ -21,11 +21,11 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialInspectionVocabulary,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 

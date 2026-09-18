@@ -43,7 +43,7 @@ from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAg
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,

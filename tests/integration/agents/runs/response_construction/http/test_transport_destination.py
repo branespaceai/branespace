@@ -15,7 +15,7 @@ from branespace.app.services.agent_runs.sequential.http.construction.transport_d
     _open_sequential_http_response_construction_response_destination,
     _publish_sequential_http_response_construction_metadata_result,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
 )
 from tests.integration.agents.runs.response_construction.http.test_handoff import (

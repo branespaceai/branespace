@@ -15,10 +15,10 @@ from branespace.app.services.agent_runs.sequential.execution.foreground import (
 from branespace.app.services.agent_runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

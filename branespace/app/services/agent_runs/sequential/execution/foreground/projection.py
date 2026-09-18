@@ -16,7 +16,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_canc
 from branespace.app.services.agent_runs.sequential.execution.terminal.terminalization import (
     SequentialTerminalizationResult,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunNativeImageArtifactDrafts,
 )
 

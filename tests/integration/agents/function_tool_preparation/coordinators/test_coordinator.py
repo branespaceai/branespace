@@ -31,7 +31,7 @@ from branespace.app.services.agent_sessions.runtime.function_tool_execution impo
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from tests.integration.agents.function_tool_approval.review import (
     test_remote_review as approval_fixture,
 )

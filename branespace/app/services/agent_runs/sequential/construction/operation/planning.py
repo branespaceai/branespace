@@ -6,7 +6,7 @@ from branespace.app.services.agent_runs.sequential.construction.preparation.pref
     _SequentialResponseConstructionOperatorPreflightEvidence,
     _SequentialResponseConstructionPreflightEvidence,
 )
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_GATE_ID,
     AGENT_RUN_SEQUENTIAL_PUBLIC_TEXT_SUBJECT_SCHEMA_ID,
@@ -21,7 +21,7 @@ from branespace.kernel.domain.agents.sequential_response_construction import (
     agent_run_sequential_response_construction_profile_identity,
     agent_run_sequential_response_construction_stage_id,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
 )
 from branespace.kernel.domain.construction_flows.plans import (

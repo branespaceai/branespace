@@ -37,15 +37,15 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialInspectionStructuralError,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialObservationLaneState,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
     SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
@@ -55,7 +55,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
     validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
 )
 

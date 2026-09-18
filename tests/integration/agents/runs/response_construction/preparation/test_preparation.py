@@ -43,20 +43,22 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.surface i
     _LOCAL_CLI_SURFACE,
     _SequentialPreparationSurface,
 )
-from branespace.kernel.domain.agents import sequential_response_construction as contract
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as contract,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plan_validation import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plan_validation import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     sequential_run_response_construction_plan_commitment_matches,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunChallengeToken,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
 from tests.support.agents.sequential.public_preparation import (

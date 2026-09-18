@@ -15,17 +15,17 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     LocalCliSequentialResponseConstructionCompletion,
     LocalCliSequentialResponseConstructionCompletionState,
 )
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
     canonical_agent_run_sequential_response_construction_command_result_bytes,
     revalidate_agent_run_sequential_response_construction_command_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest,
     parse_sequential_run_prepare_request,
 )

@@ -24,7 +24,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.sequential_authority_selection import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_authority_selection import (
     SEQUENTIAL_AGENT_RUN_AUTHORITY_SELECTION_SCHEMA_ID,
     SequentialAgentRunAuthoritySelection,
 )

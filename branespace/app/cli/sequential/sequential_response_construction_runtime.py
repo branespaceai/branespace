@@ -25,10 +25,10 @@ from branespace.app.cli.sequential.sequential_response_construction_terminal imp
     _require_selection,
     _validated_prepare_request,
 )
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest,
 )
 
@@ -109,7 +109,7 @@ def invoke_local_cli_sequential_response_construction(
         database_path,
     )
     from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-    from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
         AgentRunSequentialResponseConstructionCommandResultState,
     )
 

@@ -35,12 +35,14 @@ from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.kernel.domain.agents import sequential_response_construction as contract
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
+from branespace.kernel.domain.agents.construction import (
+    sequential_response_construction as contract,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_host_roles import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_host_roles import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_HOST_ROLE_REVISION,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractReference,

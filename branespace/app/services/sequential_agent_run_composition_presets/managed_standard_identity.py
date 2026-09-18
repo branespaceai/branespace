@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import NAMESPACE_URL, uuid5
 
-from branespace.kernel.domain.agents.composition_presets import validate_preset_id
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 
 _STANDARD_SEQUENTIAL_PRESET_ID_NAME = (
     "https://branespace.ai/ids/onboarding/standard-sequential-preset/v1/"

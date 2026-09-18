@@ -7,8 +7,8 @@ from threading import RLock, get_ident
 from typing import Any, NoReturn, final
 
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_JOB_TYPE
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_move_metadata_payload,
 )
 from branespace.kernel.domain.extensions.runtime import (

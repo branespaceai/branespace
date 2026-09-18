@@ -285,7 +285,7 @@ def _settle_local_cli_response_construction_cleanup_after_runtime_fence(
     from branespace.app.services.agent_runs.sequential.construction.production.execution import (
         LocalCliSequentialResponseConstructionProductionExecutionOwner,
     )
-    from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
         AgentRunSequentialResponseConstructionCommandResult,
     )
 

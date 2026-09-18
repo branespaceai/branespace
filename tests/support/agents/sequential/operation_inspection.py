@@ -12,7 +12,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
 )
 

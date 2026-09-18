@@ -53,10 +53,10 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
 

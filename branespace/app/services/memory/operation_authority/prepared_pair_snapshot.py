@@ -67,7 +67,7 @@ def _schema():
         ProviderContractSidecarResult,
         ProviderHandlerReference,
     )
-    from branespace.kernel.domain.agents.sequential_session_metadata import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
         SequentialAgentRunAuthorityScope,
         SequentialAgentRunBinding,
     )

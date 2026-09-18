@@ -8,11 +8,13 @@ from branespace.app.services.agent_runs.core.profile_inspection import (
     AgentRunInspectionProfileKind,
     inspect_agent_run_by_profile,
 )
-from branespace.kernel.domain.agents.sequential_contracts import AgentRunSequentialResponse
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
+    AgentRunSequentialResponse,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,

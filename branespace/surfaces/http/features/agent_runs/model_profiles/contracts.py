@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 
 
 @dataclass(frozen=True, slots=True)

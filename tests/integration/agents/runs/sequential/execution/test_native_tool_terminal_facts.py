@@ -14,29 +14,29 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
 from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialMoveFactRows,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SEQUENTIAL_IMAGE_GENERATION_BINDING_SCHEMA_ID,
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
     SequentialNativeToolBinding,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_facts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_facts import (
     SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
     SEQUENTIAL_NATIVE_TOOL_RELATION_TYPE,
     sequential_native_tool_intent_payload,
     sequential_native_tool_relation_participants,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     validate_sequential_agent_run_job_metadata,
 )

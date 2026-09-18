@@ -7,7 +7,7 @@ from typing import NoReturn
 from branespace.app.services.agent_runs.sequential.construction.operation.operation import (
     _PreparedSequentialResponseConstructionOperation,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResult,
 )
 

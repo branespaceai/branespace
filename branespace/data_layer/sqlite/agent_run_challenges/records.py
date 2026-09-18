@@ -8,16 +8,16 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_DISPLAY_BYTES,
     AgentRunSequentialResponseConstructionDisplay,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunResponseConstructionSupervisedChallenge,
     revalidate_sequential_run_response_construction_supervised_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallenge,

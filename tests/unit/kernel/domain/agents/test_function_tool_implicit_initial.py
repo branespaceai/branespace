@@ -18,14 +18,10 @@ from branespace.kernel.domain.agent_tools.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeToken,
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
@@ -34,6 +30,10 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     build_sequential_run_prepare_result,
     new_prepared_sequential_run_challenge,
     new_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.contract.tools.agent.test_binding_authority import typed_binding_payload

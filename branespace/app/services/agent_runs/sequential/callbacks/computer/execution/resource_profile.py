@@ -31,7 +31,10 @@ from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     PreparedComputerResource,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
     SequentialRunComputerLimits,
@@ -40,7 +43,7 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     sequential_run_computer_limits_from_direct,
     sequential_run_computer_operation_request_commitment,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalPacket,
     build_sequential_computer_operation_approval_packet,
@@ -48,10 +51,7 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
     new_prepared_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_for_t1,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_BINDING_SCHEMA_ID,
     SEQUENTIAL_COMPUTER_EXECUTION_PROFILE,
     validate_sequential_computer_binding,

@@ -80,28 +80,28 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResult,
+    AgentRunSequentialResponseConstructionCommandResultState,
+    revalidate_agent_run_sequential_response_construction_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
     AgentRunSequentialCommandResultState,
     revalidate_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpCancelIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalState,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpCancelIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
-    AgentRunSequentialResponseConstructionCommandResult,
-    AgentRunSequentialResponseConstructionCommandResultState,
-    revalidate_agent_run_sequential_response_construction_command_result,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
 )
 
 from .authority_scope import (

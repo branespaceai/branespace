@@ -24,10 +24,10 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets impor
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocument,
     SequentialAgentRunCompositionPresetDocumentV2,
     SequentialAgentRunCompositionPresetDocumentV3,

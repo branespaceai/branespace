@@ -7,13 +7,7 @@ from copy import deepcopy
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunContractValidationError,
-    validate_agent_run_contextual_request_payload,
-    validate_agent_run_provider_result_payload,
-    validate_agent_run_request_payload,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID,
@@ -22,7 +16,13 @@ from branespace.kernel.domain.agents.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_RESPONSE_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_SEMANTIC_PROFILE_ID,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunContractValidationError,
+    validate_agent_run_contextual_request_payload,
+    validate_agent_run_provider_result_payload,
+    validate_agent_run_request_payload,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunChallengeValidationError,
     validate_sequential_agent_run_request_payload,
 )

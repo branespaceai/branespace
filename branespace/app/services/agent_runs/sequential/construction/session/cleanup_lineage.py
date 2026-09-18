@@ -414,11 +414,11 @@ def _lineage_receipt_matches_terminal(
     terminal_identity: object,
     terminal_result: object,
 ) -> bool:
-    from branespace.kernel.domain.agents.sequential_command_results import (
-        AgentRunSequentialObservationLaneState,
-    )
-    from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+    from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
         AgentRunSequentialResponseConstructionCommandResult,
+    )
+    from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+        AgentRunSequentialObservationLaneState,
     )
 
     from .recovery import (

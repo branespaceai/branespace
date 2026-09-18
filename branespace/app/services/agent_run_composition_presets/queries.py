@@ -10,7 +10,7 @@ from branespace.data_layer.sqlite.agent_run_composition_presets import (
     read_agent_run_composition_presets,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
     AgentRunCompositionPresetDefault,

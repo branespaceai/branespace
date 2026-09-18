@@ -6,26 +6,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    parse_agent_run_memory_aware_job_metadata_payload,
+    parse_agent_run_memory_aware_move_metadata_payload,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AGENT_RUN_MEMORY_AWARE_JOB_METADATA_SCHEMA_ID,
+    AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     parse_agent_run_job_metadata_payload,
     parse_agent_run_move_metadata_payload,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_JOB_METADATA_SCHEMA_ID,
     AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_MOVE_TYPE,
     AgentRunContractValidationError,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    parse_agent_run_memory_aware_job_metadata_payload,
-    parse_agent_run_memory_aware_move_metadata_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AGENT_RUN_MEMORY_AWARE_JOB_METADATA_SCHEMA_ID,
-    AgentRunMemoryAwareContractValidationError,
 )
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,

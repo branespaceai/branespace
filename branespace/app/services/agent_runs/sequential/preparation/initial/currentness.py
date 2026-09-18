@@ -67,15 +67,11 @@ from branespace.data_layer.sqlite.plugin_settings.store import (
     PluginSettingsReadError,
     read_plugin_settings,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerLimits,
-    SequentialRunComputerPolicy,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
@@ -83,11 +79,15 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
     validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
     AgentRunSequentialWorkerSettings,
 )

@@ -37,7 +37,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from branespace.app.cli.main import main
 import branespace.app.cli.sequential.sequential_agent_runs as cli
-module = 'branespace.kernel.domain.agents.sequential_response_construction'
+module = 'branespace.kernel.domain.agents.construction.sequential_response_construction'
 runtime = 'branespace.app.cli.sequential.sequential_response_construction_runtime'
 sys.modules.pop(module, None)
 sys.modules.pop(runtime, None)

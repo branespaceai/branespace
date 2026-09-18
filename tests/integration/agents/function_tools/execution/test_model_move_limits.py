@@ -31,10 +31,10 @@ from branespace.app.services.agent_tools.execution.model import (
 from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     validate_agent_run_sequential_model_input_selection_payload,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState

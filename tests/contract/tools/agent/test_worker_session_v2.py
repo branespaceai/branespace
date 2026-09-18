@@ -22,17 +22,17 @@ from branespace.kernel.domain.agent_tools.declarations.bindings import (
     SavedToolBindingSet,
 )
 from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     SequentialAgentSessionMetadataValidationError,
     sequential_agent_run_authority_scope,
@@ -41,7 +41,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope_v4,
     validate_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
@@ -180,7 +180,7 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
                 plan_commitment=seed.plan_commitment,
             )
             with patch(
-                "branespace.kernel.domain.agents.sequential_session_metadata."
+                "branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata."
                 "agent_run_sequential_contract_digest",
                 return_value=DIGEST,
             ):

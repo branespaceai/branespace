@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.capabilities.invocation_preflights import CAPABILITY_INVOCATION_COMMAND
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON as PROVIDER_SUCCEEDED_REASON,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (

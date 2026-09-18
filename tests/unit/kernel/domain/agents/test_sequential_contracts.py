@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_CALLBACK_ERROR_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
@@ -45,7 +45,7 @@ from branespace.kernel.domain.agents.sequential_contracts import (
     validate_agent_run_sequential_terminal_closure_payload,
     validate_agent_run_sequential_worker_settings_payload,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from tests.support.computer.resources.descriptors import _descriptor
@@ -478,7 +478,7 @@ class SequentialContractTests(unittest.TestCase):
             FUNCTION_TOOLS_PROFILE,
             MODEL_TOOLS_SCOPE_ID,
         )
-        from branespace.kernel.domain.agents.sequential_requirements import (
+        from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
             AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
         )
 

@@ -9,14 +9,14 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyValidationError,

@@ -15,17 +15,17 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactImportProvenance,
     runtime_artifact_module_records,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
-    AgentRunMemoryAwareRuntimeRequirementDescriptor,
-)
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,

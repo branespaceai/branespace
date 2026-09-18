@@ -3,7 +3,7 @@ from __future__ import annotations
 import inspect
 import unittest
 
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SEQUENTIAL_HTTP_CANCEL_REQUEST_DIGEST_PROTOCOL,
     SEQUENTIAL_HTTP_CONSTRUCTION_START_REQUEST_DIGEST_PROTOCOL,
     SEQUENTIAL_HTTP_START_REQUEST_DIGEST_PROTOCOL,

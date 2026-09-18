@@ -13,25 +13,27 @@ from typing import NoReturn
 from branespace.app.services.agent_runs.sequential.construction.preparation.owner import (
     _InitialChallengeRegistrationCustody,
 )
-from branespace.kernel.domain.agents import sequential_http_idempotency as _http_inputs
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerLimits,
-    SequentialRunComputerPolicy,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_custody import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission import (
+    sequential_http_idempotency as _http_inputs,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

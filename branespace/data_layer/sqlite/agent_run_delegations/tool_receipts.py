@@ -34,14 +34,16 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     MAX_TOOL_CALLS,
     require_correlation_id,
 )
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import SequentialRunDelegation
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import (

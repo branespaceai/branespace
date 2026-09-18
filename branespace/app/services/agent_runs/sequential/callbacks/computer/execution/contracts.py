@@ -20,21 +20,21 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
 from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     AgentRunSequentialComputerPlan,
     AgentRunSequentialMoveMetadata,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,

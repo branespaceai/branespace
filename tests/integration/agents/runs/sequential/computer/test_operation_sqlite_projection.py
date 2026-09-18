@@ -25,8 +25,18 @@ from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    SequentialRunDelegation,
+    SequentialRunDelegationScope,
+    SequentialRunDelegationState,
+    clear_sequential_run_delegation_active_operation,
+    new_active_sequential_run_delegation,
+    reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
@@ -46,23 +56,13 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     sequential_run_computer_operation_request_commitment,
     terminalize_sequential_run_computer_operation,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     MODEL_INFER_CONTRACT_DIGEST,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SEQUENTIAL_RUN_ACTOR_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SequentialRunDelegation,
-    SequentialRunDelegationScope,
-    SequentialRunDelegationState,
-    clear_sequential_run_delegation_active_operation,
-    new_active_sequential_run_delegation,
-    reserve_sequential_run_delegation_operation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
     sequential_agent_run_job_metadata,

@@ -20,12 +20,12 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerSemanticAffinity,
 )
 from branespace.app.services.agent_tools.execution.protocol import FunctionToolProtocolState
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialCallbackError,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
@@ -355,7 +355,7 @@ def _admit_operation_request(
     if type(payload) is not dict:
         raise ValueError("sequential agent worker operation payload is invalid.")
     if request.operation in ("skill_catalog", "skill_read"):
-        from branespace.kernel.domain.agents.skill_resources import (
+        from branespace.kernel.domain.agents.skills.skill_resources import (
             SKILL_EXECUTION_PROFILES,
             validate_skill_request,
         )
@@ -476,7 +476,7 @@ def _validate_and_record_operation_result(
         return result
     try:
         if request.operation in ("skill_catalog", "skill_read"):
-            from branespace.kernel.domain.agents.skill_resources import validate_skill_result
+            from branespace.kernel.domain.agents.skills.skill_resources import validate_skill_result
 
             validate_skill_result(request.operation, payload)
         elif request.operation in ("seal_base", "seal_transient"):

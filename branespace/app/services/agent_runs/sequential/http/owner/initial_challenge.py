@@ -42,14 +42,10 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterSessionBinding,
     WebShellPresenterValidationError,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerLimits,
-    SequentialRunComputerPolicy,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
@@ -62,7 +58,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     validate_sequential_run_approval_decision_result_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

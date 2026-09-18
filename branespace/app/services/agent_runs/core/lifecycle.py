@@ -13,33 +13,33 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_facts import (
-    agent_run_job_metadata_payload_for_initiator,
-    agent_run_move_metadata_payload,
-    parse_agent_run_job_metadata_payload,
-    parse_agent_run_move_metadata_payload,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_EXECUTION_PROFILE,
-    AGENT_RUN_JOB_TYPE,
-    AGENT_RUN_MOVE_TYPE,
-    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.domain.agents.memory_aware_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     agent_run_memory_aware_job_metadata_payload,
     agent_run_memory_aware_move_metadata_payload,
     parse_agent_run_memory_aware_job_metadata_payload,
     parse_agent_run_memory_aware_move_metadata_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
+    agent_run_job_metadata_payload_for_initiator,
+    agent_run_move_metadata_payload,
+    parse_agent_run_job_metadata_payload,
+    parse_agent_run_move_metadata_payload,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_JOB_TYPE,
+    AGENT_RUN_MOVE_TYPE,
+    AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,

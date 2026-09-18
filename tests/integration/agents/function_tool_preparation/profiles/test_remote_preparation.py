@@ -86,7 +86,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         self.harness = harness = fixture.FunctionToolProfilePreparationTests.harness(self)
         memory_selection = {}
         if with_memory:
-            from branespace.kernel.domain.agents.sequential_composition_presets import (
+            from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
                 SequentialAgentRunMemoryMode,
             )
             from tests.integration.agents.function_tool_preparation.coordinators import test_memory

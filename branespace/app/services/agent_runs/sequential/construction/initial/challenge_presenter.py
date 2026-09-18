@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.presenter
 from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_TEXT,
     SequentialRunResponseConstructionPrepareResult,
     parse_sequential_run_response_construction_prepare_result,

@@ -5,18 +5,10 @@ from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandDuplicateState,
-)
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    CANCELLATION_REASONS,
-    FAILURE_REASONS,
-    AgentRunSequentialContractValidationError,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES,
@@ -27,6 +19,14 @@ from branespace.kernel.domain.agents.sequential_response_construction_command_re
     parse_agent_run_sequential_response_construction_command_result,
     revalidate_agent_run_sequential_response_construction_command_result,
     serialize_agent_run_sequential_response_construction_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandDuplicateState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    CANCELLATION_REASONS,
+    FAILURE_REASONS,
+    AgentRunSequentialContractValidationError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
@@ -455,7 +455,7 @@ class SequentialResponseConstructionCommandResultTests(unittest.TestCase):
     def test_complete_canonical_result_has_an_exact_four_mibibyte_limit(self) -> None:
         payload = _payload("succeeded")
         module = (
-            "branespace.kernel.domain.agents."
+            "branespace.kernel.domain.agents.construction."
             "sequential_response_construction_command_results.canonical_json_bytes"
         )
         with patch(

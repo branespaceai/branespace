@@ -55,7 +55,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnAttachment
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 

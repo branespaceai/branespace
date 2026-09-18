@@ -83,11 +83,11 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetValidationError,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
 )

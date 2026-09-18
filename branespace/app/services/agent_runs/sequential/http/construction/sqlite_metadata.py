@@ -41,26 +41,26 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialInspectionStructuralError,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialObservationLaneState,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpConstructionStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_LOCAL_HTTP_SINK_ADAPTER_ID,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_DISPLAYED_PLAN_SCHEMA_ID,
     SequentialRunResponseConstructionDisplayedPlan,
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     revalidate_sequential_run_response_construction_supervised_challenge,
     validate_sequential_run_response_construction_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialObservationLaneState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpConstructionStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
     SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
     SequentialRunSupervisedChallengeState,

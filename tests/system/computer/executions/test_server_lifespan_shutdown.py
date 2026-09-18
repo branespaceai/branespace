@@ -45,7 +45,7 @@ from branespace.app.services.computer_executions.custody.gates import (
 from branespace.app.services.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeToken,
     new_sequential_run_challenge_packet,
     parse_sequential_run_prepare_request,

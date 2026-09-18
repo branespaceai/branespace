@@ -39,16 +39,16 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_contracts import (
-    AgentRunInitiator,
-    AgentRunRequest,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
+    AgentRunInitiator,
+    AgentRunRequest,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import agent_run_terminal_readback_matches

@@ -29,11 +29,11 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
 from branespace.app.services.agent_runs.sequential.execution.coordinator.preparation import (
     _worker_strategy_request,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,

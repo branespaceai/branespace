@@ -10,7 +10,7 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agents import sequential_lifecycle_contracts
+from branespace.kernel.domain.agents.sequential.contracts import sequential_lifecycle_contracts
 from tests.support.architecture.adr_corpus import (
     ADR_DIRECTORY,
     adr_declared_amendment_targets,

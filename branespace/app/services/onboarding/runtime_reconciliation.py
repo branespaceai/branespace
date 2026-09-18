@@ -55,7 +55,7 @@ from branespace.data_layer.sqlite.conversation_agent_turns.store import (
     has_nonterminal_agent_turn_for_sequential_preset_revision,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
 )

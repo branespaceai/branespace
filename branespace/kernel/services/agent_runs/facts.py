@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_LIFECYCLE_INVALID_REASON,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,

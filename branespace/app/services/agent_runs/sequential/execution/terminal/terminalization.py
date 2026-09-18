@@ -23,31 +23,31 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveRole,
 )
 from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunProviderResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_SUCCEEDED_REASON,
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload_with_agent_run_initiator,
 )
-from branespace.kernel.domain.agents.sequential_contracts import (
-    AgentRunSequentialResponse,
-    AgentRunSequentialTerminalClosure,
-)
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
     close_sequential_run_delegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
+    AgentRunSequentialResponse,
+    AgentRunSequentialTerminalClosure,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     validate_sequential_agent_run_job_metadata,
 )

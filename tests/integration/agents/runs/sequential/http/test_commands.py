@@ -44,20 +44,20 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
     AgentRunSequentialCommandResultState,
     AgentRunSequentialObservationLaneState,
     parse_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
-    AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
+    AGENT_RUN_SEQUENTIAL_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,

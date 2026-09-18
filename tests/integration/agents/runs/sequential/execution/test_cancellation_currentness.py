@@ -55,7 +55,12 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegationState,
+    expire_sequential_run_delegation_at_access,
+    reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SequentialRunComputerExecutionIntent,
@@ -63,19 +68,14 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     create_intent_sequential_run_computer_operation,
     sequential_run_computer_operation_request_commitment,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalInvalidationCode,
     build_sequential_computer_operation_approval_packet,
     build_sequential_computer_operation_approval_plan,
     new_prepared_sequential_computer_operation_approval,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialMoveMetadata,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegationState,
-    expire_sequential_run_delegation_at_access,
-    reserve_sequential_run_delegation_operation,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,

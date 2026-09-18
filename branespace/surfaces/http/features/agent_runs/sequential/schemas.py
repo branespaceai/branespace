@@ -6,22 +6,22 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunApprovalDecisionResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengePacket as DomainSequentialRunChallengePacket,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunDisplayedPlan as DomainSequentialRunDisplayedPlan,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest as DomainSequentialRunPrepareRequest,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult as DomainSequentialRunPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     parse_sequential_run_approval_decision,
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_request,

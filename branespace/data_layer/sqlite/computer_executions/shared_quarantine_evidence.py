@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.computer_executions.records import (
     _challenge_from_row,
     _require_uuid,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
     SequentialRunComputerExecutionIntent,
     SequentialRunComputerExecutionValidationError,

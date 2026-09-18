@@ -109,21 +109,21 @@ def _schema():
         AgentToolRequestProjection,
         AgentToolResponseProjection,
     )
-    from branespace.kernel.domain.agents.composition_presets import (
+    from branespace.kernel.domain.agents.presets.composition_presets import (
         AgentRunCompositionPresetStatus,
     )
-    from branespace.kernel.domain.agents.sequential_composition_presets import (
+    from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
         SequentialAgentRunCompositionPresetRecord,
         SequentialAgentRunFunctionToolPresetDocument,
         SequentialAgentRunMemoryMode,
     )
-    from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
         SequentialNativeToolBinding,
     )
-    from branespace.kernel.domain.agents.sequential_requirements import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
         AgentRunSequentialRuntimeRequirementDescriptor,
     )
-    from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
         AgentRunSequentialWorkerSettings,
     )
     from branespace.kernel.domain.capabilities.contract_declarations import (

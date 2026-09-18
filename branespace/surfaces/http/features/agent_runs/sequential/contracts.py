@@ -13,16 +13,16 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandResult,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandResult,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunApprovalDecisionResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
 )
 from branespace.kernel.domain.computer.resources.resource_descriptors import (

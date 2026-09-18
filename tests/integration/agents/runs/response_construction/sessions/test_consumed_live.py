@@ -30,13 +30,13 @@ from branespace.app.services.agent_runs.sequential.construction.session.consumed
     _SequentialRunResponseConstructionOperationFacts,
     _SequentialRunResponseConstructionOperationSeal,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunChallengeToken,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (

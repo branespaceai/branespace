@@ -8,23 +8,11 @@ from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import BaseModel
 
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     parse_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalPlan,
-    build_sequential_computer_operation_approval_packet,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunChallengeToken,
     SequentialRunDisplayedPlan,
@@ -32,6 +20,18 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     build_sequential_run_prepare_result,
     new_sequential_run_approval_decision_result,
     new_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_execution_authority import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalPlan,
+    build_sequential_computer_operation_approval_packet,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,

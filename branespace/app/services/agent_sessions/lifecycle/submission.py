@@ -63,12 +63,14 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agent_tools.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
-from branespace.kernel.domain.agents.composition_presets import AgentRunCompositionPresetStatus
-from branespace.kernel.domain.agents.session_run_limits import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AgentRunCompositionPresetStatus,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
     accepted_turn_event_payload,
     captured_run_limits,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,

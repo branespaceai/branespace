@@ -15,11 +15,11 @@ from branespace.app.cli.sequential import sequential_agent_runs as sequential_cl
 from branespace.app.services.agent_runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResult,
     serialize_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible

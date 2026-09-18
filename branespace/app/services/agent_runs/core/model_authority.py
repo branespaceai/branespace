@@ -33,7 +33,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -41,7 +41,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
     agent_run_execution_profile_uses_conversation_history,
 )
-from branespace.kernel.domain.agents.conversation_history_authority import (
+from branespace.kernel.domain.agents.sessions.conversation_history_authority import (
     ConversationHistoryEgressAuthorityScope,
     ConversationHistoryEgressAuthorityValidationError,
 )

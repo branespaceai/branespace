@@ -35,10 +35,10 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope_v4,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,

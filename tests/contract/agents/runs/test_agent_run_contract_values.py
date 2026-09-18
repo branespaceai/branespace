@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunAuthorityScope,
     AgentRunBinding,
     AgentRunInitiator,
@@ -15,7 +15,7 @@ from branespace.kernel.domain.agents.agent_run_contracts import (
     agent_run_runtime_requirement_digest,
     validate_agent_run_initiator_payload,
 )
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_job_metadata_payload_for_initiator,
     parse_agent_run_failure_closure_payload,
     parse_agent_run_job_metadata_payload,
@@ -23,7 +23,7 @@ from branespace.kernel.domain.agents.agent_run_facts import (
     parse_agent_run_move_metadata_payload,
     validate_agent_run_failure_reason_code,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AGENT_PROVIDER_ROLE,
     AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
     AGENT_RUN_BINDING_SCHEMA_ID,

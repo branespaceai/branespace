@@ -16,14 +16,14 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterSessionBinding,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SEQUENTIAL_RUN_ACTOR_ID,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
-    SEQUENTIAL_RUN_ACTOR_ID,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,

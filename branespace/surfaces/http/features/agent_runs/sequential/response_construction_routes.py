@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
 
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
 )
 from branespace.surfaces.http.features.agent_runs.sequential.contracts import (

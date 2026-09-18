@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from hashlib import sha256
 
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
     AgentRunSequentialResponseConstructionStageDisplay,
 )

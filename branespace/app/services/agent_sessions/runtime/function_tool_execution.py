@@ -44,7 +44,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 
 
 def fail_unpublished_function_tool_turn(

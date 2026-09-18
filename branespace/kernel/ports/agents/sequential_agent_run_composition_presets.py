@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetAnyDocument,
     SequentialAgentRunCompositionPresetRecord,
 )

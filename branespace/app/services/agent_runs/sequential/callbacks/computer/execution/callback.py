@@ -37,20 +37,20 @@ from branespace.app.services.computer_executions.custody.primitives import (
 from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    expire_sequential_run_delegation_at_access,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
     SequentialRunComputerOperationState,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalState,
     invalidate_sequential_computer_operation_approval,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    expire_sequential_run_delegation_at_access,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.computer_resources import (

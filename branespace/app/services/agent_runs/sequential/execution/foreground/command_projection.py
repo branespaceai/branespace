@@ -23,7 +23,7 @@ from branespace.app.services.agent_runs.sequential.inspection.inspection import 
 from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SQLiteSequentialInspectionSnapshotReader,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     AgentRunSequentialCommandNamespace,
@@ -32,7 +32,7 @@ from branespace.kernel.domain.agents.sequential_command_results import (
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialResponse,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible

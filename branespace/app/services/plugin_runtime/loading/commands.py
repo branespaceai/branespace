@@ -23,11 +23,11 @@ from branespace.app.runtime.plugins.snapshot_imports import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AgentRunContractValidationError,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AgentRunContractValidationError,
 )
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,

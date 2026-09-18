@@ -19,11 +19,7 @@ from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
     SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
@@ -41,6 +37,10 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     parse_sequential_run_challenge_packet,
     validate_sequential_run_approval_decision_result_challenge,
     validate_sequential_run_challenge_prepare_result,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import (

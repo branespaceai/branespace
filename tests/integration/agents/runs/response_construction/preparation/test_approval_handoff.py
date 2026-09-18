@@ -39,11 +39,11 @@ from branespace.app.services.agent_runs.sequential.construction.session.cleanup 
 from branespace.app.services.agent_runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     invalidate_sequential_run_response_construction_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (

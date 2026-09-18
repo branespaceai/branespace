@@ -18,15 +18,15 @@ from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snap
 from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.agents.session_turns import AGENT_SESSION_TURN_EVENT_SOURCE
+from branespace.kernel.domain.agents.sessions.session_turns import AGENT_SESSION_TURN_EVENT_SOURCE
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     JOB_STATE_CHANGED_EVENT_TYPE,

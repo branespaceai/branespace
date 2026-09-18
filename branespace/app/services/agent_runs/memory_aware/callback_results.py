@@ -13,10 +13,10 @@ from branespace.app.services.agent_runs.memory_aware.context import (
 from branespace.app.services.agent_runs.memory_aware.dtos import (
     _AgentRunMemoryRecallHostResult,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.memory_aware_outcomes import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_outcomes import (
     select_agent_run_memory_aware_failure_reason,
 )
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.substrate.events import Event
 
 __all__: tuple[str, ...] = ()

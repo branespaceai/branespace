@@ -40,22 +40,22 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
+    AgentRunMemoryAwareAuthorityScope,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    parse_agent_run_memory_aware_job_metadata_payload,
+    parse_agent_run_memory_aware_move_metadata_payload,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunProviderResult,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
-    AgentRunMemoryAwareAuthorityScope,
-)
-from branespace.kernel.domain.agents.memory_aware_bindings import (
-    AgentRunMemoryAwareBinding,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    parse_agent_run_memory_aware_job_metadata_payload,
-    parse_agent_run_memory_aware_move_metadata_payload,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (

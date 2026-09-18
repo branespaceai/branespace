@@ -14,7 +14,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.initializ
 from branespace.app.services.agent_sessions.runtime.function_tool_run_binding import (
     read_bound_function_tool_turn,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
 

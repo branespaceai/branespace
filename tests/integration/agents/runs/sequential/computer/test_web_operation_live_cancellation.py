@@ -39,7 +39,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     AgentRunSequentialCommandNamespace,
@@ -47,7 +47,7 @@ from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialObservationLaneState,
     parse_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     revoke_sequential_run_delegation,
 )

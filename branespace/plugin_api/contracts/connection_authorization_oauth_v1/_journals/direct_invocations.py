@@ -2,7 +2,7 @@
 
 from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.agent_tools.execution.operations import _protected_resource_dispatch
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS,
     parse_capability_invocation_trace_payload,
 )

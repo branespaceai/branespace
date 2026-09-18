@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope

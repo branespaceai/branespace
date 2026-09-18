@@ -11,14 +11,14 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
-from branespace.kernel.domain.agents.memory_aware_authority import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_OBSERVE_MINIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,

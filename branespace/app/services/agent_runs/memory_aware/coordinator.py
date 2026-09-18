@@ -81,29 +81,29 @@ from branespace.app.services.models.inference.commands import (
     prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
+    AgentRunMemoryAwareAuthorityScope,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    agent_run_memory_aware_model_inference_intent_payload,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunProviderResult,
     AgentRunRequest,
     AgentRunResponse,
 )
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     build_agent_run_bound_model_inference_request,
 )
-from branespace.kernel.domain.agents.agent_run_outcomes import (
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     classify_agent_run_handler_outcome,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AgentRunContractValidationError,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
-    AgentRunMemoryAwareAuthorityScope,
-)
-from branespace.kernel.domain.agents.memory_aware_bindings import (
-    AgentRunMemoryAwareBinding,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    agent_run_memory_aware_model_inference_intent_payload,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,

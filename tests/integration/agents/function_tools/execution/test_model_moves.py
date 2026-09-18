@@ -72,12 +72,14 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import SequentialAgentRunBinding
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+)
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass

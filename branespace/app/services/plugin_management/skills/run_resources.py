@@ -8,7 +8,7 @@ from branespace.app.services.plugin_management.skills.catalog import (
     skill_snapshot,
 )
 from branespace.app.services.plugin_management.skills.invocation import resolve_explicit_skills
-from branespace.kernel.domain.agents.skill_resources import (
+from branespace.kernel.domain.agents.skills.skill_resources import (
     validate_skill_request,
     validate_skill_result,
 )

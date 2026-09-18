@@ -8,11 +8,11 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     validate_function_tool_turn_run_bound,
 )
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionRecord,
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,

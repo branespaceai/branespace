@@ -28,7 +28,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import (

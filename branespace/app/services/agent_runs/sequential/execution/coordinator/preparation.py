@@ -64,11 +64,11 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeOperationScope,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     agent_run_sequential_execution_profile_supports_native_tools,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
     AgentRunSequentialWorkerSettings,
 )

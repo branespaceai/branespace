@@ -13,11 +13,11 @@ from branespace.app.services.agent_runs.sequential.http.commands.metadata import
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialObservationLaneState,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
 )
 

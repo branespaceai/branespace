@@ -21,20 +21,20 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    reserve_sequential_run_delegation_operation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
     build_sequential_run_computer_execution_intent,
     create_intent_sequential_run_computer_operation,
     sequential_run_computer_operation_request_commitment,
 )
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    reserve_sequential_run_delegation_operation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
     SequentialAgentSessionMetadataValidationError,
     validate_sequential_agent_run_job_metadata,
@@ -177,7 +177,7 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         assert job is not None
 
         with patch(
-            "branespace.kernel.domain.agents.sequential_requirements."
+            "branespace.kernel.domain.agents.sequential.contracts.sequential_requirements."
             "AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST",
             "sha256:" + ("f" * 64),
         ):

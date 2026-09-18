@@ -18,7 +18,12 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.fact_integ
     SequentialTerminalIntegrityError,
     require_sequential_inspection_move_facts,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    SequentialRunDelegationTerminalReason,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_INSPECTION_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
@@ -28,15 +33,10 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerOperationState,
     sequential_run_computer_operation_inspection_record,
 )
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    SequentialRunDelegationTerminalReason,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.extensions.runtime import (

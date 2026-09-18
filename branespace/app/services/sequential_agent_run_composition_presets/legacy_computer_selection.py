@@ -20,7 +20,7 @@ from branespace.data_layer.sqlite.events.store import (
     read_event_results_by_types_after,
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
@@ -31,7 +31,7 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -42,10 +42,10 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     sequential_preset_default_set_payload,
     sequential_preset_snapshot_payload,
 )
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (

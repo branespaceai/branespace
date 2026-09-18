@@ -14,7 +14,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandler,
     ProviderHandlerReference,
 )
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import IDENTIFIER_PATTERN

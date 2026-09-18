@@ -26,7 +26,7 @@ from branespace.app.services.agent_runs.memory_aware.context import (
 from branespace.app.services.agent_runs.memory_aware.execution import (
     _PreparedAgentRunMemoryAwareExecution,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
 )

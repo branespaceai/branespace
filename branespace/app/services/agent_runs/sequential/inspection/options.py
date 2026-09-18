@@ -81,10 +81,10 @@ from branespace.app.services.plugin_runtime.facets.requirement_normalization imp
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     sequential_run_computer_limits_from_direct,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_STEWARD_PLUGIN_ID,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )

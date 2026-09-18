@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandDuplicateState,
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
@@ -11,14 +11,14 @@ from branespace.kernel.domain.agents.sequential_command_results import (
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpCancelIdempotencyInput,
+    SequentialHttpStartIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_SCHEMA_VERSION,
     CANCELLATION_REASONS,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpCancelIdempotencyInput,
-    SequentialHttpStartIdempotencyInput,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,

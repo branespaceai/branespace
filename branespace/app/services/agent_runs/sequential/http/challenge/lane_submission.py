@@ -19,13 +19,13 @@ from branespace.app.services.agent_runs.sequential.http.construction.release_cus
 from branespace.app.services.agent_runs.sequential.http.construction.transport_destination import (
     _SequentialHttpResponseConstructionLaneProducer,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResult,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
 )
 

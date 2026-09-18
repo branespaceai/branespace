@@ -6,13 +6,13 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
     parse_agent_run_sequential_response_construction_display,
     parse_agent_run_sequential_response_construction_selection,
     parse_agent_run_sequential_response_construction_stage_display,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionChallengePacket,
     SequentialRunResponseConstructionDisplayedPlan,
     SequentialRunResponseConstructionPrepareRequest,

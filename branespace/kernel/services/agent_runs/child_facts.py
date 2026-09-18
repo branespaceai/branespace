@@ -6,18 +6,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
+    parse_agent_run_memory_aware_model_inference_intent_payload,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AgentRunMemoryAwareContractValidationError,
+)
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_intent_payload_for_initiator,
     parse_agent_run_model_inference_intent_payload,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_RISK_CLASS,
     AgentRunContractValidationError,
     agent_run_execution_profile_is_contextual,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON,
@@ -26,13 +33,6 @@ from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
-    parse_agent_run_memory_aware_model_inference_intent_payload,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AgentRunMemoryAwareContractValidationError,
 )
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_none,

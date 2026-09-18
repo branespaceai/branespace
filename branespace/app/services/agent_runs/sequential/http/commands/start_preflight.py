@@ -14,7 +14,7 @@ from typing import Protocol
 from branespace.app.services.agent_runs.sequential.http.challenge.contracts import (
     SequentialHttpStartCommand,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpStartIdempotencyInput,
 )
 

@@ -8,15 +8,15 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient, Response
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_INVOKE_COMMAND,
-    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_INVOKE_COMMAND,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import (

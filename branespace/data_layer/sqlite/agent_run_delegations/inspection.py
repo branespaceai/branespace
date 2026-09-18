@@ -33,11 +33,11 @@ from branespace.data_layer.sqlite.runtime.store import (
     move_from_row,
     run_from_row,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerOperationRecord,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerOperationRecord,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
 from branespace.kernel.domain.substrate.branes import Relation

@@ -28,11 +28,11 @@ from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
     SQLiteSequentialInspectionStructuralError,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
+    validate_recorded_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 

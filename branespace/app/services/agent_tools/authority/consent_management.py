@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
-from branespace.kernel.domain.agents.composition_presets import validate_preset_id
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
 

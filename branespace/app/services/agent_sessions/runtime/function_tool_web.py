@@ -76,18 +76,18 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
 from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengePacket,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     AgentSessionTurnState,
     validate_agent_session_turn_attachments,

@@ -5,7 +5,7 @@ import json
 import unittest
 from copy import deepcopy
 
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,

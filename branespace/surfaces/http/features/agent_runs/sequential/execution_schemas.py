@@ -9,26 +9,26 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
+    parse_agent_run_sequential_public_response_disclosure,
+)
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
+    AgentRunSequentialResponseConstructionCommandResult,
+    AgentRunSequentialResponseConstructionCommandResultState,
+    parse_agent_run_sequential_response_construction_command_result,
+    revalidate_agent_run_sequential_response_construction_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
 )
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalPacket,
 )
-from branespace.kernel.domain.agents.sequential_inspection_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_inspection_contracts import (
     AgentRunSequentialInspection,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
-    parse_agent_run_sequential_public_response_disclosure,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
-    AgentRunSequentialResponseConstructionCommandResult,
-    AgentRunSequentialResponseConstructionCommandResultState,
-    parse_agent_run_sequential_response_construction_command_result,
-    revalidate_agent_run_sequential_response_construction_command_result,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_MAX_ARGUMENT_AGGREGATE_UTF8_BYTES,

@@ -18,7 +18,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationTerminalReason,
     clear_sequential_run_delegation_active_operation,
     close_sequential_run_delegation,
@@ -26,7 +26,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     reserve_sequential_run_delegation_operation,
     revoke_sequential_run_delegation,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_binding_digest,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState

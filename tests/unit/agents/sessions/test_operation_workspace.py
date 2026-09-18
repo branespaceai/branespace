@@ -13,12 +13,12 @@ from branespace.app.services.agent_sessions.context.operation_workspace import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
     AgentRunArtifactDraft,
     AgentRunNativeImageArtifactDrafts,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnAttachment
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
 
 
 class AgentSessionOperationWorkspaceTests(unittest.TestCase):

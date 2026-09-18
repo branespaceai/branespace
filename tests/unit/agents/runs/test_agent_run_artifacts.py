@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import unittest
 
-from branespace.kernel.domain.agents.agent_run_artifacts import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES,
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
     AgentRunArtifactDraft,
@@ -13,7 +13,7 @@ from branespace.kernel.domain.agents.agent_run_artifacts import (
     AgentRunNativeImageArtifactDrafts,
     validate_agent_run_artifact_drafts,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AgentRunContractValidationError,
 )
 

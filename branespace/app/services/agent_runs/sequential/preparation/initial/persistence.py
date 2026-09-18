@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agent_tools.authority.initial_consent import (
     function_tool_challenge_schema,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecision,
     SequentialRunApprovalDecisionValue,

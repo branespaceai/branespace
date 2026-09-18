@@ -33,8 +33,14 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegationState,
+    SequentialRunDelegationTerminalReason,
+    close_sequential_run_delegation,
+    revoke_sequential_run_delegation,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SequentialRunComputerLimits,
@@ -42,19 +48,13 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     seal_sequential_run_computer_policy,
     sequential_run_computer_limits_from_direct,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
     COMPUTER_POSIX_CONTRACT_DIGEST,
     MODEL_INFER_CONTRACT_DIGEST,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegationState,
-    SequentialRunDelegationTerminalReason,
-    close_sequential_run_delegation,
-    revoke_sequential_run_delegation,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )

@@ -71,15 +71,15 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.facets.requirement_normalization import (
     AgentRunSequentialWorkerRuntimeFacet,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.memory_aware_requirements import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )
@@ -572,7 +572,7 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 payload = dict(binding.payload)
                 mutate(payload)
                 if label == "agent_provider":
-                    from branespace.kernel.domain.agents.sequential_requirements import (
+                    from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
                         AgentRunSequentialRuntimeRequirementDescriptor,
                     )
 

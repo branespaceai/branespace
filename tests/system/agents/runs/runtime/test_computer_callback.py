@@ -53,13 +53,13 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegationState,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EXECUTION_RELATION_TYPE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegationState,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture

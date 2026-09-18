@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.agent_run_facts import (
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation,
     validate_agent_run_model_inference_relation,
     validate_agent_run_model_inference_relation_participants,
 )
-from branespace.kernel.domain.agents.agent_run_outcomes import (
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     AgentRunTerminalWriteStage,
     agent_run_failure_terminal_shapes,
     agent_run_failure_terminal_stage_allows_degraded_retry,
@@ -15,7 +15,7 @@ from branespace.kernel.domain.agents.agent_run_outcomes import (
     classify_agent_run_success_terminal_write_failure,
     select_agent_run_failure_reason,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_REASON_PRECEDENCE,
     AGENT_RUN_OUTCOME_UNKNOWN,
     CORE_MOVE_ATTEMPTED_MODEL_INFERENCE_RELATION_TYPE,

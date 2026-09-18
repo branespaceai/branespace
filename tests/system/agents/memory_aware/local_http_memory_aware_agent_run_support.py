@@ -30,16 +30,16 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_INVOKE_COMMAND,
-    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_MEMORY_OBSERVE_PROVIDER_ROLE,
     AGENT_RUN_MEMORY_RECALL_PROVIDER_ROLE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_INVOKE_COMMAND,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,

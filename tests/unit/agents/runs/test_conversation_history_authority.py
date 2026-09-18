@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunBinding,
     AgentRunModelRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
@@ -14,22 +14,22 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.conversation_history_authority import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_authority_selection import (
+    SEQUENTIAL_AGENT_RUN_AUTHORITY_SELECTION_SCHEMA_ID,
+    SequentialAgentRunAuthoritySelection,
+    SequentialAgentRunAuthoritySelectionValidationError,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
+    SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
+    SequentialNativeToolBinding,
+)
+from branespace.kernel.domain.agents.sessions.conversation_history_authority import (
     CONVERSATION_HISTORY_DISCLOSURE_CLASS,
     CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_ID,
     ConversationHistoryEgressAuthorityScope,
     ConversationHistoryEgressAuthorityValidationError,
 )
-from branespace.kernel.domain.agents.sequential_authority_selection import (
-    SEQUENTIAL_AGENT_RUN_AUTHORITY_SELECTION_SCHEMA_ID,
-    SequentialAgentRunAuthoritySelection,
-    SequentialAgentRunAuthoritySelectionValidationError,
-)
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
-    SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
-    SequentialNativeToolBinding,
-)
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
     AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,

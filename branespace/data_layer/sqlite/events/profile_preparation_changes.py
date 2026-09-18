@@ -18,7 +18,7 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.events.store import read_distinct_plugin_runtime_fallback_events
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,

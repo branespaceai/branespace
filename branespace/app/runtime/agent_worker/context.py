@@ -11,13 +11,13 @@ from types import MappingProxyType
 from typing import Any, NoReturn, final
 from urllib.parse import urlsplit
 
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.skill_resources import (
+from branespace.kernel.domain.agents.skills.skill_resources import (
     SKILL_EXECUTION_PROFILES,
     validate_skill_request,
     validate_skill_result,

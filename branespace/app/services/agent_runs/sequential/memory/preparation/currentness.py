@@ -33,7 +33,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _seal_memory_profile_coordination_pair_currentness,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

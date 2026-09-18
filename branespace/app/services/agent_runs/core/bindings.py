@@ -9,13 +9,13 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunAuthorityScope,
     AgentRunBinding,
     AgentRunInitiator,
     AgentRunModelRequirementDescriptor,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES,

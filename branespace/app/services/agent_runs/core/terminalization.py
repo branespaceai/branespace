@@ -9,14 +9,20 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.agent_run_outcomes import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
+    AgentRunMemoryAwareAuthorityScope,
+)
+from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     AgentRunTerminalWriteStage,
     agent_run_failure_terminal_shapes,
     agent_run_failure_terminal_stage_allows_degraded_retry,
     classify_agent_run_success_terminal_write_failure,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
@@ -24,17 +30,11 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
     AGENT_RUN_PLUGIN_INITIATOR_KIND,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
     capability_invocation_trace_payload_with_agent_run_initiator,
-)
-from branespace.kernel.domain.agents.memory_aware_authority import (
-    AgentRunMemoryAwareAuthorityScope,
-)
-from branespace.kernel.domain.agents.memory_aware_bindings import (
-    AgentRunMemoryAwareBinding,
 )
 from branespace.kernel.domain.capabilities.provider_failures import (
     CapabilityProviderFailureCode,

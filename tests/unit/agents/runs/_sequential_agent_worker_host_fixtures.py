@@ -76,14 +76,14 @@ from branespace.app.services.agent_runs.sequential.memory.execution.callback_con
 from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionPredicate,
 )
-from branespace.kernel.domain.agents.sequential_native_tool_bindings import (
-    SequentialNativeToolBinding,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationScope,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
+    SequentialNativeToolBinding,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )

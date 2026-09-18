@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from tests.support.conversations.events import (

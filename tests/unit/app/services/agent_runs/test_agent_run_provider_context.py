@@ -15,7 +15,7 @@ from branespace.app.services.agent_runs.core.context import (
     BoundModelAttemptController,
 )
 from branespace.app.services.models.inference.dtos import BoundModelInferenceInvocationResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,

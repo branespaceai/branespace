@@ -22,13 +22,13 @@ from branespace.data_layer.sqlite.computer_executions.store import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     expire_sequential_run_response_construction_challenge,
     invalidate_sequential_run_response_construction_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeValidationError,
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,

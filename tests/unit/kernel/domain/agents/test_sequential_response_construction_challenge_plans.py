@@ -6,11 +6,7 @@ import unittest
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     TRUSTED_SEQUENTIAL_RUN_WARNING,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_DISPLAYED_PLAN_SCHEMA_ID,
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_PREPARE_REQUEST_SCHEMA_ID,
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
@@ -27,15 +23,19 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
     sequential_run_response_construction_plan_commitment_matches,
     sequential_run_response_construction_plan_fingerprint,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_plans import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
     sequential_run_plan_commitment,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
     SequentialRunChallengeValidationError,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.support.computer.resources.descriptors import _descriptor

@@ -8,8 +8,8 @@ from branespace.app.services.agent_runs.core.dtos import (
     MemoryAwareAgentRunInvocationResult,
     MemoryAwareAgentRunLaneResult,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
     AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,

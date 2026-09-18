@@ -161,7 +161,9 @@ class FunctionToolOperationApprovals:
         self._read_typed_review = read_typed_review
         self._remember_context = None if remember_context is None else dict(remember_context)
         if self._remember_context is not None:
-            from branespace.kernel.domain.agents.composition_presets import validate_preset_id
+            from branespace.kernel.domain.agents.presets.composition_presets import (
+                validate_preset_id,
+            )
 
             if set(self._remember_context) != {"profile_id", "conversation_id"}:
                 raise FunctionToolOperationApprovalUnavailable("tool_consent_context_invalid")

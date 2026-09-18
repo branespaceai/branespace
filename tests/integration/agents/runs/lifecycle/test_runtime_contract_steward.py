@@ -3,13 +3,13 @@ from __future__ import annotations
 import unittest
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSED_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,
     CORE_MOVE_ATTEMPTED_MODEL_INFERENCE_RELATION_TYPE,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 

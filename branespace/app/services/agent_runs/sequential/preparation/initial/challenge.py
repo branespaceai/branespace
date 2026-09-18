@@ -33,12 +33,8 @@ from branespace.app.services.computer_executions.custody.live_challenge_owners i
     release_live_computer_challenge_owner,
     revoke_live_computer_challenge_owner,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SequentialRunComputerLimits,
-    SequentialRunComputerPolicy,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,
     SequentialRunConsumedChallengeClaim,
     SequentialRunPrepareResult,
@@ -48,7 +44,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_prepared_sequential_run_challenge,
     sequential_run_cli_approval_phrase,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerLimits,
+    SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )

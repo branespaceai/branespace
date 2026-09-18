@@ -17,7 +17,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.managed_st
     standard_sequential_preset_id,
 )
 from branespace.data_layer.sqlite.events.store import EventReadResult
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     AgentRunCompositionPresetDefault,
@@ -26,7 +26,7 @@ from branespace.kernel.domain.agents.composition_presets import (
     AgentRunCompositionPresetStatus,
     preset_snapshot_payload,
 )
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,

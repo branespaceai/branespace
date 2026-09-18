@@ -51,11 +51,11 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agent_tools.authority.response_construction import (
     CONSTRUCTION_DISCLOSURE,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     agent_run_sequential_response_construction_authority_binding,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.construction_flows.primitives import (

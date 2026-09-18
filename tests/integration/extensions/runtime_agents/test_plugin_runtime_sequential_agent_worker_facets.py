@@ -23,8 +23,8 @@ from branespace.app.services.plugin_runtime.loading import (
     runtime_loading,
 )
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,

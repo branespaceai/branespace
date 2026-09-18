@@ -9,7 +9,7 @@ from branespace.data_layer.sqlite.events.store import (
     read_latest_event_sequence_by_types,
     read_latest_job_event_sequence_by_type,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
     AGENT_SESSION_DELETED_EVENT_TYPE,
     AGENT_SESSION_RENAMED_EVENT_TYPE,

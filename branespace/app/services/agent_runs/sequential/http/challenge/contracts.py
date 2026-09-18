@@ -22,18 +22,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.results i
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandNamespace,
-    AgentRunSequentialCommandResult,
-    revalidate_agent_run_sequential_command_result,
-)
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalPacket,
-)
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
-    SequentialHttpCancelIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionChallengePacket,
     SequentialRunResponseConstructionPrepareRequest,
     SequentialRunResponseConstructionPrepareResult,
@@ -41,7 +30,15 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
     parse_sequential_run_response_construction_prepare_request,
     parse_sequential_run_response_construction_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandNamespace,
+    AgentRunSequentialCommandResult,
+    revalidate_agent_run_sequential_command_result,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
+    SequentialHttpCancelIdempotencyInput,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
@@ -52,6 +49,9 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_approval_decision_result,
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_result,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalPacket,
 )
 
 if TYPE_CHECKING:

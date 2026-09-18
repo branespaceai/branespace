@@ -57,7 +57,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
 )
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_DELETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     turn_event_payload,

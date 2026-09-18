@@ -92,39 +92,41 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agents.agent_run_artifacts import (
-    AgentRunNativeImageArtifactDrafts,
-)
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.composition_presets import (
+from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandResultState,
-)
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetDocumentV4,
     SequentialAgentRunCompositionPresetDocumentV5,
 )
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    AgentRunSequentialContractValidationError,
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
+    AgentRunNativeImageArtifactDrafts,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_REQUEST_V2_SCHEMA_ID,
     SequentialRunApprovalDecisionResultState,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.domain.agents.session_run_limits import SequentialConversationRunLimits
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AgentRunSequentialContractValidationError,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    SequentialConversationRunLimits,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnRecord,

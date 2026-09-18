@@ -6,15 +6,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_EVENT_SOURCE
-from branespace.kernel.domain.agents.memory_aware_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     parse_agent_run_memory_selection_recorded_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
     AgentRunMemoryAwareContractValidationError,
 )
+from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EVENT_SOURCE
 from branespace.kernel.domain.memory.memory_operation_authority import (
     MEMORY_RECALL_AUTHORITY_SCOPE_SCHEMA_ID,
     MEMORY_RECALL_BINDING_SCHEMA_ID,

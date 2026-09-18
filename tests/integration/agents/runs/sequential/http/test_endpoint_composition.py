@@ -51,13 +51,13 @@ from branespace.app.services.computer_executions.custody.gates import (
 )
 from branespace.app.services.local_access.web_shell_presenter import WebShellPresenterProof
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SequentialRunChallengeToken,

@@ -50,7 +50,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
 )

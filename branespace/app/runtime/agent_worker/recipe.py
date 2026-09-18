@@ -5,7 +5,7 @@ from __future__ import annotations
 import keyword
 from typing import Any, NoReturn, final
 
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_CONTRACT_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_FUNCTION_TOOLS_WORKER_HANDLER_FACET_ID,

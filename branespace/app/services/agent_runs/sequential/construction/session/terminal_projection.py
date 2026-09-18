@@ -12,12 +12,12 @@ from branespace.app.services.agent_runs.sequential.construction.production.comma
     _project_sequential_response_construction_session_cleanup_terminal,
     project_sequential_response_construction_pre_lifecycle_result,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialObservationLaneState,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialObservationLaneState,
 )
 
 from .consumed_live import (

@@ -9,11 +9,11 @@ from branespace.app.services.capabilities.admissions import (
     inspect_capability_admission,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteRequest,

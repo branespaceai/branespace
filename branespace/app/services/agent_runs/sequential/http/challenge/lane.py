@@ -26,18 +26,18 @@ from branespace.app.services.agent_runs.sequential.inspection.inspection import 
 from branespace.app.services.agent_runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
 )
-from branespace.kernel.domain.agents.sequential_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
+    SequentialRunResponseConstructionPrepareRequest,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
 )
-from branespace.kernel.domain.agents.sequential_http_idempotency import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
-    SequentialRunResponseConstructionPrepareRequest,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResult,
     SequentialRunPrepareRequest,
 )

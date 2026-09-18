@@ -19,30 +19,16 @@ from branespace.app.services.agent_runs.sequential.memory.preparation.outer_preb
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
-from branespace.kernel.domain.agents.agent_run_contracts import (
+from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunRequest,
 )
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-)
-from branespace.kernel.domain.agents.sequential_contract_primitives import (
-    AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
-)
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
-    agent_run_sequential_execution_profile_supports_native_tools,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
     SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
     SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
@@ -58,11 +44,25 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     generate_sequential_run_presenter_nonce,
     new_sequential_run_challenge_packet,
 )
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
+    AGENT_RUN_SEQUENTIAL_COMPUTER_PLAN_SCHEMA_ID,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTEXTUAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+    agent_run_sequential_execution_profile_supports_native_tools,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.agents.sequential_worker_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
     AgentRunSequentialWorkerSettings,
 )

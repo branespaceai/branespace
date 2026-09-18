@@ -33,10 +33,10 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
 from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agents.sequential_composition_presets import (
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
 )
-from branespace.kernel.domain.agents.sequential_requirements import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass

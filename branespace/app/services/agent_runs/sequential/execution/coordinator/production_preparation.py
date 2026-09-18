@@ -74,12 +74,12 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential_requirements import (
-    agent_run_sequential_execution_profile_supports_native_tools,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
     SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    agent_run_sequential_execution_profile_supports_native_tools,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 

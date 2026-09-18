@@ -29,8 +29,10 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     ModelToolsAuthorityScope,
 )
-from branespace.kernel.domain.agents import sequential_session_metadata as metadata_module
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts import (
+    sequential_session_metadata as metadata_module,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_function_tool_context_egress_scope_v4,
 )

@@ -18,7 +18,7 @@ from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessi
 from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as fixture,
 )

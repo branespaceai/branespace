@@ -60,7 +60,13 @@ from branespace.data_layer.sqlite.transactions.snapshots import (
     begin_sqlite_read_snapshot,
     rollback_sqlite_read_snapshot,
 )
-from branespace.kernel.domain.agents.sequential_computer_executions import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    expire_sequential_run_delegation_at_access,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_EVENT_SOURCE,
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_OPERATION_RECORD_SCHEMA_ID,
@@ -73,16 +79,10 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     sequential_run_computer_limits_from_direct,
     validate_sequential_run_computer_execution_intent_delegation,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
     AgentRunSequentialMoveMetadata,
 )
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    expire_sequential_run_delegation_at_access,
-)
-from branespace.kernel.domain.agents.sequential_session_metadata import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,

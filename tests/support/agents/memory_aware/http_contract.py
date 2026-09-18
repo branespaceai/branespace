@@ -3,18 +3,18 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
-    AGENT_RUN_CAPABILITY_NAME,
-    AGENT_RUN_INVOKE_COMMAND,
-    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
-)
-from branespace.kernel.domain.agents.memory_aware_primitives import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
     AGENT_RUN_MEMORY_AWARE_BINDING_SCHEMA_ID,
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AGENT_RUN_MEMORY_OBSERVE_PROVIDER_ROLE,
     AGENT_RUN_MEMORY_RECALL_PROVIDER_ROLE,
+)
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_INVOKE_COMMAND,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.http_command_authority import (

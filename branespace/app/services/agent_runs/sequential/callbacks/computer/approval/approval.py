@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from threading import RLock, get_ident
 from typing import Any, NoReturn, Protocol
 
-from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
+    expire_sequential_run_delegation_at_access,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalInvalidationCode,
     SequentialComputerOperationApprovalPacket,
@@ -17,11 +22,6 @@ from branespace.kernel.domain.agents.sequential_computer_operation_approvals imp
     deny_sequential_computer_operation_approval,
     invalidate_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
-)
-from branespace.kernel.domain.agents.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-    expire_sequential_run_delegation_at_access,
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,

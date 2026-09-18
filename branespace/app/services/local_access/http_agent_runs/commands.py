@@ -25,9 +25,9 @@ from branespace.app.services.local_access.command_idempotency import (
     reserve_command_idempotency,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.kernel.domain.agents.agent_run_artifacts import AgentRunArtifactResponse
-from branespace.kernel.domain.agents.agent_run_contracts import AgentRunResponse
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import AgentRunArtifactResponse
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_INVOKE_COMMAND,

@@ -17,7 +17,7 @@ from branespace.data_layer.sqlite.events.store import read_events_by_type
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
 )
-from branespace.kernel.domain.agents.capability_invocation_traces import (
+from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

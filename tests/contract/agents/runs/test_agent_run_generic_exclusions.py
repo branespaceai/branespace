@@ -32,7 +32,7 @@ from branespace.app.services.local_access.http_capability_invocations import (
     invoke_capability_from_local_http,
 )
 from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EXECUTION_PROFILE,
 )

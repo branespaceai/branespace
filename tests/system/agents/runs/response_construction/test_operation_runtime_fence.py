@@ -20,12 +20,12 @@ from branespace.app.services.agent_runs.sequential.construction.operation.operat
 from branespace.app.services.agent_runs.sequential.construction.production.execution import (
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResultState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
 )
 from tests.system.agents.runs.response_construction.test_operation import (
     PRIVATE_CANARY,

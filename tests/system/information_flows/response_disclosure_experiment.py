@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from branespace.kernel.domain.agents.sequential_contracts import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AgentRunSequentialCommandNamespace,
     AgentRunSequentialCommandResult,
     AgentRunSequentialCommandResultState,

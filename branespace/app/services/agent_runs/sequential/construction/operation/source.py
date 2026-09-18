@@ -20,10 +20,7 @@ from branespace.app.services.construction_flows.contracts import (
     _CapturedConstructionCandidate,
     _ConstructionSubjectSnapshot,
 )
-from branespace.kernel.domain.agents.sequential_lifecycle_contracts import (
-    AgentRunSequentialResponse,
-)
-from branespace.kernel.domain.agents.sequential_response_construction import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_TEXT_SUBJECT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONFIGURATION_DIGEST,
     AgentRunSequentialPublicTextSubject,
@@ -33,12 +30,15 @@ from branespace.kernel.domain.agents.sequential_response_construction import (
     agent_run_sequential_response_transform_configuration_digest,
     serialize_agent_run_sequential_public_text_subject,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_states import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
     revalidate_sequential_run_response_construction_supervised_challenge,
 )
-from branespace.kernel.domain.agents.sequential_run_challenge_states import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
     SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    AgentRunSequentialResponse,
 )
 from branespace.kernel.domain.construction_flows.plans import (
     ConstructionSourceBinding,

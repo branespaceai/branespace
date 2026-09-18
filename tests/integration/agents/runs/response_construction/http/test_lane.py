@@ -36,11 +36,11 @@ from branespace.app.services.agent_runs.sequential.http.construction.transport_d
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
-from branespace.kernel.domain.agents.sequential_response_construction_command_results import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
     new_sequential_run_approval_decision_result,

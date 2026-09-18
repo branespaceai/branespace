@@ -78,24 +78,24 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.domain.agents.sequential_command_results import (
-    AgentRunSequentialCommandNamespace,
-    AgentRunSequentialCommandResult,
-)
-from branespace.kernel.domain.agents.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
-from branespace.kernel.domain.agents.sequential_response_construction_challenge_plans import (
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_APPROVAL_DECISION_SCHEMA_ID,
     parse_sequential_run_response_construction_challenge_packet,
     parse_sequential_run_response_construction_prepare_request,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
+    AgentRunSequentialCommandNamespace,
+    AgentRunSequentialCommandResult,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionValue,
     parse_sequential_run_challenge_packet,
     parse_sequential_run_prepare_request,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionProjection,

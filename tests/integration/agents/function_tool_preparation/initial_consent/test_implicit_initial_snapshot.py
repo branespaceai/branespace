@@ -13,7 +13,7 @@ from branespace.app.services.agent_runs.function_tools.preparation.owner import 
 )
 from branespace.app.services.agent_tools.preparation import profile as profile_module
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService

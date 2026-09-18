@@ -4,7 +4,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from branespace.kernel.domain.agents.agent_run_primitives import (
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.governance.http_command_authority import (

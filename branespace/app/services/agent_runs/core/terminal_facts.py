@@ -6,17 +6,17 @@ from typing import Any
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agents.agent_run_facts import (
-    agent_run_failure_closure_payload_for_initiator,
-)
-from branespace.kernel.domain.agents.agent_run_outcomes import (
-    select_agent_run_failure_reason,
-)
-from branespace.kernel.domain.agents.memory_aware_facts import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     agent_run_memory_aware_failure_closure_payload,
 )
-from branespace.kernel.domain.agents.memory_aware_outcomes import (
+from branespace.kernel.domain.agents.memory_aware.memory_aware_outcomes import (
     select_agent_run_memory_aware_failure_reason,
+)
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
+    agent_run_failure_closure_payload_for_initiator,
+)
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
+    select_agent_run_failure_reason,
 )
 from branespace.kernel.services.agent_runs import (
     AgentRunFactValidationResult,

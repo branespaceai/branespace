@@ -42,7 +42,7 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
-        ("branespace", "kernel", "domain", "agents", "session_turns.py"),
+        ("branespace", "kernel", "domain", "agents", "sessions", "session_turns.py"),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
@@ -102,10 +102,12 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     },
     Path("plugins/core.agent_runtime/plugin.json"): {"conversation_id"},
     # ADR-147: conversation-specific initiation and immutable accepted limits.
-    Path("branespace/kernel/domain/agents/sequential_run_challenge_primitives.py"): {
-        "conversation_id"
-    },
-    Path("branespace/kernel/domain/agents/session_run_limits.py"): _CONVERSATION_IDENTITY_TERMS,
+    Path(
+        "branespace/kernel/domain/agents/sequential/admission/sequential_run_challenge_primitives.py"
+    ): {"conversation_id"},
+    Path(
+        "branespace/kernel/domain/agents/sessions/session_run_limits.py"
+    ): _CONVERSATION_IDENTITY_TERMS,
     # ADR-143: canonical conversation deletion and shared-content custody.
     Path("branespace/data_layer/sqlite/conversation_agent_deletions/store.py"): (
         _CONVERSATION_IDENTITY_TERMS

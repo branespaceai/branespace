@@ -3,13 +3,7 @@ from __future__ import annotations
 import unittest
 from inspect import signature
 
-from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeValidationError,
     SequentialRunDisplayedPlan,
@@ -21,6 +15,12 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     decide_sequential_run_challenge_verified_web,
     new_prepared_sequential_run_challenge,
     new_sequential_run_challenge_packet,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from tests.unit.kernel.domain.agents.test_sequential_run_challenges import (
     _DIGEST_2,

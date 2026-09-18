@@ -39,7 +39,7 @@ from branespace.app.services.spatial_semantic_neighborhoods import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
-from branespace.kernel.domain.agents.session_turns import (
+from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     new_worker_generation_id,
 )

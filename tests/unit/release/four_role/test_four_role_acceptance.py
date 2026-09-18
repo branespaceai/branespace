@@ -17,7 +17,7 @@ from unittest.mock import patch
 from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
-from branespace.kernel.domain.agents.sequential_run_challenges import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     sequential_run_cli_approval_phrase,
 )
 from tests.unit.release.four_role.four_role_fixtures import (
