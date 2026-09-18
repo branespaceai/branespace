@@ -8,7 +8,7 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.provider_options import _connection_is_ready
+from branespace.app.services.agent_tools.native.provider_options import _connection_is_ready
 from branespace.app.services.connections import disable_connection
 from branespace.app.services.connections.lifecycle import contract_resolution as contracts
 from branespace.app.services.connections.lifecycle import queries as defaults

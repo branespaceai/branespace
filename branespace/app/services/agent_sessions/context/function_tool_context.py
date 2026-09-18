@@ -7,7 +7,9 @@ import os
 import stat
 from contextlib import closing
 
-from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
+from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+    require_function_tool_turn,
+)
 from branespace.app.services.agent_sessions.context.history import (
     _materialize_bounded_conversation_history,
 )
@@ -152,10 +154,10 @@ def _prepare(
     read_requests=(),
     response_construction=None,
 ):
-    from branespace.app.services.agent_runs.function_tools.delegation_preparation import (
+    from branespace.app.services.agent_runs.function_tools.preparation.delegation import (
         materialize_function_tool_read_requests,
     )
-    from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    from branespace.app.services.agent_runs.function_tools.preparation.initial import (
         prepare_function_tool_initial_consent,
         prepare_function_tool_web_initial_consent,
     )

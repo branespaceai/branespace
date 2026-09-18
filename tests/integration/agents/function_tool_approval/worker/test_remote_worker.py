@@ -24,17 +24,17 @@ from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from branespace.app.services.agent_runs.function_tools.callbacks import (
+from branespace.app.services.agent_runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
     FunctionToolWorkerCallbackUnavailable,
 )
 from branespace.app.services.agent_runs.sequential.execution.host.session_values import (
     _resolved_model_layout,
 )
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
 )
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
 from branespace.app.services.connections.execution.tools import RemoteFunctionToolExecutor

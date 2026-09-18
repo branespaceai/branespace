@@ -16,10 +16,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.agent_tools.function_tool_local_execution import (
+from branespace.app.services.agent_tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.function_tool_options import FunctionToolOptionsCatalog
+from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
 from branespace.app.services.authorizations import refresh_attempt
 from branespace.app.services.authorizations.credential_custody import OAuthCredentialVault
 from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands

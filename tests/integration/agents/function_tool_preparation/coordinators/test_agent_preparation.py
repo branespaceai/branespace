@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
-from branespace.app.services.agent_tools.function_tool_agent_preparation import (
+from branespace.app.services.agent_tools.preparation.agent import (
     FunctionToolAgentUnavailable,
     prepare_function_tool_agent,
     require_function_tool_model_consumer,

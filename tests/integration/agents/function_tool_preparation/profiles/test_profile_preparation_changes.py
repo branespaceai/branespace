@@ -11,7 +11,7 @@ from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.profile_preparation_changes import (
+from branespace.app.services.agent_tools.preparation.changes import (
     ProfilePreparationChangesUnavailable,
     ProfilePreparationChangeTracker,
 )

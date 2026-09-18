@@ -135,7 +135,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
             raise RuntimeError("optional preparation unavailable")
 
         with patch(
-            "branespace.app.services.agent_tools.function_tool_profile_preparation."
+            "branespace.app.services.agent_tools.preparation.profile."
             "warm_function_tool_profile_configuration",
             side_effect=warm,
         ):
@@ -160,7 +160,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
     def test_rejected_save_does_not_publish_preparation(self):
         options = self.options()
         with patch(
-            "branespace.app.services.agent_tools.function_tool_profile_preparation."
+            "branespace.app.services.agent_tools.preparation.profile."
             "warm_function_tool_profile_configuration"
         ) as warm:
             with self.assertRaises(FunctionToolPresetError):

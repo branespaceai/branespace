@@ -26,7 +26,7 @@ from branespace.app.cli.sequential.sequential_agent_runs import (
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
 from branespace.app.services.agent_sessions.context.function_tool_context import (

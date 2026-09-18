@@ -10,7 +10,7 @@ from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.function_tool_options import (
+from branespace.app.services.agent_tools.preparation.options import (
     FunctionToolOptionsResult,
     _option,
     _typed_bindings,

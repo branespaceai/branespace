@@ -29,7 +29,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.surface i
     _surface_authority_scope,
     _web_presenter_context,
 )
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
     prepare_function_tool_profile,

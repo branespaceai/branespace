@@ -7,12 +7,12 @@ from unittest.mock import patch
 from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
-    prepare_function_tool_profile,
-)
-from branespace.app.services.agent_tools.remembered_consent_management import (
+from branespace.app.services.agent_tools.authority.consent_management import (
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
+)
+from branespace.app.services.agent_tools.preparation.profile import (
+    prepare_function_tool_profile,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
@@ -175,7 +175,7 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         from branespace.app.server.features.agent_sessions.function_tools import (
             AppFunctionToolWebEndpoint,
         )
-        from branespace.app.services.agent_runs.function_tools.inspection import (
+        from branespace.app.services.agent_runs.function_tools.inspection.runs import (
             inspect_function_tool_run,
         )
         from branespace.surfaces.http.application.asgi import create_asgi_app

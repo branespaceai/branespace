@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from heapq import nsmallest
 from pathlib import Path
 
-from branespace.app.services.agent_tools.function_tool_preparation import (
+from branespace.app.services.agent_tools.preparation.tools import (
     _current_contributions,
     validate_custom_remote_source_connection,
 )

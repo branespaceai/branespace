@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agent_tools.function_tool_preparation import resolve_remote_tool_client
+from branespace.app.services.agent_tools.preparation.tools import resolve_remote_tool_client
 from branespace.app.services.connections.catalog.client_options import (
     MAX_SNAPSHOTS,
     SNAPSHOT_LIFETIME_SECONDS,

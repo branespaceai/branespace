@@ -202,7 +202,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     return_value=vault,
                 ),
                 patch(
-                    "branespace.app.services.agent_tools.provider_options."
+                    "branespace.app.services.agent_tools.native.provider_options."
                     "default_secret_vault_registry",
                     return_value=vault,
                 ),

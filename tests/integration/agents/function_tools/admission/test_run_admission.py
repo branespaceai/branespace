@@ -15,16 +15,16 @@ from datetime import datetime
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
-from branespace.app.services.agent_tools.function_tool_admission import (
+from branespace.app.services.agent_tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
 )
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.agent_tools.function_tool_preparation import (
+from branespace.app.services.agent_tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
 from branespace.app.services.plugin_runtime.agent_tool_facets import (

@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth import resource_http as oauth_resource_http
-from branespace.app.services.agent_tools.function_tool_options import FunctionToolOptionsCatalog
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.options import FunctionToolOptionsCatalog
+from branespace.app.services.agent_tools.preparation.profile import (
     prepare_function_tool_profile,
 )
 from branespace.app.services.connections.catalog.sources import CustomRemoteSourceCommands
@@ -127,7 +127,7 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=public_dns),
             patch.object(oauth_resource_http, "open_oauth_pinned_connection", return_value=wire),
             patch(
-                "branespace.app.services.agent_runs.function_tools.coordinator.default_secret_vault_registry",
+                "branespace.app.services.agent_runs.function_tools.execution.coordinator.default_secret_vault_registry",
                 return_value=self.vault,
             ),
         ):

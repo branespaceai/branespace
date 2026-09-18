@@ -14,7 +14,7 @@ from branespace.app.services.agent_runs.sequential.inspection.options import (
     _agent_witness,
     _computer_options,
 )
-from branespace.app.services.agent_tools.function_tool_preparation import (
+from branespace.app.services.agent_tools.preparation.tools import (
     _current_contributions,
     resolve_model_tool_contract_compatibility,
 )

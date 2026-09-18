@@ -1,22 +1,6 @@
 version = 1
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services/agent_runs/function_tools"
-ceiling = 22
-owner = "ADR-159"
-reason = "Keep finite consent, worker dispatch, and explicitly selected response construction in separate existing-owner modules. Construction reuses the shared flow and public-text operators; its live source and canonical turn sink are specific to these Profiles."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "branespace/app/services/agent_tools"
-ceiling = 20
-owner = "ADR-159/ADR-160"
-reason = "Keep exact typed leaf grants, remembered-consent management, and Run admission separate from OAuth contexts and local/MCP dispatch. Consent is event-backed and all effects remain under the existing registry and journal."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "branespace/app/runtime/web_shell/supervisor.py"
 ceiling = 1395

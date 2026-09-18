@@ -5,7 +5,9 @@ from copy import deepcopy
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
 from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )

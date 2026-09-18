@@ -9,7 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.currentness import (
+from branespace.app.services.agent_runs.function_tools.execution.currentness import (
     FunctionToolSessionUnavailable,
 )
 from branespace.app.services.agent_runs.sequential.execution.currentness.contracts import (

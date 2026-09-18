@@ -18,32 +18,32 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.function_tool_admission import (
+from branespace.app.services.agent_tools.authority.admission import (
     FunctionToolLeafScope,
     FunctionToolRunAdmission,
     FunctionToolRuntimeEvidence,
 )
-from branespace.app.services.agent_tools.function_tool_custody import (
+from branespace.app.services.agent_tools.execution.custody import (
     RunToolCustody,
     ToolCustodyError,
 )
-from branespace.app.services.agent_tools.function_tool_local_execution import (
+from branespace.app.services.agent_tools.execution.local import (
     LocalFunctionToolExecutor,
     LocalToolSettlement,
     ToolInvocationOutcomeUnknown,
 )
-from branespace.app.services.agent_tools.function_tool_model_execution import (
+from branespace.app.services.agent_tools.execution.model import (
     _BoundFunctionToolModel,
 )
-from branespace.app.services.agent_tools.function_tool_model_moves import FunctionToolModelMoves
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution.model_moves import FunctionToolModelMoves
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
-from branespace.app.services.agent_tools.function_tool_preparation import (
-    resolve_typed_tool_projection,
-)
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.profile import (
     prepare_function_tool_profile,
+)
+from branespace.app.services.agent_tools.preparation.tools import (
+    resolve_typed_tool_projection,
 )
 from branespace.app.services.connections.execution.tools import (
     RemoteFunctionToolExecutor,

@@ -24,7 +24,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.native.custody impo
 from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.app.services.agent_tools import bound_invocations
+from branespace.app.services.agent_tools.native import bound_invocations
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.agent_run_artifacts import (

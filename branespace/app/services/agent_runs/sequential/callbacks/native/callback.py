@@ -15,7 +15,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveRole,
     SequentialMoveTerminalEvidence,
 )
-from branespace.app.services.agent_tools.bound_invocations import (
+from branespace.app.services.agent_tools.native.bound_invocations import (
     invoke_bound_image_generation,
     invoke_bound_web_search,
 )

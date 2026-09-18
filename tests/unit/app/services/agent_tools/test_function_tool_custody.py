@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.function_tool_custody import (
+from branespace.app.services.agent_tools.execution.custody import (
     RunToolCustody,
     ToolCustodyError,
     _KnownResultSeal,
@@ -263,7 +263,7 @@ class RunToolCustodyTests(unittest.TestCase):
         self.assertIs(transcript, custody.transcript_handle())
         self.assertNotIn(PRIVATE, repr((result, transcript, custody, proposal)))
         with patch(
-            "branespace.app.services.agent_tools.function_tool_custody._ReleaseSeal",
+            "branespace.app.services.agent_tools.execution.custody._ReleaseSeal",
             wraps=_ReleaseSeal,
         ) as seal:
             first = self.release(custody, model, scopes, 2)
@@ -519,7 +519,7 @@ class RunToolCustodyTests(unittest.TestCase):
             response_admission_digest=DIGEST,
         )
         with patch(
-            "branespace.app.services.agent_tools.function_tool_custody._ReleaseSeal",
+            "branespace.app.services.agent_tools.execution.custody._ReleaseSeal",
             wraps=_ReleaseSeal,
         ) as seal:
             self.release(custody, model, scopes)

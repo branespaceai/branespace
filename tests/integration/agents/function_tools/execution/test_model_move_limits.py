@@ -24,8 +24,8 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.fact_integ
 from branespace.app.services.agent_runs.sequential.execution.terminal.integrity import (
     _evidence_from_record,
 )
-from branespace.app.services.agent_tools.function_tool_custody import ToolCustodyError
-from branespace.app.services.agent_tools.function_tool_model_execution import (
+from branespace.app.services.agent_tools.execution.custody import ToolCustodyError
+from branespace.app.services.agent_tools.execution.model import (
     _BoundFunctionToolModel,
 )
 from branespace.kernel.domain.agent_tools.authority import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
@@ -249,7 +249,9 @@ class FunctionToolModelMoveLimitTests(unittest.TestCase):
         from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
             SequentialMoveOutcomeUnknown,
         )
-        from branespace.app.services.agent_tools import function_tool_model_execution
+        from branespace.app.services.agent_tools.execution import (
+            model as function_tool_model_execution,
+        )
 
         harness = self.harness()
         invoke = function_tool_model_execution._invoke_provider_handler_membrane

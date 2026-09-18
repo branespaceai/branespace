@@ -74,13 +74,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             # ADR-159: saved finite Profile configuration, with live mounted custody.
             Path("app/services/sequential_agent_run_composition_presets/function_tools.py"),
             Path("app/services/sequential_agent_run_composition_presets/function_tool_choices.py"),
-            Path("app/services/agent_tools/function_tool_model_preparation.py"),
-            Path("app/services/agent_tools/function_tool_profile_preparation.py"),
-            Path("app/services/agent_tools/function_tool_options.py"),
-            Path("app/services/agent_tools/function_tool_agent_preparation.py"),
+            Path("app/services/agent_tools/preparation/model.py"),
+            Path("app/services/agent_tools/preparation/profile.py"),
+            Path("app/services/agent_tools/preparation/options.py"),
+            Path("app/services/agent_tools/preparation/agent.py"),
             # ADR-148/159: exact native tool binding, options and invocation authority.
-            Path("app/services/agent_tools/bound_invocations.py"),
-            Path("app/services/agent_tools/provider_options.py"),
+            Path("app/services/agent_tools/native/bound_invocations.py"),
+            Path("app/services/agent_tools/native/provider_options.py"),
             # ADR-160: current OAuth provider/package/authorization joins before effects.
             Path("app/services/authorizations/resource_authorization.py"),
             Path("app/services/authorizations/client_setup.py"),

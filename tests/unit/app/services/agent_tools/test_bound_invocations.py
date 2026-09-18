@@ -11,8 +11,8 @@ from unittest.mock import patch
 from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
-from branespace.app.services.agent_tools import bound_invocations
-from branespace.app.services.agent_tools.bound_invocations import (
+from branespace.app.services.agent_tools.native import bound_invocations
+from branespace.app.services.agent_tools.native.bound_invocations import (
     BoundImageGenerationInvocationResult,
     BoundWebSearchInvocationResult,
     _CurrentNativeTool,
@@ -23,7 +23,7 @@ from branespace.app.services.agent_tools.bound_invocations import (
     invoke_bound_image_generation,
     invoke_bound_web_search,
 )
-from branespace.app.services.agent_tools.provider_options import (
+from branespace.app.services.agent_tools.native.provider_options import (
     ResolvedAgentToolProviderOption,
 )
 from branespace.app.services.capabilities.invocation_preflights import (

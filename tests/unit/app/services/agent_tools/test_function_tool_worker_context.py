@@ -18,8 +18,8 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationRequest,
     _AgentRunSequentialWorkerOperationResult,
 )
-from branespace.app.services.agent_tools.function_tool_protocol import FunctionToolProtocolState
-from branespace.app.services.agent_tools.function_tool_worker_context import (
+from branespace.app.services.agent_tools.execution.protocol import FunctionToolProtocolState
+from branespace.app.services.agent_tools.execution.worker_context import (
     _build_function_tool_worker_context,
 )
 from branespace.kernel.domain.agent_tools.authority import FUNCTION_TOOLS_PROFILE

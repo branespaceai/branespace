@@ -96,7 +96,7 @@ def require_sequential_completion_execution_profile(execution_profile: str) -> N
 def _require_function_tool_completion(home, payload, invocation_id, profile, turn_id):
     # The sequential package also composes session workspaces while importing.
     # Resolve the inspection function only once module initialization is over.
-    from branespace.app.services.agent_runs.function_tools.inspection import (
+    from branespace.app.services.agent_runs.function_tools.inspection.runs import (
         inspect_function_tool_run,
     )
 

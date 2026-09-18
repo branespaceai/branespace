@@ -6,8 +6,8 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools import function_tool_profile_preparation as preparation
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation import profile as preparation
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
     warm_function_tool_profile_configuration,

@@ -9,7 +9,7 @@ from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.function_tool_options import (
+from branespace.app.services.agent_tools.preparation.options import (
     FunctionToolOptionsCatalog,
     FunctionToolOptionsUnavailable,
 )

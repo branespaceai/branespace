@@ -7,8 +7,8 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools import initial_owner as owner_module
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.preparation import owner as owner_module
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
     prepare_function_tool_web_initial_run,
 )

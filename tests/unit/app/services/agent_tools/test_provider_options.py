@@ -9,7 +9,7 @@ from unittest.mock import patch
 from branespace.app.services.agent_runs.sequential.callbacks.native.preparation import (
     prepare_sequential_native_tool,
 )
-from branespace.app.services.agent_tools.provider_options import (
+from branespace.app.services.agent_tools.native.provider_options import (
     list_available_agent_tool_provider_options,
     resolve_agent_tool_provider_option,
 )
@@ -46,7 +46,7 @@ _CONNECTION_TYPE_ID = "example.search.brave.api"
 _SECRET_REF = "os:connection-brave-api-key"
 _SECOND_SECRET_REF = "os:connection-brave-organization-token"
 
-MODULE = "branespace.app.services.agent_tools.provider_options"
+MODULE = "branespace.app.services.agent_tools.native.provider_options"
 
 
 class AgentToolProviderOptionsTests(TestCase):

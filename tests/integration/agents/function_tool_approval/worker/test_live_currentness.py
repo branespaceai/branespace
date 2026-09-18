@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.currentness import (
+from branespace.app.services.agent_runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )

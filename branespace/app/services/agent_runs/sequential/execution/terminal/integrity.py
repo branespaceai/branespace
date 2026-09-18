@@ -109,7 +109,7 @@ from .fact_integrity import (
 _WORKER_TERMINATION_PROOF_SEAL = object()
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.function_tools.currentness import (
+    from branespace.app.services.agent_runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
 
@@ -398,10 +398,10 @@ class SequentialAgentRunTerminalIntegrityFence:
             | FunctionToolRunCurrentness
         ),
     ) -> None:
-        from branespace.app.services.agent_runs.function_tools.currentness import (
+        from branespace.app.services.agent_runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
         )
-        from branespace.app.services.agent_runs.function_tools.terminal_facts import (
+        from branespace.app.services.agent_runs.function_tools.execution.terminal_facts import (
             FunctionToolTerminalFacts,
         )
 
@@ -565,7 +565,7 @@ def _require_currentness(
     terminal_kind: str,
     reason_code: str,
 ) -> None:
-    from branespace.app.services.agent_runs.function_tools.currentness import (
+    from branespace.app.services.agent_runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
 

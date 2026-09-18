@@ -289,7 +289,7 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         from types import SimpleNamespace
 
         from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
-        from branespace.app.services.agent_tools.function_tool_local_execution import (
+        from branespace.app.services.agent_tools.execution.local import (
             ToolInvocationOutcomeUnknown,
         )
         from branespace.app.services.authorizations import reconciliation

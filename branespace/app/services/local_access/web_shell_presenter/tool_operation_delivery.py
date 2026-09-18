@@ -13,7 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from threading import Condition, current_thread
 
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
     FunctionToolOperationApprovals,
     FunctionToolOperationReview,

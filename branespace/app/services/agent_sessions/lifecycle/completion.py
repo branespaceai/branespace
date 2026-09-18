@@ -349,7 +349,7 @@ def complete_sequential_turn(
     construction_provenance = None
     output_blocks = response.payload["output"]
     if _constructed_output is not None:
-        from branespace.app.services.agent_runs.function_tools.construction_execution import (
+        from branespace.app.services.agent_runs.function_tools.construction.execution import (
             ConstructedFunctionToolOutput,
         )
 

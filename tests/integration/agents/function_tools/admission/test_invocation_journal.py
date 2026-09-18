@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
     ToolInvocationJournalError,
     _InvocationSeal,

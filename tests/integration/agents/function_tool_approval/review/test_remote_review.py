@@ -18,18 +18,18 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.cli_presenter import (
+from branespace.app.services.agent_runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
-from branespace.app.services.agent_tools.function_tool_admission import FunctionToolAdmissionError
-from branespace.app.services.agent_tools.function_tool_local_execution import (
-    ToolInvocationOutcomeUnknown,
-)
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.admission import FunctionToolAdmissionError
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
     FunctionToolOperationApprovals,
     FunctionToolOperationApprovalUnavailable,
     FunctionToolOperationReview,
+)
+from branespace.app.services.agent_tools.execution.local import (
+    ToolInvocationOutcomeUnknown,
 )
 from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -254,7 +254,7 @@ class RemoteToolOperationReviewTests(unittest.TestCase):
 
     def test_expiry_acknowledges_terminal_record_before_failure_publication(self):
         with patch(
-            "branespace.app.services.agent_tools.function_tool_operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
+            "branespace.app.services.agent_tools.authority.operation_approval.MAX_OPERATION_APPROVAL_SECONDS",
             20,
         ):
             review = self.owner.prepare(**self.command)

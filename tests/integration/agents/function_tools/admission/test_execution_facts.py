@@ -12,13 +12,13 @@ from uuid import uuid4
 from branespace.app.services.agent_runs.sequential.execution.currentness import (
     durable as currentness_durable,
 )
-from branespace.app.services.agent_tools import function_tool_admission as admission_module
-from branespace.app.services.agent_tools import function_tool_execution_facts as facts_module
-from branespace.app.services.agent_tools.function_tool_admission import (
+from branespace.app.services.agent_tools.authority import admission as admission_module
+from branespace.app.services.agent_tools.authority import execution_facts as facts_module
+from branespace.app.services.agent_tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolRunAdmission,
 )
-from branespace.app.services.agent_tools.function_tool_execution_facts import (
+from branespace.app.services.agent_tools.authority.execution_facts import (
     FunctionToolExecutionFacts,
     FunctionToolGrantFacts,
     admit_function_tool_execution_facts,

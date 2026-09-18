@@ -7,11 +7,11 @@ from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools import initial_owner as owner_module
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.preparation import owner as owner_module
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
 )
-from branespace.app.services.agent_tools import function_tool_profile_preparation as profile_module
+from branespace.app.services.agent_tools.preparation import profile as profile_module
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,

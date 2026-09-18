@@ -14,17 +14,15 @@ from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artif
 from branespace.app.runtime.plugins.snapshot_imports import (
     RuntimeArtifactModuleLoader,
 )
-from branespace.app.services.agent_tools import (
-    function_tool_model_preparation as model_module,
+from branespace.app.services.agent_tools.native.provider_options import (
+    resolve_agent_tool_provider_option,
 )
-from branespace.app.services.agent_tools import (
-    function_tool_profile_preparation as profile_module,
-)
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation import model as model_module
+from branespace.app.services.agent_tools.preparation import profile as profile_module
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
-from branespace.app.services.agent_tools.provider_options import resolve_agent_tool_provider_option
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import (
     ModelProviderOptionsResolverReference,

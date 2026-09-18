@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from threading import Condition, Event, Thread, current_thread
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
     FunctionToolInitialWebDecisionRejected,
     prepare_function_tool_web_initial_run,

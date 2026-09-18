@@ -8,7 +8,7 @@ from dataclasses import fields
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.services.agent_tools.function_tool_options import (
+from branespace.app.services.agent_tools.preparation.options import (
     FunctionToolOptionsCatalog,
     FunctionToolOptionsConflict,
     FunctionToolOptionsResult,
@@ -329,7 +329,7 @@ class FunctionToolPresetService:
             # local preparation and must never turn that success into an
             # ambiguous mutation response or acquire per-Run resources.
             try:
-                from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+                from branespace.app.services.agent_tools.preparation.profile import (
                     warm_function_tool_profile_configuration,
                 )
 

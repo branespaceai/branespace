@@ -180,7 +180,7 @@ def _submit_function_tool_turn(
     attachments=(),
     attachment_egress_confirmed=False,
 ):
-    from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+    from branespace.app.services.agent_tools.preparation.profile import (
         FunctionToolProfileUnavailable,
         PreparedFunctionToolProfile,
     )

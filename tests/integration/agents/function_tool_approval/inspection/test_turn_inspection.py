@@ -15,12 +15,16 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.receipts import (
+from branespace.app.services.agent_runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
 )
-from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
-from branespace.app.services.agent_runs.function_tools.turn_receipts import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+    require_function_tool_turn,
+)
+from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import (
     read_function_tool_turn_receipts,
 )
 from branespace.app.services.agent_sessions.lifecycle.command_support import _brane_registry
@@ -182,8 +186,8 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
                 """
 import sys
 from pathlib import Path
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.turn_receipts import read_function_tool_turn_receipts
+from branespace.app.services.agent_runs.function_tools.inspection.runs import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import read_function_tool_turn_receipts
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 home = Path(sys.argv[1])
 run = inspect_function_tool_run(home=home, job_id=sys.argv[2])

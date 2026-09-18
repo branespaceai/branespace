@@ -12,10 +12,10 @@ from threading import Event, Thread
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.profile_preparation_changes import (
+from branespace.app.services.agent_tools.preparation.changes import (
     ProfilePreparationChangesUnavailable,
 )
-from branespace.app.services.agent_tools.profile_preparation_index import (
+from branespace.app.services.agent_tools.preparation.index import (
     ProfilePreparationIndex,
     ProfilePreparationLease,
     ProfilePreparationStale,

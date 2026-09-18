@@ -12,10 +12,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.server.features.agent_sessions.function_tools import AppFunctionToolWebEndpoint
-from branespace.app.services.agent_runs.function_tools.initial_authority import (
+from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+    require_function_tool_turn,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
 from branespace.app.services.agent_runs.sequential.http.owner import (
     initial_challenge as web_decision,
 )
@@ -53,7 +55,7 @@ from branespace.app.services.agent_sessions.runtime.function_tool_web import (
     FunctionToolWebTurnDecisionConflict,
     FunctionToolWebTurnUnavailable,
 )
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationReview,
 )
 from branespace.app.services.computer_executions.custody.gates import (

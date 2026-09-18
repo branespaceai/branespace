@@ -15,7 +15,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.sequential import function_tool_run as tool_cli
-from branespace.app.services.agent_runs.function_tools.host_session import (
+from branespace.app.services.agent_runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agent_sessions.context.operation_workspace import (
@@ -338,7 +338,7 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
             for module in (
                 "branespace.app.cli.sequential.function_tool_run",
                 "branespace.app.services.agent_runs.sequential.preparation.initial.preparation.initial.initial_challenge_presenter",
-                "branespace.app.services.agent_runs.function_tools.cli_presenter",
+                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter",
             ):
                 effects.enter_context(
                     patch(

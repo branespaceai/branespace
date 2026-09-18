@@ -23,10 +23,10 @@ from branespace.app.services.agent_sessions.runtime.function_tool_preparation im
     FunctionToolRunRolesToolsChanged,
     PreparedFunctionToolRunRoles,
 )
-from branespace.app.services.agent_tools.function_tool_leaf_authority import (
+from branespace.app.services.agent_tools.authority.leaf import (
     prepared_function_tool_leaves,
 )
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
 )
@@ -192,7 +192,7 @@ class FunctionToolProfileAuthority:
     @classmethod
     def from_initial_consent(cls, prepared, *, monotonic=time.monotonic):
         """Check consent custody once and use its exact already constructed binding."""
-        from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+        from branespace.app.services.agent_runs.function_tools.preparation.initial import (
             PreparedFunctionToolInitialConsent,
         )
 

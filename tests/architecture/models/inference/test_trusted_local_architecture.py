@@ -81,13 +81,13 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
 _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     # ADR-159: accepted turns, exact Run consent, and remembered operation consent.
     Path("branespace/app/cli/sequential/function_tool_run.py"): {"conversation_id"},
-    Path("branespace/app/services/agent_tools/function_tool_operation_approval.py"): {
+    Path("branespace/app/services/agent_tools/authority/operation_approval.py"): {
         "conversation_id"
     },
-    Path("branespace/app/services/agent_tools/function_tool_remembered_consent.py"): {
+    Path("branespace/app/services/agent_tools/authority/remembered_consent.py"): {
         "conversation_id"
     },
-    Path("branespace/app/services/agent_tools/remembered_consent_management.py"): {
+    Path("branespace/app/services/agent_tools/authority/consent_management.py"): {
         "conversation_id"
     },
     Path("branespace/data_layer/sqlite/agent_run_delegations/function_tool_inspection.py"): {

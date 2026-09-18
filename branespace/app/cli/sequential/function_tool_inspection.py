@@ -2,8 +2,10 @@
 
 import sys
 
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.turn_receipts import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.inspection.turn_receipts import (
     read_function_tool_turn_receipts,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

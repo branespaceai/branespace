@@ -11,15 +11,19 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from branespace.app.services.agent_runs.core.context import AgentRunConversationHistorySource
-from branespace.app.services.agent_runs.function_tools import initial_authority
-from branespace.app.services.agent_runs.function_tools.initial_authority import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.preparation import (
+    authority as initial_authority,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+from branespace.app.services.agent_runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision_with_receipt,
     prepare_durable_sequential_run_challenge,

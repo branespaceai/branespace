@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.server.features.connections.remote_tools import AppRemoteToolEndpoint
-from branespace.app.services.agent_tools.function_tool_selection import (
+from branespace.app.services.agent_tools.preparation.selection import (
     saved_tool_connection_ids,
     tool_selection_metadata,
 )

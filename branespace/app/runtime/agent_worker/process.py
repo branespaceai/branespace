@@ -55,7 +55,7 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     runtime_artifact_module_records,
     runtime_import_scope,
 )
-from branespace.app.services.agent_tools.function_tool_worker_context import (
+from branespace.app.services.agent_tools.execution.worker_context import (
     _build_function_tool_worker_context,
 )
 from branespace.kernel.domain.agents.agent_run_contracts import (

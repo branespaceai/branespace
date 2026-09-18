@@ -7,7 +7,9 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
 from branespace.app.services.agent_runs.sequential.callbacks.native import (
     callback as native_tool_callback,
 )

@@ -13,7 +13,7 @@ from branespace.app.services.agent_runs.memory_aware import outer_evidence
 from branespace.app.services.agent_runs.memory_aware.outer_evidence_values import (
     _AgentRunMemoryAwareOuterPrebindingUnavailable,
 )
-from branespace.app.services.agent_tools import function_tool_profile_preparation as profile
+from branespace.app.services.agent_tools.preparation import profile
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.app.services.plugin_runtime import mounted_currentness
 from branespace.app.services.plugin_runtime.agent_tool_facets import (

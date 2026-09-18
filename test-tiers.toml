@@ -1,6 +1,6 @@
 schema_version = 2
 test_count = 9998
-test_id_sha256 = "5e8f190e1a73255132b1f34793d66a92b65958b2997a6512b0e90f61da7e95d1"
+test_id_sha256 = "d2fe20df7faba82ca73d3fedef958894d71653a91c93686c2095899f624022d6"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -13,11 +13,11 @@ test_id_sha256 = "7c79c79840a1b1dfd801d9ec53a6b64e17d5d178d582813c5e99ddc0a9d82c
 
 [lanes.architecture]
 test_count = 495
-test_id_sha256 = "cd1a448df6d163e4684a23a0c48415cdf5bbab90419a39248ec6cef7b92a5b15"
+test_id_sha256 = "14da15e07c83027e7e0abd77e5194fb0a9218e9b41e861e401cd2dc20c53a077"
 
 [lanes.fast]
 test_count = 3625
-test_id_sha256 = "78b31c0fe6014b73b33dd666bc90e9d102006eb16a5177dd708a2436e091bf41"
+test_id_sha256 = "909219bd62956b5e946f0f8b895742cbad0c6503d234fd09bec0b724a0c5af8e"
 
 [lanes.integration]
 test_count = 5612
@@ -40,6 +40,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.support.models.inference_contract_vectors" = "contract"
 
 [modules]
+"tests.architecture.application.test_app_service_package_layout" = "architecture"
 "tests.architecture.application.test_backup_storage_boundary" = "architecture"
 "tests.architecture.application.test_service_and_cli_layout_boundaries" = "architecture"
 "tests.architecture.capabilities.test_accepted_agent_tools_adrs" = "architecture"

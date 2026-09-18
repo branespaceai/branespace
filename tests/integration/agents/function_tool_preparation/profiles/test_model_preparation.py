@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.function_tool_model_preparation import (
+from branespace.app.services.agent_tools.preparation.model import (
     FunctionToolModelUnavailable,
     prepare_function_tool_model,
 )
@@ -202,7 +202,7 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
             with (
                 patch.object(self.fixture.mounted, "loading_result_for_host", return_value=changed),
                 patch(
-                    "branespace.app.services.agent_tools.function_tool_model_preparation.resolve_model_provider_option",
+                    "branespace.app.services.agent_tools.preparation.model.resolve_model_provider_option",
                     side_effect=AssertionError("must reject before options"),
                 ) as options,
                 self.assertRaises(FunctionToolModelUnavailable),

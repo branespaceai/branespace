@@ -585,7 +585,7 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         )
         # This connection already owns the write slot. Profile, connection and
         # source reads therefore cannot race a competing local authority write.
-        from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+        from branespace.app.services.agent_runs.function_tools.preparation.initial import (
             FunctionToolInitialConsentUnavailable,
         )
         from branespace.app.services.agent_sessions.runtime.function_tool_run_binding import (
@@ -657,7 +657,7 @@ def _consumption_authority_drift_in_current_transaction(
 
 
 def _require_function_tool_consent(value, *, binding_digest, physical_resource_lock_id):
-    from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+    from branespace.app.services.agent_runs.function_tools.preparation.initial import (
         PreparedFunctionToolInitialConsent,
     )
     from branespace.kernel.domain.agent_tools.initial_consent import is_function_tool_variant

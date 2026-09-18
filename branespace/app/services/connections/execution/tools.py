@@ -14,16 +14,16 @@ from contextlib import suppress
 from threading import Event, current_thread
 from typing import Any
 
-from branespace.app.services.agent_tools.function_tool_admission import (
+from branespace.app.services.agent_tools.authority.admission import (
     FunctionToolAdmissionError,
     FunctionToolRunAdmission,
 )
-from branespace.app.services.agent_tools.function_tool_custody import RunToolCustody
-from branespace.app.services.agent_tools.function_tool_local_execution import (
+from branespace.app.services.agent_tools.execution.custody import RunToolCustody
+from branespace.app.services.agent_tools.execution.local import (
     ToolInvocationOutcomeUnknown,
     ToolOAuthPreparationUnavailable,
 )
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
 from branespace.app.services.connections.catalog.bindings import (

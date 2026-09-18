@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from branespace.app.cli.main import main
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.agent_tools.function_tool_preparation import (
+from branespace.app.services.agent_tools.preparation.tools import (
     validate_custom_remote_source_connection,
 )
 from branespace.app.services.authorizations.client_registrations import (

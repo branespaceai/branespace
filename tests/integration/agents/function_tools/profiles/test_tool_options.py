@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
-from branespace.app.services.agent_tools.function_tool_options import (
+from branespace.app.services.agent_tools.preparation.options import (
     FunctionToolOptionsCatalog,
     FunctionToolOptionsConflict,
     FunctionToolOptionsUnavailable,
@@ -278,7 +278,7 @@ def register(context):
     def test_editor_comparisons_preserve_freshness_and_order_but_detect_definition_and_account_changes(
         self,
     ):
-        from branespace.app.services.agent_tools.function_tool_selection import (
+        from branespace.app.services.agent_tools.preparation.selection import (
             tool_selection_metadata,
         )
 
@@ -345,7 +345,7 @@ def register(context):
                 tool_options_snapshot_id=snapshot.tool_options_snapshot_id, binding_ids=[], **QUERY
             )
         with (
-            patch("branespace.app.services.agent_tools.function_tool_options.MAX_SNAPSHOTS", 1),
+            patch("branespace.app.services.agent_tools.preparation.options.MAX_SNAPSHOTS", 1),
             self.assertRaisesRegex(FunctionToolOptionsUnavailable, "capacity"),
         ):
             self.catalog.issue(**QUERY)
@@ -399,7 +399,7 @@ def register(context):
         snapshot = self.catalog.issue(**QUERY)
         with (
             patch(
-                "branespace.app.services.agent_tools.function_tool_options.resolve_model_provider_option",
+                "branespace.app.services.agent_tools.preparation.options.resolve_model_provider_option",
                 side_effect=AssertionError("invalid choices must reject before provider work"),
             ),
             self.assertRaises(FunctionToolOptionsConflict),
@@ -424,7 +424,7 @@ def register(context):
 
     def test_option_count_and_incomplete_profile_coordinates_reject_whole_catalog(self):
         with (
-            patch("branespace.app.services.agent_tools.function_tool_options.MAX_OPTIONS", 1),
+            patch("branespace.app.services.agent_tools.preparation.options.MAX_OPTIONS", 1),
             self.assertRaises(FunctionToolOptionsUnavailable),
         ):
             self.catalog.issue(**QUERY)

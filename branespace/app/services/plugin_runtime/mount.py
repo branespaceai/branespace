@@ -42,7 +42,7 @@ _RUNTIME_STOP_BINDING_GUARD = object()
 _RUNTIME_STOP_UNAVAILABLE = "mounted plugin runtime stop evidence is unavailable."
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_tools.profile_preparation_index import (
+    from branespace.app.services.agent_tools.preparation.index import (
         ProfilePreparationIndex,
     )
 
@@ -221,7 +221,7 @@ class MountedPluginRuntime:
     @property
     def profile_preparations(self) -> ProfilePreparationIndex:
         """Share configuration across Save/review/Send, never operation custody."""
-        from branespace.app.services.agent_tools.profile_preparation_index import (
+        from branespace.app.services.agent_tools.preparation.index import (
             ProfilePreparationIndex,
         )
 

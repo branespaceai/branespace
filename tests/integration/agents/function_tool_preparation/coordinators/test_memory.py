@@ -12,14 +12,18 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.host_session import (
+from branespace.app.services.agent_runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.execution.native_roles import (
+    FunctionToolNativeRoles,
+)
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.native_roles import FunctionToolNativeRoles
 from branespace.app.services.agent_runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
@@ -271,7 +275,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()
@@ -468,7 +472,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         )
         effects.enter_context(
             patch(
-                "branespace.app.services.agent_runs.function_tools.cli_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=terminal,
             )
         )

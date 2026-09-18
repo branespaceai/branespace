@@ -36,8 +36,7 @@ def _worker_has_unadmitted_service_access(source: str, *, allow_context_builder:
             if not (
                 isinstance(node, ast.ImportFrom)
                 and node.level == 0
-                and node.module
-                == "branespace.app.services.agent_tools.function_tool_worker_context"
+                and node.module == "branespace.app.services.agent_tools.execution.worker_context"
                 and len(node.names) == 1
                 and node.names[0].name == "_build_function_tool_worker_context"
                 and node.names[0].asname is None
@@ -76,7 +75,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         # ADR-159 adds a profile-specific child facade over the existing guarded
         # transport. It has no service composition or persistence dependencies.
-        context_path = PACKAGE_ROOT / "app/services/agent_tools/function_tool_worker_context.py"
+        context_path = PACKAGE_ROOT / "app/services/agent_tools/execution/worker_context.py"
         self.assertTrue(
             all(
                 not imported.startswith("branespace.")
@@ -158,7 +157,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_worker_context_import_admission_does_not_admit_other_service_access(self) -> None:
         admitted = (
-            "from branespace.app.services.agent_tools.function_tool_worker_context "
+            "from branespace.app.services.agent_tools.execution.worker_context "
             "import _build_function_tool_worker_context\n"
         )
         self.assertFalse(
@@ -169,7 +168,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         for source in (
             admitted.replace("_build_function_tool_worker_context", "other_service"),
-            admitted.replace("function_tool_worker_context", "function_tool_preparation"),
+            admitted.replace("execution.worker_context", "preparation.tools"),
             admitted + "import branespace.app.services.plugin_runtime.loader\n",
             admitted + '__import__("branespace.app.services.plugin_runtime.loader")\n',
         ):
@@ -333,16 +332,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/models/provider_account_catalog/queries.py"),
             # ADR-159's immutable Profile metadata preserves mounted handler
             # identity as opaque custody; this owner does not invoke handlers.
-            Path("app/services/agent_tools/function_tool_profile_snapshot.py"),
+            Path("app/services/agent_tools/preparation/snapshot.py"),
             # ADR-156/161: sealed, authority-affine Relevance invocation and currentness.
             Path("app/services/relevance/invocations.py"),
             Path("app/services/relevance/routes.py"),
             # ADR-159: exact finite Profile preparation, current selection and invocation.
-            Path("app/services/agent_tools/function_tool_model_preparation.py"),
-            Path("app/services/agent_tools/function_tool_admission.py"),
-            Path("app/services/agent_tools/function_tool_preparation.py"),
-            Path("app/services/agent_tools/bound_invocations.py"),
-            Path("app/services/agent_tools/provider_options.py"),
+            Path("app/services/agent_tools/preparation/model.py"),
+            Path("app/services/agent_tools/authority/admission.py"),
+            Path("app/services/agent_tools/preparation/tools.py"),
+            Path("app/services/agent_tools/native/bound_invocations.py"),
+            Path("app/services/agent_tools/native/provider_options.py"),
             # ADR-159: prepared MCP catalog metadata retains exact opaque handler custody.
             Path("app/services/connections/catalog/bindings.py"),
             # ADR-121/159: detached Recall/Observe configuration preserves opaque identity.

@@ -11,11 +11,11 @@ import unittest
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_tools.function_tool_local_execution import (
-    ToolInvocationOutcomeUnknown,
-)
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
+)
+from branespace.app.services.agent_tools.execution.local import (
+    ToolInvocationOutcomeUnknown,
 )
 from branespace.app.services.connections.execution.tools import (
     RemoteToolSettlementUnavailable,

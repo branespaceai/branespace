@@ -11,21 +11,23 @@ from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools import initial_owner as owner_module
-from branespace.app.services.agent_runs.function_tools.coordinator import (
+from branespace.app.services.agent_runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.preparation import owner as owner_module
+from branespace.app.services.agent_runs.function_tools.preparation.initial import (
+    prepare_function_tool_initial_consent,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerOutcomeUnknown,
     FunctionToolInitialOwnerUnavailable,
     FunctionToolInitialWebDecisionRejected,
     prepare_function_tool_cli_initial_run,
     prepare_function_tool_web_initial_run,
 )
-from branespace.app.services.agent_runs.function_tools.initial_preparation import (
-    prepare_function_tool_initial_consent,
-)
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
 from branespace.app.services.agent_runs.sequential.http.owner import (
     initial_challenge as web_decision,
 )
@@ -55,7 +57,7 @@ from tests.integration.agents.runs.sequential.admission import test_http_prepara
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
 
 _PRESENTER = (
-    "branespace.app.services.agent_runs.function_tools.initial_owner."
+    "branespace.app.services.agent_runs.function_tools.preparation.owner."
     "LocalSequentialRunInitialChallengePresenter.present"
 )
 
@@ -139,7 +141,7 @@ class FunctionToolWebInitialOwnerTests(unittest.TestCase):
         with self.assertRaises(FunctionToolInitialOwnerUnavailable):
             self.owner.decide_web_and_consume(**inputs)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.coordinator.launch_agent_run_sequential_worker"
+            "branespace.app.services.agent_runs.function_tools.execution.coordinator.launch_agent_run_sequential_worker"
         ) as worker:
             with self.assertRaises(RuntimeError):
                 execute_function_tool_cli_launch(result.custody)

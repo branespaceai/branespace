@@ -9,7 +9,7 @@ from dataclasses import fields, replace
 from types import MappingProxyType
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+from branespace.app.services.agent_runs.function_tools.preparation.initial import (
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.memory.operation_authority import caller_execution_identity as owner

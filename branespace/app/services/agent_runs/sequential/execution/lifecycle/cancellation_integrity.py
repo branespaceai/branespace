@@ -45,7 +45,7 @@ _LIVE_DELEGATION_STATES = frozenset(
 
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.function_tools.currentness import (
+    from branespace.app.services.agent_runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
 
@@ -86,7 +86,7 @@ class SequentialAgentRunCancellationIntegrityFence:
         currentness: SequentialAgentExecutionCurrentnessCustody | FunctionToolRunCurrentness,
         approvals: SequentialComputerOperationApprovalStore,
     ) -> None:
-        from branespace.app.services.agent_runs.function_tools.currentness import (
+        from branespace.app.services.agent_runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
             _FunctionToolLiveCancellationCurrentness,
         )

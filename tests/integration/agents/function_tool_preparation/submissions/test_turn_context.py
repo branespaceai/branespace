@@ -8,10 +8,10 @@ from copy import deepcopy
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_runs.function_tools.initial_authority import (
+from branespace.app.services.agent_runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+from branespace.app.services.agent_runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )

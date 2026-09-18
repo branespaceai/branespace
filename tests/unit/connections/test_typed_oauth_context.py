@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.oauth import resource_http as http
-from branespace.app.services.agent_tools import function_tool_oauth_context as owner
-from branespace.app.services.agent_tools.function_tool_operations import (
+from branespace.app.services.agent_tools.execution import oauth_context as owner
+from branespace.app.services.agent_tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
 from branespace.app.services.authorizations import protected_resource_context

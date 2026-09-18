@@ -5,18 +5,22 @@ from __future__ import annotations
 from contextlib import closing
 from threading import current_thread
 
-from branespace.app.services.agent_runs.function_tools.construction_execution import (
+from branespace.app.services.agent_runs.function_tools.construction.execution import (
     FunctionToolTurnConstruction,
 )
-from branespace.app.services.agent_runs.function_tools.coordinator import (
+from branespace.app.services.agent_runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
     execute_function_tool_web_launch,
 )
-from branespace.app.services.agent_runs.function_tools.initial_launch_custody import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.inspection.turn_facts import (
+    require_function_tool_turn,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_runs.function_tools.turn_facts import require_function_tool_turn
 from branespace.app.services.agent_sessions.context.operation_workspace import (
     AgentSessionOperationWorkspaceError,
     merge_agent_session_output_drafts,

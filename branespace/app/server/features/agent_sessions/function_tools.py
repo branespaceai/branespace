@@ -19,7 +19,7 @@ from branespace.app.services.agent_sessions.runtime.function_tool_web import (
     FunctionToolWebTurnToolsChanged,
     FunctionToolWebTurnUnavailable,
 )
-from branespace.app.services.agent_tools.remembered_consent_management import (
+from branespace.app.services.agent_tools.authority.consent_management import (
     RememberedConsentManagementOutcomeUnknown,
     RememberedConsentManagementUnavailable,
     list_remembered_tool_consents,

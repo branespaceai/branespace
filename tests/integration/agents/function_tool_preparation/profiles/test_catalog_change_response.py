@@ -17,7 +17,7 @@ from branespace.app.services.agent_sessions.runtime import function_tool_web
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesToolsChanged,
 )
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (

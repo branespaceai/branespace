@@ -16,10 +16,10 @@ from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalInterruptedError,
     ComputerExecutionControllingTerminalUnavailableError,
 )
-from branespace.app.services.agent_runs.function_tools.cli_presenter import (
+from branespace.app.services.agent_runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
 )
-from branespace.app.services.agent_tools.function_tool_operation_approval import (
+from branespace.app.services.agent_tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
     FunctionToolOperationApprovals,
     FunctionToolOperationApprovalUnavailable,
@@ -65,7 +65,7 @@ class FunctionToolCliReviewTests(unittest.TestCase):
             yield Terminal()
 
         with patch(
-            "branespace.app.services.agent_runs.function_tools.cli_presenter."
+            "branespace.app.services.agent_runs.function_tools.execution.cli_presenter."
             "open_local_computer_execution_controlling_terminal",
             side_effect=open_terminal,
         ):
@@ -137,7 +137,7 @@ class FunctionToolCliReviewTests(unittest.TestCase):
 
     def test_noninteractive_use_invalidates_the_proposal_without_a_tool_move(self):
         with patch(
-            "branespace.app.services.agent_runs.function_tools.cli_presenter."
+            "branespace.app.services.agent_runs.function_tools.execution.cli_presenter."
             "open_local_computer_execution_controlling_terminal",
             side_effect=ComputerExecutionControllingTerminalUnavailableError(),
         ):

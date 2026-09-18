@@ -21,8 +21,8 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.agent_tools import function_tool_profile_preparation as profile_module
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation import profile as profile_module
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )
@@ -486,7 +486,7 @@ def register(context):
             self.assertRaises(FunctionToolProfileUnavailable),
         ):
             pool.submit(prepared.require_current).result()
-        from branespace.app.services.agent_tools import function_tool_profile_preparation as module
+        from branespace.app.services.agent_tools.preparation import profile as module
 
         original = module._projections
         # A retained configuration performs no projection callback. Move to an

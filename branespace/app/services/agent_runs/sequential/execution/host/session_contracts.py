@@ -128,7 +128,7 @@ def _create_host_callbacks_freeze_proof(
     *,
     host_session: object,
 ) -> SequentialAgentHostCallbacksFreezeProof:
-    from branespace.app.services.agent_runs.function_tools.host_session import (
+    from branespace.app.services.agent_runs.function_tools.execution.host_session import (
         FunctionToolWorkerHostSession,
     )
 

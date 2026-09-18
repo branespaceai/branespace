@@ -5,14 +5,16 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from unittest.mock import patch
 
-from branespace.app.services.agent_runs.function_tools.coordinator import (
+from branespace.app.services.agent_runs.function_tools.execution.coordinator import (
     execute_function_tool_cli_launch,
 )
-from branespace.app.services.agent_runs.function_tools.host_session import (
+from branespace.app.services.agent_runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_tools.preparation.profile import (
     prepare_function_tool_profile,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
@@ -82,7 +84,7 @@ class TypedFunctionToolCoordinatorTests(unittest.TestCase):
         with (
             patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
             patch(
-                "branespace.app.services.agent_runs.function_tools.cli_presenter.open_local_computer_execution_controlling_terminal",
+                "branespace.app.services.agent_runs.function_tools.execution.cli_presenter.open_local_computer_execution_controlling_terminal",
                 side_effect=terminal,
             ),
         ):

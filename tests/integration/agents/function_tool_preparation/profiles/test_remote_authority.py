@@ -20,8 +20,8 @@ from branespace.app.services.agent_sessions.runtime.function_tool_preparation im
     prepare_function_tool_cli_roles,
     prepare_function_tool_web_roles,
 )
-from branespace.app.services.agent_tools.function_tool_options import _with_ordinal
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.options import _with_ordinal
+from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileUnavailable,
     prepare_function_tool_profile,
 )

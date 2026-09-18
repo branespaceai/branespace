@@ -13,7 +13,7 @@ from itertools import islice
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agent_tools.function_tool_preparation import (
+from branespace.app.services.agent_tools.preparation.tools import (
     resolve_remote_tool_client,
     resolve_remote_tool_source,
 )

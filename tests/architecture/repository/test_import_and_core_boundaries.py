@@ -96,7 +96,9 @@ class ImportReferenceTests(unittest.TestCase):
                 self.assertIn("SQLite execution call", sqlite_boundary_reasons(changed))
 
     def test_sqlite_detector_follows_real_function_tool_worker_provenance(self) -> None:
-        coordinator = PACKAGE_ROOT / "app/services/agent_runs/function_tools/coordinator.py"
+        coordinator = (
+            PACKAGE_ROOT / "app/services/agent_runs/function_tools/execution/coordinator.py"
+        )
         self.assertEqual(sqlite_boundary_reasons(coordinator.read_text(encoding="utf-8")), ())
 
     def test_permission_broker_decide_reference_finds_inline_and_retained_brokers(

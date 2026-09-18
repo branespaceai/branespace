@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agent_tools.function_tool_local_execution import (
+from branespace.app.services.agent_tools.execution.local import (
     ToolInvocationOutcomeUnknown,
 )
 from branespace.app.services.connections.execution.tools import (

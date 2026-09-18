@@ -9,21 +9,23 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
-from branespace.app.services.agent_runs.function_tools.currentness import (
+from branespace.app.services.agent_runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
-from branespace.app.services.agent_runs.function_tools.initial_authority import (
+from branespace.app.services.agent_runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agent_runs.function_tools.preparation.authority import (
     capture_function_tool_initial_authority,
 )
-from branespace.app.services.agent_runs.function_tools.initial_owner import (
-    prepare_function_tool_cli_initial_run,
-)
-from branespace.app.services.agent_runs.function_tools.initial_preparation import (
+from branespace.app.services.agent_runs.function_tools.preparation.initial import (
     FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
-from branespace.app.services.agent_runs.function_tools.inspection import inspect_function_tool_run
+from branespace.app.services.agent_runs.function_tools.preparation.owner import (
+    prepare_function_tool_cli_initial_run,
+)
 from branespace.app.services.agent_runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
 )
@@ -183,7 +185,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()
@@ -221,7 +223,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         owner = prepare_function_tool_cli_initial_run(self.f.prepared)
         self.addCleanup(owner.close)
         with patch(
-            "branespace.app.services.agent_runs.function_tools.initial_owner.LocalSequentialRunInitialChallengePresenter.present",
+            "branespace.app.services.agent_runs.function_tools.preparation.owner.LocalSequentialRunInitialChallengePresenter.present",
             return_value=True,
         ):
             initialized = owner.present_and_consume()

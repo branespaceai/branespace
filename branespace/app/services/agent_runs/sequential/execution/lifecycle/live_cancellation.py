@@ -59,7 +59,7 @@ from .live_cancellation_contracts import (
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.function_tools.currentness import (
+    from branespace.app.services.agent_runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
     )
 
@@ -276,10 +276,10 @@ class _SequentialAgentRunLiveCancellationControl:
     ) -> None:
         if _guard is not _CONTROL_GUARD:
             raise TypeError("live cancellation control must be coordinator-minted.")
-        from branespace.app.services.agent_runs.function_tools.currentness import (
+        from branespace.app.services.agent_runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
         )
-        from branespace.app.services.agent_runs.function_tools.host_session import (
+        from branespace.app.services.agent_runs.function_tools.execution.host_session import (
             FunctionToolWorkerHostSession,
         )
 
@@ -404,7 +404,7 @@ class _SequentialAgentRunLiveCancellationControl:
                     or latest.delegation_scope_digest != self._delegation.delegation_scope_digest
                 ):
                     raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
-                from branespace.app.services.agent_runs.function_tools.currentness import (
+                from branespace.app.services.agent_runs.function_tools.execution.currentness import (
                     FunctionToolRunCurrentness,
                 )
 
@@ -499,7 +499,7 @@ def _compose_sequential_agent_run_cancellation(
 ) -> SequentialAgentRunCancellationCoordinator:
     """Compose all cancellation writers on one caller-thread SQLite connection."""
 
-    from branespace.app.services.agent_runs.function_tools.currentness import (
+    from branespace.app.services.agent_runs.function_tools.execution.currentness import (
         FunctionToolRunCurrentness,
         _FunctionToolLiveCancellationCurrentness,
     )

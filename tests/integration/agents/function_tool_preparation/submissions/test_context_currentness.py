@@ -10,7 +10,7 @@ from branespace.app.services.agent_sessions.context import function_tool_context
 from branespace.app.services.agent_sessions.runtime.function_tool_preparation import (
     PreparedFunctionToolRunRoles,
 )
-from branespace.app.services.agent_tools.function_tool_profile_preparation import (
+from branespace.app.services.agent_tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
