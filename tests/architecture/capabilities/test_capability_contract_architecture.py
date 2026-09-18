@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 

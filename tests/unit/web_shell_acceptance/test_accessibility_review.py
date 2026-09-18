@@ -14,18 +14,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools import web_shell_accessibility_coordinates as accessibility_coordinates
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
-from tools.web_shell_acceptance_phases.accessibility_fixture import (
-    ACCESSIBILITY_FIXTURE_SCENARIOS,
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility import (
+    web_shell_accessibility_coordinates as accessibility_coordinates,
 )
-from tools.web_shell_accessibility_probe import (
+from tools.web_shell.accessibility.web_shell_accessibility_probe import (
     _trusted_launch_coordinates,
     publish_probe_evidence,
 )
-from tools.web_shell_accessibility_review import (
+from tools.web_shell.accessibility.web_shell_accessibility_review import (
     ACCESSIBILITY_COORDINATE_FIELDS,
     CHECK_IDS,
     PROBE_CHECK_IDS,
@@ -37,6 +35,10 @@ from tools.web_shell_accessibility_review import (
     repository_accessibility_reviewer_trust_anchor,
     validate_probe_evidence_bytes,
     validate_signed_accessibility_owner_review_bytes,
+)
+from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
+from tools.web_shell_acceptance_phases.accessibility_fixture import (
+    ACCESSIBILITY_FIXTURE_SCENARIOS,
 )
 
 _SSH_KEYGEN = Path("/usr/bin/ssh-keygen")
@@ -120,11 +122,11 @@ class SignedAccessibilityReviewTests(unittest.TestCase):
     def test_repository_review_and_signature_templates_are_canonical_non_evidence(self) -> None:
         template = (
             _REPOSITORY_ROOT
-            / "docs/release/0.1.0rc1-web-shell-accessibility-owner-review-template.json"
+            / "docs/release/web-shell/0.1.0rc1-web-shell-accessibility-owner-review-template.json"
         ).read_bytes()
         signature = (
             _REPOSITORY_ROOT
-            / "docs/release/0.1.0rc1-web-shell-accessibility-owner-review-signature-template.sig"
+            / "docs/release/web-shell/0.1.0rc1-web-shell-accessibility-owner-review-signature-template.sig"
         ).read_bytes()
         self.assertEqual(template, canonical_json_bytes(json.loads(template)))
         self.assertEqual(signature, b"UNASSIGNED\n")

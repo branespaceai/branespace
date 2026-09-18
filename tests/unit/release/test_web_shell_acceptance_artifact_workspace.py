@@ -13,15 +13,15 @@ from tests.unit.release.web_shell_fixtures import (
     WebShellArtifactFixture,
     _normalized_npm_tarball,
 )
-from tools import web_shell_artifact
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.artifact import web_shell_artifact
+from tools.web_shell.artifact.web_shell_build_receipt import canonical_json_bytes
+from tools.web_shell.legal.web_shell_legal import LegalBundleSpec, build_legal_bundle
+from tools.web_shell.legal.web_shell_legal_support import capture_tree, digest
 from tools.web_shell_acceptance_phases.artifact_workspace import (
     WebShellArtifactQualificationWorkspace,
     web_shell_artifact_workspace,
 )
-from tools.web_shell_build_receipt import canonical_json_bytes
-from tools.web_shell_legal import LegalBundleSpec, build_legal_bundle
-from tools.web_shell_legal_support import capture_tree, digest
 
 _TOOLS = {
     "typescript": ("5.9.2", "bin/tsc"),

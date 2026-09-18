@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 import unittest
 
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PACKAGE_ROOT = REPOSITORY_ROOT / "branespace"
 

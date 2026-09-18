@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 MEMORY_OPERATION_APP_ROOT = PACKAGE_ROOT / "app" / "services" / "memory"

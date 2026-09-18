@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.browser import (
     BROWSER_COMMAND_SECONDS,
     BrowserPhase,

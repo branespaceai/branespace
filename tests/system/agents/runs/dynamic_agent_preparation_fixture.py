@@ -50,7 +50,7 @@ from tests.system.agents.runs.dynamic_agent_operation import (
     DynamicAgentPreparationFixture,
     _exact_one,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def build_dynamic_agent_preparation_fixture(

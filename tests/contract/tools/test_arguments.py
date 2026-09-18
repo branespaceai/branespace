@@ -19,7 +19,7 @@ from branespace.kernel.domain.agent_tools.json_values import (
 from branespace.kernel.domain.agent_tools.primitives import (
     AgentToolContractValidationError,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def object_schema(properties=None, required=None):

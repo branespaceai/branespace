@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 _PROVIDER_ID = "ai.branespace.spatial.local_lexical.default"
 _PROVIDER_PLUGIN_ID = "ai.branespace.spatial.local_lexical"

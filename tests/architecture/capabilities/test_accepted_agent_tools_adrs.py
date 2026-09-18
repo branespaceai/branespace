@@ -27,7 +27,7 @@ from tests.contract.tools.test_binding_authority import (
 )
 from tests.contract.tools.test_run_approvals import approval_payload, leaf_requirement
 from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 COMPANIONS = {
     159: "2026-09-06-profile-bound-agent-tools-v1-contract.md",
@@ -50,9 +50,11 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             text = next(ADR_DIRECTORY.glob(f"ADR-{number:03}-*.md")).read_text()
             self.assertEqual(adr_status(text), "Accepted")
             self.assertIn("2026-09-15", text)
-        section = companion(159).split("The 2026-09-15 amendment", 1)[1].split(
-            "Remote MCP currentness", 1
-        )[0]
+        section = (
+            companion(159)
+            .split("The 2026-09-15 amendment", 1)[1]
+            .split("Remote MCP currentness", 1)[0]
+        )
         for phrase in (
             "Ordinary Turn, Run and Move events do not invalidate configuration",
             "database replacement invalidate retained evidence",

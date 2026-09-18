@@ -35,7 +35,7 @@ from tests.unit.release.plugin_source_release_archive_fixtures import (
 from tests.unit.release.plugin_source_release_archive_fixtures import (
     runtime_dependency_manifest_mutations as _runtime_dependency_manifest_mutations,
 )
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release import (
     ROLE_NAMES,
     UNSET_STRICT_PUBLIC_POLICY,

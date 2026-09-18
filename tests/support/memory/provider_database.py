@@ -43,7 +43,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
 OPERATION_BINDING_DIGEST = "sha256:" + ("a" * 64)

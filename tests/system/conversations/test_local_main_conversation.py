@@ -33,7 +33,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 

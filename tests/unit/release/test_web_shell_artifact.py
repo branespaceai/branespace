@@ -14,13 +14,13 @@ from tests.unit.release.web_shell_fixtures import (
     WebShellArtifactFixture,
     normalized_unsafe_archive,
 )
-from tools import web_shell_artifact
-from tools._web_shell_artifact_legal import (
+from tools.web_shell.artifact import web_shell_artifact
+from tools.web_shell.artifact._web_shell_artifact_legal import (
     ArtifactLegalError,
     CapturedLegalBundle,
     validate_receipt_legal_correlations,
 )
-from tools.web_shell_legal import validate_legal_bundle
+from tools.web_shell.legal.web_shell_legal import validate_legal_bundle
 
 
 class WebShellArtifactTests(unittest.TestCase):

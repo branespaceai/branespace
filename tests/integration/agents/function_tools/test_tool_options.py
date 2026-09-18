@@ -60,7 +60,7 @@ from tests.integration.extensions.runtime_core.test_function_tool_contributions 
     provider_declarations,
 )
 from tests.support.extensions.contract_sidecars import base_manifest_data, install_and_activate
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 MODEL_PLUGIN = "ai.branespace.fixture.tool_model"
 MODEL_PROVIDER = MODEL_PLUGIN + ".default"

@@ -277,7 +277,7 @@ branespace backup verify --snapshot /tmp/branespace-demo-snapshot
 
 Snapshots deliberately exclude secret values, logs, and ephemeral run
 coordination. Read the [backup, restore, and rollback
-runbook](docs/release/0.1.0rc1-backup-restore-rollback.md) before using this for
+runbook](docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md) before using this for
 non-disposable data.
 
 ## Architecture in one screen
@@ -331,8 +331,8 @@ the static checks appropriate to your change:
 ```sh
 python -m ruff check .
 python -m ruff format --check .
-python tools/architecture_guard.py --check
-python tools/test_tiers.py run --help
+python tools/repository/architecture_guard.py --check
+python tools/repository/test_tiers.py run --help
 ```
 
 Do not use the exhaustive release matrix as an ordinary debugging loop.

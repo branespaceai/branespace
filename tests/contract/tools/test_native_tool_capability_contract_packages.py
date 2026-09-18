@@ -90,7 +90,7 @@ from branespace.plugin_api.contracts.tools.image_generate_v2 import (
 from branespace.plugin_api.contracts.tools.web_search_v1 import (
     WebSearchRequest as PublicWebSearchRequest,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 

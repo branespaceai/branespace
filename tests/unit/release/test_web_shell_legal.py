@@ -15,17 +15,17 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from unittest.mock import patch
 
-from tools import web_shell_legal as legal
-from tools import web_shell_legal_inventory as inventory
-from tools import web_shell_legal_redistribution as redistribution
-from tools.web_shell_legal import (
+from tools.web_shell.legal import web_shell_legal as legal
+from tools.web_shell.legal import web_shell_legal_inventory as inventory
+from tools.web_shell.legal import web_shell_legal_redistribution as redistribution
+from tools.web_shell.legal.web_shell_legal import (
     LegalBundleSpec,
     LegalInputError,
     _fixture_project_legal_policy,
     _ProjectLegalPolicy,
     build_legal_bundle,
 )
-from tools.web_shell_legal_support import canonical_json_bytes, digest
+from tools.web_shell.legal.web_shell_legal_support import canonical_json_bytes, digest
 
 _MIT = b"""MIT License
 

@@ -6,7 +6,7 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     CompatibilityLockError,
     canonical_json_bytes,
     load_compatibility_lock,

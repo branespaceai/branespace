@@ -29,7 +29,7 @@ from tests.integration.agents.function_tools import test_preset_commands as prof
 from tests.integration.agents.function_tools import test_tool_options as tools
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.http.fakes import FakeAuthorityVerifier
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PATH = "/api/v1/agent-run-sequential-function-tool-composition-options"
 AGENT = "ai.branespace.fixture.choices_agent"

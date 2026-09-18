@@ -5,8 +5,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-from tools import web_shell_browser as browser
 from tools.web_shell_browser_support import protocol, runtime
+from tools.web_shell_browser_support import web_shell_browser as browser
 
 
 def _exchange(value: object, *, status: int = 200) -> protocol._HttpExchange:

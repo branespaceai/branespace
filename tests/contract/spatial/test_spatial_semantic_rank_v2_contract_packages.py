@@ -37,7 +37,7 @@ from branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v
     spatial_semantic_record_neighborhood_focus_batch_digest,
     validate_semantic_record_rank_v2_response_for_request,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 _BUDGET = CapabilityContractInstanceValidationBudget(

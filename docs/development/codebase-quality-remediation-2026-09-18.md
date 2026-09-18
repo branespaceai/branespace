@@ -970,3 +970,107 @@ guard remains red for six directory-shape, 59 directory-width, 34 ledger,
 overlap. No exclusion or global limit changed. This structural batch remains
 uncommitted; no full Python/Shell suite, live provider, release qualification,
 repin, canonical artifact or push was performed, and no live home was changed.
+
+## Remaining six mixed directories
+
+The preceding structural batch was committed as `22575ed7`. This follow-up
+remains R&D and closes all six remaining mixed-directory findings. It moves
+51 tools into their existing or cohesive repository, compatibility, release,
+development and Web Shell owners, and 13 release documents into runbooks,
+qualification and Web Shell guidance. Tool entrypoints, imports, CI, current
+developer commands, copied-runner fixtures and source readers use the new paths.
+No forwarding modules were introduced.
+
+The repository owner explicitly approved **“Approve the five exact conventions”**
+on 2026-09-18. `tools/repository/layout_conventions.py` records those five exact
+directory/file sets, their reasons, approving owner and 2026-10-31 review date:
+repository root (12 files), `.github` (1), `docs/adr` (82), `docs/release` (4)
+and `shell/web` (7). These 106 filenames match the approved proposal exactly.
+The allowance applies only to mixing, within the approved dates. New filenames,
+copied layouts and descendants receive no allowance; width, source-size and
+discovery rules remain unchanged. Three regressions exercise those limits,
+including an oversized approved Vite configuration and expiry.
+
+The tools root now contains 15 directories and no direct files. New tool leaves
+contain at most 12 files; the existing four-role support leaf has 15. The release
+documentation root has four reviewed files and five directories; its largest
+leaf has eight entries. The ADR register and decision identities retain their
+governed locations and bytes.
+
+### Preserved contracts and focused evidence
+
+Release and zero-skip commands retain exact isolated-interpreter admission;
+their new paths are updated together with closed procedure records and negative
+checks. All 48 procedure records differ only by approved tool-path substitutions.
+The accessibility probe still hashes all five source members, including their
+paths. Supported direct and module entrypoints retain their invocation forms
+and repository-root resolution.
+
+Source documentation paths are now explicit and separate from unchanged bundle
+member names. Exact pinned Git-blob verification remains in place. The two
+integration contracts, eight schemas, license, acceptance audit and three moved
+templates retain their bytes. Editable bundled guidance labels Source and Bundle
+links where the layouts differ; 49 local links are checked in their applicable
+context. Historical evidence and frozen pins were not rewritten.
+
+| Focused check | Result |
+| --- | --- |
+| Architecture guard, including exact metadata conventions | 23 pass, 0.106 s |
+| Release documentation, accessibility review and bundle role checks | 29 pass, 0.603 s; includes 49 link checks |
+| Final release consumer run | 86 pass, 22.033 s |
+| Source-staging test after moving to its repository owner, and strict CLI parser | 2 pass, 0.410 s |
+| Zero-skip and release CLI isolation | 14 pass, 0.656 s |
+| Artifact, legal scope, candidate, accessibility preparation and probe paths | 42 pass, 31.054 s |
+| Browser process custody, interpreter and source-repository checks | 33 pass; one pre-existing build-profile failure, 8.796 s |
+| Direct/copied four-role entrypoints; final shared-path and fixture refinements | 2 pass, 0.219 s; 5 pass, 1.081 s |
+| Final inventory policy | 2 pass, 3.574 s; inventory validation passes |
+| Final affected Python sources | Ruff lint and format checks pass for 278 files |
+
+Rows overlap and are not a count of distinct tests. Initial relocation runs
+exposed stale paths, incomplete existing fixtures and sandbox-denied process
+inspection. The affected paths and fixtures were corrected and focused checks
+rerun, with local process-inspection permission where needed. Test-only repairs
+preserve the existing signature placeholder contract, include two already
+implemented CLI commands, and distinguish the current source migration inventory
+from the frozen installed release profile. No production assertion was relaxed.
+
+One check still fails:
+`QualifiedReleaseCommandTests.test_qualified_builder_uses_isolated_exact_python`.
+Its disposable build reaches the pre-existing release profile, which expects
+23 migrations while current Core contains 62. Core and packaging inputs are
+unchanged from `22575ed7`; builder/archive bytes and release-identity non-import
+AST also match that baseline. The failure is preserved and the frozen profile
+was not changed. This is outstanding release-profile debt, not passing release
+qualification.
+
+Independent challenge found no supported regression in command admission,
+source identity, bundle roles or convention scope. Its 16 mechanical probes
+pass. Relocated Python bodies match after exact import/path/root-depth
+normalization in 48 of 50 files; the two intentional differences are the
+reviewed layout policy hook and separate source documentation constants.
+
+Exact commands, logs, maps and baseline proofs are indexed by
+`/tmp/branespace-remaining-six-verification.json`, with the documentation detail
+in `/tmp/branespace-release-doc-relocation-verification.md` and tooling evidence
+under `/tmp/branespace-tools-regroup-1789738411/`.
+
+### Remaining structural debt
+
+The final inventory contains 9,998 tests in 1,077 modules. Reversing the single
+source-staging test move and removing the three new guard tests reproduces every
+previous inventory count and digest. Categories, module assignments, support
+policy and live exclusions are unchanged.
+
+Mixed-directory findings decrease from six to zero; overfull directories
+decrease from 59 to 57. There are still 81 oversized sources and 106 legacy
+ledger exceptions, alongside the five newly approved layout conventions. The
+release CLI test ceiling decreases from 1,045 to 1,029 lines. Two longer import
+paths are handled through owner-module imports and a shared script constant,
+preserving their existing 1,033/1,039-line ceilings without increasing budgets.
+
+The final guard checks 681 owned directories and remains red for 57 directory
+width, 34 exception-ledger, 16 legacy package-width and 25 unexcepted source-size
+findings; these categories overlap. No global limit changed. This follow-up
+batch remains uncommitted. No exhaustive Python/Shell suite, live provider,
+release qualification, repin, canonical artifact or push was performed, and
+no live home was changed.

@@ -8,33 +8,33 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.execution import private_diagnostic_directory
 from tools.release_gate_runner.web_shell import _create_diagnostic_directory
-from tools.web_shell_acceptance_aggregate import _build_equality
-from tools.web_shell_acceptance_contract import (
+from tools.web_shell.acceptance.web_shell_acceptance_aggregate import _build_equality
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     ROW_IDS,
     WebShellAcceptanceError,
     publish_web_shell_acceptance_result,
     validate_web_shell_acceptance_result_bytes,
     web_shell_details,
 )
-from tools.web_shell_acceptance_diagnostics import (
+from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (
     BROWSER_PHASE_IDS,
     WebShellDiagnosticSession,
     browser_session_summary,
     diagnostic_tree_sha256,
     phase_evidence,
 )
-from tools.web_shell_acceptance_phases import (
-    PHASE_IMPLEMENTATIONS,
-    compatibility_closeout,
-)
-from tools.web_shell_rollback_selection import (
+from tools.web_shell.distribution.web_shell_rollback_selection import (
     WebShellRollbackSelectionError,
     create_web_shell_rollback_selection_bytes,
     validate_web_shell_rollback_selection_bytes,
+)
+from tools.web_shell_acceptance_phases import (
+    PHASE_IMPLEMENTATIONS,
+    compatibility_closeout,
 )
 
 DIGEST = "sha256:" + ("a" * 64)
@@ -479,7 +479,7 @@ class WebShellRollbackSelectionContractTests(unittest.TestCase):
                 **{**inputs, "shell_archive_bytes": b"changed archive"},
             )
         template = Path(
-            "docs/release/0.1.0rc1-web-shell-rollback-selection-template.json"
+            "docs/release/web-shell/0.1.0rc1-web-shell-rollback-selection-template.json"
         ).read_bytes()
         with self.assertRaises(WebShellRollbackSelectionError):
             validate_web_shell_rollback_selection_bytes(template, **inputs)

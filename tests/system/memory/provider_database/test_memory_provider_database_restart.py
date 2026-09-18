@@ -24,7 +24,7 @@ from tests.system.memory.provider_database.memory_provider_database_restart_prob
     PROVIDER_IDS,
     PROVIDER_PLUGIN_IDS,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MEMORY_MANIFEST = PROJECT_ROOT / "plugins" / "core.memory" / "plugin.json"
 PROBE = Path(__file__).with_name("memory_provider_database_restart_probe.py")

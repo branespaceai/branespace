@@ -536,35 +536,17 @@ sys.stdout.flush()
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
-            (root / "tools").mkdir(parents=True)
-            shutil.copy2(
-                PROJECT_ROOT / "tools/four_role_acceptance.py",
-                root / "tools/four_role_acceptance.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/compatibility_lock.py",
-                root / "tools/compatibility_lock.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/_compatibility_lock_procedures.py",
-                root / "tools/_compatibility_lock_procedures.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/compatibility_bundle_inventory.py",
-                root / "tools/compatibility_bundle_inventory.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/compatibility_primitives.py",
-                root / "tools/compatibility_primitives.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/compatibility_bundle_inventory.py",
-                root / "tools/compatibility_bundle_inventory.py",
-            )
-            shutil.copy2(
-                PROJECT_ROOT / "tools/repository_paths.py",
-                root / "tools/repository_paths.py",
-            )
+            for relative in (
+                "tools/compatibility/compatibility_lock.py",
+                "tools/compatibility/_compatibility_lock_evidence.py",
+                "tools/compatibility/_compatibility_lock_procedures.py",
+                "tools/compatibility/compatibility_bundle_inventory.py",
+                "tools/compatibility/compatibility_primitives.py",
+                "tools/repository/repository_paths.py",
+            ):
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(PROJECT_ROOT / relative, destination)
             shutil.copytree(
                 PROJECT_ROOT / "tools/release_foundation",
                 root / "tools/release_foundation",
@@ -597,7 +579,11 @@ sys.stdout.flush()
             )
 
             completed = subprocess.run(
-                [sys.executable, str(root / "tools/four_role_acceptance.py"), "--help"],
+                [
+                    sys.executable,
+                    str(root / "tools/four_role_acceptance_support/four_role_acceptance.py"),
+                    "--help",
+                ],
                 cwd=Path(temporary),
                 capture_output=True,
                 text=True,

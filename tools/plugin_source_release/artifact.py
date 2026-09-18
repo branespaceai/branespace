@@ -6,8 +6,8 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import validate_compatibility_lock_bytes
-from tools.compatibility_primitives import (
+from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
+from tools.compatibility.compatibility_primitives import (
     CompatibilityLockError,
     canonical_json_bytes,
     parse_json_object,

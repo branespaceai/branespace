@@ -57,7 +57,7 @@ from branespace.kernel.domain.models.model_embedding import (
 from tests.support.models import embedding_provider as embedding_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 MEMORY_SETTINGS_PLUGIN_ID = "ai.branespace.fixture.memory_settings"
 MEMORY_SETTINGS_PLUGIN_VERSION = "0.1.0"

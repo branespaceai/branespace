@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.browser import safari_phase
 from tools.web_shell_acceptance_phases.contracts import (
     AcceptanceContext,

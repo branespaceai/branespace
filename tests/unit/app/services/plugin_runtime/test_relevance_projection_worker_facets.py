@@ -48,7 +48,7 @@ from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets impor
     relevance_handler,
     runtime_context,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def host_projection_worker(request: object, context: object) -> tuple[object, object]:
@@ -116,9 +116,12 @@ class RelevanceProjectionWorkerRegistrationTests(unittest.TestCase):
             (request_only_projection_worker, "request and context"),
             (relevance_handler, "dedicated non-query"),
         ):
-            with self.subTest(handler=handler.__name__), self.assertRaisesRegex(
-                CapabilityRegistrationError,
-                detail,
+            with (
+                self.subTest(handler=handler.__name__),
+                self.assertRaisesRegex(
+                    CapabilityRegistrationError,
+                    detail,
+                ),
             ):
                 context.declare_relevance_host_projection_worker(
                     provider_id=PROVIDER_ID,
@@ -181,9 +184,12 @@ class RelevanceProjectionWorkerRegistrationTests(unittest.TestCase):
             "declare_relevance_host_projection_worker",
             "declare_relevance_plugin_local_projection_worker",
         ):
-            with self.subTest(method_name=method_name), self.assertRaisesRegex(
-                CapabilityRegistrationError,
-                "supported route",
+            with (
+                self.subTest(method_name=method_name),
+                self.assertRaisesRegex(
+                    CapabilityRegistrationError,
+                    "supported route",
+                ),
             ):
                 getattr(context, method_name)(
                     provider_id=PROVIDER_ID,

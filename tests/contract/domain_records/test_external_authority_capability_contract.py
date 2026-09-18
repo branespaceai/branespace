@@ -34,7 +34,7 @@ from branespace.plugin_api.contracts.domain_records.external_authority_v1 import
     validate_domain_record_external_authority_request_payload,
     validate_domain_record_external_authority_response_for_request,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 

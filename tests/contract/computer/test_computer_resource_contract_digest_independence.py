@@ -5,7 +5,7 @@ import json
 import unittest
 from typing import Any
 
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 MANIFEST_PATH = PROJECT_ROOT / "plugins" / "core.computer_resources" / "plugin.json"
 

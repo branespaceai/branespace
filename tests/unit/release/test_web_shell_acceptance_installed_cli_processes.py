@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import onboarding_system_cli, runtime_setup
 
 

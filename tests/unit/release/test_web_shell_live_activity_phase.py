@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from types import SimpleNamespace
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.live_activity import (
     _locked_inference_coordinate,
     _require_scrubbed_agentic_url,

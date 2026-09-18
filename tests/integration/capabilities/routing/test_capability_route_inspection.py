@@ -24,7 +24,7 @@ from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
 

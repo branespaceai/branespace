@@ -12,7 +12,7 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 FIXTURE_ROOT = REPOSITORY_ROOT / "tests" / "fixtures" / "construction_operator_catalog"
 CONSTRUCTION_TRANSFORM = "construction.transform"

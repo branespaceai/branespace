@@ -11,13 +11,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools import web_shell_legal
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_artifact import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.artifact.web_shell_artifact import (
     ArtifactIdentity,
     ArtifactSpec,
     WebShellArtifactError,
@@ -25,26 +24,31 @@ from tools.web_shell_artifact import (
     validate_artifact_bytes,
     validate_manifest_bytes,
 )
-from tools.web_shell_build_receipt import (
+from tools.web_shell.artifact.web_shell_build_receipt import (
     QualifiedBuildReceiptError,
     validate_qualified_build_receipt_bytes,
 )
-from tools.web_shell_input_tree import capture_web_shell_input_tree
-from tools.web_shell_legal import LegalBundleSpec, _ProjectLegalPolicy, build_legal_bundle
-from tools.web_shell_legal_inventory import load_lock
-from tools.web_shell_legal_redistribution import capture_dist
-from tools.web_shell_legal_support import (
+from tools.web_shell.distribution.web_shell_input_tree import capture_web_shell_input_tree
+from tools.web_shell.distribution.web_shell_offline_npm import (
+    WebShellOfflineNpmError,
+    closed_npm_environment,
+    install_locked_dependencies,
+    run_locked_build,
+)
+from tools.web_shell.legal import web_shell_legal
+from tools.web_shell.legal.web_shell_legal import (
+    LegalBundleSpec,
+    _ProjectLegalPolicy,
+    build_legal_bundle,
+)
+from tools.web_shell.legal.web_shell_legal_inventory import load_lock
+from tools.web_shell.legal.web_shell_legal_redistribution import capture_dist
+from tools.web_shell.legal.web_shell_legal_support import (
     LegalInputError,
     capture_regular_file,
     capture_tree,
     digest,
     strict_json,
-)
-from tools.web_shell_offline_npm import (
-    WebShellOfflineNpmError,
-    closed_npm_environment,
-    install_locked_dependencies,
-    run_locked_build,
 )
 
 from .contracts import AcceptanceContext

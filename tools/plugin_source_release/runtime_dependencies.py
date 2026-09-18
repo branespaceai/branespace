@@ -8,7 +8,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release.model import (
     RUNTIME_IMPORT_CORROBORATION_PROTOCOL,
     CapturedFile,

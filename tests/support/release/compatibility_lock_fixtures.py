@@ -5,9 +5,10 @@ import hashlib
 import os
 from pathlib import Path
 
-from tools import compatibility_lock as compatibility_tool
-from tools.compatibility_lock import (
+from tools.compatibility import compatibility_lock as compatibility_tool
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
     CHECKSUM_FILENAME,
     LOCK_FILENAME,
     SCHEMA_ID,
@@ -16,12 +17,12 @@ from tools.compatibility_lock import (
     catalog_tree_sha256,
     load_acceptance_procedures,
 )
-from tools.web_shell_acceptance_contract import ROW_IDS
+from tools.web_shell.acceptance.web_shell_acceptance_contract import ROW_IDS
 
 ACCEPTANCE_AUDIT_SCHEMA_PATH = SCHEMA_PATH.with_name("acceptance-audit-v1.schema.json")
 RELEASE_TAG_RECEIPT_SCHEMA_PATH = SCHEMA_PATH.with_name("release-tag-receipt-v1.schema.json")
 ACCEPTANCE_AUDIT_BUNDLE_PATH = "docs/release/0.1.0rc1-acceptance-audit.json"
-ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 ACCEPTANCE_GATE_NAMES = (
     "architecture_contracts",
     "adr_corpus",

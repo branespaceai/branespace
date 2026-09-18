@@ -8,9 +8,10 @@ import stat
 from datetime import datetime
 from pathlib import Path
 
-from tools.compatibility_bundle_inventory import BoundPrivateTree, ExactTreeSnapshot
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_bundle_inventory import BoundPrivateTree, ExactTreeSnapshot
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
     CompatibilityLockError,
     acceptance_gate_names,
     canonical_json_bytes,
@@ -62,7 +63,7 @@ def create_acceptance_audit(
         or procedure_record["bundle_path"] != ACCEPTANCE_PROCEDURES_BUNDLE_PATH
     ):
         raise ReleaseValidationError("compatibility lock procedure registry path is invalid")
-    procedure_path = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+    procedure_path = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
     procedure_bytes = _read_tracked_registry_file(procedure_path)
     if procedure_record["sha256"] != _digest(procedure_bytes):
         raise ReleaseValidationError("runtime procedure registry differs from the final lock")

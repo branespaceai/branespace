@@ -16,7 +16,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values i
     bounded_value,
     parse_protocol_json,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def frozen(heading):
@@ -185,7 +185,10 @@ class OAuthContractTests(unittest.TestCase):
         values = frozen("Frozen conformance vectors")
         for item in values["canonical_endpoints"] + [
             {"input": "https://example.com", "canonical": "https://example.com"},
-            {"input": "https://example.com/a%20b/%3a", "canonical": "https://example.com/a%20b/%3A"}
+            {
+                "input": "https://example.com/a%20b/%3a",
+                "canonical": "https://example.com/a%20b/%3A",
+            },
         ]:
             result = api.canonical_oauth_endpoint(item["input"])
             self.assertEqual(result, item["canonical"])

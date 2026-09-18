@@ -51,7 +51,7 @@ from tests.support.models.settings_options_provider import (
     SETTINGS_PROVIDER_PLUGIN_ID,
     write_settings_model_provider_fixture,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
 PLUGIN_SETTINGS_PATH = f"/api/v1/plugin-settings/{MEMORY_SETTINGS_PLUGIN_ID}"

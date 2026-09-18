@@ -8,12 +8,12 @@ import venv
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.compatibility_lock import load_acceptance_procedures
+from tools.compatibility.compatibility_lock import load_acceptance_procedures
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import render_command
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-RUNNER_SOURCE = REPOSITORY_ROOT / "tools" / "release_zero_skip_unittest.py"
+RUNNER_SOURCE = REPOSITORY_ROOT / "tools" / "core_release" / "release_zero_skip_unittest.py"
 PIN = "a" * 40
 
 
@@ -91,7 +91,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "core_runtime": "/qualified/core",
         }
         command = (
-            "{installed_python} -I -B tools/release_zero_skip_unittest.py "
+            "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
             "--expected-tests 1 "
             "tests.example.ExactTests.test_exact"
         )
@@ -108,7 +108,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                 "/qualified/installed-python",
                 "-I",
                 "-B",
-                "tools/release_zero_skip_unittest.py",
+                "tools/core_release/release_zero_skip_unittest.py",
                 "--expected-tests",
                 "1",
                 "tests.example.ExactTests.test_exact",
@@ -120,8 +120,8 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             command.replace("--expected-tests 1", "--expected-tests 0", 1),
             command.replace("tests.example", "example", 1),
             command.replace(
-                "tools/release_zero_skip_unittest.py",
-                "/qualified/other/tools/release_zero_skip_unittest.py",
+                "tools/core_release/release_zero_skip_unittest.py",
+                "/qualified/other/tools/core_release/release_zero_skip_unittest.py",
                 1,
             ),
         )
@@ -137,7 +137,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                 )
 
     def test_all_48_registry_templates_include_39_exact_direct_gates(self) -> None:
-        registry_path = Path("docs/release/0.1.0rc1-acceptance-procedures.json")
+        registry_path = Path("docs/release/qualification/0.1.0rc1-acceptance-procedures.json")
         procedures = load_acceptance_procedures(registry_path)["procedures"]
         values = {
             "runtime_python": "/qualified/python",
@@ -151,7 +151,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "evidence_directory": "/qualified/evidence",
             "diagnostic_directory": "/qualified/diagnostics/web-shell",
             "core_runtime": "/qualified/core",
-            "release_tool": "/qualified/core/tools/release.py",
+            "release_tool": "/qualified/core/tools/core_release/release.py",
             "ollama_provider_repository": "/qualified/ollama",
             "openai_provider_repository": "/qualified/openai",
             "public_text_link_filter_repository": "/qualified/public-text-link-filter",
@@ -168,6 +168,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "npm_cache": "/qualified/npm-cache",
             "web_shell_integration_contract": "/qualified/integration-v2.md",
             "accessibility_review": "/qualified/accessibility-review.json",
+            "accessibility_review_signature": "/qualified/accessibility-review.sig",
             "rollback_record": "/qualified/rollback.json",
             "web_shell_result": "/qualified/result.json",
         }
@@ -192,7 +193,7 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                 expected_python=Path(str(values[python_key])),
             )
             self.assertEqual(arguments[0], values[python_key], gate_id)
-            if any(argument.endswith("tools/release.py") for argument in arguments):
+            if any(argument.endswith("tools/core_release/release.py") for argument in arguments):
                 self.assertEqual(arguments[1:4], ("-I", "-S", "-B"), gate_id)
             elif gate_id in provider_roles:
                 self.assertEqual(
@@ -212,7 +213,8 @@ class DirectGateCoordinatesTests(unittest.TestCase):
                     gate_id,
                 )
             elif any(
-                argument.endswith("tools/release_zero_skip_unittest.py") for argument in arguments
+                argument.endswith("tools/core_release/release_zero_skip_unittest.py")
+                for argument in arguments
             ):
                 self.assertEqual(arguments[1:3], ("-I", "-B"), gate_id)
             else:
@@ -257,7 +259,7 @@ def _runner_fixture(
     foreign_core_outside_environment: bool = False,
 ) -> _RunnerFixture:
     core_runtime = root / "core"
-    tools = core_runtime / "tools"
+    tools = core_runtime / "tools" / "core_release"
     tests = core_runtime / "tests"
     source_package = core_runtime / "branespace"
     tools.mkdir(parents=True)

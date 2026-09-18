@@ -5,7 +5,8 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_probe import FixedAccessibilityProbe
 from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
 from tools.web_shell_acceptance_phases.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
@@ -13,7 +14,6 @@ from tools.web_shell_acceptance_phases.accessibility_fixture import (
 from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
     SpatialTargetInventory,
 )
-from tools.web_shell_accessibility_probe import FixedAccessibilityProbe
 
 _DIGEST = "sha256:" + ("a" * 64)
 
@@ -58,7 +58,7 @@ class AccessibilitySpatialProbeTests(unittest.TestCase):
 
         with (
             patch(
-                "tools.web_shell_accessibility_probe.SpatialResponseObserver",
+                "tools.web_shell.accessibility.web_shell_accessibility_probe.SpatialResponseObserver",
                 return_value=observer,
             ),
             patch.object(probe, "_motion_preference", return_value=_DIGEST),
@@ -111,7 +111,7 @@ class AccessibilitySpatialProbeTests(unittest.TestCase):
         observer.wait_projection.return_value = None
         with (
             patch(
-                "tools.web_shell_accessibility_probe.SpatialResponseObserver",
+                "tools.web_shell.accessibility.web_shell_accessibility_probe.SpatialResponseObserver",
                 return_value=observer,
             ),
             patch.object(probe, "_motion_preference", return_value=_DIGEST),

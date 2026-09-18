@@ -21,7 +21,7 @@ from tests.support.extensions.construction_operator_runtime import (
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PRIVATE_TITLE = "quarantine-private-title"
 _NOISE_MARKERS = (

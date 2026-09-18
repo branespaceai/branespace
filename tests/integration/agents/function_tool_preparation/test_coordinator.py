@@ -35,7 +35,7 @@ from tests.integration.agents.function_tool_approval import test_remote_worker a
 from tests.integration.agents.function_tool_preparation import test_initial_authority as fixture
 from tests.integration.agents.function_tools import test_model_moves as model_fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolWebCoordinatorTests(unittest.TestCase):

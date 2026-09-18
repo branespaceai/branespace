@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from tools import provider_snapshot_provenance as provenance
+from tools.compatibility import provider_snapshot_provenance as provenance
 from tools.release_foundation.errors import ReleaseValidationError
 
 _GIT = "/usr/bin/git"

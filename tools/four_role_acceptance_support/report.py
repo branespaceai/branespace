@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
     CompatibilityLockError,
     canonical_json_bytes,

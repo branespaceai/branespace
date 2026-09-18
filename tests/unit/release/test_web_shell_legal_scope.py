@@ -27,15 +27,19 @@ from tests.unit.release.test_web_shell_legal import (
     _stackback_digest_policy,
     _write_source,
 )
-from tools import web_shell_legal_manifest as legal_manifest
-from tools.web_shell_legal import LegalInputError, build_legal_bundle, validate_legal_bundle
-from tools.web_shell_legal_inventory import (
+from tools.web_shell.legal import web_shell_legal_manifest as legal_manifest
+from tools.web_shell.legal.web_shell_legal import (
+    LegalInputError,
+    build_legal_bundle,
+    validate_legal_bundle,
+)
+from tools.web_shell.legal.web_shell_legal_inventory import (
     OFL_LICENSE_PATH,
     OFL_LICENSE_SHA256,
     _is_notice_filename,
     text_path,
 )
-from tools.web_shell_legal_support import canonical_json_bytes, digest
+from tools.web_shell.legal.web_shell_legal_support import canonical_json_bytes, digest
 
 
 class WebShellLegalScopeTests(unittest.TestCase):

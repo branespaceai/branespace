@@ -46,7 +46,7 @@ from tests.contract.tools.test_policy_and_projections import (
     projections,
     provider_policy,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 DIGEST = "sha256:" + "1" * 64
 OTHER_DIGEST = "sha256:" + "2" * 64

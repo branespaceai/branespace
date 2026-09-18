@@ -8,7 +8,7 @@ from tests.support.architecture.adr_corpus import (
     adr_records,
     adr_status,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class AcceptedStableComputerSelectionAdrTests(unittest.TestCase):

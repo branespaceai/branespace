@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.browser import BrowserPhase
-from tools.web_shell_browser import (
+from tools.web_shell_browser_support.web_shell_browser import (
     SafariWebDriver,
     WebDriverElement,
     WebDriverProtocolError,

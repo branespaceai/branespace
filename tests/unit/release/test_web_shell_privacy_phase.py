@@ -7,8 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.distribution.web_shell_rollback_selection import (
+    WebShellRollbackSelectionError,
+    create_web_shell_rollback_selection_bytes,
+    validate_web_shell_rollback_selection_bytes,
+)
 from tools.web_shell_acceptance_phases import (
     compatibility_closeout,
     privacy_and_recovery,
@@ -19,11 +24,6 @@ from tools.web_shell_acceptance_phases.privacy_probe import (
     MarkerCustody,
     scan_payloads,
     scan_tree,
-)
-from tools.web_shell_rollback_selection import (
-    WebShellRollbackSelectionError,
-    create_web_shell_rollback_selection_bytes,
-    validate_web_shell_rollback_selection_bytes,
 )
 
 _DIGEST = "sha256:" + ("1" * 64)

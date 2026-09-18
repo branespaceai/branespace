@@ -51,7 +51,7 @@ from tests.support.memory.plugin import (
     memory_settings_schema,
     write_memory_settings_fixture,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"

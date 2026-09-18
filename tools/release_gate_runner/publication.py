@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     CompatibilityLockError,
     acceptance_gate_names,
     canonical_json_bytes,
@@ -22,10 +22,10 @@ from tools.release_gate_runner.coordinates import (
     digest,
     required_string,
 )
-from tools.web_shell_acceptance_contract import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     WebShellAcceptanceError,
 )
-from tools.web_shell_acceptance_contract import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     web_shell_details as derive_web_shell_details,
 )
 

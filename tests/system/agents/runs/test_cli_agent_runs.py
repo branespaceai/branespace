@@ -47,7 +47,7 @@ from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
     write_fixture_plugins,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PRIVATE_GOAL = "PRIVATE_GOAL_NEVER_DURABLE"
 PRIVATE_MODEL_OUTPUT = "PRIVATE_MODEL_OUTPUT_NEVER_DURABLE"

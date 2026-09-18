@@ -10,7 +10,7 @@ from tests.support.architecture.adr_corpus import (
     adr_status,
     markdown_section,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 ADR_FILES = {
     "150": "ADR-150-plugin-authored-canonical-domain-record-brane-crud-boundary.md",

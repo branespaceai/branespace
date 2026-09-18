@@ -22,7 +22,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):

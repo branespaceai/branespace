@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from urllib.parse import quote, urlsplit
 
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.plugin_source_release.model import (
     AGPL_3_ONLY_LICENSE_SHA256,
     ARCHIVE_PROFILE,

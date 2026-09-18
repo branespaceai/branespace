@@ -461,7 +461,7 @@ def _capture_safaridriver_version(*, timeout_seconds: float) -> bytes:
                     "-I",
                     "-S",
                     "-B",
-                    str(Path(__file__).resolve().parents[1] / "web_shell_browser.py"),
+                    str(Path(__file__).resolve().parent / "web_shell_browser.py"),
                     "--version-worker",
                     str(os.getpid()),
                     str(workspace),

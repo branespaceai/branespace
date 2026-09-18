@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from tools.release_foundation import _process_custody as _custody
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 PROCESS_QUERY_SECONDS = 3.0
 PROCESS_SETTLE_SECONDS = 15.0

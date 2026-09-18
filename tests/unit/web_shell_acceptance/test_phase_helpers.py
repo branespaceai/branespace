@@ -12,8 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phase_evidence import phase_evidence
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence
 from tools.web_shell_acceptance_phases import browser, http, source_conformance
 
 _DIGEST = "sha256:" + "a" * 64

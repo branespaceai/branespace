@@ -5,14 +5,14 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tools.architecture_guard import (
+from tools.repository.architecture_guard import (
     check_repository,
     format_findings,
     inspect_plugin_runtime_import_boundaries,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-from tools.repository_paths import find_repository_root
-from tools.test_tiers import (
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import find_repository_root
+from tools.repository.test_tiers import (
     LANES,
     LaneExpectation,
     TestTierManifest,

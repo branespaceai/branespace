@@ -22,7 +22,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     derive_runtime_artifact_revision,
 )
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
     CompatibilityLockError,
     catalog_tree_sha256,

@@ -22,7 +22,7 @@ _DEFAULT_EXEMPT_PATHS = frozenset(
             PROJECT_ROOT / "tests/architecture/models/inference/"
             "test_provider_snapshot_provenance_architecture.py"
         ).resolve(),
-        (PROJECT_ROOT / "tools/provider_snapshot_provenance.py").resolve(),
+        (PROJECT_ROOT / "tools/compatibility/provider_snapshot_provenance.py").resolve(),
     }
 )
 

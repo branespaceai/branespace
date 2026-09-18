@@ -6,7 +6,7 @@ import threading
 import unittest
 from urllib.parse import urlsplit
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.live_activity_ollama import (
     eviction_scenario,
     happy_scenario,

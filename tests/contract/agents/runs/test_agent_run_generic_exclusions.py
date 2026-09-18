@@ -44,7 +44,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PROOF_SURFACE_MARKERS = (
     "dynamic_agent_callback",

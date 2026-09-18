@@ -7,25 +7,27 @@ import subprocess
 import tempfile
 from collections.abc import Mapping
 
-from tools.compatibility_primitives import (
+from tools.compatibility.compatibility_primitives import (
     CompatibilityLockError,
     canonical_json_bytes,
     parse_json_object,
     sha256_bytes,
 )
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.contracts import (
-    AcceptanceContext,
-    phase_evidence,
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
+    accessibility_review_coordinates,
 )
-from tools.web_shell_accessibility_coordinates import accessibility_review_coordinates
-from tools.web_shell_accessibility_review import (
+from tools.web_shell.accessibility.web_shell_accessibility_review import (
     validate_signed_accessibility_owner_review_bytes,
 )
-from tools.web_shell_rollback_selection import (
+from tools.web_shell.distribution.web_shell_rollback_selection import (
     WebShellRollbackSelectionError,
     recovery_runbook_sha256,
     validate_web_shell_rollback_selection_bytes,
+)
+from tools.web_shell_acceptance_phases.contracts import (
+    AcceptanceContext,
+    phase_evidence,
 )
 
 _INSTALLED_RELEASE_PROBE = "".join(

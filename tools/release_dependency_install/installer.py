@@ -11,8 +11,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.compatibility_lock import validate_compatibility_lock_bytes
-from tools.compatibility_primitives import CompatibilityLockError
+from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
+from tools.compatibility.compatibility_primitives import CompatibilityLockError
 from tools.release_dependency_install.artifacts import (
     CoreArtifactSnapshot,
     inspect_core_artifacts,

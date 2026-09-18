@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 from tests.support.http.raw_stall_server import RawHTTPStallServer
 from tests.unit.release import test_compatibility_lock as compatibility_fixtures
-from tools import release
+from tools.core_release import release
 from tools.four_role_acceptance_support.base import (
     INFERENCE_MODEL_DIGEST,
     INFERENCE_MODEL_ID,

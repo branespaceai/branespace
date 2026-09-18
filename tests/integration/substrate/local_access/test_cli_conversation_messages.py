@@ -20,7 +20,7 @@ from tests.support.substrate.cli import (
     LocalCliTestCase,
     append_cli_capability_trace_event,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):

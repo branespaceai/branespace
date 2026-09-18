@@ -4,7 +4,7 @@ import unittest
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi, LiveActivityUi
 
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"

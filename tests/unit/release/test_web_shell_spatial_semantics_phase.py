@@ -7,7 +7,10 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_review import (
+    ValidatedAccessibilityReview,
+)
 from tools.web_shell_acceptance_phases import spatial_semantics as phase
 from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
     SpatialTargetInventory,
@@ -18,7 +21,6 @@ from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
 from tools.web_shell_acceptance_phases.spatial_semantics_probe import (
     SPATIAL_BROWSER_SCRIPTS,
 )
-from tools.web_shell_accessibility_review import ValidatedAccessibilityReview
 
 _DIGEST_A = "sha256:" + ("a" * 64)
 _DIGEST_B = "sha256:" + ("b" * 64)

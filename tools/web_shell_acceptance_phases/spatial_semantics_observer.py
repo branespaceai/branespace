@@ -5,14 +5,14 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
     SpatialTargetInventory,
     inventory_from_observer,
     sha256_digest,
 )
-from tools.web_shell_browser import SafariWebDriver
+from tools.web_shell_browser_support.web_shell_browser import SafariWebDriver
 
 _WAIT_SECONDS = 20.0
 _POLL_SECONDS = 0.05

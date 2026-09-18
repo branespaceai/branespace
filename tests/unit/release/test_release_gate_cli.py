@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import release
+from tools.core_release import release
 from tools.release_gate_runner.coordinates import RolePaths
-from tools.web_shell_acceptance import WebShellAcceptanceSpec
+from tools.web_shell.acceptance.web_shell_acceptance import WebShellAcceptanceSpec
 
 
 class ReleaseGateCliTests(unittest.TestCase):

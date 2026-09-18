@@ -6,8 +6,8 @@ import time
 from collections.abc import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from tools.compatibility_primitives import canonical_json_bytes
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.browser import BrowserPhase
 from tools.web_shell_acceptance_phases.spatial_semantics_inventory import (
     SpatialTargetInventory,
@@ -19,7 +19,7 @@ from tools.web_shell_acceptance_phases.spatial_semantics_observer import (
     SPATIAL_OBSERVER_SCRIPTS,
     SpatialResponseObserver,
 )
-from tools.web_shell_browser import (
+from tools.web_shell_browser_support.web_shell_browser import (
     WebDriverElement,
     WebDriverKey,
     WebDriverProtocolError,

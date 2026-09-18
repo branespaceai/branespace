@@ -49,7 +49,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretValue,
 )
 from branespace.kernel.ports.secrets import SecretBackendUnavailable
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"

@@ -96,12 +96,12 @@ jobs:
           python -m ruff format --check .
 
       - name: Validate the immutable test inventory
-        run: python tools/test_tiers.py validate
+        run: python tools/repository/test_tiers.py validate
 
       - name: Run all non-live regression lanes
         run: |
-          python tools/test_tiers.py run fast
-          python tools/test_tiers.py run extended
+          python tools/repository/test_tiers.py run fast
+          python tools/repository/test_tiers.py run extended
 
       - name: Run the unqualified artifact regression and discard its outputs
-        run: python tools/release.py regression
+        run: python tools/core_release/release.py regression

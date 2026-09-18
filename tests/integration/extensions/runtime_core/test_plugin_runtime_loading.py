@@ -28,7 +28,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_remote_catalog_caller_is_inert_and_requires_current_activation(self) -> None:
         from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
         from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
-        from tools.repository_paths import REPOSITORY_ROOT
+        from tools.repository.repository_paths import REPOSITORY_ROOT
 
         caller_id = "ai.branespace.core.remote_tool_catalog_caller"
         steward_id = "ai.branespace.core.tools"

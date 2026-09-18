@@ -31,7 +31,7 @@ from branespace.plugin_api.contracts.spatial.semantic_neighborhood_rank_v1 impor
     validate_rank_response_for_request,
     validate_rank_response_payload,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(

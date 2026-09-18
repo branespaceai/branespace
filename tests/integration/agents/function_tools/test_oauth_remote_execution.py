@@ -48,7 +48,7 @@ from tests.integration.agents.function_tools.test_tool_options import QUERY
 from tests.integration.extensions.authorization import test_oauth_mcp as oauth
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 TOKEN = "oauth.mcp.private.fixture"
 

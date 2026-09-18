@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell_acceptance_phases import durable_sessions as durable_phase
 from tools.web_shell_acceptance_phases import (
     history_and_attachments as history_phase,

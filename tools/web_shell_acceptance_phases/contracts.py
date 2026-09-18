@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 
 from branespace.app.runtime.web_shell_installed_core import CapturedReleaseFile
 from tools.release_dependency_install.artifacts import CoreArtifactSnapshot
-from tools.web_shell_acceptance_diagnostics import WebShellDiagnosticSession
-from tools.web_shell_acceptance_phase_evidence import phase_evidence
-from tools.web_shell_browser import SafariRuntimeCoordinates
+from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import WebShellDiagnosticSession
+from tools.web_shell.acceptance.web_shell_acceptance_phase_evidence import phase_evidence
+from tools.web_shell_browser_support.web_shell_browser import SafariRuntimeCoordinates
 
 if TYPE_CHECKING:
     from tools.web_shell_acceptance_phases.artifact_workspace import (

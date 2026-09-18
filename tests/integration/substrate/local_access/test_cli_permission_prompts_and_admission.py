@@ -14,7 +14,7 @@ from tests.support.substrate.cli import (
     permission_grants_and_event_types,
     write_cli_low_risk_handlerless_fixture,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):

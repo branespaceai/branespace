@@ -5,7 +5,17 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import suppress
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_coordinates import (
+    accessibility_review_coordinates,
+)
+from tools.web_shell.accessibility.web_shell_accessibility_probe import (
+    run_fixed_accessibility_probe,
+)
+from tools.web_shell.accessibility.web_shell_accessibility_review import (
+    CHECK_IDS,
+    validate_signed_accessibility_owner_review_bytes,
+)
 from tools.web_shell_acceptance_phases.accessibility_fixture import (
     ACCESSIBILITY_FIXTURE_SCENARIOS,
     prepare_accessibility_semantic_fixture,
@@ -18,12 +28,6 @@ from tools.web_shell_acceptance_phases.live_activity_ollama import (
 )
 from tools.web_shell_acceptance_phases.onboarding_system_ui import ProductUi
 from tools.web_shell_acceptance_phases.runtime import installed_web_shell_workspace
-from tools.web_shell_accessibility_coordinates import accessibility_review_coordinates
-from tools.web_shell_accessibility_probe import run_fixed_accessibility_probe
-from tools.web_shell_accessibility_review import (
-    CHECK_IDS,
-    validate_signed_accessibility_owner_review_bytes,
-)
 
 
 def run(context: AcceptanceContext) -> Mapping[str, object]:

@@ -33,9 +33,8 @@ from tests.unit.release.four_role_fixtures import (
 from tests.unit.release.four_role_fixtures import (
     lock_fixture as _lock_fixture,
 )
-from tools.compatibility_lock import canonical_json_bytes
-from tools.four_role_acceptance import _config_from_args
-from tools.four_role_acceptance_support import acceptance_lock
+from tools.compatibility.compatibility_lock import canonical_json_bytes
+from tools.four_role_acceptance_support import acceptance_lock, four_role_acceptance
 from tools.four_role_acceptance_support import catalog as live_catalog
 from tools.four_role_acceptance_support import environment as live_environment
 from tools.four_role_acceptance_support.acceptance_lock import (
@@ -80,6 +79,7 @@ from tools.four_role_acceptance_support.resource_selection import (
 from tools.release_foundation.python_environment import LockedWheel, LockedWheelhouseSnapshot
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+FOUR_ROLE_SCRIPT = "tools/four_role_acceptance_support/four_role_acceptance.py"
 
 
 class FourRoleAcceptanceTests(unittest.TestCase):
@@ -130,11 +130,11 @@ class FourRoleAcceptanceTests(unittest.TestCase):
                 python="/usr/bin/true",
             )
             with self.assertRaisesRegex(FourRoleAcceptanceError, "Python is unavailable"):
-                _config_from_args(args, workspace=Path(temporary), lock=lock)
+                four_role_acceptance._config_from_args(args, workspace=Path(temporary), lock=lock)
 
     def test_direct_script_help_bootstraps_the_repository_root(self) -> None:
         completed = subprocess.run(
-            [sys.executable, "tools/four_role_acceptance.py", "--help"],
+            [sys.executable, FOUR_ROLE_SCRIPT, "--help"],
             cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
@@ -183,7 +183,7 @@ class FourRoleAcceptanceTests(unittest.TestCase):
             wheelhouse = Path(temporary) / "wheelhouse"
             wheelhouse.mkdir(mode=0o700)
             common = (
-                "tools/four_role_acceptance.py",
+                FOUR_ROLE_SCRIPT,
                 "--compatibility-lock",
                 str(Path(temporary) / "missing-lock.json"),
                 "--python",

@@ -8,14 +8,17 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.browser import (
     BrowserPhase,
     require_scrubbed_url,
 )
 from tools.web_shell_acceptance_phases.onboarding_system_fixture import ControlledRegistry
 from tools.web_shell_acceptance_phases.runtime import TrustedLaunch
-from tools.web_shell_browser import WebDriverElement, WebDriverProtocolError
+from tools.web_shell_browser_support.web_shell_browser import (
+    WebDriverElement,
+    WebDriverProtocolError,
+)
 
 UI_WAIT_SECONDS = 18.0
 _POLL_SECONDS = 0.05

@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi
 from tools.web_shell_acceptance_phases.browser import safari_phase
 from tools.web_shell_acceptance_phases.contracts import AcceptanceContext, phase_evidence

@@ -90,7 +90,7 @@ from tests.contract.tools.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools import test_tool_options as fixture
 from tests.integration.agents.function_tools.test_saved_presets import document
 from tests.support.extensions.contract_sidecars import base_manifest_data
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 AGENT_PLUGIN = "ai.branespace.fixture.function_agent"
 AGENT_PROVIDER = AGENT_PLUGIN + ".default"

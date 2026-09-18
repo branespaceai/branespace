@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import CompatibilityLockError, catalog_tree_sha256
+from tools.compatibility.compatibility_lock import CompatibilityLockError, catalog_tree_sha256
 from tools.four_role_acceptance_support.base import (
     AGENTIC_PLUGIN_ID,
     COMPUTER_PLUGIN_ID,

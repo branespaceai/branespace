@@ -4,7 +4,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PRELIGHT_PATH = (
     REPOSITORY_ROOT

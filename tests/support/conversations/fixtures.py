@@ -10,7 +10,7 @@ from branespace.app.services.conversations.contracts import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CONVERSATION_PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
 

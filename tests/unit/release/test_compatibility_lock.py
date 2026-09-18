@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 import json
 import os
+import posixpath
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,9 +33,9 @@ from tests.support.release.compatibility_lock_fixtures import (
     _materialize_bundle,
     _write_checksums,
 )
-from tools import compatibility_bundle_inventory as inventory_tool
-from tools import compatibility_lock as compatibility_tool
-from tools.compatibility_lock import (
+from tools.compatibility import compatibility_bundle_inventory as inventory_tool
+from tools.compatibility import compatibility_lock as compatibility_tool
+from tools.compatibility.compatibility_lock import (
     LOCK_FILENAME,
     SCHEMA_ID,
     SCHEMA_PATH,
@@ -45,7 +47,7 @@ from tools.compatibility_lock import (
     validate_acceptance_evidence,
     verify_bundle,
 )
-from tools.release_support.bundle import BUNDLE_DOCUMENTS
+from tools.release_support.bundle import BUNDLE_DOCUMENTS, CLOSEOUT_DOCUMENT
 
 
 class CompatibilityLockTests(unittest.TestCase):
@@ -60,7 +62,7 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertEqual(
             paths_by_role["changelog"],
             (
-                "docs/release/0.1.0rc1-release-notes.md",
+                "docs/release/runbooks/0.1.0rc1-release-notes.md",
                 "docs/release/0.1.0rc1-release-notes.md",
             ),
         )
@@ -71,17 +73,48 @@ class CompatibilityLockTests(unittest.TestCase):
         self.assertEqual(
             paths_by_role["support_policy"],
             (
-                "docs/release/0.1.0rc1-support-envelope.md",
+                "docs/release/runbooks/0.1.0rc1-support-envelope.md",
                 "docs/release/0.1.0rc1-support-envelope.md",
             ),
         )
         self.assertEqual(
             paths_by_role["subgoal4_release_plan"],
             (
-                "docs/release/0.1.0rc1-production-release-convergence.md",
+                "docs/release/qualification/0.1.0rc1-production-release-convergence.md",
                 "docs/release/0.1.0rc1-production-release-convergence.md",
             ),
         )
+
+        self.assertEqual(
+            CLOSEOUT_DOCUMENT,
+            (
+                "docs/release/qualification/0.1.0rc1-acceptance-audit.json",
+                "docs/release/0.1.0rc1-acceptance-audit.json",
+            ),
+        )
+        repository = compatibility_tool.REPOSITORY_ROOT
+        bundle_members = {destination for _role, destination in BUNDLE_DOCUMENTS.values()}
+        for source, (_role, destination) in BUNDLE_DOCUMENTS.items():
+            with self.subTest(source=source):
+                self.assertTrue((repository / source).is_file())
+            if not source.endswith(".md"):
+                continue
+            markdown = (repository / source).read_text(encoding="utf-8")
+            for label, target in re.findall(r"\[([^\]]+)\]\(([^)]+)\)", markdown):
+                if re.match(r"^[a-zA-Z][\w+.-]*:", target) or target.startswith("#"):
+                    continue
+                relative = target.split("#", 1)[0]
+                with self.subTest(source=source, label=label, target=target):
+                    if label != "Bundle":
+                        source_target = posixpath.normpath(
+                            posixpath.join(posixpath.dirname(source), relative)
+                        )
+                        self.assertTrue((repository / source_target).is_file())
+                    if label != "Source" and not label.endswith("Source only"):
+                        bundle_target = posixpath.normpath(
+                            posixpath.join(posixpath.dirname(destination), relative)
+                        )
+                        self.assertIn(bundle_target, bundle_members)
 
     def test_schema_is_closed_parseable_and_contains_no_fabricated_defaults(self) -> None:
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))

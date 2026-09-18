@@ -40,7 +40,7 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 CANONICAL_HELLO_BYTES = (

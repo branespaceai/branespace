@@ -11,7 +11,7 @@ from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from tools import release
+from tools.core_release import release
 from tools.release_dependency_install import environment as install_environment
 from tools.release_support import (
     archives,
@@ -469,12 +469,19 @@ class QualifiedReleaseCommandTests(unittest.TestCase):
         self.assertEqual(
             [item.args[0] for item in run.call_args_list],
             [
-                (str(installed.python), "-B", "tools/test_tiers.py", "validate"),
-                (str(installed.python), "-B", "tools/test_tiers.py", "run", "fast", "-v"),
+                (str(installed.python), "-B", "tools/repository/test_tiers.py", "validate"),
                 (
                     str(installed.python),
                     "-B",
-                    "tools/test_tiers.py",
+                    "tools/repository/test_tiers.py",
+                    "run",
+                    "fast",
+                    "-v",
+                ),
+                (
+                    str(installed.python),
+                    "-B",
+                    "tools/repository/test_tiers.py",
                     "run",
                     "extended",
                     "-v",
@@ -923,7 +930,7 @@ def _run_release(*interpreter_flags: str) -> subprocess.CompletedProcess[str]:
         (
             sys.executable,
             *interpreter_flags,
-            "tools/release.py",
+            "tools/core_release/release.py",
             "validate",
             "--runtime-pin",
             "a" * 40,

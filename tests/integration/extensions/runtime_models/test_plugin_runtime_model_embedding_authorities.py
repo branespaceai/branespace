@@ -44,7 +44,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_SOURCE = PROJECT_ROOT / "plugins" / "core.models"
 MODEL_EMBED_CONTRACT_DIGEST = (

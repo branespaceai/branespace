@@ -8,10 +8,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools import web_shell_accessibility_probe as probe
-from tools import web_shell_accessibility_probe_cli as probe_cli
-from tools.compatibility_primitives import CompatibilityLockError, canonical_json_bytes
-from tools.web_shell_accessibility_probe_sources import (
+from tools.compatibility.compatibility_primitives import (
+    CompatibilityLockError,
+    canonical_json_bytes,
+)
+from tools.web_shell.accessibility import web_shell_accessibility_probe as probe
+from tools.web_shell.accessibility import web_shell_accessibility_probe_cli as probe_cli
+from tools.web_shell.accessibility.web_shell_accessibility_probe_sources import (
     ACCESSIBILITY_PROBE_SOURCE_PATHS,
     _source_bundle_sha256,
     accessibility_probe_source_sha256,
@@ -76,9 +79,9 @@ class AccessibilityProbeSourceBundleTests(unittest.TestCase):
             (
                 "tools/web_shell_acceptance_phases/spatial_semantics_inventory.py",
                 "tools/web_shell_acceptance_phases/spatial_semantics_observer.py",
-                "tools/web_shell_accessibility_probe.py",
-                "tools/web_shell_accessibility_probe_cli.py",
-                "tools/web_shell_accessibility_probe_sources.py",
+                "tools/web_shell/accessibility/web_shell_accessibility_probe.py",
+                "tools/web_shell/accessibility/web_shell_accessibility_probe_cli.py",
+                "tools/web_shell/accessibility/web_shell_accessibility_probe_sources.py",
             ),
         )
 

@@ -80,7 +80,7 @@ from tests.integration.agents.function_tools.test_session_authority import initi
 from tests.support.agents.sequential_runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolProfilePreparationTests(unittest.TestCase):

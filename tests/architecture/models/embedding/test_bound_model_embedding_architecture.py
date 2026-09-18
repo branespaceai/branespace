@@ -12,7 +12,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandRequest,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/embedding/bound_invocations.py"
 MODEL_EMBEDDING_INIT = BOUND_MODULE.parent / "__init__.py"

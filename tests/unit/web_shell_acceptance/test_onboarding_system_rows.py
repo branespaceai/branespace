@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import onboarding, onboarding_system_cli, system
 from tools.web_shell_acceptance_phases.onboarding_system_fixture import (
     ControlledRegistry,
@@ -28,7 +28,7 @@ from tools.web_shell_acceptance_phases.system import (
     RestartedSystemObservation,
     _require_single_request,
 )
-from tools.web_shell_browser import WebDriverElement
+from tools.web_shell_browser_support.web_shell_browser import WebDriverElement
 
 
 class ControlledRegistryTests(unittest.TestCase):

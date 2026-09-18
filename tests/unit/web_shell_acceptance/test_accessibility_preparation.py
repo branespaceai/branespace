@@ -16,13 +16,8 @@ from tests.unit.web_shell_acceptance.test_accessibility_review import (
     _coordinates,
     _probe,
 )
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.accessibility_fixture import (
-    ACCESSIBILITY_FIXTURE_SCENARIOS,
-)
-from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
-from tools.web_shell_acceptance_phases.runtime_launcher import TrustedLaunch
-from tools.web_shell_accessibility_preparation import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.accessibility.web_shell_accessibility_preparation import (
     COORDINATES_FILENAME,
     ORDINARY_EVIDENCE_FILENAME,
     REDUCED_EVIDENCE_FILENAME,
@@ -31,12 +26,17 @@ from tools.web_shell_accessibility_preparation import (
     prepare_accessibility_review,
     prepare_accessibility_review_inputs,
 )
-from tools.web_shell_accessibility_preparation_inputs import (
+from tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs import (
     _deliver_one_use_probe,
     _prepare_review_state,
     _run_fixed_probe_child,
     _run_review_probes,
 )
+from tools.web_shell_acceptance_phases.accessibility_fixture import (
+    ACCESSIBILITY_FIXTURE_SCENARIOS,
+)
+from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
+from tools.web_shell_acceptance_phases.runtime_launcher import TrustedLaunch
 
 
 class AccessibilityPreparationTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
             os.chmod(output, 0o755)
             with (
                 patch(
-                    "tools.web_shell_accessibility_preparation.capture_safari_runtime_coordinates"
+                    "tools.web_shell.accessibility.web_shell_accessibility_preparation.capture_safari_runtime_coordinates"
                 ) as safari,
                 self.assertRaisesRegex(WebShellAcceptanceError, "output is unsafe"),
             ):
@@ -65,7 +65,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
             safari.assert_not_called()
 
     def test_release_cli_returns_only_content_free_digests(self) -> None:
-        from tools import release
+        from tools.core_release import release
 
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw).resolve()
@@ -158,12 +158,12 @@ class AccessibilityPreparationTests(unittest.TestCase):
 
             with (
                 patch(
-                    "tools.web_shell_accessibility_preparation_inputs."
+                    "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs."
                     "accessibility_review_coordinates",
                     return_value=coordinates,
                 ),
                 patch(
-                    "tools.web_shell_accessibility_preparation_inputs._run_review_probes",
+                    "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs._run_review_probes",
                     side_effect=run_review_probes,
                 ),
             ):
@@ -254,23 +254,23 @@ class AccessibilityPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "tools.web_shell_accessibility_preparation_inputs._locked_inference_coordinate",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs._locked_inference_coordinate",
                 return_value=("locked-model", "f" * 64),
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs.scripted_ollama",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.scripted_ollama",
                 return_value=peer_context,
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs.installed_web_shell_workspace",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.installed_web_shell_workspace",
                 return_value=workspace_context,
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs._prepare_review_state",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs._prepare_review_state",
                 return_value=("ordinary-session", "reduced-session"),
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs._deliver_one_use_probe"
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs._deliver_one_use_probe"
             ) as deliver,
         ):
             _run_review_probes(
@@ -316,15 +316,15 @@ class AccessibilityPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "tools.web_shell_accessibility_preparation_inputs.safari_phase",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.safari_phase",
                 return_value=browser_context,
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs.ProductUi",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.ProductUi",
                 return_value=product_ui,
             ),
             patch(
-                "tools.web_shell_accessibility_preparation_inputs.AgenticUi",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.AgenticUi",
                 return_value=ui,
             ),
             patch(
@@ -371,7 +371,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
 
             with patch(
-                "tools.web_shell_accessibility_preparation_inputs.run_captured_process_result",
+                "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs.run_captured_process_result",
                 side_effect=run,
             ):
                 _run_fixed_probe_child(
@@ -391,7 +391,7 @@ class AccessibilityPreparationTests(unittest.TestCase):
             existing.chmod(0o600)
             with (
                 patch(
-                    "tools.web_shell_accessibility_preparation_inputs."
+                    "tools.web_shell.accessibility.web_shell_accessibility_preparation_inputs."
                     "accessibility_review_coordinates"
                 ) as coordinates,
                 self.assertRaisesRegex(WebShellAcceptanceError, "output was reused"),

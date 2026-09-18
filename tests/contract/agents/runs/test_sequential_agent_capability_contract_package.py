@@ -38,7 +38,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 MANIFEST_PATH = PLUGIN_ROOT / "core.agent_runtime" / "plugin.json"

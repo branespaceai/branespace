@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
 from tools.web_shell_acceptance_phases.runtime import InstalledWebShellWorkspace
 

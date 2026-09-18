@@ -7,7 +7,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi, LiveActivityUi
 from tools.web_shell_acceptance_phases.browser import BrowserPhase, safari_phase
 from tools.web_shell_acceptance_phases.contracts import (

@@ -20,7 +20,7 @@ from tests.support.release.diagnostics import (
     assert_nonzero_timeout_diagnostics,
     assert_stalled_popen_deadlines,
 )
-from tools.compatibility_lock import canonical_json_bytes
+from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_foundation import process as foundation_process
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_bytes
@@ -53,7 +53,7 @@ from tools.release_gate_runner.publication import (
 from tools.release_support import gates as release_gates
 from tools.release_support.gates import run_direct_acceptance_gate
 from tools.release_support.identity import DEV_LOCK_SHA256, DEV_LOCKED_VERSIONS
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PIN = "a" * 40
 OTHER_PINS = (
@@ -584,8 +584,8 @@ class DirectGateCoordinatesTests(unittest.TestCase):
             "{runtime_python} -B -c pass; /usr/bin/true",
             "{runtime_python} -B -c {unknown}",
             "{runtime_python}/suffix -B -c pass",
-            "{runtime_python} -B tools/release.py validate --runtime-pin {runtime_pin}",
-            "{runtime_python} -S -I -B tools/release.py validate --runtime-pin {runtime_pin}",
+            "{runtime_python} -B tools/core_release/release.py validate --runtime-pin {runtime_pin}",
+            "{runtime_python} -S -I -B tools/core_release/release.py validate --runtime-pin {runtime_pin}",
         ):
             with self.subTest(command=command), self.assertRaises(ReleaseValidationError):
                 render_command(
@@ -1127,7 +1127,7 @@ def _procedures_fixture(
     command = "{runtime_python} -B -c pass"
     if gate_id == FINAL_GATE_ID:
         command = (
-            "{runtime_python} -I -S -B tools/release.py verify-clean-pins "
+            "{runtime_python} -I -S -B tools/core_release/release.py verify-clean-pins "
             "--runtime-pin {runtime_pin} --compatibility-lock {compatibility_lock} "
             "--ollama-provider-repository {ollama_provider_repository} "
             "--openai-provider-repository {openai_provider_repository} "
@@ -1139,7 +1139,7 @@ def _procedures_fixture(
         )
     elif gate_id == ARTIFACT_GATE_ID:
         command = (
-            "{runtime_python} -I -S -B tools/release.py smoke "
+            "{runtime_python} -I -S -B tools/core_release/release.py smoke "
             "--runtime-pin {runtime_pin} "
             "--dependency-wheelhouse {dependency_wheelhouse} {artifact_directory}"
         )

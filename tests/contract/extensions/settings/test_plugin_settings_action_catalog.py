@@ -23,7 +23,7 @@ from branespace.kernel.services.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
     DeclaredPluginSettingsSchemaCatalogError,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MEMORY_MANIFEST_PATH = PROJECT_ROOT / "plugins" / "core.memory" / "plugin.json"
 

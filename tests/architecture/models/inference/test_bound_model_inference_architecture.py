@@ -18,7 +18,7 @@ from branespace.kernel.domain.models.model_inference import (
     ModelInferenceRequest,
 )
 from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_status
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BOUND_MODULE = PROJECT_ROOT / "branespace/app/services/models/inference/bound_invocations.py"
 MODEL_INFERENCE_INIT = BOUND_MODULE.parent / "__init__.py"

@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import (
-    ACCEPTANCE_AUDIT_BUNDLE_PATH,
+from tools.compatibility.compatibility_lock import (
+    ACCEPTANCE_AUDIT_SOURCE_PATH,
     LOCK_FILENAME,
     CompatibilityLockError,
     canonical_json_bytes,
@@ -43,7 +43,7 @@ def validate_release_compatibility_lock(
     )
     if canonical_json_bytes(lock) != expected:
         raise ReleaseValidationError("compatibility lock is not the exact closeout Git blob")
-    audit_bytes = read_pinned_file(closeout, PurePosixPath(ACCEPTANCE_AUDIT_BUNDLE_PATH))
+    audit_bytes = read_pinned_file(closeout, PurePosixPath(ACCEPTANCE_AUDIT_SOURCE_PATH))
     try:
         validate_acceptance_audit_bytes(audit_bytes, lock=lock)
     except CompatibilityLockError as exc:

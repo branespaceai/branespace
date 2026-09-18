@@ -17,7 +17,7 @@ from branespace.app.services.plugin_registry_sources import (
 )
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 CLI_TIMEOUT_SECONDS = 30.0
 MAX_CLI_OUTPUT_BYTES = 64 * 1024

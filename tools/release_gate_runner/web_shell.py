@@ -15,7 +15,7 @@ from branespace.app.runtime.web_shell_installed_core import (
     capture_release_file,
     require_distinct_roles,
 )
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.release_dependency_install.artifacts import CoreArtifactSnapshot
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import (
@@ -24,18 +24,18 @@ from tools.release_gate_runner.coordinates import (
     optional_input_directory,
 )
 from tools.release_gate_runner.execution import DiagnosticDirectory
-from tools.web_shell_acceptance_contract import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import (
     WebShellAcceptanceError,
     load_web_shell_acceptance_result,
 )
-from tools.web_shell_acceptance_diagnostics import (
+from tools.web_shell.acceptance.web_shell_acceptance_diagnostics import (
     browser_session_summary,
     diagnostic_tree_sha256,
 )
-from tools.web_shell_accessibility_probe_sources import (
+from tools.web_shell.accessibility.web_shell_accessibility_probe_sources import (
     accessibility_probe_source_sha256,
 )
-from tools.web_shell_input_tree import capture_web_shell_input_tree
+from tools.web_shell.distribution.web_shell_input_tree import capture_web_shell_input_tree
 
 WEB_SHELL_GATE_ID = "web_shell_presenter_contract"
 

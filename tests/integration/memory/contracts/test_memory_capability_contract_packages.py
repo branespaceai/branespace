@@ -29,7 +29,7 @@ from tests.support.capabilities.capability_contract_fixture import (
     PROJECT_SEMANTIC_PROFILE,
     memory_capability_contract_package_values,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
     max_nodes=512,

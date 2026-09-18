@@ -89,7 +89,7 @@ from tests.integration.agents.function_tool_preparation import (
 from tests.integration.agents.function_tool_preparation import test_remote_authority as fixture
 from tests.integration.agents.runs import test_sequential_agent_http_preparation as web_fixture
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolHostedWebTurnTests(unittest.TestCase):

@@ -14,9 +14,9 @@ from tests.unit.release.test_compatibility_lock import (
     _lock_fixture,
     _materialize_bundle,
 )
-from tools import compatibility_bundle_inventory as inventory_tool
-from tools import compatibility_lock as compatibility_tool
-from tools.compatibility_lock import (
+from tools.compatibility import compatibility_bundle_inventory as inventory_tool
+from tools.compatibility import compatibility_lock as compatibility_tool
+from tools.compatibility.compatibility_lock import (
     LOCK_FILENAME,
     SCHEMA_PATH,
     CompatibilityLockError,
@@ -193,8 +193,8 @@ class CompatibilityBundleInventoryTests(unittest.TestCase):
             zero_skip["command_template"].replace("-I -B", "-I -S -B", 1),
             zero_skip["command_template"].replace("--expected-tests 15", "--expected-tests 0", 1),
             zero_skip["command_template"].replace(
-                "tools/release_zero_skip_unittest.py",
-                "/qualified/other/tools/release_zero_skip_unittest.py",
+                "tools/core_release/release_zero_skip_unittest.py",
+                "/qualified/other/tools/core_release/release_zero_skip_unittest.py",
                 1,
             ),
         )

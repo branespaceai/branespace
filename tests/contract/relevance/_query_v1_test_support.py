@@ -22,7 +22,7 @@ from branespace.plugin_api.contracts.relevance.query_v1 import (
     relevance_query_request_digest,
     relevance_query_route_digest,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 _MANIFEST_PATH = _PLUGIN_ROOT / "core.relevance" / "plugin.json"

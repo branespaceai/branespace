@@ -43,7 +43,7 @@ from branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1 im
     validate_domain_record_plugin_local_authority_operation_seal_payload,
     validate_domain_record_plugin_local_authority_scope_payload,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
 

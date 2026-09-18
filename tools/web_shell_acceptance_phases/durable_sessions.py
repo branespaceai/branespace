@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Mapping
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi, Transcript
 from tools.web_shell_acceptance_phases.browser import safari_phase
 from tools.web_shell_acceptance_phases.contracts import AcceptanceContext, phase_evidence

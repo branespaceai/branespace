@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell_input_tree import capture_web_shell_input_tree
+from tools.web_shell.distribution.web_shell_input_tree import capture_web_shell_input_tree
 
 
 class WebShellInputTreeTests(unittest.TestCase):

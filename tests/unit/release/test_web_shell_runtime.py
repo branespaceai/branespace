@@ -21,8 +21,8 @@ from tests.unit.release.web_shell_fixtures import (
     WebShellArtifactFixture,
     materialize_artifact,
 )
-from tools import web_shell_artifact
-from tools._web_shell_artifact_support import REPOSITORY_ROOT, runtime_module
+from tools.web_shell.artifact import web_shell_artifact
+from tools.web_shell.artifact._web_shell_artifact_support import REPOSITORY_ROOT, runtime_module
 
 _HTTP_RUNTIME: ModuleType | None = None
 _SUPERVISED_SHELL_BOOTSTRAP = (

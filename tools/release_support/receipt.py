@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
     CHECKSUM_FILENAME,
     LOCK_FILENAME,

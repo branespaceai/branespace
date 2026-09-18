@@ -18,11 +18,11 @@ from tests.unit.release.test_four_role_acceptance import (
     _lock_fixture,
     _minimal_config,
 )
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
     canonical_json_bytes,
 )
-from tools.four_role_acceptance import main
 from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support import evidence_staging, evidence_transaction, report
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
@@ -37,6 +37,7 @@ from tools.four_role_acceptance_support.cli import initialize_live_home
 from tools.four_role_acceptance_support.evidence_transaction import (
     recover_four_role_evidence_directory,
 )
+from tools.four_role_acceptance_support.four_role_acceptance import main
 from tools.four_role_acceptance_support.report import (
     DERIVED_GATE_IDS,
     PUBLISHED_GATE_IDS,
@@ -44,7 +45,7 @@ from tools.four_role_acceptance_support.report import (
     publish_four_role_evidence,
 )
 
-PROCEDURE_REGISTRY = PROJECT_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+PROCEDURE_REGISTRY = PROJECT_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 STARTED = "2026-08-08T10:00:00Z"
 COMPLETED = "2026-08-08T10:09:00Z"
 PRIVATE_SENTINEL = "BRANESPACE_RC_PRIVATE_CONTENT_MUST_NOT_ESCAPE"
@@ -445,24 +446,26 @@ class FourRoleEvidencePublicationTests(unittest.TestCase):
 
             with (
                 patch(
-                    "tools.four_role_acceptance._config_from_args",
+                    "tools.four_role_acceptance_support.four_role_acceptance._config_from_args",
                     side_effect=config_from_args,
                 ),
                 patch(
-                    "tools.four_role_acceptance.materialize_clean_checkouts",
+                    "tools.four_role_acceptance_support.four_role_acceptance.materialize_clean_checkouts",
                     side_effect=lambda config: config,
                 ),
                 patch(
-                    "tools.four_role_acceptance.run_acceptance",
+                    "tools.four_role_acceptance_support.four_role_acceptance.run_acceptance",
                     side_effect=run_after_recovery,
                 ),
                 patch(
-                    "tools.four_role_acceptance.verify_all_repository_pins"
+                    "tools.four_role_acceptance_support.four_role_acceptance.verify_all_repository_pins"
                 ) as verify_source_pins,
                 patch(
-                    "tools.four_role_acceptance.require_runtime_environment_current"
+                    "tools.four_role_acceptance_support.four_role_acceptance.require_runtime_environment_current"
                 ) as runtime_current,
-                patch("tools.four_role_acceptance._require_authority_interpreter"),
+                patch(
+                    "tools.four_role_acceptance_support.four_role_acceptance._require_authority_interpreter"
+                ),
             ):
                 result = main(
                     [

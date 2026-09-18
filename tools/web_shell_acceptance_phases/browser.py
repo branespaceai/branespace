@@ -9,10 +9,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
 from tools.web_shell_acceptance_phases.http import ReattachmentProof
-from tools.web_shell_browser import (
+from tools.web_shell_browser_support.web_shell_browser import (
     SafariWebDriver,
     WebDriverProtocolError,
     WebShellBrowserError,

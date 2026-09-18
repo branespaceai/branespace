@@ -11,8 +11,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
     CompatibilityLockError,
     canonical_json_bytes,
     load_acceptance_procedures,
@@ -20,9 +21,9 @@ from tools.compatibility_lock import (
 )
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
-PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+PROCEDURE_REGISTRY = REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 FINAL_GATE_ID = "pre_closeout_clean_source_worktrees"
 MAX_INPUT_BYTES = 1024 * 1024
 MAX_DIRECT_GATE_TIMEOUT_SECONDS = 21_600
@@ -360,13 +361,14 @@ def render_command(
     release_tool_positions = tuple(
         index
         for index, argument in enumerate(arguments)
-        if argument == "tools/release.py" or argument.endswith("/tools/release.py")
+        if argument == "tools/core_release/release.py"
+        or argument.endswith("/tools/core_release/release.py")
     )
     zero_skip_positions = tuple(
         index
         for index, argument in enumerate(arguments)
-        if argument == f"tools/{_ZERO_SKIP_RUNNER_NAME}"
-        or argument.endswith(f"/tools/{_ZERO_SKIP_RUNNER_NAME}")
+        if argument == f"tools/core_release/{_ZERO_SKIP_RUNNER_NAME}"
+        or argument.endswith(f"/tools/core_release/{_ZERO_SKIP_RUNNER_NAME}")
     )
     if tuple(arguments[1:]) == _REPOSITORY_VERIFY_ARGUMENTS:
         pass
@@ -402,7 +404,7 @@ def _valid_zero_skip_command(
         != (
             "-I",
             "-B",
-            f"tools/{_ZERO_SKIP_RUNNER_NAME}",
+            f"tools/core_release/{_ZERO_SKIP_RUNNER_NAME}",
             "--expected-tests",
         )
     ):
@@ -470,7 +472,7 @@ def placeholder_values(
             None if diagnostic_directory is None else str(diagnostic_directory)
         ),
         "core_runtime": str(roles.core_runtime),
-        "release_tool": str(roles.core_runtime / "tools/release.py"),
+        "release_tool": str(roles.core_runtime / "tools/core_release/release.py"),
         "ollama_provider_repository": str(roles.ollama_provider),
         "openai_provider_repository": str(roles.openai_provider),
         "public_text_link_filter_repository": str(roles.public_text_link_filter),

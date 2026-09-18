@@ -79,7 +79,7 @@ def run_non_live_release_tests(
             )
             try:
                 run_command(
-                    (str(installed.python), "-B", "tools/test_tiers.py", *arguments),
+                    (str(installed.python), "-B", "tools/repository/test_tiers.py", *arguments),
                     cwd=REPOSITORY_ROOT,
                     environment=child_environment,
                     child_umask=_TEST_CHILD_UMASK,

@@ -40,7 +40,7 @@ from tests.support.plugins.lifecycle import (
     invoke_fixture,
     write_fixture_plugins,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _HARNESS_MODULE = "tests.support.agent_release_resilience.hard_crash"
 _OWNER_START_TIMEOUT_SECONDS = 45.0

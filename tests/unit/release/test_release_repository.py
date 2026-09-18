@@ -14,13 +14,75 @@ from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.execution import sanitized_environment
 from tools.release_gate_runner.materialization import materialize_pinned_checkout
 from tools.release_lock_creation import git_capture as lock_creation_git
+from tools.release_support import archives, external_tests, identity, inputs
 from tools.release_support import audit as release_audit
-from tools.release_support import external_tests, identity, inputs
 
 _GIT = "/usr/bin/git"
 
 
 class ExactReleaseRepositoryTests(unittest.TestCase):
+    def test_release_source_staging_is_a_package_only_whitelist(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "source"
+
+            archives.stage_release_source(destination)
+
+            migrations = tuple(
+                sorted(
+                    path.name
+                    for path in (destination / "branespace/data_layer/sqlite/migrations").glob(
+                        "*.sql"
+                    )
+                )
+            )
+            # Source staging includes the explicit current migration inventory;
+            # the old release profile's expected installed inventory stays separate.
+            expected_migrations = identity.EXPECTED_MIGRATIONS + (
+                "0024_agent_session_content_deletion_queue.sql",
+                "0025_conversation_artifact_output_profiles.sql",
+                "0026_durable_conversation_sequential_profile.sql",
+                "0027_conversation_sequential_authority_binding.sql",
+                "0028_agent_run_sequential_contextual_challenges.sql",
+                "0029_conversation_contextual_sequential_profile.sql",
+                "0030_contextual_sequential_delegations.sql",
+                "0031_conversation_web_presenter_binding.sql",
+                "0032_conversation_sequential_contract_profiles.sql",
+                "0033_agent_run_sequential_composition_presets_v2.sql",
+                "0034_conversation_native_tool_sequential_profiles.sql",
+                "0035_conversation_native_tool_sequential_profiles_v3.sql",
+                "0036_plugin_domain_record_current.sql",
+                "0037_conversation_native_tool_sequential_profiles_v4.sql",
+                "0038_conversation_contextual_artifact_custody_profile_v5.sql",
+                "0039_relevance_host_projection_coordination.sql",
+                "0040_relevance_query_operations.sql",
+                "0041_local_shell_browser_bindings.sql",
+                "0042_agent_run_sequential_composition_presets_v5.sql",
+                "0043_agent_tool_operation_approvals.sql",
+                "0044_agent_tool_invocation_lineage.sql",
+                "0045_agent_run_function_tool_composition_presets.sql",
+                "0046_function_tool_preset_execution_profile.sql",
+                "0047_function_tool_sequential_delegations.sql",
+                "0048_custom_remote_tool_sources.sql",
+                "0049_catalog_operation_lineage.sql",
+                "0050_function_tool_conversation_turn_profiles.sql",
+                "0051_function_tool_initial_challenge_profiles.sql",
+                "0052_external_authorization_registration_slots.sql",
+                "0053_derived_tool_operation_approvals.sql",
+                "0054_contextual_feedback.sql",
+                "0055_conversation_relevance_source.sql",
+                "0056_relation_adjacency_lookup.sql",
+                "0057_event_identity_lookups.sql",
+                "0058_optional_contextual_function_tool_presets.sql",
+                "0059_optional_contextual_function_tool_delegations.sql",
+                "0060_optional_contextual_function_tool_turns.sql",
+                "0061_optional_contextual_function_tool_challenges.sql",
+                "0062_operational_failures.sql",
+            )
+            self.assertEqual(migrations, expected_migrations)
+            self.assertTrue((destination / "branespace/release_identity/__init__.py").is_file())
+            self.assertFalse((destination / "tests").exists())
+            self.assertFalse(any(path.name == ".DS_Store" for path in destination.rglob("*")))
+
     def test_acceptance_audit_output_is_outside_every_source_repository(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -55,7 +117,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
 
     def test_audit_registry_input_mode_and_stability_contract(self) -> None:
         runtime_pin = "a" * 40
-        procedure_path = identity.REPOSITORY_ROOT / release_audit.ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+        procedure_path = identity.REPOSITORY_ROOT / release_audit.ACCEPTANCE_PROCEDURES_SOURCE_PATH
         procedure_bytes = procedure_path.read_bytes()
         lock = {
             "source_pins": {"core": {"commit": runtime_pin}},

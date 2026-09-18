@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.support.architecture.import_references import imported_module_names
 from tests.support.architecture.paths import PACKAGE_ROOT, PROJECT_ROOT
-from tools import provider_snapshot_provenance as provenance
+from tools.compatibility import provider_snapshot_provenance as provenance
 
 
 class ProviderSnapshotProvenanceArchitectureTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class ProviderSnapshotProvenanceArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_verifier_does_not_import_or_execute_provider_implementation(self) -> None:
-        tool_path = PROJECT_ROOT / "tools/provider_snapshot_provenance.py"
+        tool_path = PROJECT_ROOT / "tools/compatibility/provider_snapshot_provenance.py"
         imports = imported_module_names(tool_path)
         source = tool_path.read_text(encoding="utf-8")
 

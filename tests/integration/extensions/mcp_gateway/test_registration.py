@@ -28,7 +28,7 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.plugins.connection_type_catalog import connection_type_digest
 from tests.support.extensions.mcp_gateway import DIGEST, PLUGIN, load_gateway
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -126,7 +126,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             dict(facet.payload)
             | {
                 "connection_type_declaration_digest": connection_type_digest(
-                    next(item for item in manifest.connection_types if item.id == connection_type_id)
+                    next(
+                        item for item in manifest.connection_types if item.id == connection_type_id
+                    )
                 )
             }
         )

@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from tools import release
+from tools.core_release import release
 from tools.release_legal import (
     ComplianceSpec,
     ReleaseLegalError,

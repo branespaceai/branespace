@@ -12,18 +12,18 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tools import web_shell_artifact
-from tools._web_shell_artifact_legal import artifact_dist_tree_sha256
-from tools.web_shell_build_receipt import (
+from tools.web_shell.artifact import web_shell_artifact
+from tools.web_shell.artifact._web_shell_artifact_legal import artifact_dist_tree_sha256
+from tools.web_shell.artifact.web_shell_build_receipt import (
     COMMANDS,
     PACKAGE_JSON_PATH,
     PACKAGE_LOCK_PATH,
     tarball_inventory_sha256,
 )
-from tools.web_shell_build_receipt import (
+from tools.web_shell.artifact.web_shell_build_receipt import (
     canonical_json_bytes as canonical_receipt_json_bytes,
 )
-from tools.web_shell_legal import (
+from tools.web_shell.legal.web_shell_legal import (
     LegalBundleSpec,
     _fixture_project_legal_policy,
     build_legal_bundle,

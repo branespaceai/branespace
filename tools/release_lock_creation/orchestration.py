@@ -12,14 +12,14 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     CompatibilityLockError,
     canonical_json_bytes,
     load_compatibility_lock,
 )
+from tools.compatibility.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
 from tools.four_role_acceptance_support.base import FourRoleAcceptanceError
-from tools.provider_snapshot_provenance import verify_provider_snapshot_provenance
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.process import run_captured_process_text
 from tools.release_foundation.trusted_tools import sanitized_release_environment

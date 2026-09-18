@@ -6,9 +6,9 @@ import copy
 import json
 import unittest
 
-from tools import compatibility_lock as compatibility_tool
-from tools.compatibility_lock import (
-    ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
+from tools.compatibility import compatibility_lock as compatibility_tool
+from tools.compatibility.compatibility_lock import (
+    ACCEPTANCE_PROCEDURES_SOURCE_PATH,
     CompatibilityLockError,
     canonical_json_bytes,
     load_acceptance_procedures,
@@ -21,7 +21,7 @@ from tools.release_support.non_live import (
     INVENTORY_PHASE_TIMEOUT_SECONDS,
 )
 
-ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_BUNDLE_PATH
+ACCEPTANCE_PROCEDURES_PATH = compatibility_tool.REPOSITORY_ROOT / ACCEPTANCE_PROCEDURES_SOURCE_PATH
 DEPENDENCY_WHEELHOUSE_GATES = {
     "agentic_engine_test_suite",
     "artifact_install_smoke",
@@ -79,7 +79,7 @@ EXTERNAL_SUITE_TEMPLATES = {
     ),
     "memory_test_suite": "{installed_python} -I -B scripts/verify.py --installed-core",
     "plugin_boundaries": (
-        "{installed_python} -I -S -B tools/release.py "
+        "{installed_python} -I -S -B tools/core_release/release.py "
         "plugin-boundary-tests --runtime-pin {runtime_pin} "
         "--public-text-link-filter-repository "
         "{public_text_link_filter_repository} "
@@ -94,7 +94,7 @@ PROVIDER_SUITE_ROLES = {
 PROVIDER_SUITE_TEMPLATE = "{installed_python} -I -B scripts/verify.py --installed-core"
 ZERO_SKIP_CONTROL_TEMPLATES = {
     "cli_control_matrix": (
-        "{installed_python} -I -B tools/release_zero_skip_unittest.py "
+        "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
         "--expected-tests 15 "
         "tests.system.agents.runs.test_cli_sequential_agent_run_controls "
         "tests.system.agents.runs.test_cli_sequential_agent_run_approval "
@@ -104,7 +104,7 @@ ZERO_SKIP_CONTROL_TEMPLATES = {
         "tests.system.construction_flows.test_cli_exact_subject_construction"
     ),
     "http_control_matrix": (
-        "{installed_python} -I -B tools/release_zero_skip_unittest.py "
+        "{installed_python} -I -B tools/core_release/release_zero_skip_unittest.py "
         "--expected-tests 12 "
         "tests.system.agents.runs.test_sequential_http_live_inspection_runtime "
         "tests.integration.agents.runs.test_sequential_http_routes "
@@ -141,7 +141,7 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
     )
     test.assertEqual(
         procedures["core_non_live_test_suite"]["command_template"],
-        "{runtime_python} -I -S -B tools/release.py non-live-tests "
+        "{runtime_python} -I -S -B tools/core_release/release.py non-live-tests "
         "--runtime-pin {runtime_pin} "
         "--dependency-wheelhouse {dependency_wheelhouse} "
         "--artifact-dir {artifact_directory}",
@@ -158,16 +158,17 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
     qualified_templates = {
         gate_id: procedure["command_template"]
         for gate_id, procedure in procedures.items()
-        if "tools/release.py" in procedure["command_template"]
+        if "tools/core_release/release.py" in procedure["command_template"]
         or "{release_tool}" in procedure["command_template"]
-        or "tools/four_role_acceptance.py" in procedure["command_template"]
+        or "tools/four_role_acceptance_support/four_role_acceptance.py"
+        in procedure["command_template"]
     }
     test.assertEqual(len(qualified_templates), 19)
     for template in qualified_templates.values():
         test.assertIn(" -I -S -B ", template)
-        test.assertNotIn("{runtime_python} -B tools/release.py", template)
+        test.assertNotIn("{runtime_python} -B tools/core_release/release.py", template)
         test.assertNotIn(
-            "{installed_python} -B {core_runtime}/tools/four_role_acceptance.py",
+            "{installed_python} -B {core_runtime}/tools/four_role_acceptance_support/four_role_acceptance.py",
             template,
         )
     web_shell = procedures["web_shell_presenter_contract"]
@@ -201,7 +202,7 @@ def assert_acceptance_procedure_registry(test: unittest.TestCase) -> None:
         test.assertNotIn("openai", procedures[gate_id]["command_template"].lower())
     test.assertEqual(
         procedures["architecture_contracts"]["command_template"],
-        "{runtime_python} -B tools/architecture_guard.py --check",
+        "{runtime_python} -B tools/repository/architecture_guard.py --check",
     )
     for gate_id, expected_template in EXTERNAL_SUITE_TEMPLATES.items():
         test.assertEqual(

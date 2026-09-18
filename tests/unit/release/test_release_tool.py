@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, call, patch
 
-from tools import release
+from tools.core_release import release
 from tools.release_support import archives, build, identity, inputs, smoke
 from tools.release_support import bundle as release_bundle
 from tools.release_support import compatibility as qualified_compatibility
@@ -44,7 +44,10 @@ class ReleaseToolTests(unittest.TestCase):
                 "install-dependencies",
                 "install-server",
                 "create-lock",
-                *("run-gate", "web-shell-acceptance"),
+                "run-gate",
+                "web-shell-prepare-candidate",
+                "web-shell-prepare-accessibility-review",
+                "web-shell-acceptance",
                 "create-audit",
                 "verify-clean-pins",
                 "create-tag-receipt",
@@ -343,7 +346,7 @@ class ReleaseToolTests(unittest.TestCase):
 
     def test_documented_direct_script_invocation_loads_the_release_tool(self) -> None:
         completed = subprocess.run(
-            (sys.executable, "tools/release.py", "--help"),
+            (sys.executable, "tools/core_release/release.py", "--help"),
             cwd=identity.REPOSITORY_ROOT,
             capture_output=True,
             text=True,
@@ -541,7 +544,7 @@ class ReleaseToolTests(unittest.TestCase):
         closeout_entries = {
             "branespace/app/cli/main/__init__.py": ("100644", "blob", "2" * 40),
             "locks/compatibility-lock.json": ("100644", "blob", "3" * 40),
-            "docs/release/0.1.0rc1-acceptance-audit.json": (
+            "docs/release/qualification/0.1.0rc1-acceptance-audit.json": (
                 "100644",
                 "blob",
                 "4" * 40,
@@ -705,25 +708,6 @@ class ReleaseToolTests(unittest.TestCase):
 
             with self.assertRaisesRegex(release.ReleaseValidationError, "wheel URL"):
                 inputs.validate_lock(lock, expected_versions={"example": "1.0.0"})
-
-    def test_release_source_staging_is_a_package_only_whitelist(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            destination = Path(temporary) / "source"
-
-            archives.stage_release_source(destination)
-
-            migrations = tuple(
-                sorted(
-                    path.name
-                    for path in (destination / "branespace/data_layer/sqlite/migrations").glob(
-                        "*.sql"
-                    )
-                )
-            )
-            self.assertEqual(migrations, identity.EXPECTED_MIGRATIONS)
-            self.assertTrue((destination / "branespace/release_identity/__init__.py").is_file())
-            self.assertFalse((destination / "tests").exists())
-            self.assertFalse(any(path.name == ".DS_Store" for path in destination.rglob("*")))
 
     def test_reproducible_build_environment_overrides_caller_timestamp(self) -> None:
         with patch.dict(build.os.environ, {"SOURCE_DATE_EPOCH": "1"}):
@@ -949,8 +933,8 @@ class ReleaseToolTests(unittest.TestCase):
         )
 
         self.assertIn("timeout-minutes: 240", workflow)
-        self.assertIn("python tools/release.py regression", workflow)
-        self.assertNotIn("python tools/release.py all", workflow)
+        self.assertIn("python tools/core_release/release.py regression", workflow)
+        self.assertNotIn("python tools/core_release/release.py all", workflow)
         self.assertNotIn("actions/upload-artifact", workflow)
 
     def test_checksum_validation_detects_artifact_tampering(self) -> None:

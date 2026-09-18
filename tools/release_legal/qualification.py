@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import PurePosixPath
 
-from tools.compatibility_lock import validate_compatibility_lock_bytes
-from tools.compatibility_primitives import CompatibilityLockError
+from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
+from tools.compatibility.compatibility_primitives import CompatibilityLockError
 from tools.release_legal.model import (
     CapturedFile,
     CoreArtifact,

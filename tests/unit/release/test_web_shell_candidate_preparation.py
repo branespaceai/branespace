@@ -15,10 +15,10 @@ from tests.unit.release.test_web_shell_acceptance_artifact_workspace import (
 )
 from tests.unit.release.test_web_shell_browser import _coordinates
 from tests.unit.release.web_shell_fixtures import WebShellArtifactFixture
-from tools import web_shell_candidate_preparation as candidate_preparation
-from tools.web_shell_artifact import validate_artifact
-from tools.web_shell_build_receipt import validate_qualified_build_receipt_bytes
-from tools.web_shell_candidate_preparation import (
+from tools.web_shell.artifact.web_shell_artifact import validate_artifact
+from tools.web_shell.artifact.web_shell_build_receipt import validate_qualified_build_receipt_bytes
+from tools.web_shell.distribution import web_shell_candidate_preparation as candidate_preparation
+from tools.web_shell.distribution.web_shell_candidate_preparation import (
     ARTIFACT_FILENAME,
     RECEIPT_FILENAME,
     WebShellCandidateIdentity,
@@ -26,7 +26,7 @@ from tools.web_shell_candidate_preparation import (
     WebShellCandidatePreparationSpec,
     prepare_web_shell_candidate,
 )
-from tools.web_shell_legal_support import digest
+from tools.web_shell.legal.web_shell_legal_support import digest
 
 
 class WebShellCandidatePreparationTests(unittest.TestCase):
@@ -45,7 +45,9 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
     def test_unassigned_production_legal_identity_fails_before_offline_install(self) -> None:
         with (
             patch.object(candidate_preparation.web_shell_legal, "PROJECT_LICENSE_SHA256", None),
-            patch("tools.web_shell_candidate_preparation.install_locked_dependencies") as install,
+            patch(
+                "tools.web_shell.distribution.web_shell_candidate_preparation.install_locked_dependencies"
+            ) as install,
             self.assertRaisesRegex(
                 WebShellCandidatePreparationError,
                 "legal identity is unassigned",
@@ -82,7 +84,7 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                 )
 
     def test_authoritative_release_cli_accepts_only_preparation_authorities(self) -> None:
-        from tools import release
+        from tools.core_release import release
 
         with TemporaryDirectory() as raw:
             root = Path(raw).resolve()
@@ -197,7 +199,7 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                 patch.object(candidate_preparation.web_shell_legal, "PROJECT_LICENSE_SHA256", None),
                 patch.object(candidate_preparation.web_shell_legal, "PROJECT_NOTICE_SHA256", None),
                 patch(
-                    "tools.web_shell_candidate_preparation.install_locked_dependencies"
+                    "tools.web_shell.distribution.web_shell_candidate_preparation.install_locked_dependencies"
                 ) as install,
                 self.assertRaisesRegex(WebShellCandidatePreparationError, "output is unsafe"),
             ):

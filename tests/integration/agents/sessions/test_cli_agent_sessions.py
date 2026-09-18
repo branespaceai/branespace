@@ -35,7 +35,7 @@ from tests.integration.agents.sessions.test_agent_sessions import (
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.cli import LocalCliTestCase
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class CliDurableAgentSessionTests(LocalCliTestCase):

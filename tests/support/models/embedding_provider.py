@@ -8,7 +8,7 @@ from typing import Any
 
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_MANIFEST_PATH = PROJECT_ROOT / "plugins" / "core.models" / "plugin.json"
 

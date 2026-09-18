@@ -74,7 +74,7 @@ from tests.support.memory.profile_scoped_callers import (
     _recall_begin_arguments,
     _total_memory_provider_calls,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 _OTHER_REQUIREMENT_DIGEST = "sha256:" + ("d" * 64)
 _UNAVAILABLE = "Memory profile-scoped caller unavailable."

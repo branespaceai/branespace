@@ -23,7 +23,7 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
 )
 from tests.contract.tools.test_mcp_contracts import request
 from tests.support.extensions.contract_sidecars import install_and_activate
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN = "ai.branespace.provider.mcp"
 DIGEST = "sha256:" + "1" * 64

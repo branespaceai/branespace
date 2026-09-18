@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 from tools.web_shell_acceptance_phases.agentic_ui import AgenticUi
-from tools.web_shell_browser import WebDriverProtocolError
+from tools.web_shell_browser_support.web_shell_browser import WebDriverProtocolError
 
 ACTIVE = ".agentic-workspace:not([aria-hidden='true'])"
 STATE = f"{ACTIVE} .agentic-session-message--assistant .agentic-session-turn-state"

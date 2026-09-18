@@ -60,7 +60,7 @@ from tests.system.memory.acceptance.memory_gate_a_test_environment import (
     _read_sqlite_scalar,
     _sha256_label,
 )
-from tools.repository_paths import REPOSITORY_ROOT as _REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as _REPOSITORY_ROOT
 
 
 class MemoryGateAOwnDatabaseMembraneTests(unittest.TestCase):

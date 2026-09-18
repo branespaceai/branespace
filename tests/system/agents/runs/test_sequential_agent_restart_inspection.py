@@ -87,7 +87,7 @@ from tests.support.computer.execution_sqlite import (
 from tests.support.computer.execution_sqlite import (
     _uuid as _computer_uuid,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _TERMINAL_AT = "2026-08-01T12:20:00Z"
 _REVOKED_AT = "2026-08-01T12:19:00Z"

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final
 
 from tools.release_foundation.errors import ReleaseValidationError as ReleaseValidationError
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def load_source_version_literal() -> str:

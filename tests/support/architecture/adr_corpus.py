@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 ADR_DIRECTORY = PROJECT_ROOT / "docs" / "adr"
 ADR_LEGACY_MAP = ADR_DIRECTORY / "LEGACY-MAP.md"

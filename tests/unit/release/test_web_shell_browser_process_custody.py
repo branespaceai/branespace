@@ -13,8 +13,8 @@ from contextlib import suppress
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from tools import web_shell_browser as browser
 from tools.web_shell_browser_support import runtime, transport
+from tools.web_shell_browser_support import web_shell_browser as browser
 
 
 class _NoPollProcess:

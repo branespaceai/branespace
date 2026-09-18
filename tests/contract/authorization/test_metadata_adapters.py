@@ -18,7 +18,7 @@ from branespace.kernel.services.plugins.activation import manifest_contract_dige
 from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._values import value_digest
 from tests.contract.authorization.test_oauth_contracts import frozen
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN = "ai.branespace.integration.mcp"
 

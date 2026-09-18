@@ -43,7 +43,7 @@ from tests.integration.agents.runs.test_sequential_agent_run_composition_preset_
 )
 from tests.support.agents.sequential_runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolPresetCommandTests(unittest.TestCase):

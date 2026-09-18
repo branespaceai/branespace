@@ -6,7 +6,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from tools.architecture_guard import (
+from tools.repository.architecture_guard import (
     ArchitectureConfig,
     ArchitecturePolicyInputError,
     ExceptionEntry,
@@ -277,6 +277,71 @@ class ArchitectureGuardTests(unittest.TestCase):
             "packages/entrypoint/__main__.py",
             {finding.path for finding in report.errors},
         )
+
+    def test_reviewed_metadata_conventions_require_exact_directory_and_filename(self) -> None:
+        conventions = {
+            ".": "README.md",
+            ".github": "SECURITY.md",
+            "docs/adr": "README.md",
+            "docs/release": "0.1.0rc1-web-shell-integration-v2.md",
+            "shell/web": "vite.config.ts",
+        }
+        paths = []
+        for directory, filename in conventions.items():
+            parent = Path(directory)
+            paths.append(self.write_source((parent / filename).as_posix()))
+            paths.append(self.write_source((parent / "child/manifest.json").as_posix()))
+        reviewed = evaluate_architecture(
+            self.root, CONFIG, (), tuple(paths), today=date(2026, 9, 18)
+        )
+        self.assertFalse(reviewed.errors)
+
+        for directory in conventions:
+            paths.append(self.write_source((Path(directory) / "unreviewed.md").as_posix()))
+        paths.extend(
+            (
+                self.write_source("copy/shell/web/vite.config.ts"),
+                self.write_source("copy/shell/web/child/manifest.json"),
+                self.write_source(".github/child/SECURITY.md"),
+                self.write_source(".github/child/nested/manifest.json"),
+            )
+        )
+        rejected = evaluate_architecture(
+            self.root, CONFIG, (), tuple(paths), today=date(2026, 9, 18)
+        )
+        self.assertEqual(
+            {item.path for item in rejected.errors if item.rule == "directory_shape"},
+            {*conventions, "copy/shell/web", ".github/child"},
+        )
+
+    def test_reviewed_metadata_conventions_preserve_width_and_source_checks(self) -> None:
+        paths = [
+            self.write_source("shell/web/vite.config.ts", 1001),
+            self.write_source("shell/web/README.md"),
+        ]
+        paths.extend(
+            self.write_source(f"shell/web/child-{index}/manifest.json") for index in range(14)
+        )
+        report = evaluate_architecture(self.root, CONFIG, (), tuple(paths), today=date(2026, 9, 18))
+        self.assertEqual(
+            {(item.rule, item.path) for item in report.errors},
+            {
+                ("directory_entries", "shell/web"),
+                ("source_file_lines", "shell/web/vite.config.ts"),
+            },
+        )
+
+    def test_reviewed_metadata_conventions_apply_only_during_the_approved_window(self) -> None:
+        paths = (self.write_source("README.md"), self.write_source("src/manifest.json"))
+        for today, expected_rules in (
+            (date(2026, 9, 17), ["directory_shape"]),
+            (date(2026, 9, 18), []),
+            (date(2026, 10, 31), []),
+            (date(2026, 11, 1), ["directory_shape"]),
+        ):
+            with self.subTest(today=today):
+                report = evaluate_architecture(self.root, CONFIG, (), paths, today=today)
+                self.assertEqual([item.rule for item in report.errors], expected_rules)
 
     def test_new_arbitrary_source_path_is_discovered_without_a_catalog(self) -> None:
         path = self.write_source("future/surface/unknown/widget.tsx", 1001)

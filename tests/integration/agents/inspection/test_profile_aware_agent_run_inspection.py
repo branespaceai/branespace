@@ -65,7 +65,7 @@ from tests.support.plugins.lifecycle import initialized_home
 from tests.system.agents.runs.test_agent_run_inspection import (
     _invoke as _invoke_legacy,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class ProfileAwareAgentRunInspectionTests(unittest.TestCase):

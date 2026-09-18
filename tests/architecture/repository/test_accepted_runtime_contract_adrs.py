@@ -13,7 +13,7 @@ from tests.support.architecture.adr_corpus import (
     adr_status,
     markdown_section,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class ProjectMetadataTests(unittest.TestCase):

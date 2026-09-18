@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
 CONFORMANCE_PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "tests" / "fixtures" / "plugin_catalog"

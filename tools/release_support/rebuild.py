@@ -7,7 +7,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import canonical_json_bytes
+from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.publication import publish_directory_no_replace
 from tools.release_support.archives import (

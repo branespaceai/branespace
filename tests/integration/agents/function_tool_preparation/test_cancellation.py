@@ -19,7 +19,7 @@ from branespace.app.services.agent_sessions.runtime.function_tool_execution impo
 from branespace.kernel.domain.agents.session_turns import AgentSessionTurnState
 from tests.integration.agents.function_tool_preparation import test_coordinator as fixture
 from tests.support.extensions.mcp_gateway import reply
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolCancellationTests(unittest.TestCase):

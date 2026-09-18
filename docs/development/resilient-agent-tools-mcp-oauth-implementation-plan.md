@@ -8320,7 +8320,7 @@ During R&D use the smallest focused commands, for example:
 python -m unittest <focused.module> -v
 python -m ruff check <affected-paths>
 python -m ruff format --check <affected-paths>
-python tools/architecture_guard.py --check
+python tools/repository/architecture_guard.py --check
 npm --prefix shell/web run test:interaction -- <focused-test>
 npm --prefix shell/web run typecheck
 npm --prefix shell/web run build

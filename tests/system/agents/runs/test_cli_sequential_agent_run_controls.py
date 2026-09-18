@@ -76,7 +76,7 @@ from tests.system.agents.runs.test_cli_sequential_agent_run_runtime import (
     _public_unavailable_payload,
     _public_unavailable_result,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _NATIVE_TIMEOUT_SECONDS = 45.0
 _PRESENTER_HANDOFF_SECONDS = 0.2

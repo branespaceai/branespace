@@ -11,7 +11,7 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
 STEWARD_PLUGIN_ID = "ai.branespace.core.agent_runtime"

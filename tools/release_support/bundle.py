@@ -11,8 +11,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
+    ACCEPTANCE_AUDIT_SOURCE_PATH,
     ACCEPTANCE_PROCEDURES_BUNDLE_PATH,
     EXPECTED_CATALOG_PLUGIN_DIRECTORIES,
     CompatibilityLockError,
@@ -24,7 +25,7 @@ from tools.compatibility_lock import (
     load_compatibility_lock,
     validate_acceptance_evidence,
 )
-from tools.compatibility_lock import (
+from tools.compatibility.compatibility_lock import (
     verify_bundle as verify_closed_bundle,
 )
 from tools.four_role_acceptance_support.acceptance_lock import load_four_role_lock
@@ -90,29 +91,29 @@ CORE_CATALOG_PLUGINS = (
     ("core.spatial_semantics", "ai.branespace.core.spatial_semantics"),
 )
 BUNDLE_DOCUMENTS = {
-    "docs/release/0.1.0rc1-release-notes.md": (
+    "docs/release/runbooks/0.1.0rc1-release-notes.md": (
         "changelog",
         "docs/release/0.1.0rc1-release-notes.md",
     ),
     ".github/SECURITY.md": ("security_policy", ".github/SECURITY.md"),
-    "docs/release/0.1.0rc1-support-envelope.md": (
+    "docs/release/runbooks/0.1.0rc1-support-envelope.md": (
         "support_policy",
         "docs/release/0.1.0rc1-support-envelope.md",
     ),
     "docs/release/README.md": ("release_readme", "docs/release/README.md"),
-    "docs/release/0.1.0rc1-backup-restore-rollback.md": (
+    "docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md": (
         "backup_restore_rollback",
         "docs/release/0.1.0rc1-backup-restore-rollback.md",
     ),
-    "docs/release/0.1.0rc1-compatibility-lock-and-bundle.md": (
+    "docs/release/runbooks/0.1.0rc1-compatibility-lock-and-bundle.md": (
         "compatibility_lock_and_bundle",
         "docs/release/0.1.0rc1-compatibility-lock-and-bundle.md",
     ),
-    "docs/release/0.1.0rc1-installation-and-verification.md": (
+    "docs/release/runbooks/0.1.0rc1-installation-and-verification.md": (
         "installation_and_verification",
         "docs/release/0.1.0rc1-installation-and-verification.md",
     ),
-    "docs/release/0.1.0rc1-operator-recovery.md": (
+    "docs/release/runbooks/0.1.0rc1-operator-recovery.md": (
         "operator_recovery",
         "docs/release/0.1.0rc1-operator-recovery.md",
     ),
@@ -132,11 +133,11 @@ BUNDLE_DOCUMENTS = {
         "release_tag_receipt_schema",
         "docs/release/schemas/release-tag-receipt-v1.schema.json",
     ),
-    "docs/release/0.1.0rc1-acceptance-procedures.json": (
+    "docs/release/qualification/0.1.0rc1-acceptance-procedures.json": (
         "acceptance_procedure_registry",
         "docs/release/0.1.0rc1-acceptance-procedures.json",
     ),
-    "docs/release/0.1.0rc1-production-release-convergence.md": (
+    "docs/release/qualification/0.1.0rc1-production-release-convergence.md": (
         "subgoal4_release_plan",
         "docs/release/0.1.0rc1-production-release-convergence.md",
     ),
@@ -146,7 +147,7 @@ BUNDLE_DOCUMENTS = {
     ),
 }
 CLOSEOUT_DOCUMENT = (
-    ACCEPTANCE_AUDIT_BUNDLE_PATH,
+    ACCEPTANCE_AUDIT_SOURCE_PATH,
     ACCEPTANCE_AUDIT_BUNDLE_PATH,
 )
 CLOSEOUT_DIFF_ALLOWLIST = frozenset(

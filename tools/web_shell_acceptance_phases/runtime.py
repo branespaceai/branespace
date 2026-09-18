@@ -20,7 +20,7 @@ from tools.plugin_source_release.model import (
     PluginSourceReleaseError,
     PluginSourceRepository,
 )
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import runtime_launcher as _launcher
 from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
 from tools.web_shell_acceptance_phases.runtime_launcher import TrustedLaunch

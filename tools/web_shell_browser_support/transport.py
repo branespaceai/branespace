@@ -163,7 +163,7 @@ def _run_http_exchange(
                     "-I",
                     "-S",
                     "-B",
-                    str(Path(__file__).resolve().parents[1] / "web_shell_browser.py"),
+                    str(Path(__file__).resolve().parent / "web_shell_browser.py"),
                     "--http-worker",
                     str(os.getpid()),
                     str(port),

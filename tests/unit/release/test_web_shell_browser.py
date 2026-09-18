@@ -18,9 +18,9 @@ from email.message import Message
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tools import web_shell_browser as browser
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell_browser_support import protocol, runtime
+from tools.web_shell_browser_support import web_shell_browser as browser
 
 
 def _coordinates(**changes: object) -> browser.SafariRuntimeCoordinates:

@@ -3,8 +3,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from tools.architecture_guard import git_owned_paths
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.architecture_guard import git_owned_paths
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 

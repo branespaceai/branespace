@@ -14,7 +14,10 @@ def __getattr__(name: str) -> tuple[tuple[str, PhaseImplementation], ...]:
 
     if name != "PHASE_IMPLEMENTATIONS":
         raise AttributeError(name)
-    from tools.web_shell_acceptance_contract import ROW_IDS, WebShellAcceptanceError
+    from tools.web_shell.acceptance.web_shell_acceptance_contract import (
+        ROW_IDS,
+        WebShellAcceptanceError,
+    )
     from tools.web_shell_acceptance_phases.accessibility import run as accessibility_run
     from tools.web_shell_acceptance_phases.artifact_custody import run as artifact_custody_run
     from tools.web_shell_acceptance_phases.compatibility_closeout import (

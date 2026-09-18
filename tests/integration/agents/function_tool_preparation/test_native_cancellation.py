@@ -20,7 +20,7 @@ from tests.integration.agents.function_tool_approval import test_remote_worker a
 from tests.integration.agents.function_tool_preparation import test_coordinator as coordinator
 from tests.integration.agents.function_tool_preparation import test_profile_preparation as profile
 from tests.integration.agents.function_tool_preparation.test_native_coordinator import HANDLER
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolNativeCancellationTests(unittest.TestCase):

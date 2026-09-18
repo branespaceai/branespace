@@ -34,7 +34,7 @@ from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_ROOT = PROJECT_ROOT / "plugins"
 

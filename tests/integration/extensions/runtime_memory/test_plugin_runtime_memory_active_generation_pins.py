@@ -51,7 +51,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_ID = "ai.branespace.fixture.memory_pin_provider"
 OBSERVE_PROVIDER_ID = "ai.branespace.fixture.memory_pin_provider.observe"

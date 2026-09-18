@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
-from tools.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 MEMORY_PLUGIN_ID = "ai.branespace.fixture.memory"
 MEMORY_REVECTORIZE_CONTRACT_DIGEST = (

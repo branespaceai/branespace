@@ -49,7 +49,7 @@ from tests.integration.agents.function_tool_preparation import test_profile_prep
 from tests.integration.agents.function_tools import test_tool_options as options_fixture
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolRuntimeObservationTests(unittest.TestCase):

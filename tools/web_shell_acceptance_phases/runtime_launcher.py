@@ -15,7 +15,7 @@ from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from tools.release_foundation import _process_custody as _custody
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 LAUNCH_TIMEOUT_SECONDS = 45.0
 PROCESS_CLEANUP_SECONDS = 8.0

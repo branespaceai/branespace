@@ -54,7 +54,7 @@ from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
 from tests.unit.connections.test_oauth_metadata_http import response as http_response
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class OAuthMetadataProviderTests(unittest.TestCase):

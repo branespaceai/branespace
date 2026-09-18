@@ -8,7 +8,7 @@ procedure. The governing ownership and trust decisions are ADR-130 and ADR-129.
 Before restarting the local stack, run this from any directory:
 
 ```sh
-bash /path/to/branespace/tools/stop-dev-services.sh
+bash /path/to/branespace/tools/development/stop-dev-services.sh
 ```
 
 The script identifies Core, Web Shell, Vite and local Worker services in this

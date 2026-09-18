@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import call, patch
 
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 from tools.web_shell_acceptance_phases import runtime_processes
 
 

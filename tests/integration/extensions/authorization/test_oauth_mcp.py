@@ -36,7 +36,7 @@ from tests.support.extensions.mcp_gateway import (
     save_client_selection,
     tool,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class OAuthMcpCatalogTests(unittest.TestCase):

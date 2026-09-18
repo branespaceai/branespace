@@ -43,7 +43,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.integration.agents.function_tool_preparation import test_initial_authority as fixture
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class FunctionToolTurnBindingTests(unittest.TestCase):

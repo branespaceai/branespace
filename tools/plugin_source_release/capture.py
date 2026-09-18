@@ -19,7 +19,7 @@ from branespace.kernel.domain.extensions.runtime_artifacts import (
     derive_runtime_artifact_revision,
 )
 from branespace.kernel.services.plugins.activation import manifest_contract_digest
-from tools.compatibility_lock import EXPECTED_CATALOG_PLUGIN_DIRECTORIES
+from tools.compatibility.compatibility_lock import EXPECTED_CATALOG_PLUGIN_DIRECTORIES
 from tools.plugin_source_release.model import (
     CATALOG_TREE_DIGEST_PROTOCOL,
     ROLE_CONTRACTS,

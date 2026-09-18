@@ -23,7 +23,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.services.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def _item(*, ordinal: int, text: str = "retained memory") -> dict[str, object]:

@@ -53,7 +53,7 @@ from tests.system.agents.runs.dynamic_agent_callback_restart_rows import (
 from tests.system.agents.runs.dynamic_agent_proof_readback import (
     DynamicAgentProofInvocationResult,
 )
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def inspect_database(

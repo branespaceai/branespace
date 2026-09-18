@@ -17,13 +17,13 @@ from tests.unit.release.test_direct_gate_runner import (
     _patched_runner,
     _RunnerFixture,
 )
-from tools.compatibility_lock import canonical_json_bytes
+from tools.compatibility.compatibility_lock import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_gate_runner.coordinates import InputSnapshot, digest
 from tools.release_gate_runner.publication import pending_name_for, target_name_for
 from tools.release_support import external_tests
 from tools.release_support.gates import run_direct_acceptance_gate
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 GATE_ID = "cli_sigint"
 
@@ -225,7 +225,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                     "-I",
                     "-S",
                     "-B",
-                    "tools/release.py",
+                    "tools/core_release/release.py",
                     "plugin-boundary-tests",
                     "--runtime-pin",
                     PIN,
@@ -485,7 +485,7 @@ class InstalledCoreDirectGateTests(unittest.TestCase):
                     "-I",
                     "-S",
                     "-B",
-                    str(REPOSITORY_ROOT.resolve(strict=True) / "tools/release.py"),
+                    str(REPOSITORY_ROOT.resolve(strict=True) / "tools/core_release/release.py"),
                     "agentic-engine-tests",
                     "--runtime-pin",
                     PIN,
@@ -735,7 +735,7 @@ def _plugin_boundary_fixture(root: Path) -> _RunnerFixture:
     fixture = _RunnerFixture(root, gate_id="plugin_boundaries")
     procedures = copy.deepcopy(fixture.snapshot.procedures)
     procedures["procedures"]["plugin_boundaries"]["command_template"] = (
-        "{installed_python} -I -S -B tools/release.py plugin-boundary-tests "
+        "{installed_python} -I -S -B tools/core_release/release.py plugin-boundary-tests "
         "--runtime-pin {runtime_pin} "
         "--public-text-link-filter-repository {public_text_link_filter_repository} "
         "--spatial-local-lexical-repository {spatial_local_lexical_repository}"

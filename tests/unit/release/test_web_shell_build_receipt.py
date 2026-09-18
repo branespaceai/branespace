@@ -4,7 +4,7 @@ import base64
 import copy
 import unittest
 
-from tools.web_shell_build_receipt import (
+from tools.web_shell.artifact.web_shell_build_receipt import (
     COMMANDS,
     QualifiedBuildReceiptError,
     canonical_json_bytes,

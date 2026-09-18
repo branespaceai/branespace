@@ -20,7 +20,7 @@ from unittest.mock import patch
 from branespace.app.services.computer_executions.trusted_presenter_rendering import (
     render_trusted_presenter_field,
 )
-from tools.compatibility_lock import EXPECTED_FIXED_SIDECAR_CONTRACTS, canonical_json_bytes
+from tools.compatibility import compatibility_lock
 from tools.four_role_acceptance_support import cli as live_cli
 from tools.four_role_acceptance_support.base import (
     COMPUTER_PROVIDER_ID,
@@ -95,7 +95,7 @@ def lock_fixture() -> dict[str, object]:
         plugin = plugins[plugin_role]
         contract_digest = digest(f"{capability}-contract".encode())
         fallback = f"steward.{capability}", f"{capability}.v1", contract_digest
-        contract = EXPECTED_FIXED_SIDECAR_CONTRACTS.get(role, fallback)
+        contract = compatibility_lock.EXPECTED_FIXED_SIDECAR_CONTRACTS.get(role, fallback)
         sidecars[role] = {
             "provider_id": provider_id,
             "provider_plugin_id": plugin["plugin_id"],
@@ -298,7 +298,7 @@ def _cli_resource_transcript(
         b"\r\n".join(
             (
                 b"Available computer resources:",
-                canonical_json_bytes(projection),
+                compatibility_lock.canonical_json_bytes(projection),
                 b"Type exactly: select <resource_reference>",
             )
         )

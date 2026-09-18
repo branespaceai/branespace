@@ -307,7 +307,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "source_file_lines"
 path = "tests/unit/release/test_release_tool.py"
-ceiling = 1045
+ceiling = 1029
 owner = "ADR-140"
 reason = "Keep the release CLI coordinate-propagation proof together while carrying the independently pinned Ollama, non-live OpenAI, public-text-filter, and spatial lexical provider sources through every release command."
 review_by = 2026-10-31

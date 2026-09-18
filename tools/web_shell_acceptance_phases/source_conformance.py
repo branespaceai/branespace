@@ -10,16 +10,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from tools.compatibility_primitives import canonical_json_bytes
+from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_process_no_output
 from tools.release_foundation.repository import verify_exact_pinned_worktree
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
-from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
-from tools.web_shell_legal_support import (
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.legal.web_shell_legal_support import (
     LegalInputError,
     canonical_existing_path,
 )
+from tools.web_shell_acceptance_phases.contracts import AcceptanceContext
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 _WEB_SOURCE = Path("shell/web")

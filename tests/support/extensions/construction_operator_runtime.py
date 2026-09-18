@@ -16,7 +16,7 @@ from branespace.app.services.plugin_runtime import (
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
-from tools.repository_paths import REPOSITORY_ROOT
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 FIXTURE_SOURCE_ROOT = REPOSITORY_ROOT / "tests" / "fixtures" / "construction_operator_catalog"
 

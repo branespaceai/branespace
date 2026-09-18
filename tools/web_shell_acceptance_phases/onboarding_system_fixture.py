@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
 
-from tools.web_shell_acceptance_contract import WebShellAcceptanceError
+from tools.web_shell.acceptance.web_shell_acceptance_contract import WebShellAcceptanceError
 
 _DISCOVERY_PATH = "/.well-known/branespace-registry.json"
 _CATALOG_PATH = "/api/registry/v1/plugins"
