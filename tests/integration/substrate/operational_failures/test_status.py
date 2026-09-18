@@ -35,7 +35,11 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OperationalStatusUnavailable,
     RecoveryAction,
 )
-from tests.integration.operational.test_http_operational import AUTHORIZATION, STATUS, _client
+from tests.integration.substrate.operational.test_http_operational import (
+    AUTHORIZATION,
+    STATUS,
+    _client,
+)
 
 
 class OperationalStatusTests(unittest.TestCase):

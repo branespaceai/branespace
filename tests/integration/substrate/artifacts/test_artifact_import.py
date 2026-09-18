@@ -20,7 +20,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.substrate.objects import ObjectId
 from tests.support.plugins.lifecycle import initialized_home
 
-PLUGIN_SOURCE_ROOT = Path(__file__).parents[3] / "plugins"
+PLUGIN_SOURCE_ROOT = Path(__file__).parents[4] / "plugins"
 
 
 class ArtifactImportTests(unittest.TestCase):

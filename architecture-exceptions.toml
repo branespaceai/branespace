@@ -656,11 +656,3 @@ ceiling = 1023
 owner = "ADR-167"
 reason = "Owner approved the existing server composition root plus the bounded operational endpoint wiring on 2026-09-18. Concrete operational behavior remains in dedicated feature/service modules; the global source limit is unchanged."
 review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/integration"
-ceiling = 18
-owner = "ADR-167"
-reason = "Owner approved the two bounded ADR-167 operational HTTP and recovery integration test packages on 2026-09-18. This preserves independent real-consumer tests without changing global package limits."
-review_by = 2026-10-31

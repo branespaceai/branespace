@@ -1,6 +1,6 @@
 schema_version = 2
 test_count = 9998
-test_id_sha256 = "d2fe20df7faba82ca73d3fedef958894d71653a91c93686c2095899f624022d6"
+test_id_sha256 = "a094466cf07ce42f1d5f142acce6460e050b06797ed3a9f0894fef6789c8e4ea"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -21,7 +21,7 @@ test_id_sha256 = "909219bd62956b5e946f0f8b895742cbad0c6503d234fd09bec0b724a0c5af
 
 [lanes.integration]
 test_count = 5612
-test_id_sha256 = "eba6338a7725e52b336310eaead792914149d235d6108b2937f3563ed9144557"
+test_id_sha256 = "02732edb6f036a4484fd6f503b465f4b1f98102f2068250c35ab0fa5d10c238b"
 
 [lanes.system]
 test_count = 760
@@ -29,7 +29,7 @@ test_id_sha256 = "7daddd0d4e0330863bf137870cf451329141608b133a87423326ed94f2d1a8
 
 [lanes.extended]
 test_count = 6372
-test_id_sha256 = "cc698c2d9dadb32081019cc36710c6b25e1d6acac1fd8efccd94bfea670d5337"
+test_id_sha256 = "f43b89cab23bad5960ae9b90b76d444ce65bc371a510e134dc991c687b98d260"
 
 [lanes.live]
 test_count = 1
@@ -404,8 +404,6 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.sessions.test_http_agent_sessions" = "integration"
 "tests.integration.agents.sessions.test_http_sequential_presenter_preflight" = "integration"
 "tests.integration.agents.sessions.test_nonterminal_profile_revision_fence" = "integration"
-"tests.integration.artifacts.test_artifact_import" = "integration"
-"tests.integration.artifacts.test_http_artifact_import" = "integration"
 "tests.integration.capabilities.bindings.test_capability_admission_inspection" = "integration"
 "tests.integration.capabilities.bindings.test_capability_binding_inspection" = "integration"
 "tests.integration.capabilities.catalog.test_http_capabilities" = "integration"
@@ -539,6 +537,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.mcp_gateway.transport.test_bearer_custody" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_gateway" = "integration"
 "tests.integration.extensions.mcp_gateway.transport.test_transport" = "integration"
+"tests.integration.extensions.plugin_views.test_http_plugin_views" = "integration"
+"tests.integration.extensions.plugin_views.test_plugin_view_catalog" = "integration"
 "tests.integration.extensions.registry.test_http_plugin_registry_sources" = "integration"
 "tests.integration.extensions.registry_sources.test_cli_plugin_registries" = "integration"
 "tests.integration.extensions.registry_sources.test_plugin_registry_source_server_composition" = "integration"
@@ -721,13 +721,6 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.onboarding.test_http_onboarding" = "integration"
 "tests.integration.onboarding.test_onboarding_status" = "integration"
 "tests.integration.onboarding.test_sequential_preset_startup_reconciliation" = "integration"
-"tests.integration.operational.test_http_operational" = "integration"
-"tests.integration.operational_failures.test_relevance" = "integration"
-"tests.integration.operational_failures.test_status" = "integration"
-"tests.integration.operational_failures.test_tool_restart" = "integration"
-"tests.integration.operational_failures.test_tool_uncertainty" = "integration"
-"tests.integration.plugin_views.test_http_plugin_views" = "integration"
-"tests.integration.plugin_views.test_plugin_view_catalog" = "integration"
 "tests.integration.relevance.context.test_feedback" = "integration"
 "tests.integration.relevance.context.test_message_source" = "integration"
 "tests.integration.relevance.context.test_message_workflow" = "integration"
@@ -754,6 +747,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.spatial.test_spatial_semantic_neighborhood_adversarial" = "integration"
 "tests.integration.spatial.test_spatial_semantic_record_neighborhood_pages" = "integration"
 "tests.integration.spatial.test_spatial_semantic_record_neighborhoods" = "integration"
+"tests.integration.substrate.artifacts.test_artifact_import" = "integration"
+"tests.integration.substrate.artifacts.test_http_artifact_import" = "integration"
 "tests.integration.substrate.branes.test_brane_sqlite_reads" = "integration"
 "tests.integration.substrate.branes.test_branes_sqlite" = "integration"
 "tests.integration.substrate.branes.test_http_branes" = "integration"
@@ -780,6 +775,11 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.substrate.local_access.test_home_paths" = "integration"
 "tests.integration.substrate.objects.test_http_objects" = "integration"
 "tests.integration.substrate.objects.test_object_store" = "integration"
+"tests.integration.substrate.operational.test_http_operational" = "integration"
+"tests.integration.substrate.operational_failures.test_relevance" = "integration"
+"tests.integration.substrate.operational_failures.test_status" = "integration"
+"tests.integration.substrate.operational_failures.test_tool_restart" = "integration"
+"tests.integration.substrate.operational_failures.test_tool_uncertainty" = "integration"
 "tests.integration.substrate.persistence.test_json_codec" = "integration"
 "tests.integration.substrate.persistence.test_sqlite_unit_of_work" = "integration"
 "tests.integration.substrate.relations.test_http_relations" = "integration"
