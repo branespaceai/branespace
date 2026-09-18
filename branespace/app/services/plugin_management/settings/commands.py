@@ -67,7 +67,9 @@ from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
 )
-from branespace.kernel.ports.plugin_settings import PluginSettingsSchemaActivationResolver
+from branespace.kernel.ports.extensions.plugin_settings import (
+    PluginSettingsSchemaActivationResolver,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsPersistenceError,

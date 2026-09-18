@@ -45,16 +45,16 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.sequential_computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
     SequentialRunComputerExecutionStore,
 )
-from branespace.kernel.ports.sequential_computer_operation_approvals import (
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalStore,
 )
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationStore,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     TransactionScope,
 )

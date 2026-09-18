@@ -61,7 +61,7 @@ from branespace.kernel.domain.models.model_inference_tools import (
     ModelMalformedProposal,
     ModelToolProposal,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _UNCERTAIN = (
     ToolInvocationOutcomeUnknown,

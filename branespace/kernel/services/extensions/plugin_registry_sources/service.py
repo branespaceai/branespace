@@ -20,13 +20,13 @@ from branespace.kernel.domain.extensions.registry_sources import (
     validate_plugin_registry_timestamp,
 )
 from branespace.kernel.domain.substrate.events import validate_optional_actor_id
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.plugin_registry_sources import (
+from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceStore,
     PluginRegistrySourceStoreRevisionConflict,
     PluginRegistrySourceStoreUniquenessConflict,
 )
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 class PluginRegistrySourceError(RuntimeError):

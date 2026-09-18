@@ -30,15 +30,15 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     ComputerExecutionLimits,
     revalidate_computer_execution_request_against_limits,
 )
-from branespace.kernel.ports.sequential_computer_operation_approvals import (
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalActiveError,
     SequentialComputerOperationApprovalCompareAndSetError,
     SequentialComputerOperationApprovalStore,
 )
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationStore,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,

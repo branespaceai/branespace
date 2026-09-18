@@ -45,7 +45,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
     MODEL_INFER_PROVIDER_CLASSES,
 )
-from branespace.kernel.ports.memory_revectorizations import (
+from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
 from branespace.kernel.services.capabilities.registry import (

@@ -37,7 +37,7 @@ from branespace.kernel.domain.agents.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_approval.inspection import (
     test_turn_inspection as turn_fixture,
 )

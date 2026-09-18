@@ -27,7 +27,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_REVALIDATION_UNAVAILABLE_REASON,
     MEMORY_RECALL_REVEAL_DENIED_REASON,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.memory.operations.recall_invocation import (
     _build_fixture,
     _memory_events,

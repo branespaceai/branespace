@@ -27,7 +27,7 @@ from branespace.kernel.domain.substrate.connections import (
     parse_connection_created_payload,
     parse_connection_updated_payload,
 )
-from branespace.kernel.ports.transactions import TransactionRollbackOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 
 
 class RemoteClientSelectionPersistenceError(RuntimeError):

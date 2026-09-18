@@ -55,13 +55,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/services/plugin_management/contract_inspection/queries.py",
             PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "connection_type_catalog.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "contract_catalog.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "metadata_facet_schema_catalog.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "source_catalog.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activation_preflight.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "connection_type_catalog.py",
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "contract_catalog.py",
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "lifecycle.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "metadata_facet_schema_catalog.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "settings_schema_catalog.py",
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "source_catalog.py",
         )
         forbidden_symbols = (
             "ActiveCapabilityRegistry",

@@ -24,7 +24,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRefValidationError,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretNotFound, SecretVault, SecretVaultError
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )

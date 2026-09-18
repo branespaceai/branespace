@@ -25,7 +25,7 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingResponse
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .contracts import (
     _CONTEXT_OUTCOME_UNKNOWN_REASON as _CONTEXT_OUTCOME_UNKNOWN_REASON,

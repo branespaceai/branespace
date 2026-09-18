@@ -12,7 +12,7 @@ from branespace.kernel.domain.agents.sequential_response_construction_challenge_
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES = 256
 

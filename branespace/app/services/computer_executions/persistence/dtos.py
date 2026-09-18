@@ -31,7 +31,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
 )
 

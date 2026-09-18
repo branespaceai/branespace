@@ -20,7 +20,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     validate_relevance_host_projection_lifecycle_state,
     validate_relevance_host_projection_readiness_state,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 @dataclass(frozen=True, slots=True, repr=False)

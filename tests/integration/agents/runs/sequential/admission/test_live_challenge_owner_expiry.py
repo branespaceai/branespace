@@ -50,7 +50,7 @@ from branespace.kernel.domain.computer.executions.supervision_plans import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerSupervisedChallengeState,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 from tests.integration.agents.runs.sequential.admission.test_initial_live_custody import (

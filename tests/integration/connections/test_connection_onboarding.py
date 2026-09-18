@@ -48,7 +48,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretBackendUnavailable
+from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)

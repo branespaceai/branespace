@@ -13,9 +13,9 @@ from branespace.kernel.domain.substrate.settings import (
     require_non_empty,
     validate_setting_value,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.settings import SettingsStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.settings import SettingsStore
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 class SettingsService:

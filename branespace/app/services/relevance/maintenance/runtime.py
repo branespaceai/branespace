@@ -17,8 +17,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionLifecycleState,
 )
-from branespace.kernel.ports.relevance_projections import RelevanceHostProjectionCoordinationRecord
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
+)
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..sources.canonical import canonical_source_corpus_revision
 from .contracts import (

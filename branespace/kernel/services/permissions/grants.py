@@ -12,9 +12,9 @@ from branespace.kernel.domain.governance.permissions import (
     RiskClass,
     require_non_empty,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.permissions import PermissionGrantStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.governance.permissions import PermissionGrantStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 @dataclass(frozen=True)

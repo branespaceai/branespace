@@ -59,7 +59,7 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,

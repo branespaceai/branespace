@@ -48,7 +48,7 @@ from branespace.kernel.domain.agents.session_turns import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 class FunctionToolTurnContextUnavailable(RuntimeError):

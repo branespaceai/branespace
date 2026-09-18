@@ -8,12 +8,12 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     ValidatedPluginSettingsDocument,
     validate_plugin_settings_revision,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.plugin_settings import (
+from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaCurrentReader,
     PluginSettingsStore,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
 )

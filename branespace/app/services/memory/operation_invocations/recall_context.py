@@ -48,7 +48,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.memory.memory_operations import MemoryRecallResponse
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()
 

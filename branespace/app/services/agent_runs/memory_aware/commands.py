@@ -60,7 +60,7 @@ from branespace.kernel.domain.memory.memory_operation_authority import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 
 @dataclass(frozen=True, repr=False, slots=True)

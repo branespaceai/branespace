@@ -52,7 +52,7 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionRequest,
     RiskClass,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,

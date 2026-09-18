@@ -44,7 +44,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
     MODEL_PROVIDER_FAILED_REASON,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,

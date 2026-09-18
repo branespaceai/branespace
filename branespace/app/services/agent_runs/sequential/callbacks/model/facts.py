@@ -69,7 +69,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )

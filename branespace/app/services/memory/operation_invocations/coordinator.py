@@ -37,7 +37,7 @@ from branespace.app.services.memory.operation_invocations.fanout_validation impo
     _recall_result,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()
 

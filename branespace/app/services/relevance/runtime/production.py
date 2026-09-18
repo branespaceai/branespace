@@ -79,10 +79,10 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionRankingDescriptor,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,

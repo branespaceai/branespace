@@ -20,7 +20,7 @@ from branespace.kernel.domain.substrate.feedback import (
     FeedbackCommand,
     FeedbackReference,
 )
-from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.feedback import FeedbackConflict, FeedbackService
 
 

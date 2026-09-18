@@ -69,8 +69,8 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_STARTED_OUTCOME_UNKNOWN_REASON,
     MODEL_EMBEDDING_TERMINAL_OUTCOME_UNKNOWN_REASON,
 )
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 
 from . import invocation_events as embedding_invocation_events

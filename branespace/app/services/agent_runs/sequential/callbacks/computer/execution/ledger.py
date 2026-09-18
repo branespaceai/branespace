@@ -7,7 +7,7 @@ from typing import Any
 
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class SequentialComputerFactLedgerAdapter:

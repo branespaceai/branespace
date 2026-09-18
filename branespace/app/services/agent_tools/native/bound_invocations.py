@@ -91,7 +91,7 @@ from branespace.kernel.domain.tools.web_search import (
 from branespace.kernel.domain.tools.web_search_authority import (
     WebSearchAuthorityScope,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

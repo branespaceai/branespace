@@ -73,7 +73,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .delegation_runtime import (
     CompositeModelDelegationController,

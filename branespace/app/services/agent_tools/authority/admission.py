@@ -74,7 +74,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )

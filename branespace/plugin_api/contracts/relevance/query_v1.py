@@ -45,7 +45,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     validate_relevance_query_response_for_request,
     validate_relevance_query_response_payload,
 )
-from branespace.kernel.ports.relevance_sources import RelevanceQuerySourceReader
+from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
 
 __all__ = (
     "RelevanceQuerySourceReader",

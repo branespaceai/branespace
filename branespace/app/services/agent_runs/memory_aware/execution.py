@@ -50,7 +50,7 @@ from branespace.kernel.domain.agents.memory_aware_authority import (
 from branespace.kernel.domain.agents.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import agent_run_terminal_readback_matches
 
 __all__: tuple[str, ...] = ()

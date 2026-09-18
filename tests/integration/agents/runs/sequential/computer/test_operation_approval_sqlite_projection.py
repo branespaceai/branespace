@@ -42,7 +42,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     ComputerExecutionRequest,
 )
-from branespace.kernel.ports.sequential_computer_operation_approvals import (
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalActiveError,
     SequentialComputerOperationApprovalCompareAndSetError,
     SequentialComputerOperationApprovalPersistenceError,

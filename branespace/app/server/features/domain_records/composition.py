@@ -53,7 +53,7 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_document,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.surfaces.http.features.domain_records.contracts import (
     DomainRecordActionInspectionProjection,
     DomainRecordActionInspectionRecordProjection,

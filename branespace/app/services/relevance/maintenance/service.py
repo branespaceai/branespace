@@ -29,11 +29,11 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RelevanceHostProjectionMaintenanceAuthorityScope,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
     RelevanceHostProjectionCoordinationStore,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..sources.canonical import canonical_source_changes
 from .authorization import (

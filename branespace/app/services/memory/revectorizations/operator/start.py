@@ -94,7 +94,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService

@@ -84,8 +84,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_contextual import (
     ContextualModelInferenceRequest,
 )
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

@@ -62,7 +62,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretRefValidationError,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import LocalHttpSecretCommandResult
 

@@ -51,7 +51,10 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 DOMAIN_RECORD_CREATE_COMMAND = "domain.record.create"

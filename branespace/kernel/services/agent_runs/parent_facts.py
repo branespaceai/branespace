@@ -41,7 +41,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RuntimeValidationError,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.runtime import RuntimeStore
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.services.agent_runs.fact_contracts import (
     AgentRunEventReader,
     _AgentRunFactReadUnavailable,

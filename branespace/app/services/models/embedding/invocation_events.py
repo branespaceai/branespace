@@ -41,7 +41,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     model_embedding_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__ = (
     "MODEL_EMBEDDING_AUTHORITY_DENIED_REASON",

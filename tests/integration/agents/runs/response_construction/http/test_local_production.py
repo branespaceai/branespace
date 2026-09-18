@@ -78,7 +78,7 @@ from branespace.kernel.domain.agents.sequential_response_construction_command_re
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.agents.runs.response_construction.http.test_approval_source import (
     _arranged_http_source,
     _later,

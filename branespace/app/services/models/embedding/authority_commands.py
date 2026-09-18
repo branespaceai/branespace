@@ -41,7 +41,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
     ModelEmbeddingAuthorityValidationError,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

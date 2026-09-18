@@ -40,7 +40,7 @@ from branespace.data_layer.sqlite.authorizations.resource_use import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.ports.transactions import TransactionError, TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,
 )

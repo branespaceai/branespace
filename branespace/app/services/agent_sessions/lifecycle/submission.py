@@ -98,7 +98,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 def submit_function_tool_cli_turn(

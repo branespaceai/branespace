@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.kernel.ports.secrets import SecretNotFound
+from branespace.kernel.ports.substrate.secrets import SecretNotFound
 
 
 class RecordingReadWriteVault:

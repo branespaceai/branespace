@@ -25,11 +25,14 @@ from branespace.kernel.domain.substrate.operational_failures import (
     revision,
     validate_evidence,
 )
-from branespace.kernel.ports.branes import BraneStore
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.relations import RelationStore
-from branespace.kernel.ports.status import OperationalFailureStore
-from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
+from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.status import OperationalFailureStore
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 @dataclass

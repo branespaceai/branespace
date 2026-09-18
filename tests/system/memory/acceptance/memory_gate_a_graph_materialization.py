@@ -30,7 +30,7 @@ from branespace.kernel.domain.substrate.branes import (
     relation_participants_payload,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )

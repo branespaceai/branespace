@@ -25,7 +25,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretNotFound, SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretNotFound, SecretVaultError
 from tests.support.connections.fixtures import (
     OPENAI_CONNECTION_TYPE_ID,
     OPENAI_PLUGIN_ID,

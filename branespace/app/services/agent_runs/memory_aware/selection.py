@@ -34,7 +34,7 @@ from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,

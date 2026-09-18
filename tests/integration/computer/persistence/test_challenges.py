@@ -27,12 +27,12 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
     ComputerExecutionCompareAndSetError,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
 )
 from tests.support.computer.persistence.execution import (

@@ -33,7 +33,7 @@ from branespace.kernel.domain.governance.commands import (
     CommandDescriptor,
     CommandRequest,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,

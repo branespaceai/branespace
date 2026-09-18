@@ -33,7 +33,7 @@ from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

@@ -14,7 +14,7 @@ from branespace.kernel.domain.extensions.registry_sources import (
     validate_plugin_registry_source_id,
     validate_plugin_registry_source_revision,
 )
-from branespace.kernel.ports.plugin_registry_sources import (
+from branespace.kernel.ports.extensions.plugin_registry_sources import (
     PluginRegistrySourceStoreRevisionConflict,
     PluginRegistrySourceStoreUniquenessConflict,
 )

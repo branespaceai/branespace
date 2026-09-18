@@ -53,7 +53,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     all_events,

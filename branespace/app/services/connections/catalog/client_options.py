@@ -82,7 +82,7 @@ from branespace.kernel.domain.remote_tools.client_selections import (
     remote_client_selection_id,
 )
 from branespace.kernel.domain.substrate.connections import validate_connection_id
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,

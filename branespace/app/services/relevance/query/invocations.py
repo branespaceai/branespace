@@ -38,7 +38,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryResponse,
     validate_relevance_query_response_for_request,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..runtime.context import (
     RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID,

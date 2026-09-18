@@ -32,7 +32,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     parse_memory_operation_outcome_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__: tuple[str, ...] = ()
 

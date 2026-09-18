@@ -83,10 +83,10 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.memory.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_invocations import MODEL_INVOCATION_STARTED_EVENT_TYPE
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.sequential_computer_operation_approvals import (
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalStore,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 from .delegation_integrity import (
     final_sequential_delegation_revision_is_consistent,

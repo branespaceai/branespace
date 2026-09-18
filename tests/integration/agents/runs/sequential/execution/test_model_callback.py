@@ -66,7 +66,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.operations.operation_plan_dependencies import (

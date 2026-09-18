@@ -44,7 +44,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.commands import CommandPolicy
 
 from .bindings import (

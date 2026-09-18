@@ -68,7 +68,7 @@ from branespace.kernel.domain.computer.resources.resource_sealing import (
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
     TransactionScope,

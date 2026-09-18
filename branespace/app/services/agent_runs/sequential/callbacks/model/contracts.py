@@ -61,8 +61,8 @@ from branespace.kernel.domain.models.model_inference_tools import (
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE = (
     "kernel.agent.move.sequential_model_input_selection.recorded"

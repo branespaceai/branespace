@@ -7,7 +7,7 @@ from threading import Thread
 
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import RuntimeValidationError
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionError,
     TransactionOutcomeUnknownError,

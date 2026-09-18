@@ -46,7 +46,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 
 from .challenge_initialization import (

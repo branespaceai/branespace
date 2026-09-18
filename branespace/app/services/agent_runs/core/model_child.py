@@ -63,7 +63,7 @@ from branespace.kernel.domain.models.model_invocations import (
     model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .context import (
     BOUND_MODEL_UNAVAILABLE_REASON,

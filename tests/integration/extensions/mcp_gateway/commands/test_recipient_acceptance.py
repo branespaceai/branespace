@@ -47,7 +47,7 @@ from branespace.kernel.domain.remote_tools.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.tools.agent.test_binding_authority import (
     mcp_scope_payload,

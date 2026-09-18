@@ -93,11 +93,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     new_sequential_run_approval_decision_result,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationResult,
     SequentialRunChallengePreparationState,
 )
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 _CEREMONY_UNAVAILABLE = "selected v2 local HTTP ceremony is unavailable."
 

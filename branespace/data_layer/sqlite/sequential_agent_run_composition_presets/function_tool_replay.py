@@ -24,7 +24,7 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
     replay_function_tool_preset_transition,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 def rebuild_function_tool_preset(

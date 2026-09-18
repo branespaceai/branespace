@@ -77,8 +77,8 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OPERATION_SCHEMA_VERSION,
     MemoryRecallResponse,
 )
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__: tuple[str, ...] = ()
 

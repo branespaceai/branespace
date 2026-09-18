@@ -55,11 +55,11 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.sequential_computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
     SequentialRunComputerExecutionResourceLockedError,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 from .contracts import (
     SequentialComputerCallbackIdentity,

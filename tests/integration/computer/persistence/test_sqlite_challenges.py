@@ -31,17 +31,17 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
+    ComputerExecutionPhysicalResourceReservation,
+)
+from branespace.kernel.ports.computer.computer_executions import (
     COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
     ComputerExecutionCompareAndSetError,
     ComputerExecutionPersistenceError,
 )
-from branespace.kernel.ports.sequential_computer_executions import (
-    ComputerExecutionPhysicalResourceReservation,
-)
-from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from tests.support.computer.persistence.sqlite import (
     _PROVENANCE_BY_CHALLENGE_ID,
     FIVE_MINUTES_LATER,

@@ -27,7 +27,7 @@ from branespace.kernel.domain.computer.executions.execution_operations import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     COMPUTER_EXECUTION_ACTOR_ID,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
     ComputerExecutionPersistenceError,
     ComputerExecutionResourceLockedError,

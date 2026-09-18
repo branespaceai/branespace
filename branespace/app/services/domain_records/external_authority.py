@@ -88,7 +88,7 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
 )
 from branespace.kernel.domain.substrate.secrets import SecretRef
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .authority import ResolvedDomainRecordAuthority, resolve_domain_record_authority
 from .catalog import ActivatedDomainRecordType, list_activated_domain_record_types

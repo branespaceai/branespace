@@ -105,7 +105,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_EVENT_SOURCE,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )

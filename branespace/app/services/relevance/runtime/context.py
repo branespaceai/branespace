@@ -22,7 +22,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_ITEMS,
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
 )
-from branespace.kernel.ports.relevance_sources import RelevanceQuerySourceReader
+from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
 
 RELEVANCE_QUERY_OPERATION_BINDING_SCHEMA_ID = "branespace.relevance_query.operation_binding.v1"
 RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID = (

@@ -60,12 +60,12 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
     ComputerExecutionCompareAndSetError,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )

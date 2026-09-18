@@ -41,7 +41,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
-from branespace.kernel.ports.secrets import SecretBackendUnavailable, SecretNotFound
+from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable, SecretNotFound
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"

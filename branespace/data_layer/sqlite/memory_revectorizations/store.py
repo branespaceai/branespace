@@ -29,7 +29,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
     MemoryRevectorizationValidationError,
 )
-from branespace.kernel.ports.memory_revectorizations import (
+from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
 

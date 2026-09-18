@@ -21,7 +21,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionValidationError,
     derive_relevance_host_projection_maintenance_route_digest,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 

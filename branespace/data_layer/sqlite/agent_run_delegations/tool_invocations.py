@@ -45,7 +45,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
 )
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _EVENTS = (
     TOOL_INVOCATION_RESERVED_EVENT,

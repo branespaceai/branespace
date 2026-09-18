@@ -29,15 +29,15 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
 )
-from branespace.kernel.ports.computer_executions import (
-    ComputerExecutionPersistenceError,
-)
-from branespace.kernel.ports.sequential_computer_operation_approvals import (
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalActiveError,
     SequentialComputerOperationApprovalCompareAndSetError,
     SequentialComputerOperationApprovalPersistenceError,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.computer.computer_executions import (
+    ComputerExecutionPersistenceError,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _TABLE = "agent_run_sequential_computer_operation_approvals"
 _COLUMNS = (

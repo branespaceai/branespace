@@ -29,7 +29,7 @@ from branespace.kernel.domain.remote_tools.client_selections import (
     SavedRemoteClientSelection,
     remote_client_selection_event,
 )
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.extensions.mcp_gateway.catalog import (
     test_catalog_discovery as catalog_fixture,
 )

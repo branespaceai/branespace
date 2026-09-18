@@ -107,8 +107,8 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
-from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 

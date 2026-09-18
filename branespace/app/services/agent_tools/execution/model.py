@@ -64,8 +64,11 @@ from branespace.kernel.domain.models.model_inference_tools import (
     ModelInferenceToolsResponse,
 )
 from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_CONTRACT_INVALID_REASON
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 
 __all__: tuple[str, ...] = ()
 

@@ -20,7 +20,7 @@ from branespace.kernel.domain.models.model_invocations import (
     model_invocation_terminal_payload,
     parse_model_invocation_terminal_payload,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.models.inference.test_bound_model_inference_invocations import (
     _build_fixture,
     _model_events,

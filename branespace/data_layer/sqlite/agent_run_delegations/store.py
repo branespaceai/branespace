@@ -35,12 +35,12 @@ from branespace.kernel.domain.extensions.runtime import (
     RuntimeValidationError,
     require_non_empty,
 )
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationPersistenceError,
     SequentialRunMovePrefixSummary,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _COLUMNS = (
     "schema_id",

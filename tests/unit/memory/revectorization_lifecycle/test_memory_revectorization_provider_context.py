@@ -60,7 +60,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_LOCAL_PROCESS,
     PROVIDER_CLASS_LOCAL_RUNTIME,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 

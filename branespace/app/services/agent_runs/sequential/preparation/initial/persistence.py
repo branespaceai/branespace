@@ -38,11 +38,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     revalidate_sequential_run_supervised_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationResult,
     SequentialRunChallengePreparationState,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):

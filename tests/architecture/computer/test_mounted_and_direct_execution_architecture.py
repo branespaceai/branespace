@@ -497,7 +497,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
 
 class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.TestCase):
     def test_persistence_port_accepts_only_closed_durable_record_types(self) -> None:
-        port_path = PACKAGE_ROOT / "kernel" / "ports" / "computer_executions.py"
+        port_path = PACKAGE_ROOT / "kernel" / "ports" / "computer" / "computer_executions.py"
         tree = ast.parse(port_path.read_text(encoding="utf-8"))
         imported_names = {
             alias.name
@@ -525,7 +525,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.computer.executions.execution_operations",
             "branespace.kernel.domain.computer.executions.execution_results",
             "branespace.kernel.domain.computer.executions.supervised_challenges",
-            "branespace.kernel.ports.transactions",
+            "branespace.kernel.ports.substrate.transactions",
         )
         branespace_imports = {
             reference.module_name
@@ -585,9 +585,9 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             "branespace.kernel.domain.computer.executions.supervision_primitives",
             "branespace.kernel.domain.substrate.events",
             "branespace.kernel.domain.extensions.runtime",
-            "branespace.kernel.ports.computer_executions",
-            "branespace.kernel.ports.sequential_run_challenges",
-            "branespace.kernel.ports.transactions",
+            "branespace.kernel.ports.computer.computer_executions",
+            "branespace.kernel.ports.agents.sequential_run_challenges",
+            "branespace.kernel.ports.substrate.transactions",
         }
         allowed_prefixes = tuple(allowed_modules)
         self.assertTrue(allowed_modules <= branespace_imports)

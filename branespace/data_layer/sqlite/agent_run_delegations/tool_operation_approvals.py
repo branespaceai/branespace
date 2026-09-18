@@ -35,7 +35,7 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class ToolApprovalPersistenceError(RuntimeError):

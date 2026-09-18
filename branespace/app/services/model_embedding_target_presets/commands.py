@@ -27,7 +27,7 @@ from branespace.kernel.domain.models.embedding_presets import (
     ModelEmbeddingTargetPresetValidationError,
     new_embedding_preset_id,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.composition_presets.embedding_target import (
     ModelEmbeddingTargetPresetDeleted,

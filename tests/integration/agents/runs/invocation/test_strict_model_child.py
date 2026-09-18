@@ -59,7 +59,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_RESPONSE_CONTRACT_INVALID_REASON,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )

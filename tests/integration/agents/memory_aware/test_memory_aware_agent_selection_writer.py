@@ -57,7 +57,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     memory_operation_outcome_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,

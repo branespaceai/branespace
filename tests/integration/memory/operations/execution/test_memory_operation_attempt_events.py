@@ -39,7 +39,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     parse_memory_operation_intent_payload,
     parse_memory_operation_outcome_payload,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,

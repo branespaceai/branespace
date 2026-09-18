@@ -37,7 +37,7 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     connection_created_payload,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )

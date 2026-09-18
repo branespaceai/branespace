@@ -37,7 +37,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretVaultError
 from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,

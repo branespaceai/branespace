@@ -16,7 +16,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.ports.command_idempotency import CommandIdempotencyRegistry
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 
 
 def command_scope(

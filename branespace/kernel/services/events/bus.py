@@ -9,8 +9,11 @@ from branespace.kernel.domain.substrate.events import (
     Event,
     require_non_empty,
 )
-from branespace.kernel.ports.events import EventAppender, EventHandler, EventPublisher
-from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
+from branespace.kernel.ports.substrate.events import EventAppender, EventHandler, EventPublisher
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 _EVENT_DISPATCH_BUFFERS: ContextVar[tuple[EventDispatchBuffer, ...]] = ContextVar(
     "event_dispatch_buffers",

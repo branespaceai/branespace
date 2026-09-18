@@ -73,8 +73,8 @@ from branespace.app.services.memory.operation_invocations.observe_outcomes impor
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_STRUCTURED_CONTRACT_ID
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__: tuple[str, ...] = ()
 

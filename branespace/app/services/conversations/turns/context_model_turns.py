@@ -23,7 +23,7 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..contracts.dtos import ContextBoundConversationModelTurnResult
 from ..contracts.identities import (

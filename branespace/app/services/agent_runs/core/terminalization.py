@@ -41,7 +41,7 @@ from branespace.kernel.domain.capabilities.provider_failures import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,

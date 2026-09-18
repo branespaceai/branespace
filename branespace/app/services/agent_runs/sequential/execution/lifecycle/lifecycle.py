@@ -19,8 +19,11 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
-from branespace.kernel.ports.runtime import RuntimeStore
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .lifecycle_types import (

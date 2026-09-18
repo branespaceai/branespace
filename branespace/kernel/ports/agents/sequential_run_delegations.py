@@ -10,7 +10,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class SequentialRunDelegationPersistenceError(RuntimeError):

@@ -82,7 +82,7 @@ from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
     ComputerExecutionPersistenceError,
 )

@@ -18,7 +18,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     expire_sequential_run_challenge,
     invalidate_sequential_run_challenge,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunDurableSupervisedChallenge,
 )
 

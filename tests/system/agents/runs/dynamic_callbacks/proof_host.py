@@ -54,7 +54,7 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
     TransactionScopeError,

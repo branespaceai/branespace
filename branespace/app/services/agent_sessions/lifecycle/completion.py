@@ -81,7 +81,7 @@ from branespace.kernel.domain.agents.session_turns import (
 from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
 )

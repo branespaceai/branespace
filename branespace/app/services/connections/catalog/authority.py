@@ -75,7 +75,7 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 from branespace.kernel.domain.remote_tools.client_selections import SavedRemoteClientSelection
 from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.domain.substrate.connections import validate_connection_id
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService

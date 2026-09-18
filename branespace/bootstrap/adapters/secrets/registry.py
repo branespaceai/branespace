@@ -11,7 +11,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import (
+from branespace.kernel.ports.substrate.secrets import (
     SecretBackendUnavailable,
     SecretNamespaceReadOnly,
     SecretVault,

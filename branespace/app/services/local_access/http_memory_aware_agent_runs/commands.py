@@ -85,7 +85,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON as DURABLE_AGENT_RUN_COMPLETED_REASON,
 )

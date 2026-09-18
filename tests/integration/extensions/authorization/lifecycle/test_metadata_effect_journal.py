@@ -29,7 +29,7 @@ from branespace.data_layer.sqlite.authorizations.metadata_effects import (
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )

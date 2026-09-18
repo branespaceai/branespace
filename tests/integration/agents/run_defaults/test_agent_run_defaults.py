@@ -31,7 +31,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.settings.store import SQLiteSettingsStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.settings.service import SettingsService
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices

@@ -35,7 +35,7 @@ from branespace.kernel.domain.substrate.status import (
     StatusCheck,
     StatusState,
 )
-from branespace.kernel.ports.secrets import SecretBackendUnavailable
+from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.secrets.contracts import (

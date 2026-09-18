@@ -71,7 +71,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService

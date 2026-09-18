@@ -41,7 +41,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RUN_CREATED_EVENT_TYPE,
     RUN_STATE_CHANGED_EVENT_TYPE,
 )
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.agents.runs.bindings import prepared_binding
 from tests.support.plugins import lifecycle as support_plugin_lifecycle

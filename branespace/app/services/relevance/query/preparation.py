@@ -51,7 +51,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..runtime.authority_local_readiness import (
     RelevanceAuthorityLocalReadinessInvocationState,

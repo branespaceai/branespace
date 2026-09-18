@@ -45,17 +45,17 @@ from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     RUNTIME_EVENT_SOURCE,
 )
-from branespace.kernel.ports.computer_executions import (
-    ComputerChallengePreparationState,
-    ComputerExecutionPersistenceError,
-)
-from branespace.kernel.ports.sequential_computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
     SequentialRunComputerExecutionPersistenceError,
     SequentialRunComputerExecutionResourceLockedError,
 )
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationPersistenceError,
+)
+from branespace.kernel.ports.computer.computer_executions import (
+    ComputerChallengePreparationState,
+    ComputerExecutionPersistenceError,
 )
 from tests.integration.agents.runs.sequential.computer.test_operation_sqlite_projection import (
     _TOKEN,

@@ -36,7 +36,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretBackendUnavailable
+from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from tests.support.connections.fixtures import LOCAL_HTTP_EVENT_ORIGIN
 
 UNTRUSTED_ORIGIN = "plugin.runtime"

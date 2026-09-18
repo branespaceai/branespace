@@ -31,7 +31,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 SEQUENTIAL_AGENT_EXECUTION_PROFILE = AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
 SEQUENTIAL_MEMORY_RECALL_MOVE_METADATA_SCHEMA_ID = "agent.run.sequential.move_metadata.v1"

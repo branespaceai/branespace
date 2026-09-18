@@ -41,7 +41,7 @@ from branespace.kernel.domain.substrate.secrets import (
     secret_stored_payload,
     secret_updated_payload,
 )
-from branespace.kernel.ports.secrets import SecretVault, SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretVault, SecretVaultError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 from branespace.kernel.services.secrets.service import SecretService

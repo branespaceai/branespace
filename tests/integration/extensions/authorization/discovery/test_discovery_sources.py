@@ -17,7 +17,7 @@ from branespace.app.services.connections import update_connection
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
 )

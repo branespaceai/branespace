@@ -9,10 +9,13 @@ from branespace.kernel.domain.substrate.feedback import (
     FeedbackAssessment,
     FeedbackCommand,
 )
-from branespace.kernel.ports.branes import BraneStore
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.feedback import FeedbackStore
-from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
+from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.feedback import FeedbackStore
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 class FeedbackConflict(ValueError):

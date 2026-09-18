@@ -14,7 +14,7 @@ from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
 )
 from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 
 class StandardAgentToolSelectionAmbiguous(RuntimeError):

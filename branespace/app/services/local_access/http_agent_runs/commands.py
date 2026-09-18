@@ -42,7 +42,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import LocalHttpAgentRunResult
 

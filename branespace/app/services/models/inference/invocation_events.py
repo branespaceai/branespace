@@ -74,8 +74,8 @@ from branespace.kernel.domain.models.model_invocations import (
     model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _TERMINAL_EVENT_TYPES = {
     "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,

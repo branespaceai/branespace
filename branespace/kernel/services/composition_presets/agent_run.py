@@ -24,11 +24,11 @@ from branespace.kernel.domain.agents.composition_presets import (
     validate_preset_revision,
     validate_timestamp,
 )
-from branespace.kernel.ports.agent_run_composition_presets import (
+from branespace.kernel.ports.agents.agent_run_composition_presets import (
     AgentRunCompositionPresetStore,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 class AgentRunCompositionPresetError(RuntimeError):

@@ -24,11 +24,11 @@ from branespace.kernel.domain.models.embedding_presets import (
     validate_embedding_preset_revision,
     validate_timestamp,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.model_embedding_target_presets import (
+from branespace.kernel.ports.models.model_embedding_target_presets import (
     ModelEmbeddingTargetPresetStore,
 )
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 class ModelEmbeddingTargetPresetError(RuntimeError):

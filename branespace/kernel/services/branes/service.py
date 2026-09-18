@@ -19,10 +19,13 @@ from branespace.kernel.domain.substrate.branes import (
     validate_relation_schema_version,
     validate_relation_weight,
 )
-from branespace.kernel.ports.branes import BraneStore
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.relations import RelationStore
-from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
+from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 class BraneRegistryService:

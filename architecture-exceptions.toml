@@ -89,14 +89,6 @@ reason = "Keep conversation-history authority, Agent-authored artifact facts, na
 review_by = 2026-10-31
 
 [[exceptions]]
-rule = "package_direct_children"
-path = "branespace/kernel/ports"
-ceiling = 28
-owner = "ADR-135/ADR-156/ADR-161/ADR-166"
-reason = "Keep sequential-composition presets, federated relevance queries, and durable host-projection coordination behind provider-neutral ports without leaking SQLite, HTTP, CLI, Shell, or provider implementation concerns into the kernel. Generic feedback persistence and bounded source reads expose no ranking or storage implementation."
-review_by = 2026-10-31
-
-[[exceptions]]
 rule = "source_file_lines"
 path = "shell/web/src/host/onboarding/OnboardingWizard.interaction.test.tsx"
 ceiling = 1724

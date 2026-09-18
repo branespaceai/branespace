@@ -55,7 +55,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RelevanceHostProjectionMaintenanceAuthorityScope,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 from branespace.kernel.services.extensions.plugins.activated_contracts import (

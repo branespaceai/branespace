@@ -61,7 +61,7 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
 )
 from branespace.kernel.domain.extensions.runtime import Move
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )

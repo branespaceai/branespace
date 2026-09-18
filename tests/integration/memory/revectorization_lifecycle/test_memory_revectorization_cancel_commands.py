@@ -49,7 +49,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.acquisition import NOW, _digest, _Parts, _parts
 

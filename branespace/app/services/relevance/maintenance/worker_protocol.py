@@ -33,10 +33,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..runtime.context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,

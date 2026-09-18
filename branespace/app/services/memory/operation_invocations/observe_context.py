@@ -59,7 +59,7 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
     MODEL_INFER_STRUCTURED_CONTRACT_ID,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__: tuple[str, ...] = ()
 

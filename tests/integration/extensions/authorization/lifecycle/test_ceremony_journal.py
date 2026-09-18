@@ -36,7 +36,7 @@ from branespace.kernel.domain.substrate.connections import (
     connection_updated_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
 )

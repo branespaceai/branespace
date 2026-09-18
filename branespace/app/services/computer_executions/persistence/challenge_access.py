@@ -21,7 +21,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .dtos import (
     ComputerExecutionPersistenceOutcomeUnknownError,

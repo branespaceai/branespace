@@ -49,7 +49,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )

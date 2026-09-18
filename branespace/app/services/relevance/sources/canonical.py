@@ -36,7 +36,9 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
-from branespace.kernel.ports.relevance_projections import RelevanceHostProjectionCoordinationRecord
+from branespace.kernel.ports.relevance.relevance_projections import (
+    RelevanceHostProjectionCoordinationRecord,
+)
 
 from .routes import ActivatedRelevanceSource
 

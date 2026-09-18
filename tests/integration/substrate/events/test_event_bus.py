@@ -21,7 +21,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.events.bus import (
     EventBusDispatchError,

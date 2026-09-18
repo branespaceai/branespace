@@ -94,7 +94,7 @@ from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
 )
-from branespace.kernel.ports.sequential_computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
 )
 

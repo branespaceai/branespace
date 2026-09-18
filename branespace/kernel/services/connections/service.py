@@ -27,9 +27,9 @@ from branespace.kernel.domain.substrate.events import (
     EventValidationError,
     require_non_empty,
 )
-from branespace.kernel.ports.connections import ConnectionStore
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.connections import ConnectionStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 @dataclass(frozen=True)

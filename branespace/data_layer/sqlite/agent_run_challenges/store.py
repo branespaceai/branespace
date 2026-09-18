@@ -43,7 +43,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_ACTIVE_CHALLENGES,
     SequentialRunChallengeCompareAndSetError,
     SequentialRunChallengePersistenceError,
@@ -51,7 +51,7 @@ from branespace.kernel.ports.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
     SequentialRunDurableSupervisedChallenge,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _ACTIVE_STATES = frozenset(
     {

@@ -24,7 +24,7 @@ from branespace.kernel.domain.tools.image_generation_v2 import (
     ImageGenerationResponse,
 )
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .preparation import PreparedSequentialNativeTool
 

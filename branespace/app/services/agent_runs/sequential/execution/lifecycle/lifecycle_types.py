@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE = "agent.run.memory_recall.v1"
 SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE = "agent.run.model_inference.v1"

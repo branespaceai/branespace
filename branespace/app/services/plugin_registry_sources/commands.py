@@ -49,7 +49,7 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugin_registry_sources import (
     PluginRegistrySourceCapacityExceeded,

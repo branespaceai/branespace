@@ -29,7 +29,7 @@ from branespace.kernel.domain.memory.memory_operations import MemoryRevectorizeR
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from ..provider.checkpoints import (
     _checkpoint_memory_revectorization_provider_attempt,

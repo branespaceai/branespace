@@ -181,7 +181,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         activation_paths = (
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "activation.py",
             PACKAGE_ROOT / "app/services/plugin_management/lifecycle/commands.py",
         )
         forbidden_symbols = (
@@ -204,7 +204,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         activated_contract_paths = (
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activated_contracts.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/__init__.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/dtos.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
@@ -389,9 +394,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "runtime" / "plugins/manifest_io.py",
             PACKAGE_ROOT / "app" / "runtime" / "plugins/sources.py",
             PACKAGE_ROOT / "app/services/plugin_management/lifecycle/commands.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activation_preflight.py",
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "activation.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activated_contracts.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
         )
         forbidden_symbols = (
@@ -411,7 +426,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_kernel_activation_does_not_import_plugin_migration_sqlite_boundary(self) -> None:
-        activation_path = PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py"
+        activation_path = (
+            PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins" / "activation.py"
+        )
         forbidden_symbols = (
             "branespace.data_layer",
             "connect_plugin_database",
@@ -450,7 +467,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_activation_preflight_dependency_solver_uses_bounded_iteration(self) -> None:
         preflight_path = (
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py"
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activation_preflight.py"
         )
         tree = ast.parse(preflight_path.read_text(encoding="utf-8"))
         offenders = [
@@ -465,7 +487,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_activation_preflight_remains_filesystem_and_runtime_inert(self) -> None:
         preflight_path = (
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py"
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "activation_preflight.py"
         )
         forbidden_imports = (
             "importlib",
@@ -636,7 +663,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         catalog_paths = (
             PACKAGE_ROOT / "app/services/plugin_management/settings_schemas/queries.py",
             PACKAGE_ROOT / "app/server/features/plugin_management/settings_schemas.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "settings_schema_catalog.py",
             HTTP_FEATURES_ROOT / "plugin_management/routes.py",
         )
         forbidden_imports = (

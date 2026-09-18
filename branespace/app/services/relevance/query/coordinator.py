@@ -25,7 +25,7 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..runtime.context import RelevanceQueryLocalExecutionBinding
 from ..sources.routes import (

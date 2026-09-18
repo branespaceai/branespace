@@ -28,7 +28,7 @@ from branespace.app.services.runtime_connection_context import ModelProviderOpti
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.secrets import SecretRef
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

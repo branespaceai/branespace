@@ -46,7 +46,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,

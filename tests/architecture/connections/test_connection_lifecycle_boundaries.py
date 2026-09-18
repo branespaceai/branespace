@@ -172,7 +172,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
     ) -> None:
         kernel_connection_paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "connections.py",
             PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
         )
         forbidden_prefixes = ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES + (
@@ -307,7 +307,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
     def _connection_lifecycle_and_cli_paths() -> tuple[Path, ...]:
         kernel_paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "substrate" / "connections.py",
-            PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "connections.py",
             PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
         )
         connection_root = PACKAGE_ROOT / "app/services/connections"
@@ -452,7 +452,7 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
     def _secret_lifecycle_paths() -> tuple[Path, ...]:
         kernel_secret_paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "substrate" / "secrets.py",
-            PACKAGE_ROOT / "kernel" / "ports" / "secrets.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "substrate" / "secrets.py",
             PACKAGE_ROOT / "kernel" / "services" / "secrets" / "service.py",
         )
         connection_secret_paths = (
@@ -745,7 +745,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         catalog_paths = (
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "connection_type_catalog.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "connection_type_catalog.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
         )
         forbidden_imports = (

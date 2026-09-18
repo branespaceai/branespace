@@ -23,7 +23,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.domain.substrate.branes import RELATION_CREATED_EVENT_TYPE
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.runtime import RuntimeStore
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.services.agent_runs.child_facts import (
     _MODEL_TERMINAL_EVENT_TYPES,
     _memory_selection_errors,

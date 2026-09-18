@@ -41,7 +41,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.agents.runs.bindings import (

@@ -17,7 +17,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionResponse,
 )
-from branespace.kernel.ports.computer_executions import ComputerChallengePreparationState
+from branespace.kernel.ports.computer.computer_executions import ComputerChallengePreparationState
 
 from ..persistence.dtos import (
     ComputerChallengePreparationPersistenceResult,

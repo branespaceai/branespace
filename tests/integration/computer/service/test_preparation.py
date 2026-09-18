@@ -34,7 +34,7 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     ComputerResourceBindingValidationError,
 )
 from branespace.kernel.domain.governance.commands import CommandRequest
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
 )
 from tests.support.computer.service.fixtures import (

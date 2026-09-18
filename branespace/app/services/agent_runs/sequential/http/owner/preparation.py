@@ -25,7 +25,7 @@ from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeOperationScope,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 __all__ = (
     "prepare_memory_bound_local_http_sequential_run",

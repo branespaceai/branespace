@@ -37,8 +37,8 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import agent_run_initialized_prefix_matches
 
 from .bindings import PreparedAgentRunBinding

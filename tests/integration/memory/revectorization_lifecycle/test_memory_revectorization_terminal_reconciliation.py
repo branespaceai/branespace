@@ -69,10 +69,10 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_LOCAL_RUNTIME,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.memory_revectorizations import (
+from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 FIXED_TIME = datetime(2026, 7, 18, 9, 30, tzinfo=UTC)

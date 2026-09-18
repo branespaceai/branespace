@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.app.services.secrets import SecretCommandError, SecretCommandResult
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.surfaces.http.features.secrets.contracts import (
     DEFAULT_CONNECTION_CREDENTIAL_COMMAND_SCHEMA_VERSION,
     DEFAULT_CONNECTION_CREDENTIAL_SCHEMA_VERSION,

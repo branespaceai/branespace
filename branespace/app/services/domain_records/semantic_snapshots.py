@@ -25,7 +25,7 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
     domain_record_declaration_set_digest,
 )
 from branespace.kernel.domain.extensions.domain_records import DomainRecordValidationError
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .authority import (
     DomainRecordAuthorityUnavailable,

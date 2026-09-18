@@ -63,7 +63,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
@@ -71,7 +71,7 @@ from branespace.kernel.ports.computer_executions import (
     ComputerExecutionPersistenceError,
     ComputerExecutionResourceLockedError,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _EVENT_EVIDENCE_PAGE_SIZE = 256
 _COMMON_RESERVATION_TABLE = "computer_execution_physical_resource_reservations"

@@ -11,7 +11,7 @@ from uuid import RFC_4122, UUID
 from branespace.kernel.domain.agents.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class SequentialRunComputerExecutionPersistenceError(RuntimeError):

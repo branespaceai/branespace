@@ -50,7 +50,7 @@ from branespace.kernel.domain.tools.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WebSearchResponse,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 from .custody import (
     SequentialImageDraftCustody,

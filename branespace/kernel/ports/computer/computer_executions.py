@@ -14,7 +14,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedAuthority,
     ComputerSupervisedChallenge,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES = 256
 

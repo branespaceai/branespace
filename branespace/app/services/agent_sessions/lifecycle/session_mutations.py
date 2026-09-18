@@ -72,7 +72,7 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectStoreIntegrityError,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 

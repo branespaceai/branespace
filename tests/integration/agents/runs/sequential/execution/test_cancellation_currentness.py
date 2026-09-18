@@ -81,8 +81,8 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.ports.computer_executions import ComputerExecutionPersistenceError
-from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.runs.sequential.computer import (
     test_operation_sqlite_projection as operation_projection,

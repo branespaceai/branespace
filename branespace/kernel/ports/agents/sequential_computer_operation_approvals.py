@@ -7,7 +7,7 @@ from typing import Protocol
 from branespace.kernel.domain.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
 class SequentialComputerOperationApprovalPersistenceError(RuntimeError):

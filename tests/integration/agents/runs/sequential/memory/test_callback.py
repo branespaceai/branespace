@@ -59,7 +59,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.profiles.profile_coordination import _prepare_joined

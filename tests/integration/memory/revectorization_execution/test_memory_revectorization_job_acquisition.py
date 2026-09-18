@@ -43,7 +43,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
     MemoryRevectorizationValidationError,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService

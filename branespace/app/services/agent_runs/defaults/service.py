@@ -17,7 +17,7 @@ from branespace.data_layer.sqlite.settings.agent_run_defaults import (
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 
 _COMMAND = "kernel.agent_runs.defaults.replace"

@@ -77,7 +77,9 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
-from branespace.kernel.ports.sequential_run_challenges import SequentialRunChallengePreparationState
+from branespace.kernel.ports.agents.sequential_run_challenges import (
+    SequentialRunChallengePreparationState,
+)
 
 _GUARD = object()
 _UNAVAILABLE = "function_tool_initial_owner_unavailable"

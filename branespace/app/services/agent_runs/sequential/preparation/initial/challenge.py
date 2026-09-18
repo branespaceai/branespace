@@ -52,7 +52,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_agent_run_authority_scope,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 

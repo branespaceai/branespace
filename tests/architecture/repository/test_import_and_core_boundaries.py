@@ -433,6 +433,7 @@ class ImportReferenceTests(unittest.TestCase):
             PACKAGE_ROOT
             / "kernel"
             / "services"
+            / "extensions"
             / "plugins"
             / "_architecture_manifest_io_fixture.py"
         )
@@ -538,7 +539,7 @@ class ImportReferenceTests(unittest.TestCase):
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_kernel_plugin_services_perform_no_filesystem_or_json_loading(self) -> None:
-        service_root = PACKAGE_ROOT / "kernel" / "services" / "plugins"
+        service_root = PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins"
         forbidden_imports = (
             "glob",
             "importlib.resources",
@@ -567,7 +568,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
-        for path in sorted(service_root.rglob("*.py")):
+        source_paths = sorted(service_root.rglob("*.py"))
+        self.assertTrue(source_paths, f"No kernel plugin services found at {service_root}")
+        for path in source_paths:
             for reference in import_references(path):
                 if imports_forbidden_prefix(
                     reference.module_name,

@@ -69,7 +69,7 @@ from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerExecutionPersistenceError,
 )
 

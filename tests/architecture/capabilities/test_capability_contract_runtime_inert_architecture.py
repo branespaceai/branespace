@@ -105,7 +105,12 @@ class CapabilityContractRuntimeInertArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation.py",
             PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation_v2.py",
             PACKAGE_ROOT / "kernel" / "domain" / "tools" / "web_search.py",
-            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "capability_contract_catalog.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "extensions"
+            / "plugins"
+            / "capability_contract_catalog.py",
         )
         forbidden_import_prefixes = (
             "branespace.app",

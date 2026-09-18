@@ -67,13 +67,13 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
 from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
+    SequentialRunChallengeCompareAndSetError,
+)
+from branespace.kernel.ports.computer.computer_executions import (
     COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
     ComputerChallengePreparationState,
     ComputerExecutionPersistenceError,
-)
-from branespace.kernel.ports.sequential_run_challenges import (
-    SequentialRunChallengeCompareAndSetError,
 )
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,

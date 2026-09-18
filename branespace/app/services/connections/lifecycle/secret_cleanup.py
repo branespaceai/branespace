@@ -28,7 +28,7 @@ from branespace.kernel.domain.substrate.secrets import (
 from branespace.kernel.domain.substrate.secrets import (
     validate_requirement_name as validate_secret_requirement_name,
 )
-from branespace.kernel.ports.secrets import SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretVaultError
 from branespace.kernel.services.connections.service import (
     ConnectionDeleteResult,
     ConnectionLifecycleService,

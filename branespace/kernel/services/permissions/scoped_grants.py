@@ -17,9 +17,9 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
 )

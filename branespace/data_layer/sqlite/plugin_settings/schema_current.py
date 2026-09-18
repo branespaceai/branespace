@@ -14,7 +14,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
-from branespace.kernel.ports.plugin_settings import PluginSettingsSchemaActivationResolver
+from branespace.kernel.ports.extensions.plugin_settings import (
+    PluginSettingsSchemaActivationResolver,
+)
 
 
 class SQLitePluginSettingsSchemaCurrentReader:

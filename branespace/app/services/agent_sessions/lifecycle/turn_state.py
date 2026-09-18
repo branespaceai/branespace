@@ -68,7 +68,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
     command_idempotency_request_digest,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService

@@ -32,10 +32,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionValidationError,
     validate_relevance_host_projection_lifecycle_state,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS = 256
 

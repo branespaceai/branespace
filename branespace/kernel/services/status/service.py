@@ -6,7 +6,7 @@ from branespace.kernel.domain.substrate.status import (
     KernelStatus,
     StatusCheck,
 )
-from branespace.kernel.ports.status import StatusProbe
+from branespace.kernel.ports.substrate.status import StatusProbe
 
 
 class StatusService:

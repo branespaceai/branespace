@@ -13,7 +13,7 @@ from branespace.app.services.domain_records.authority_ceremony import (
     DomainRecordAuthorityInspection,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.surfaces.http.features.domain_record_authorities.contracts import (
     DomainRecordAuthorityEndpointConflict,
     DomainRecordAuthorityEndpointNotFound,

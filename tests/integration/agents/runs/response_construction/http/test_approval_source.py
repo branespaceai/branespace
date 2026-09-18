@@ -74,7 +74,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (

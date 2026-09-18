@@ -43,7 +43,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationScope,
     new_active_sequential_run_delegation,
 )
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
 from tests.support.substrate.home import initialized_home

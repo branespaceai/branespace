@@ -41,7 +41,7 @@ from branespace.data_layer.sqlite.plugin_registry_sources import (
     PluginRegistrySourceReadError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.ports.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 
 OFFICIAL_ORIGIN = "https://registry.branespace.ai"
 CUSTOM_ORIGIN = "https://registry.company.lan"

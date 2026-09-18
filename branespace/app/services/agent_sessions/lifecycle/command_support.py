@@ -75,7 +75,7 @@ from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService

@@ -13,9 +13,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleValidationError,
     validate_lifecycle_identifier,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.plugins import PluginLifecycleStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.extensions.plugins import PluginLifecycleStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,

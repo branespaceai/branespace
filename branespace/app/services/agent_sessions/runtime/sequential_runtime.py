@@ -131,7 +131,7 @@ from branespace.kernel.domain.agents.session_turns import (
     AgentSessionTurnState,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
 
 _TURN_BINDING_METADATA_KEY = "branespace.conversation_turn.v1"
 _CONVERSATION_CONTEXT_METADATA_KEY = "branespace.conversation_context.v1"

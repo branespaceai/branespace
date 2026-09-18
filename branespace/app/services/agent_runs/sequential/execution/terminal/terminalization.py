@@ -60,13 +60,13 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.runtime import RuntimeStore
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationStore,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,

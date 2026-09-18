@@ -46,11 +46,11 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.ports.computer_executions import ComputerChallengePreparationState
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePersistenceError,
     SequentialRunChallengePreparationState,
 )
+from branespace.kernel.ports.computer.computer_executions import ComputerChallengePreparationState
 from tests.support.computer.persistence.sqlite import (
     _prepared_challenge as _prepared_direct_challenge,
 )

@@ -21,7 +21,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionSupervisionValidationError,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerExecutionPersistenceError,
 )
 

@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections
 from branespace.kernel.domain.agent_tools.execution.operations import (
     validate_tool_proposal_rejection_fact,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 
 class FunctionToolProposalRejections:

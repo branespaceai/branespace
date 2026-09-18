@@ -29,9 +29,12 @@ from branespace.kernel.domain.extensions.runtime import (
     validate_run_state_value,
     validate_run_transition,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.runtime import RuntimeStore
-from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 
 
 class RuntimeService:

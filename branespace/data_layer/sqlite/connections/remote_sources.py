@@ -28,7 +28,7 @@ from branespace.kernel.domain.substrate.connections import (
     parse_connection_created_payload,
     validate_connection_id,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
     TransactionScope,
 )

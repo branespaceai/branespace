@@ -36,12 +36,12 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Move, Run, RunState
-from branespace.kernel.ports.runtime import RuntimeStore
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationStore,
 )
-from branespace.kernel.ports.transactions import (
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,

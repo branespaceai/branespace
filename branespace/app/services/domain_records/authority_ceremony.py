@@ -81,8 +81,8 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     to_json_compatible,
 )
-from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsPersistenceError,
     PluginSettingsSchemaDriftError,

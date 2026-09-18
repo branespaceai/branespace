@@ -33,7 +33,7 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerSupervisedChallengeInvalidationCode,
 )
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
 )
 from tests.support.computer.service.fixtures import (

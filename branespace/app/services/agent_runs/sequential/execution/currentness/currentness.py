@@ -52,7 +52,7 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 from .computer import (
     SequentialFixtureComputerCurrentnessProof,

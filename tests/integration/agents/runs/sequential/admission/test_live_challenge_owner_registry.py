@@ -72,11 +72,11 @@ from branespace.kernel.domain.computer.executions.supervision_plans import (
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     COMPUTER_EXECUTION_PREPARE_REQUEST_SCHEMA_ID,
 )
-from branespace.kernel.ports.computer_executions import (
-    ComputerChallengePreparationState,
-)
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
+)
+from branespace.kernel.ports.computer.computer_executions import (
+    ComputerChallengePreparationState,
 )
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _direct_candidate,

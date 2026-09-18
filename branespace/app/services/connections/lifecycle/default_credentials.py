@@ -26,7 +26,7 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRefValidationError,
     SecretValue,
 )
-from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
+from branespace.kernel.ports.substrate.secrets import SecretNotFound, SecretVault, SecretVaultError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.secrets.service import SecretService
 

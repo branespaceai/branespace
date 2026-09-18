@@ -51,7 +51,10 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.domain.memory.memory_operations import MEMORY_OBSERVE_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 
 from .observation import (
     SEQUENTIAL_AGENT_EVENT_SOURCE,

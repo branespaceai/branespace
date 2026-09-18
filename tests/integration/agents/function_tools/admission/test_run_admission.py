@@ -58,7 +58,7 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,

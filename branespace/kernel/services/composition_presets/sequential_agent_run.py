@@ -30,12 +30,12 @@ from branespace.kernel.domain.agents.sequential_composition_presets import (
     sequential_preset_family,
     sequential_preset_snapshot_payload,
 )
-from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.sequential_agent_run_composition_presets import (
+from branespace.kernel.ports.agents.sequential_agent_run_composition_presets import (
     SequentialAgentRunCompositionPresetRevisionUse,
     SequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.transactions import TransactionManager
 
 
 class SequentialAgentRunCompositionPresetError(RuntimeError):

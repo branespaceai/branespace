@@ -49,7 +49,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     parse_model_embedding_started_payload,
     parse_model_embedding_terminal_payload,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_DOCUMENT_PREPROCESSING_ID,

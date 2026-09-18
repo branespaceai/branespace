@@ -71,7 +71,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.domain.memory.memory_operations import MemoryObserveResponse
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 if TYPE_CHECKING:
     from branespace.app.services.memory.operation_invocations.observe_context import (

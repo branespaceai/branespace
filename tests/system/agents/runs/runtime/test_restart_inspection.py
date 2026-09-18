@@ -71,7 +71,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.sequential_run_delegations import (
+from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationPersistenceError,
 )
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (

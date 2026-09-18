@@ -16,7 +16,7 @@ from branespace.kernel.domain.agents.sequential_run_delegations import (
     SequentialRunDelegationState,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
-from branespace.kernel.ports.computer_executions import (
+from branespace.kernel.ports.computer.computer_executions import (
     ComputerExecutionPersistenceError,
 )
 

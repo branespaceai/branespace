@@ -490,8 +490,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         route_paths = (HTTP_FEATURES_ROOT / "capabilities/routes.py",)
         forbidden_import_roots = (
-            "branespace.kernel.ports.events",
-            "branespace.kernel.ports.permissions",
+            "branespace.kernel.ports.substrate.events",
+            "branespace.kernel.ports.governance.permissions",
             "branespace.kernel.services.events",
             "branespace.kernel.services.permissions.grants",
             "branespace.kernel.services.extensions.runtime",

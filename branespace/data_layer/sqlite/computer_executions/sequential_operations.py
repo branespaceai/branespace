@@ -26,13 +26,13 @@ from branespace.kernel.domain.agents.sequential_computer_executions import (
     validate_sequential_run_computer_operation_record_payload,
     validate_sequential_run_computer_terminal_operation,
 )
-from branespace.kernel.ports.sequential_computer_executions import (
+from branespace.kernel.ports.agents.sequential_computer_executions import (
     ComputerExecutionPhysicalResourceReservation,
     SequentialRunComputerExecutionCompareAndSetError,
     SequentialRunComputerExecutionPersistenceError,
     SequentialRunComputerExecutionResourceLockedError,
 )
-from branespace.kernel.ports.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _TABLE = "agent_run_sequential_computer_operations"
 _RESERVATION_TABLE = "computer_execution_physical_resource_reservations"

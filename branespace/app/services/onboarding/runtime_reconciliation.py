@@ -70,7 +70,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     parse_computer_selection_id,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .agent_tool_selection import (
     StandardAgentToolSelectionAmbiguous,

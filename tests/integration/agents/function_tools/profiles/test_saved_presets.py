@@ -54,7 +54,7 @@ from branespace.kernel.domain.agents.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetDeleted,
     SequentialAgentRunCompositionPresetRevisionConflict,

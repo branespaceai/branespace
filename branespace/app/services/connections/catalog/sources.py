@@ -59,7 +59,7 @@ from branespace.kernel.domain.remote_tools.sources import (
     CustomRemoteSourceContent,
 )
 from branespace.kernel.domain.substrate.connections import validate_connection_id
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 _POLICY = CommandPolicy(

@@ -35,7 +35,7 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryAuthorityScope
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..sources.routes import (
     RelevanceRouteNoLongerCurrent,

@@ -24,7 +24,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     revalidate_sequential_run_supervised_challenge,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.ports.sequential_run_challenges import (
+from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePersistenceError,
     SequentialRunDurableSupervisedChallenge,
 )

@@ -53,7 +53,7 @@ from branespace.kernel.domain.memory.memory_operation_authority import (
     MemoryRecallAuthorityScope,
     MemoryRecallBinding,
 )
-from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,

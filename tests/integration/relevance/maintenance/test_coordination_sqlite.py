@@ -26,7 +26,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionValidationError,
 )
-from branespace.kernel.ports.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.relevance.maintenance._fixtures import (
     NOW,
 )

@@ -22,7 +22,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     validate_relevance_host_projection_lifecycle_state,
     validate_relevance_host_projection_operation_kind,
 )
-from branespace.kernel.ports.relevance_projections import (
+from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 

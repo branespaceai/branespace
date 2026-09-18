@@ -24,7 +24,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OperationalStatusUnavailable,
     RecoveryAction,
 )
-from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.status.operational import OperationalFailureService
 
 

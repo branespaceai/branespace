@@ -140,7 +140,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
 from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .plan import (
     _binding,
