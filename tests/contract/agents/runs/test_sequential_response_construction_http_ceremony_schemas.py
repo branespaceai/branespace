@@ -9,7 +9,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.agent_runs.sequential.response_construction_schemas import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.response_construction_schemas import (
     SequentialRunResponseConstructionChallengePacketSchema,
     SequentialRunResponseConstructionInitialApprovalHttpRequestSchema,
     SequentialRunResponseConstructionPrepareRequestSchema,

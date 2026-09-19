@@ -279,7 +279,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_oauth_route_inventory_remains_exact(self):
-        path = HTTP_FEATURES_ROOT / "connections/oauth_routes.py"
+        path = HTTP_FEATURES_ROOT / "governance/connections/oauth_routes.py"
         self.assertEqual(
             registered_http_mutating_route_path_methods(path),
             frozenset(("/api/v1" + route, method) for route, method in OAUTH_ROUTE_METHODS),
@@ -572,8 +572,8 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
     def test_secret_value_fields_are_request_only_in_http_response_schemas(self) -> None:
         response_schema_paths = (
-            HTTP_FEATURES_ROOT / "connections/schemas.py",
-            HTTP_FEATURES_ROOT / "secrets/schemas.py",
+            HTTP_FEATURES_ROOT / "governance/connections/schemas.py",
+            HTTP_FEATURES_ROOT / "governance/secrets/schemas.py",
         )
         forbidden_fields = ("secret_value", "secret_values")
         offenders = []
@@ -592,28 +592,21 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
     @staticmethod
     def _connection_and_secret_route_paths() -> tuple[Path, ...]:
         return (
-            HTTP_FEATURES_ROOT / "connections/routes.py",
-            HTTP_FEATURES_ROOT / "secrets/routes.py",
+            HTTP_FEATURES_ROOT / "governance/connections/routes.py",
+            HTTP_FEATURES_ROOT / "governance/secrets/routes.py",
         )
 
     @staticmethod
     def _local_http_onboarding_boundary_paths() -> tuple[Path, ...]:
-        server_paths = {"features/connections/composition.py", "features/secrets/composition.py"}
         boundary_roots = (
             PACKAGE_ROOT / "app/services/local_access/http_connections",
             PACKAGE_ROOT / "app/services/local_access/http_secrets",
             PACKAGE_ROOT / "app/services/local_access/http_setup",
-            PACKAGE_ROOT / "app" / "server",
         )
         return (
-            *tuple(
-                sorted(
-                    path
-                    for root in boundary_roots
-                    for path in root.rglob("*.py")
-                    if root.name != "server" or path.relative_to(root).as_posix() in server_paths
-                )
-            ),
+            *tuple(sorted(path for root in boundary_roots for path in root.rglob("*.py"))),
+            PACKAGE_ROOT / "app/server/features/governance/connections/composition.py",
+            PACKAGE_ROOT / "app/server/features/governance/secrets/composition.py",
             *http_contract_source_paths(),
             *http_route_source_paths(),
             *http_schema_source_paths(),

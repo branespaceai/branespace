@@ -52,11 +52,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
-            ("features/agent_runs/defaults/routes.py", "", "put"): 1,
+            ("features/agents/agent_runs/defaults/routes.py", "", "put"): 1,
             ("features/feedback/routes.py", "/inspect", "post"): 1,
             ("features/feedback/routes.py", "/assessments", "post"): 1,
             ("features/memory/routes.py", "/preview", "post"): 1,
-            ("features/plugin_management/skills_routes.py", "", "post"): 1,
+            ("features/extensions/plugin_management/skills_routes.py", "", "post"): 1,
             (
                 "features/operational/routes.py",
                 "/operational-failures/{failure_id}/actions",
@@ -73,52 +73,52 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "post",
             ): 1,
             (
-                "features/agent_run_composition_presets/routes.py",
+                "features/agents/agent_run_composition_presets/routes.py",
                 "",
                 "post",
             ): 1,
             (
-                "features/agent_run_composition_presets/routes.py",
+                "features/agents/agent_run_composition_presets/routes.py",
                 "/{preset_id}",
                 "put",
             ): 1,
             (
-                "features/agent_run_composition_presets/routes.py",
+                "features/agents/agent_run_composition_presets/routes.py",
                 "/{preset_id}",
                 "delete",
             ): 1,
             (
-                "features/agent_run_composition_presets/routes.py",
+                "features/agents/agent_run_composition_presets/routes.py",
                 "/default",
                 "put",
             ): 1,
             (
-                "features/agent_run_composition_presets/routes.py",
+                "features/agents/agent_run_composition_presets/routes.py",
                 "/default",
                 "delete",
             ): 1,
             (
-                "features/sequential_agent_run_composition_presets/routes.py",
+                "features/agents/sequential_presets/routes.py",
                 "",
                 "post",
             ): 1,
             (
-                "features/sequential_agent_run_composition_presets/routes.py",
+                "features/agents/sequential_presets/routes.py",
                 "/{preset_id}",
                 "put",
             ): 1,
             (
-                "features/sequential_agent_run_composition_presets/routes.py",
+                "features/agents/sequential_presets/routes.py",
                 "/{preset_id}",
                 "delete",
             ): 1,
             (
-                "features/sequential_agent_run_composition_presets/routes.py",
+                "features/agents/sequential_presets/routes.py",
                 "/default",
                 "put",
             ): 1,
             (
-                "features/sequential_agent_run_composition_presets/routes.py",
+                "features/agents/sequential_presets/routes.py",
                 "/default",
                 "delete",
             ): 1,
@@ -147,57 +147,61 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/default",
                 "delete",
             ): 1,
-            ("features/agent_runs/model_profiles/model_only_routes.py", "/agent-runs", "post"): 1,
             (
-                "features/agent_runs/model_profiles/memory_aware_routes.py",
+                "features/agents/agent_runs/model_profiles/model_only_routes.py",
+                "/agent-runs",
+                "post",
+            ): 1,
+            (
+                "features/agents/agent_runs/model_profiles/memory_aware_routes.py",
                 "/memory-aware",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential/routes.py",
+                "features/agents/agent_runs/sequential/routes.py",
                 "/sequential/challenges",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential/routes.py",
+                "features/agents/agent_runs/sequential/routes.py",
                 "/sequential/challenges/{challenge_id}/approval-decisions",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential/routes.py",
+                "features/agents/agent_runs/sequential/routes.py",
                 "/sequential",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential/routes.py",
+                "features/agents/agent_runs/sequential/routes.py",
                 "/sequential/challenges/{challenge_id}/computer-operation-approvals/"
                 "{approval_id}/decisions",
                 "post",
             ): 1,
             (
-                "features/agent_runs/sequential/routes.py",
+                "features/agents/agent_runs/sequential/routes.py",
                 "/sequential/{job_id}/cancellations",
                 "post",
             ): 1,
-            ("features/capabilities/routes.py", "/capability-invocations", "post"): 1,
-            ("features/connections/routes.py", "/connections", "post"): 1,
+            ("features/governance/capabilities/routes.py", "/capability-invocations", "post"): 1,
+            ("features/governance/connections/routes.py", "/connections", "post"): 1,
             (
-                "features/connections/routes.py",
+                "features/governance/connections/routes.py",
                 "/connections/{connection_id}",
                 "delete",
             ): 1,
             (
-                "features/connections/routes.py",
+                "features/governance/connections/routes.py",
                 "/connections/{connection_id}",
                 "put",
             ): 1,
             (
-                "features/connections/routes.py",
+                "features/governance/connections/routes.py",
                 "/connections/{connection_id}/disable",
                 "post",
             ): 1,
             (
-                "features/connections/routes.py",
+                "features/governance/connections/routes.py",
                 "/connection-defaults/global",
                 "put",
             ): 1,
@@ -227,183 +231,183 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/forget",
                 "post",
             ): 1,
-            ("features/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
+            ("features/extensions/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
             (
-                "features/plugin_management/routes.py",
+                "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/install",
                 "post",
             ): 1,
             (
-                "features/plugin_management/routes.py",
+                "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/enable",
                 "post",
             ): 1,
             (
-                "features/plugin_management/routes.py",
+                "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/disable",
                 "post",
             ): 1,
             (
-                "features/plugin_management/routes.py",
+                "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/activate",
                 "post",
             ): 1,
             (
-                "features/plugin_registry_sources/routes.py",
+                "features/extensions/plugin_registry_sources/routes.py",
                 "/probe",
                 "post",
             ): 1,
             (
-                "features/plugin_registry_sources/routes.py",
+                "features/extensions/plugin_registry_sources/routes.py",
                 "",
                 "post",
             ): 1,
             (
-                "features/plugin_registry_sources/routes.py",
+                "features/extensions/plugin_registry_sources/routes.py",
                 "/{source_id}",
                 "put",
             ): 1,
             (
-                "features/plugin_registry_sources/routes.py",
+                "features/extensions/plugin_registry_sources/routes.py",
                 "/{source_id}",
                 "delete",
             ): 1,
             (
-                "features/agent_runs/model_profiles/model_only_routes.py",
+                "features/agents/agent_runs/model_profiles/model_only_routes.py",
                 "/agent-runs/model-authority",
                 "put",
             ): 1,
             (
-                "features/agent_runs/model_profiles/model_only_routes.py",
+                "features/agents/agent_runs/model_profiles/model_only_routes.py",
                 "/agent-runs/model-authority",
                 "delete",
             ): 1,
-            ("features/agent_sessions/routes.py", "", "post"): 1,
+            ("features/agents/agent_sessions/routes.py", "", "post"): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}",
                 "patch",
             ): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}",
                 "delete",
             ): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}/restore",
                 "post",
             ): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}/delete-permanently",
                 "post",
             ): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}/turns",
                 "post",
             ): 1,
             (
-                "features/agent_sessions/routes.py",
+                "features/agents/agent_sessions/routes.py",
                 "/{session_id}/turns/{turn_id}/cancel",
                 "post",
             ): 1,
             ("features/onboarding/routes.py", "/apply", "post"): 1,
             ("features/onboarding/routes.py", "/prepare-provider", "post"): 1,
-            ("features/secrets/routes.py", "/connections/default-credential", "put"): 1,
-            ("features/secrets/routes.py", "/connections/onboard", "post"): 1,
-            ("features/secrets/routes.py", "/secrets/delete", "post"): 1,
-            ("features/secrets/routes.py", "/secrets/store", "post"): 1,
-            ("features/secrets/routes.py", "/secrets/update", "post"): 1,
+            ("features/governance/secrets/routes.py", "/connections/default-credential", "put"): 1,
+            ("features/governance/secrets/routes.py", "/connections/onboard", "post"): 1,
+            ("features/governance/secrets/routes.py", "/secrets/delete", "post"): 1,
+            ("features/governance/secrets/routes.py", "/secrets/store", "post"): 1,
+            ("features/governance/secrets/routes.py", "/secrets/update", "post"): 1,
             (
-                "features/local_access/routes.py",
+                "features/governance/local_access/routes.py",
                 "/shell/authority-handoff",
                 "post",
             ): 1,
             (
-                "features/local_access/presenter_routes.py",
+                "features/governance/local_access/presenter_routes.py",
                 "/api/v1/shell/presenter-sessions",
                 "post",
             ): 1,
             (
-                "features/local_access/presenter_routes.py",
+                "features/governance/local_access/presenter_routes.py",
                 "/api/v1/shell/session-reattachments",
                 "post",
             ): 1,
             (
-                "features/local_access/presenter_routes.py",
+                "features/governance/local_access/presenter_routes.py",
                 "/api/v1/shell/session-reattachments/proofs",
                 "post",
             ): 1,
             (
-                "features/spatial_semantic_neighborhoods/routes.py",
+                "features/relevance/spatial_semantic_neighborhoods/routes.py",
                 "/query",
                 "post",
             ): 1,
             (
-                "features/spatial_semantic_neighborhoods/routes.py",
+                "features/relevance/spatial_semantic_neighborhoods/routes.py",
                 "/paged-query",
                 "post",
             ): 1,
             (
-                "features/spatial_semantic_record_neighborhoods/routes.py",
+                "features/relevance/spatial_semantic_record_neighborhoods/routes.py",
                 "/query",
                 "post",
             ): 1,
             (
-                "features/spatial_semantic_record_neighborhoods/routes.py",
+                "features/relevance/spatial_semantic_record_neighborhoods/routes.py",
                 "/paged-query",
                 "post",
             ): 1,
             (
-                "features/relevance_federation/routes.py",
+                "features/relevance/relevance_federation/routes.py",
                 "/query",
                 "post",
             ): 1,
             (
-                "features/relevance_federation/routes.py",
+                "features/relevance/relevance_federation/routes.py",
                 "/authorizations/grant",
                 "post",
             ): 1,
             (
-                "features/relevance_federation/routes.py",
+                "features/relevance/relevance_federation/routes.py",
                 "/authorizations/revoke",
                 "post",
             ): 1,
-            ("features/domain_records/routes.py", "/domain-records/query", "post"): 1,
-            ("features/domain_records/routes.py", "/domain-records/read", "post"): 1,
+            ("features/extensions/domain_records/routes.py", "/domain-records/query", "post"): 1,
+            ("features/extensions/domain_records/routes.py", "/domain-records/read", "post"): 1,
             (
-                "features/domain_records/routes.py",
+                "features/extensions/domain_records/routes.py",
                 "/domain-records/inspect-action",
                 "post",
             ): 1,
-            ("features/domain_records/routes.py", "/domain-records/create", "post"): 1,
-            ("features/domain_records/routes.py", "/domain-records/replace", "post"): 1,
+            ("features/extensions/domain_records/routes.py", "/domain-records/create", "post"): 1,
+            ("features/extensions/domain_records/routes.py", "/domain-records/replace", "post"): 1,
             (
-                "features/domain_records/routes.py",
+                "features/extensions/domain_records/routes.py",
                 "/domain-records/tombstone",
                 "post",
             ): 1,
             (
-                "features/domain_record_authorities/routes.py",
+                "features/extensions/domain_record_authorities/routes.py",
                 "/{plugin_id}/select-external",
                 "post",
             ): 1,
             (
-                "features/domain_record_authorities/routes.py",
+                "features/extensions/domain_record_authorities/routes.py",
                 "/{plugin_id}/select-local",
                 "post",
             ): 1,
             (
-                "features/plugin_views/routes.py",
+                "features/extensions/plugin_views/routes.py",
                 "/plugin-view-assets/read",
                 "post",
             ): 1,
         }
         optional_allowed_routes = {
             (
-                "features/permissions/routes.py",
+                "features/governance/permissions/routes.py",
                 "/permission-recovery/system-gate",
                 "post",
             ): 1,
@@ -413,7 +417,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         # additive profile commands. No generic invocation route is admitted.
         allowed_routes.update(
             {
-                ("features/local_access/browser_binding_routes.py", path, "post"): 1
+                ("features/governance/local_access/browser_binding_routes.py", path, "post"): 1
                 for path in (
                     "/api/v2/shell/browser-bindings/registration-challenges",
                     "/api/v2/shell/browser-bindings/registrations",
@@ -431,7 +435,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         # These six registrations are closed method-rejection handlers.
         allowed_routes.update(
             {
-                ("features/local_access/browser_binding_routes.py", path, method): 1
+                ("features/governance/local_access/browser_binding_routes.py", path, method): 1
                 for path in (
                     "/api/v2/shell/browser-bindings",
                     "/api/v2/shell/browser-bindings/{unmatched_path:path}",
@@ -442,27 +446,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_routes.update(
             {
                 (
-                    "features/relevance_federation/routes.py",
+                    "features/relevance/relevance_federation/routes.py",
                     "/maintenance-authorizations/grant",
                     "post",
                 ): 1,
                 (
-                    "features/relevance_federation/routes.py",
+                    "features/relevance/relevance_federation/routes.py",
                     "/maintenance-authorizations/revoke",
                     "post",
                 ): 1,
                 (
-                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "features/agents/sequential_presets/function_tool_routes.py",
                     "/agent-run-sequential-function-tool-composition-presets",
                     "post",
                 ): 1,
                 (
-                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "features/agents/sequential_presets/function_tool_routes.py",
                     "/agent-run-sequential-function-tool-composition-presets/{preset_id}",
                     "put",
                 ): 1,
                 (
-                    "features/sequential_agent_run_composition_presets/function_tool_routes.py",
+                    "features/agents/sequential_presets/function_tool_routes.py",
                     "/agent-run-sequential-function-tool-composition-presets/{preset_id}",
                     "delete",
                 ): 1,
@@ -470,7 +474,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         allowed_routes.update(
             {
-                ("features/agent_sessions/function_tool_routes.py", path, method): 1
+                ("features/agents/agent_sessions/function_tool_routes.py", path, method): 1
                 for path, method in (
                     ("/api/v1/agent-tools/remembered-approvals/{consent_id}/revoke", "post"),
                     ("/api/v1/agent-sessions/{session_id}/function-tool-turns", "post"),
@@ -495,7 +499,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         allowed_routes.update(
             {
-                ("features/connections/remote_tool_routes.py", path, method): 1
+                ("features/governance/connections/remote_tool_routes.py", path, method): 1
                 for path, method in (
                     ("", "post"),
                     ("/{source_id}", "put"),
@@ -512,7 +516,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_routes.update(
             {
                 (
-                    "features/sequential_agent_run_composition_presets/function_tool_grant_routes.py",
+                    "features/agents/sequential_presets/function_tool_grant_routes.py",
                     path,
                     "post",
                 ): 1
@@ -525,7 +529,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_routes.update(
             {
                 (
-                    "features/connections/oauth_routes.py",
+                    "features/governance/connections/oauth_routes.py",
                     "/connections/{connection_id}/oauth/" + path,
                     "post",
                 ): 1

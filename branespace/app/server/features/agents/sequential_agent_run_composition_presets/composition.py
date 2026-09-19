@@ -45,7 +45,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetDefaultMutationProjection,
     SequentialAgentRunCompositionPresetDefaultProjection,
     SequentialAgentRunCompositionPresetEndpointConflict,

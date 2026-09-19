@@ -29,7 +29,7 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
     DomainRecordAuthorityModeDeclaration,
 )
-from branespace.surfaces.http.features.domain_records.contracts import (
+from branespace.surfaces.http.features.extensions.domain_records.contracts import (
     DomainRecordEndpointInvalid,
     DomainRecordEndpointOutcomeUnknown,
     DomainRecordEndpointUnavailable,

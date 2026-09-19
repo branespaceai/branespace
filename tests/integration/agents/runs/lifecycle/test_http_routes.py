@@ -26,7 +26,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
 )
 from tests.support.http.fakes import StaticStatusService

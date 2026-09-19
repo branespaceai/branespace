@@ -41,7 +41,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
     FunctionToolWebEndpointToolsChanged,

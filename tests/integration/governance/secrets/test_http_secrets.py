@@ -38,13 +38,13 @@ from branespace.kernel.domain.substrate.status import (
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.secrets.contracts import (
+from branespace.surfaces.http.features.governance.secrets.contracts import (
     ConnectionOnboardingCommandProjection,
     DefaultConnectionCredentialCommandProjection,
     DefaultConnectionCredentialStatusProjection,
     SecretCommandProjection,
 )
-from branespace.surfaces.http.features.secrets.schemas import (
+from branespace.surfaces.http.features.governance.secrets.schemas import (
     ConnectionOnboardingCommandResponse,
     ConnectionOnboardRequest,
     DefaultConnectionCredentialConfigureRequest,

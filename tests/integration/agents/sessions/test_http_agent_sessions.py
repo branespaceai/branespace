@@ -44,11 +44,11 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_sessions.contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionCorpusRevisionProjection,
     AgentSessionEndpointUnavailable,
 )
-from branespace.surfaces.http.features.agent_sessions.routes import (
+from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     _projection_with_latest_turn,
     _session_stream,
     wait_for_agent_session_corpus_revision,
@@ -1379,7 +1379,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         denied_endpoint = _CorpusRevisionEndpoint([7])
         denied = TestClient(route_app(denied_endpoint, verifier=_Verifier(False)))
         with patch(
-            "branespace.surfaces.http.features.agent_sessions.routes.CORPUS_REVISION_POLL_SECONDS",
+            "branespace.surfaces.http.features.agents.agent_sessions.routes.CORPUS_REVISION_POLL_SECONDS",
             0.001,
         ):
             changed = client.get(

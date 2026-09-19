@@ -43,7 +43,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterUnavailableError,
     WebShellPresenterValidationError,
 )
-from branespace.surfaces.http.features.local_access.contracts import (
+from branespace.surfaces.http.features.governance.local_access.contracts import (
     BrowserBindingHttpProjection,
     ShellAuthorityHandoffProjection,
     ShellSessionReattachmentMaterialProjection,

@@ -30,7 +30,7 @@ from branespace.app.services.connections.catalog.sources import (
     RemoteSourceInventory,
     custom_remote_source_metadata,
 )
-from branespace.surfaces.http.features.connections.remote_tool_contracts import (
+from branespace.surfaces.http.features.governance.connections.remote_tool_contracts import (
     RemoteCatalogGrantMutationProjection,
     RemoteCatalogGrantProjection,
     RemoteCatalogLatestProjection,

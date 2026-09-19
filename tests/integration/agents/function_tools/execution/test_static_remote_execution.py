@@ -23,7 +23,7 @@ from branespace.app.services.connections.execution.tools import (
 from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_preparation.profiles import (

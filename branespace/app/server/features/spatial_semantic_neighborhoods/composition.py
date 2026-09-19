@@ -30,7 +30,7 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID,
 )
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEdgeProjection,
     SpatialSemanticNeighborhoodEndpointConflict,
     SpatialSemanticNeighborhoodEndpointCursorExpired,

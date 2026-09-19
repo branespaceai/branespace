@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.domain_records.contracts import (
+from branespace.surfaces.http.features.extensions.domain_records.contracts import (
     DomainRecordActionInspectionProjection,
     DomainRecordActionInspectionRecordProjection,
     DomainRecordDisplayProjection,

@@ -27,7 +27,7 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEdgeProjection,
     SpatialSemanticNeighborhoodEndpointConflict,
     SpatialSemanticNeighborhoodEndpointCursorExpired,

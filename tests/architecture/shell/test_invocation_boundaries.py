@@ -23,7 +23,7 @@ from tests.support.architecture.web_shell import (
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
-        route_path = HTTP_FEATURES_ROOT / "local_access/routes.py"
+        route_path = HTTP_FEATURES_ROOT / "governance/local_access/routes.py"
         offenders = shell_authority_handoff_route_offenders(route_path)
 
         self.assertEqual(offenders, [])

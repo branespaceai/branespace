@@ -23,7 +23,7 @@ from branespace.app.services.agent_runs.sequential.inspection.option_values impo
     SequentialRunCompositionOptionsState,
     SequentialRunMemoryScopeCandidate,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
     SequentialComputerOperationApprovalDecisionProjection,

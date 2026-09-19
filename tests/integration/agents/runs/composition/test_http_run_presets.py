@@ -26,7 +26,7 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.agent_run_composition_presets.schemas import (
+from branespace.surfaces.http.features.agents.agent_run_composition_presets.schemas import (
     AgentRunCompositionPresetDocumentRequest,
 )
 from tests.support.http.fakes import StaticStatusService

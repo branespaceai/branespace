@@ -22,7 +22,7 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.permissions.contracts import (
+from branespace.surfaces.http.features.governance.permissions.contracts import (
     InvalidPermissionGrantAuditEntryProjection,
     PermissionDecisionProjection,
     PermissionGrantAuditEntryProjection,

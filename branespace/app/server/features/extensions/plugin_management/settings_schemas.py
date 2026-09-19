@@ -7,7 +7,7 @@ from branespace.app.services.plugin_management.settings_schemas import (
     PluginSettingsSchemaCatalogResult,
     list_plugin_settings_schemas,
 )
-from branespace.surfaces.http.features.plugin_management.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginSettingsActionOperationContractReferenceProjection,
     PluginSettingsActionProjection,
     PluginSettingsSchemaCatalogProjection,

@@ -51,7 +51,7 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.plugin_management.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     ActivatedCapabilityDeclarationProjection,
     ActivatedContractSourceConflictProjection,
     ActivatedContractSourceErrorProjection,

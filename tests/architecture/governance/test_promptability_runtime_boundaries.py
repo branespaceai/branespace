@@ -41,12 +41,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         http_routes_root = HTTP_SURFACE_ROOT
-        permission_route_path = http_routes_root / "features" / "permissions" / "routes.py"
+        permission_route_path = http_routes_root / "features/governance/permissions/routes.py"
         route_sources = {
             str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
             for path in http_route_source_paths()
         }
-        permission_route_source = route_sources["features/permissions/routes.py"]
+        permission_route_source = route_sources["features/governance/permissions/routes.py"]
         promptability_route_files = tuple(
             (relative_path, route_path)
             for relative_path, source in route_sources.items()
@@ -127,7 +127,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             promptability_route_files,
-            (("features/permissions/routes.py", PERMISSION_PROMPTABILITY_ROUTE),),
+            (("features/governance/permissions/routes.py", PERMISSION_PROMPTABILITY_ROUTE),),
         )
         self.assertEqual(nonliteral_route_path_offenders, ())
         self.assertEqual(nonliteral_route_method_offenders, ())
@@ -214,7 +214,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         server_permissions_path = (
             PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py"
         )
-        contracts_permissions_path = HTTP_FEATURES_ROOT / "permissions/contracts.py"
+        contracts_permissions_path = HTTP_FEATURES_ROOT / "governance/permissions/contracts.py"
         forbidden_request_control_symbols = (
             "caller_plugin_id",
             "capability_name",
@@ -353,9 +353,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
-            HTTP_FEATURES_ROOT / "permissions/contracts.py",
+            HTTP_FEATURES_ROOT / "governance/permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",
-            HTTP_FEATURES_ROOT / "permissions/schemas.py",
+            HTTP_FEATURES_ROOT / "governance/permissions/schemas.py",
         } | {PACKAGE_ROOT / "app/cli/presenters/rendering_permissions.py"}
         allowed_recovery_paths = {
             PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
@@ -364,9 +364,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/server/application/main.py",
             PACKAGE_ROOT / "app/server/features/governance/permissions/composition.py",
             PACKAGE_ROOT / "app" / "cli" / "commands" / "agentic" / "capabilities.py",
-            HTTP_FEATURES_ROOT / "permissions/contracts.py",
+            HTTP_FEATURES_ROOT / "governance/permissions/contracts.py",
             HTTP_APPLICATION_ROOT / "services.py",
-            HTTP_FEATURES_ROOT / "permissions/schemas.py",
+            HTTP_FEATURES_ROOT / "governance/permissions/schemas.py",
         } | {PACKAGE_ROOT / "app/cli/presenters/rendering_permissions.py"}
         forbidden_everywhere_symbols = (
             "permission_prompt",

@@ -22,7 +22,7 @@ from branespace.app.services.local_access.http_connections import (
     set_global_default_connection_from_local_http,
     update_connection_from_local_http,
 )
-from branespace.surfaces.http.features.connections.contracts import (
+from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionCommandRejected,
     ConnectionDefaultCommandProjection,

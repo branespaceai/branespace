@@ -25,7 +25,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunApprovalDecisionValue,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.features.agent_sessions.schemas import (
+from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionTurnSubmissionResponse,
 )
 from tests.integration.agents.function_tool_preparation.submissions import (
@@ -262,7 +262,7 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
             computer_process_gates=self.f.f.computer_gates,
         )
         self.addCleanup(restarted.close)
-        from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+        from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
             FunctionToolWebEndpointUnavailable,
         )
 

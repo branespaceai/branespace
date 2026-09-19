@@ -30,7 +30,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.local_access.contracts import (
+from branespace.surfaces.http.features.governance.local_access.contracts import (
     WebShellPresenterSessionProjection,
 )
 from tests.support.http.fakes import StaticStatusService

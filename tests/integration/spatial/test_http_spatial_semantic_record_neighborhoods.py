@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.spatial_semantic_record_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighborhoods.contracts import (
     SpatialSemanticRecordEdgeProjection,
     SpatialSemanticRecordNeighborhoodProjection,
     SpatialSemanticRecordProjection,

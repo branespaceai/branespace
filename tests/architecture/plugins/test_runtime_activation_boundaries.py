@@ -214,9 +214,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/dtos.py",
             PACKAGE_ROOT / "app/services/plugin_management/activated_contracts/queries.py",
             PACKAGE_ROOT / "app/server/features/extensions/plugin_management/composition.py",
-            HTTP_FEATURES_ROOT / "plugin_management/contracts.py",
-            HTTP_FEATURES_ROOT / "plugin_management/catalog_schemas.py",
-            HTTP_FEATURES_ROOT / "plugin_management/routes.py",
+            HTTP_FEATURES_ROOT / "extensions/plugin_management/contracts.py",
+            HTTP_FEATURES_ROOT / "extensions/plugin_management/catalog_schemas.py",
+            HTTP_FEATURES_ROOT / "extensions/plugin_management/routes.py",
         )
         forbidden_symbols = (
             "ActiveCapabilityRegistry",
@@ -669,7 +669,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             / "extensions"
             / "plugins"
             / "settings_schema_catalog.py",
-            HTTP_FEATURES_ROOT / "plugin_management/routes.py",
+            HTTP_FEATURES_ROOT / "extensions/plugin_management/routes.py",
         )
         forbidden_imports = (
             "branespace.app.services.capabilities.invocations",

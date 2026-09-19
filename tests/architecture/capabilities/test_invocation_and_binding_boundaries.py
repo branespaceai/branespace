@@ -87,12 +87,12 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
             observed,
             {
                 (
-                    "surfaces/http/features/agent_runs/model_profiles/model_only_routes.py",
+                    "surfaces/http/features/agents/agent_runs/model_profiles/model_only_routes.py",
                     "/api/v1/agent-runs/model-authority",
                     "delete",
                 ),
                 (
-                    "surfaces/http/features/agent_runs/model_profiles/model_only_routes.py",
+                    "surfaces/http/features/agents/agent_runs/model_profiles/model_only_routes.py",
                     "/api/v1/agent-runs/model-authority",
                     "put",
                 ),
@@ -488,7 +488,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_invocation_http_routes_do_not_import_mutation_paths(
         self,
     ) -> None:
-        route_paths = (HTTP_FEATURES_ROOT / "capabilities/routes.py",)
+        route_paths = (HTTP_FEATURES_ROOT / "governance/capabilities/routes.py",)
         forbidden_import_roots = (
             "branespace.kernel.ports.substrate.events",
             "branespace.kernel.ports.governance.permissions",
@@ -553,8 +553,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         trace_public_output_paths = (
             PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
-            HTTP_FEATURES_ROOT / "capabilities/schemas.py",
-            HTTP_FEATURES_ROOT / "capabilities/routes.py",
+            HTTP_FEATURES_ROOT / "governance/capabilities/schemas.py",
+            HTTP_FEATURES_ROOT / "governance/capabilities/routes.py",
         )
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -596,7 +596,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
-        route_path = HTTP_FEATURES_ROOT / "capabilities/routes.py"
+        route_path = HTTP_FEATURES_ROOT / "governance/capabilities/routes.py"
         forbidden_prefixes = (
             "branespace.app",
             "branespace.data_layer",

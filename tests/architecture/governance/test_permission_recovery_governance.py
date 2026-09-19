@@ -256,7 +256,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         command_imports = imports_by_module.get("branespace.kernel.domain.governance.commands", ())
         self.assertIn("LOCAL_HTTP_COMMAND_ORIGIN", command_imports)
         contract_imports = imports_by_module.get(
-            "branespace.surfaces.http.features.permissions.contracts",
+            "branespace.surfaces.http.features.governance.permissions.contracts",
             (),
         )
         self.assertIn("PermissionRecoveryProjection", contract_imports)

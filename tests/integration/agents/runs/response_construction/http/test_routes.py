@@ -13,11 +13,11 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     SequentialRunResponseConstructionChallengePreparationProjection,
     SequentialRunResponseConstructionChallengePreparationState,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.routes import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.routes import (
     _post_response_construction_challenge,
     _post_response_construction_initial_approval_decision,
     _post_response_construction_start,
@@ -389,9 +389,9 @@ class SequentialResponseConstructionHttpRouteErrorGraphTests(unittest.IsolatedAs
             while traceback is not None:
                 frame = traceback.tb_frame
                 if frame.f_globals.get("__name__") in {
-                    "branespace.surfaces.http.features.agent_runs.sequential.routes",
+                    "branespace.surfaces.http.features.agents.agent_runs.sequential.routes",
                     (
-                        "branespace.surfaces.http.features.agent_runs.sequential.response_construction_routes"
+                        "branespace.surfaces.http.features.agents.agent_runs.sequential.response_construction_routes"
                     ),
                 }:
                     route_frame_seen = True

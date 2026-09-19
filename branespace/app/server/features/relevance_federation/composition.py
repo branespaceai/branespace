@@ -18,7 +18,7 @@ from branespace.app.services.relevance.query.coordinator import (
     RelevanceLanePreparationState,
 )
 from branespace.app.services.relevance.query.federation import RelevanceFederationState
-from branespace.surfaces.http.features.relevance_federation.contracts import (
+from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceAuthorizationEndpointConflict,
     RelevanceAuthorizationEndpointNotFound,
     RelevanceAuthorizationEndpointRejected,

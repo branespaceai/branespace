@@ -74,12 +74,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         http_routes_root = HTTP_SURFACE_ROOT
-        permission_route_path = http_routes_root / "features" / "permissions" / "routes.py"
+        permission_route_path = http_routes_root / "features/governance/permissions/routes.py"
         route_sources = {
             str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
             for path in http_route_source_paths()
         }
-        permission_route_source = route_sources["features/permissions/routes.py"]
+        permission_route_source = route_sources["features/governance/permissions/routes.py"]
         audit_route_files = tuple(
             relative_path
             for relative_path, source in route_sources.items()
@@ -117,7 +117,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_root",
         )
 
-        self.assertEqual(audit_route_files, ("features/permissions/routes.py",))
+        self.assertEqual(audit_route_files, ("features/governance/permissions/routes.py",))
         self.assertEqual(permission_audit_route_method_count(permission_route_source, "get"), 1)
         for method in forbidden_audit_methods:
             self.assertEqual(
@@ -141,12 +141,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         http_routes_root = HTTP_SURFACE_ROOT
-        permission_route_path = http_routes_root / "features" / "permissions" / "routes.py"
+        permission_route_path = http_routes_root / "features/governance/permissions/routes.py"
         route_sources = {
             str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
             for path in http_route_source_paths()
         }
-        permission_route_source = route_sources["features/permissions/routes.py"]
+        permission_route_source = route_sources["features/governance/permissions/routes.py"]
         decision_route_files = tuple(
             relative_path
             for relative_path, source in route_sources.items()
@@ -185,7 +185,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "provider_id",
         )
 
-        self.assertEqual(decision_route_files, ("features/permissions/routes.py",))
+        self.assertEqual(decision_route_files, ("features/governance/permissions/routes.py",))
         self.assertEqual(
             route_method_count(
                 permission_route_source,
@@ -286,7 +286,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_local_http_preflight_route_verifies_authority_before_query_values(
         self,
     ) -> None:
-        route_path = HTTP_FEATURES_ROOT / "capabilities/routes.py"
+        route_path = HTTP_FEATURES_ROOT / "governance/capabilities/routes.py"
         source = route_path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         local_preflight_function_sources = tuple(

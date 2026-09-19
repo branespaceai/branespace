@@ -54,7 +54,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
     SequentialAgentRunMemoryMode,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_approval.worker import (

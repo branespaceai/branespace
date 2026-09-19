@@ -467,7 +467,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             TOOL_OPERATION_SESSION_KEY_PROTOCOL,
             TOOL_OPERATION_SESSION_SCHEMA_ID,
         )
-        from branespace.surfaces.http.features.agent_sessions.function_tool_schemas import (
+        from branespace.surfaces.http.features.agents.agent_sessions.function_tool_schemas import (
             FunctionToolPresenterSession,
         )
 

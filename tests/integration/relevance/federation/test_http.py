@@ -23,7 +23,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.relevance_federation.contracts import (
+from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceAuthorizationEndpointConflict,
     RelevanceAuthorizationEndpointNotFound,
     RelevanceAuthorizationEndpointRejected,
@@ -318,7 +318,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
 
     def test_surface_fails_closed_when_serialized_projection_exceeds_its_byte_bound(self) -> None:
         with patch(
-            "branespace.surfaces.http.features.relevance_federation.routes."
+            "branespace.surfaces.http.features.relevance.relevance_federation.routes."
             "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
             1,
         ):
@@ -686,7 +686,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
         self.assertEqual(duplicate_response.headers["cache-control"], "no-store")
 
         with patch(
-            "branespace.surfaces.http.features.relevance_federation.routes."
+            "branespace.surfaces.http.features.relevance.relevance_federation.routes."
             "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
             1,
         ):

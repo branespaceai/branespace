@@ -23,7 +23,7 @@ from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.plugin_registry_sources.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
     PluginRegistrySourceEndpointNotFound,
     PluginRegistrySourceEndpointUnavailable,
 )

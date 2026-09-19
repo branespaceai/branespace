@@ -27,7 +27,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_WEB_PROOF_SCHEMA_ID,
     OAuthWebPresenterProof,
 )
-from branespace.surfaces.http.features.connections.oauth_schemas import OAuthSetupResponse
+from branespace.surfaces.http.features.governance.connections.oauth_schemas import (
+    OAuthSetupResponse,
+)
 from tests.integration.extensions.authorization.discovery.test_discovery_attempt import (
     OAuthDiscoveryScenario,
     PendingVault,

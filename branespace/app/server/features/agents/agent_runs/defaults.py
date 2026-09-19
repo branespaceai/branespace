@@ -8,7 +8,7 @@ from branespace.app.services.agent_runs.defaults import (
     inspect_agent_run_defaults,
     replace_agent_run_defaults,
 )
-from branespace.surfaces.http.features.agent_runs.defaults.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.defaults.contracts import (
     AgentRunDefaultsEndpointConflict,
     AgentRunDefaultsEndpointOutcomeUnknown,
     AgentRunDefaultsEndpointRejected,

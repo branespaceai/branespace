@@ -38,7 +38,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
-from branespace.surfaces.http.features.relevance_federation.contracts import (
+from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceAuthorizationEndpointConflict,
     RelevanceAuthorizationEndpointNotFound,
     RelevanceAuthorizationEndpointRejected,

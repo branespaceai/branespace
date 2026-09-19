@@ -22,7 +22,7 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
-ROUTES = "branespace.surfaces.http.features.connections.remote_tool_routes"
+ROUTES = "branespace.surfaces.http.features.governance.connections.remote_tool_routes"
 
 
 class RemoteClientHttpTests(unittest.TestCase):

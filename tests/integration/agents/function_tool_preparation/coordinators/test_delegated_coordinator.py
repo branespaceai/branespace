@@ -14,7 +14,7 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
 from branespace.kernel.domain.tools.agent.authority.delegation_records import (
     TOOL_DELEGATION_PUBLISHED_EVENT,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_preparation.coordinators import (

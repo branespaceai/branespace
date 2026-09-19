@@ -109,7 +109,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
-from branespace.surfaces.http.features.agent_runs.model_profiles import contracts
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles import contracts
 from tests.support.agents.runs.session_facts import (
     CanonicalAgentRunResult,
     begin_canonical_agent_run,

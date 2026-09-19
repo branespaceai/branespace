@@ -14,16 +14,16 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointToolsChanged,
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_contracts import (
     FunctionToolGrantKeyProjection,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_contracts import (
     FunctionToolGrantMutationProjection,
     FunctionToolGrantRequirementProjection,
     FunctionToolGrantReviewProjection,

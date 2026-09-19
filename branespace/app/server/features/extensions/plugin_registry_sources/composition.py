@@ -30,7 +30,7 @@ from branespace.app.services.plugin_registry_sources import (
     replace_plugin_registry_source,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.plugin_registry_sources.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
     PluginRegistryCatalogItemProjection,
     PluginRegistryCatalogProjection,
     PluginRegistryProbeProjection,

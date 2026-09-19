@@ -13,70 +13,107 @@ from branespace.surfaces.http.application.services import (
     HttpServices,
     LifespanStartupService,
 )
-from branespace.surfaces.http.features.agent_run_composition_presets.routes import (
+from branespace.surfaces.http.features.agents.agent_run_composition_presets.routes import (
     router as agent_run_composition_presets_router,
 )
-from branespace.surfaces.http.features.agent_runs.defaults.routes import (
+from branespace.surfaces.http.features.agents.agent_runs.defaults.routes import (
     router as agent_run_defaults_router,
 )
-from branespace.surfaces.http.features.agent_runs.function_tools.routes import (
+from branespace.surfaces.http.features.agents.agent_runs.function_tools.routes import (
     router as function_tool_inspection_router,
 )
-from branespace.surfaces.http.features.agent_runs.model_profiles.memory_aware_routes import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.memory_aware_routes import (
     router as memory_aware_agent_runs_router,
 )
-from branespace.surfaces.http.features.agent_runs.model_profiles.model_only_routes import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.model_only_routes import (
     router as agent_runs_router,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.routes import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.routes import (
     router as sequential_agent_runs_router,
 )
-from branespace.surfaces.http.features.agent_sessions.function_tool_routes import (
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_routes import (
     router as function_tool_web_router,
 )
-from branespace.surfaces.http.features.agent_sessions.routes import (
+from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     router as agent_sessions_router,
+)
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_routes import (
+    router as function_tool_grants_router,
+)
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_routes import (
+    router as function_tool_presets_router,
+)
+from branespace.surfaces.http.features.agents.sequential_presets.routes import (
+    router as sequential_agent_run_composition_presets_router,
 )
 from branespace.surfaces.http.features.artifacts.routes import (
     router as artifact_imports_router,
 )
-from branespace.surfaces.http.features.capabilities.routes import (
+from branespace.surfaces.http.features.computer_executions.routes import (
+    router as computer_executions_router,
+)
+from branespace.surfaces.http.features.extensions.domain_record_authorities.routes import (
+    domain_record_authority_router,
+)
+from branespace.surfaces.http.features.extensions.domain_records.routes import (
+    router as domain_records_router,
+)
+from branespace.surfaces.http.features.extensions.plugin_management.routes import (
+    activated_plugin_contracts_router,
+    plugin_contracts_router,
+    plugin_settings_router,
+    plugin_settings_schemas_router,
+    plugins_router,
+)
+from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
+    RuntimeRolloverAfterResponseMiddleware,
+)
+from branespace.surfaces.http.features.extensions.plugin_management.skills_routes import (
+    skills_router,
+)
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.routes import (
+    router as plugin_registry_sources_router,
+)
+from branespace.surfaces.http.features.extensions.plugin_runtime.routes import (
+    plugin_runtime_router,
+)
+from branespace.surfaces.http.features.extensions.plugin_views.routes import (
+    router as plugin_views_router,
+)
+from branespace.surfaces.http.features.feedback.routes import router as feedback_router
+from branespace.surfaces.http.features.governance.capabilities.routes import (
     capabilities_router,
     capability_invocation_local_http_preflights_router,
     capability_invocation_preflights_router,
     capability_invocation_traces_router,
     capability_invocations_router,
 )
-from branespace.surfaces.http.features.computer_executions.routes import (
-    router as computer_executions_router,
+from branespace.surfaces.http.features.governance.connections.oauth_routes import (
+    router as oauth_router,
 )
-from branespace.surfaces.http.features.connections.oauth_routes import router as oauth_router
-from branespace.surfaces.http.features.connections.remote_tool_routes import (
+from branespace.surfaces.http.features.governance.connections.remote_tool_routes import (
     router as remote_tools_router,
 )
-from branespace.surfaces.http.features.connections.routes import (
+from branespace.surfaces.http.features.governance.connections.routes import (
     router as connections_router,
 )
-from branespace.surfaces.http.features.domain_record_authorities.routes import (
-    domain_record_authority_router,
-)
-from branespace.surfaces.http.features.domain_records.routes import (
-    router as domain_records_router,
-)
-from branespace.surfaces.http.features.feedback.routes import router as feedback_router
-from branespace.surfaces.http.features.local_access.browser_binding_routes import (
+from branespace.surfaces.http.features.governance.local_access.browser_binding_routes import (
     BrowserBindingHttpError,
     browser_binding_http_error_response,
 )
-from branespace.surfaces.http.features.local_access.browser_binding_routes import (
+from branespace.surfaces.http.features.governance.local_access.browser_binding_routes import (
     router as browser_binding_router,
 )
-from branespace.surfaces.http.features.local_access.presenter_routes import (
+from branespace.surfaces.http.features.governance.local_access.presenter_routes import (
     router as web_shell_presenter_router,
 )
-from branespace.surfaces.http.features.local_access.routes import (
+from branespace.surfaces.http.features.governance.local_access.routes import (
     router as shell_authority_handoff_router,
 )
+from branespace.surfaces.http.features.governance.permissions.routes import (
+    router as permissions_router,
+)
+from branespace.surfaces.http.features.governance.secrets.routes import router as secrets_router
 from branespace.surfaces.http.features.memory.manager_routes import (
     router as memory_manager_router,
 )
@@ -94,46 +131,13 @@ from branespace.surfaces.http.features.models.routes import (
 )
 from branespace.surfaces.http.features.onboarding.routes import router as onboarding_router
 from branespace.surfaces.http.features.operational.routes import router as operational_router
-from branespace.surfaces.http.features.permissions.routes import (
-    router as permissions_router,
-)
-from branespace.surfaces.http.features.plugin_management.routes import (
-    activated_plugin_contracts_router,
-    plugin_contracts_router,
-    plugin_settings_router,
-    plugin_settings_schemas_router,
-    plugins_router,
-)
-from branespace.surfaces.http.features.plugin_management.runtime_reconciliation import (
-    RuntimeRolloverAfterResponseMiddleware,
-)
-from branespace.surfaces.http.features.plugin_management.skills_routes import skills_router
-from branespace.surfaces.http.features.plugin_registry_sources.routes import (
-    router as plugin_registry_sources_router,
-)
-from branespace.surfaces.http.features.plugin_runtime.routes import (
-    plugin_runtime_router,
-)
-from branespace.surfaces.http.features.plugin_views.routes import (
-    router as plugin_views_router,
-)
-from branespace.surfaces.http.features.relevance_federation.routes import (
+from branespace.surfaces.http.features.relevance.relevance_federation.routes import (
     router as relevance_federations_router,
 )
-from branespace.surfaces.http.features.secrets.routes import router as secrets_router
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_routes import (
-    router as function_tool_grants_router,
-)
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_routes import (
-    router as function_tool_presets_router,
-)
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.routes import (
-    router as sequential_agent_run_composition_presets_router,
-)
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.routes import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.routes import (
     router as spatial_semantic_neighborhoods_router,
 )
-from branespace.surfaces.http.features.spatial_semantic_record_neighborhoods.routes import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighborhoods.routes import (
     router as spatial_semantic_record_neighborhoods_router,
 )
 from branespace.surfaces.http.features.substrate_inspection.routes import (

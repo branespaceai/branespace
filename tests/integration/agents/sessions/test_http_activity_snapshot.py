@@ -9,13 +9,15 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.surfaces.http.features.agent_sessions.contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
     AgentSessionProjection,
     AgentSessionSummaryProjection,
 )
-from branespace.surfaces.http.features.agent_sessions.routes import _session_stream
-from branespace.surfaces.http.features.agent_sessions.schemas import AgentSessionActivityResponse
+from branespace.surfaces.http.features.agents.agent_sessions.routes import _session_stream
+from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
+    AgentSessionActivityResponse,
+)
 from tests.integration.agents.sessions.test_http_agent_sessions import (
     AUTHORIZATION,
     PATH,

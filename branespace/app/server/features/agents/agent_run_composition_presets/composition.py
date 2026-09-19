@@ -28,7 +28,7 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetDefaultMutationProjection,
     AgentRunCompositionPresetDefaultProjection,
     AgentRunCompositionPresetEndpointConflict,

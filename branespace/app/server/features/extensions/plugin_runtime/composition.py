@@ -12,7 +12,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeObservationResult,
     record_plugin_runtime_observation,
 )
-from branespace.surfaces.http.features.plugin_runtime.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_runtime.contracts import (
     ActivatedPluginRuntimeIdentityProjection,
     ActiveProviderRuntimeProjection,
     AppLifecycleHookDeliveryRuntimeProjection,

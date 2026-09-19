@@ -20,7 +20,9 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.surfaces.http.features.connections.contracts import ConnectionRecordProjection
+from branespace.surfaces.http.features.governance.connections.contracts import (
+    ConnectionRecordProjection,
+)
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"

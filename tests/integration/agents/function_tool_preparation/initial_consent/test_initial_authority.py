@@ -63,7 +63,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnSelection,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_approval.inspection import (

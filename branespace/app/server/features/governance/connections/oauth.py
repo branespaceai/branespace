@@ -16,7 +16,7 @@ from branespace.app.services.authorizations.lifecycle.reconciliation import (
 from branespace.app.services.authorizations.registration.clients import oauth_callback_uri
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
-from branespace.surfaces.http.features.connections.oauth_contracts import (
+from branespace.surfaces.http.features.governance.connections.oauth_contracts import (
     OAuthEndpointPresenterUnavailable,
 )
 

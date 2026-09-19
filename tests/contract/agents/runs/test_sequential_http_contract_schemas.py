@@ -34,7 +34,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionKind,
     ProfileAwareAgentRunInspectionProjection,
     SequentialComputerOperationApprovalDecisionProjection,
@@ -46,7 +46,7 @@ from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
     SequentialRunMemoryBoundOptionProjection,
     SequentialRunModelOptionProjection,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.schemas import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.schemas import (
     LegacyAgentRunInspectionResponse,
     SequentialComputerOperationApprovalDecisionResultResponse,
     SequentialComputerOperationApprovalDecisionSchema,

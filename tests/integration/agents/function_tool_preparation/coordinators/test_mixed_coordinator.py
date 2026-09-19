@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.function_tools.inspection.runs import (
 from branespace.app.services.agent_sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_preparation.coordinators import (

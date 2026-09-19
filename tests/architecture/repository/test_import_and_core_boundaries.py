@@ -454,10 +454,10 @@ class ImportReferenceTests(unittest.TestCase):
     def test_shell_handoff_route_guard_resolves_relative_imports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             package_root = Path(directory) / "branespace"
-            route_path = package_root / "surfaces/http/features/local_access/routes.py"
+            route_path = package_root / "surfaces/http/features/governance/local_access/routes.py"
             route_path.parent.mkdir(parents=True)
             route_path.write_text(
-                "from .....kernel.ports import events\n",
+                "from ......kernel.ports import events\n",
                 encoding="utf-8",
             )
 

@@ -11,7 +11,7 @@ from branespace.app.services.plugin_views.catalog import (
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,
 )
-from branespace.surfaces.http.features.plugin_views.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_views.contracts import (
     PluginViewAssetProjection,
     PluginViewEndpointNotFound,
     PluginViewEndpointUnavailable,

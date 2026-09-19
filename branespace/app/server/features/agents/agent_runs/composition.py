@@ -49,7 +49,7 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
     AgentRunModelAuthorityEndpointOutcomeUnknown,
     AgentRunModelAuthorityEndpointRejected,

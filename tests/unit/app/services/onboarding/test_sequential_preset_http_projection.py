@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from unittest import TestCase
 
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetListProjection,
     SequentialAgentRunCompositionPresetProjection,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.schemas import (
     SequentialAgentRunCompositionPresetListResponse,
 )
 

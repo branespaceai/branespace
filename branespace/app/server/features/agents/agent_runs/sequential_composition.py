@@ -97,7 +97,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     ProfileAwareAgentRunInspectionProjection,
     SequentialComputerOperationApprovalDecisionProjection,
     SequentialComputerOperationApprovalQueryProjection,

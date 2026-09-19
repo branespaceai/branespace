@@ -21,12 +21,12 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.features.agent_sessions import function_tool_routes as routes
-from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions import function_tool_routes as routes
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointUnavailable,
 )
-from branespace.surfaces.http.features.agent_sessions.schemas import (
+from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionTurnSubmissionResponse,
 )
 from tests.integration.agents.function_tool_preparation.profiles import (

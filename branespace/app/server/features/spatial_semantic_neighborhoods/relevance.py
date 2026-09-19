@@ -35,7 +35,7 @@ from branespace.data_layer.sqlite.relevance_projections.message_source import (
 )
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEdgeProjection,
     SpatialSemanticNeighborhoodEndpointConflict,
     SpatialSemanticNeighborhoodEndpointCursorExpired,

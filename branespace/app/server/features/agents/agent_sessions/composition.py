@@ -51,11 +51,11 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_none,
 )
-from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommand,
     AgentRunCommandProjection,
 )
-from branespace.surfaces.http.features.agent_sessions.contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
     AgentSessionArtifactContentProjection,
     AgentSessionAttachmentProjection,

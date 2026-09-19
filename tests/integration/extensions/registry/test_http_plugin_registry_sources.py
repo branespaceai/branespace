@@ -13,7 +13,7 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.plugin_registry_sources.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
     PluginRegistryCatalogItemProjection,
     PluginRegistryCatalogProjection,
     PluginRegistryProbeProjection,
@@ -28,7 +28,7 @@ from branespace.surfaces.http.features.plugin_registry_sources.contracts import 
     PluginRegistrySourceProjection,
     PluginRegistryTrustedKeyProjection,
 )
-from branespace.surfaces.http.features.plugin_registry_sources.schemas import (
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.schemas import (
     PluginRegistrySourceCreateRequest,
 )
 from tests.support.http.fakes import StaticStatusService

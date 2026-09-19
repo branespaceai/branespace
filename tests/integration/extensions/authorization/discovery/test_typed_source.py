@@ -43,7 +43,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     OAuthEndpointProjection,
 )
 from branespace.plugin_api.runtime.agent_tool_contributions_v1 import AgentToolContractFamily
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (
     FunctionToolOptionResponse,
 )
 from tests.integration.extensions.runtime_core.test_function_tool_contributions import (
@@ -305,7 +305,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         from branespace.app.services.capabilities.invocation_traces.commands import (
             trace_capability_provider_invocation_result,
         )
-        from branespace.surfaces.http.features.capabilities.schemas import (
+        from branespace.surfaces.http.features.governance.capabilities.schemas import (
             capability_invocation_trace_response_from_projection,
         )
 

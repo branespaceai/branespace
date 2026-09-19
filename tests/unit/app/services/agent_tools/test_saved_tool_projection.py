@@ -4,7 +4,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (
     FunctionToolOptionResponse,
     FunctionToolSelectionResponse,
 )

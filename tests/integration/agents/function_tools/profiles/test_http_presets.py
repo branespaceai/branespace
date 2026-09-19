@@ -49,11 +49,11 @@ from branespace.kernel.services.composition_presets.sequential_agent_run import 
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_schemas import (
     FunctionToolPresetCreateRequest,
 )
 from tests.integration.agents.function_tool_preparation.profiles import (
@@ -407,7 +407,7 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
             with (
                 self.subTest(method=method),
                 patch(
-                    "branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_routes.parse_bounded_json_body"
+                    "branespace.surfaces.http.features.agents.sequential_presets.function_tool_routes.parse_bounded_json_body"
                 ) as parser,
             ):
                 response = denied.request(

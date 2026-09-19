@@ -23,14 +23,14 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpointConflict,
     SequentialAgentRunCompositionPresetEndpointNotFound,
     SequentialAgentRunCompositionPresetEndpointOutcomeUnknown,
     SequentialAgentRunCompositionPresetEndpointRejected,
     SequentialAgentRunCompositionPresetEndpointUnavailable,
 )
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_contracts import (
     FunctionToolAgentChoiceProjection,
     FunctionToolCompositionChoicesProjection,
     FunctionToolComputerChoiceProjection,

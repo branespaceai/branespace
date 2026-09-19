@@ -28,7 +28,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_recovery_http_route_is_fixed_post_only_without_idempotency_or_body_controls(
         self,
     ) -> None:
-        route_path = HTTP_FEATURES_ROOT / "permissions/routes.py"
+        route_path = HTTP_FEATURES_ROOT / "governance/permissions/routes.py"
         route_files = http_route_source_paths()
         route_trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in route_files}
         fixed_route_path = "/permission-recovery/system-gate"
@@ -235,8 +235,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_recovery_http_contract_is_bounded_fixed_projection(
         self,
     ) -> None:
-        contract_path = HTTP_FEATURES_ROOT / "permissions/contracts.py"
-        schema_path = HTTP_FEATURES_ROOT / "permissions/schemas.py"
+        contract_path = HTTP_FEATURES_ROOT / "governance/permissions/contracts.py"
+        schema_path = HTTP_FEATURES_ROOT / "governance/permissions/schemas.py"
         expected_fields = (
             "recovery_state",
             "recovery_reason",

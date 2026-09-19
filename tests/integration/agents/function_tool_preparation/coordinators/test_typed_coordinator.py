@@ -21,7 +21,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolProfileAuthority,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
     FunctionToolGrantRequirementResponse,
 )
 from tests.integration.agents.function_tool_preparation.coordinators import (

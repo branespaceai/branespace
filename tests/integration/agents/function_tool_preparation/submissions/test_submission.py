@@ -84,7 +84,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionT
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
-from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointUnavailable,
 )

@@ -52,11 +52,25 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
-        ("branespace", "surfaces", "http", "features", "agent_sessions"),
+        (
+            "branespace",
+            "surfaces",
+            "http",
+            "features",
+            "agents",
+            "agent_sessions",
+        ),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
-        ("branespace", "surfaces", "http", "features", "agent_runs"),
+        (
+            "branespace",
+            "surfaces",
+            "http",
+            "features",
+            "agents",
+            "agent_runs",
+        ),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
@@ -627,9 +641,9 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         self.assertEqual(
             observed_routes,
             [
-                "branespace/surfaces/http/features/agent_runs/model_profiles/model_only_routes.py "
+                "branespace/surfaces/http/features/agents/agent_runs/model_profiles/model_only_routes.py "
                 "registers delete /api/v1/agent-runs/model-authority",
-                "branespace/surfaces/http/features/agent_runs/model_profiles/model_only_routes.py "
+                "branespace/surfaces/http/features/agents/agent_runs/model_profiles/model_only_routes.py "
                 "registers put /api/v1/agent-runs/model-authority",
             ],
         )
@@ -641,7 +655,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
             ],
         )
         request_schema = (
-            HTTP_SURFACE_ROOT / "features" / "agent_runs" / "model_profiles" / "schemas.py"
+            HTTP_SURFACE_ROOT / "features/agents/agent_runs/model_profiles/schemas.py"
         ).read_text(encoding="utf-8")
         request_start = request_schema.index("class AgentRunModelAuthorityRequest")
         request_end = request_schema.index(

@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime import (
     current_runtime_loading_result,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.surfaces.http.features.capabilities.contracts import (
+from branespace.surfaces.http.features.governance.capabilities.contracts import (
     CapabilityCatalogProjection,
     CapabilityDeclarationProjection,
     CapabilityInvocationCommandProjection,

@@ -27,10 +27,10 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.local_access.contracts import (
+from branespace.surfaces.http.features.governance.local_access.contracts import (
     ShellAuthorityHandoffProjection,
 )
-from branespace.surfaces.http.features.local_access.routes import (
+from branespace.surfaces.http.features.governance.local_access.routes import (
     SHELL_AUTHORITY_HANDOFF_MAX_BODY_BYTES,
 )
 from tests.support.http.fakes import StaticStatusService
@@ -235,7 +235,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             content=(b"[" * 1_500) + b"0" + (b"]" * 1_500),
         )
         with patch(
-            "branespace.surfaces.http.features.local_access.routes.json.loads",
+            "branespace.surfaces.http.features.governance.local_access.routes.json.loads",
             side_effect=RecursionError,
         ):
             recursive_parser_failure = client.post(

@@ -4,53 +4,94 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from branespace.surfaces.http.features.agent_run_composition_presets.contracts import (
+from branespace.surfaces.http.features.agents.agent_run_composition_presets.contracts import (
     AgentRunCompositionPresetEndpoint,
 )
-from branespace.surfaces.http.features.agent_runs.defaults.contracts import AgentRunDefaultsEndpoint
-from branespace.surfaces.http.features.agent_runs.function_tools.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.defaults.contracts import (
+    AgentRunDefaultsEndpoint,
+)
+from branespace.surfaces.http.features.agents.agent_runs.function_tools.contracts import (
     FunctionToolInspectionEndpoint,
 )
-from branespace.surfaces.http.features.agent_runs.model_profiles.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommand,
     AgentRunModelAuthorityEndpoint,
     MemoryAwareAgentRunCommand,
 )
-from branespace.surfaces.http.features.agent_runs.sequential.contracts import (
+from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
     SequentialAgentRunsHttpEndpoint,
 )
-from branespace.surfaces.http.features.agent_sessions.contracts import AgentSessionEndpoint
-from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import AgentSessionEndpoint
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpoint,
 )
+from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
+    SequentialAgentRunCompositionPresetEndpoint,
+)
+from branespace.surfaces.http.features.agents.sequential_presets.function_tool_contracts import (
+    FunctionToolPresetEndpoint,
+)
 from branespace.surfaces.http.features.artifacts.contracts import ArtifactImportEndpoint
-from branespace.surfaces.http.features.capabilities.contracts import (
+from branespace.surfaces.http.features.computer_executions.contracts import (
+    ComputerExecutionEndpoint,
+)
+from branespace.surfaces.http.features.extensions.domain_record_authorities.contracts import (
+    DomainRecordAuthorityEndpoint,
+)
+from branespace.surfaces.http.features.extensions.domain_records.contracts import (
+    DomainRecordEndpoint,
+)
+from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
+    ActivatedPluginContractReader,
+    PluginContractCatalogReader,
+    PluginLifecycleCommand,
+    PluginListReader,
+    PluginPreflightReader,
+    PluginSettingsEndpoint,
+    PluginSettingsSchemaCatalogReader,
+)
+from branespace.surfaces.http.features.extensions.plugin_management.skills_contracts import (
+    SkillManagementEndpoint,
+)
+from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
+    PluginRegistrySourceEndpoint,
+)
+from branespace.surfaces.http.features.extensions.plugin_runtime.contracts import (
+    PluginRuntimeInspectionReader,
+)
+from branespace.surfaces.http.features.extensions.plugin_views.contracts import PluginViewEndpoint
+from branespace.surfaces.http.features.feedback.contracts import FeedbackEndpoint
+from branespace.surfaces.http.features.governance.capabilities.contracts import (
     CapabilityCatalogReader,
     CapabilityInvocationCommand,
     CapabilityInvocationPreflightReader,
     CapabilityInvocationTraceReader,
 )
-from branespace.surfaces.http.features.computer_executions.contracts import (
-    ComputerExecutionEndpoint,
-)
-from branespace.surfaces.http.features.connections.contracts import (
+from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommand,
     ConnectionReader,
 )
-from branespace.surfaces.http.features.connections.oauth_contracts import OAuthCallbackEndpoint
-from branespace.surfaces.http.features.connections.remote_tool_contracts import RemoteToolEndpoint
-from branespace.surfaces.http.features.domain_record_authorities.contracts import (
-    DomainRecordAuthorityEndpoint,
+from branespace.surfaces.http.features.governance.connections.oauth_contracts import (
+    OAuthCallbackEndpoint,
 )
-from branespace.surfaces.http.features.domain_records.contracts import DomainRecordEndpoint
-from branespace.surfaces.http.features.feedback.contracts import FeedbackEndpoint
-from branespace.surfaces.http.features.local_access.contracts import (
+from branespace.surfaces.http.features.governance.connections.remote_tool_contracts import (
+    RemoteToolEndpoint,
+)
+from branespace.surfaces.http.features.governance.local_access.contracts import (
     BrowserBindingEndpoint,
     LocalHttpCommandAuthorityVerifier,
     ShellAuthorityHandoffCommand,
     ShellSessionReattachmentCommand,
     WebShellPresenterBootstrapCommand,
 )
+from branespace.surfaces.http.features.governance.permissions.contracts import (
+    PermissionDecisionReader,
+    PermissionGrantAuditReader,
+    PermissionGrantReader,
+    PermissionPromptabilityReader,
+    PermissionRecoveryCommand,
+)
+from branespace.surfaces.http.features.governance.secrets.contracts import SecretCommand
 from branespace.surfaces.http.features.memory.contracts import MemoryRevectorizationEndpoint
 from branespace.surfaces.http.features.memory.manager_contracts import MemoryManagerEndpoint
 from branespace.surfaces.http.features.model_embedding_target_presets.contracts import (
@@ -65,44 +106,13 @@ from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingReader,
 )
 from branespace.surfaces.http.features.operational.contracts import OperationalEndpoint
-from branespace.surfaces.http.features.permissions.contracts import (
-    PermissionDecisionReader,
-    PermissionGrantAuditReader,
-    PermissionGrantReader,
-    PermissionPromptabilityReader,
-    PermissionRecoveryCommand,
-)
-from branespace.surfaces.http.features.plugin_management.contracts import (
-    ActivatedPluginContractReader,
-    PluginContractCatalogReader,
-    PluginLifecycleCommand,
-    PluginListReader,
-    PluginPreflightReader,
-    PluginSettingsEndpoint,
-    PluginSettingsSchemaCatalogReader,
-)
-from branespace.surfaces.http.features.plugin_management.skills_contracts import (
-    SkillManagementEndpoint,
-)
-from branespace.surfaces.http.features.plugin_registry_sources.contracts import (
-    PluginRegistrySourceEndpoint,
-)
-from branespace.surfaces.http.features.plugin_runtime.contracts import PluginRuntimeInspectionReader
-from branespace.surfaces.http.features.plugin_views.contracts import PluginViewEndpoint
-from branespace.surfaces.http.features.relevance_federation.contracts import (
+from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceFederationEndpoint,
 )
-from branespace.surfaces.http.features.secrets.contracts import SecretCommand
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.contracts import (
-    SequentialAgentRunCompositionPresetEndpoint,
-)
-from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_contracts import (
-    FunctionToolPresetEndpoint,
-)
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEndpoint,
 )
-from branespace.surfaces.http.features.spatial_semantic_record_neighborhoods.contracts import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighborhoods.contracts import (
     SpatialSemanticRecordNeighborhoodEndpoint,
 )
 from branespace.surfaces.http.features.substrate_inspection.contracts import (

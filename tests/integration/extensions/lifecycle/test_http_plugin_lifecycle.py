@@ -32,16 +32,16 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.plugin_management.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginLifecycleChangeProjection,
     PluginLifecycleCommandRejected,
     PluginListEntryProjection,
 )
-from branespace.surfaces.http.features.plugin_management.lifecycle_schemas import (
+from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_schemas import (
     PluginLifecycleIdentityRequest,
 )
-from branespace.surfaces.http.features.plugin_management.routes import post_plugin_enable
-from branespace.surfaces.http.features.plugin_management.runtime_reconciliation import (
+from branespace.surfaces.http.features.extensions.plugin_management.routes import post_plugin_enable
+from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
     RuntimeRolloverAfterResponseMiddleware,
     arm_runtime_rollover_after_response,
 )
@@ -285,7 +285,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             ["inner_failed"],
         )
         with self.assertLogs(
-            "branespace.surfaces.http.features.plugin_management.runtime_reconciliation",
+            "branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation",
             level="ERROR",
         ) as logged:
             requester_failure_events = asyncio.run(
@@ -333,7 +333,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             installed_entry = plugin_entry(client.get("/api/v1/plugins").json())
 
             with patch(
-                "branespace.surfaces.http.features.plugin_management.routes."
+                "branespace.surfaces.http.features.extensions.plugin_management.routes."
                 "PluginLifecycleChangeResponse.from_projection",
                 side_effect=RuntimeError("private response failure"),
             ):

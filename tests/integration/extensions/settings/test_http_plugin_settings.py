@@ -36,7 +36,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.plugin_management.contracts import (
+from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginSettingsListProjection,
     PluginSettingsNotFound,
     PluginSettingsProjection,
@@ -44,7 +44,7 @@ from branespace.surfaces.http.features.plugin_management.contracts import (
     PluginSettingsUnavailable,
     PluginSettingsValidationRejected,
 )
-from branespace.surfaces.http.features.plugin_management.settings_schemas import (
+from branespace.surfaces.http.features.extensions.plugin_management.settings_schemas import (
     PluginSettingsListResponse,
     PluginSettingsReplaceRequest,
     PluginSettingsResponse,
@@ -203,7 +203,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
             return callable_(**kwargs)
 
         with patch(
-            "branespace.surfaces.http.features.plugin_management.routes.run_in_threadpool",
+            "branespace.surfaces.http.features.extensions.plugin_management.routes.run_in_threadpool",
             new_callable=AsyncMock,
             side_effect=invoke,
         ) as run_in_threadpool:

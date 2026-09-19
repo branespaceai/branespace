@@ -21,7 +21,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.connections.contracts import (
+from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionDefaultCommandProjection,
     ConnectionDefaultProjection,
@@ -29,7 +29,7 @@ from branespace.surfaces.http.features.connections.contracts import (
     ConnectionReaderUnavailable,
     ConnectionRecordProjection,
 )
-from branespace.surfaces.http.features.connections.schemas import (
+from branespace.surfaces.http.features.governance.connections.schemas import (
     ConnectionCommandResponse,
     ConnectionCreateRequest,
     ConnectionDefaultCommandResponse,

@@ -8,7 +8,7 @@ from branespace.kernel.domain.substrate.feedback import FeedbackCommand
 from branespace.kernel.services.feedback import FeedbackConflict
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.spatial_semantic_neighborhoods.routes import (
+from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.routes import (
     require_authority,
 )
 from branespace.surfaces.http.transport.request_validation import parse_bounded_json_body

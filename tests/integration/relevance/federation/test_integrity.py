@@ -6,7 +6,7 @@ import unittest
 from fastapi.testclient import TestClient
 
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.relevance_federation.contracts import (
+from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceFederationEndpointProjection,
 )
 from tests.integration.relevance.federation.test_http import (

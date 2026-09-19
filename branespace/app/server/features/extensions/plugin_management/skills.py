@@ -13,7 +13,7 @@ from branespace.app.services.plugin_management.skills.commands import install_sk
 from branespace.kernel.domain.extensions._plugin_manifest_shape import is_skill_only_manifest
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.surfaces.http.features.plugin_management.skills_contracts import (
+from branespace.surfaces.http.features.extensions.plugin_management.skills_contracts import (
     SkillManagementRejected,
 )
 
