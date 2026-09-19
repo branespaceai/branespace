@@ -36,7 +36,7 @@ from branespace.app.services.agent_runs.sequential.preparation.initial.presenter
 from branespace.app.services.agent_runs.sequential.preparation.session import (
     initialization as session_service,
 )
-from branespace.data_layer.sqlite.agent_run_challenges.store import (
+from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.computer_executions import (

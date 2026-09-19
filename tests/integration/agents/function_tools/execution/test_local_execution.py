@@ -25,10 +25,12 @@ from branespace.app.services.agent_tools.execution.local import (
 from branespace.app.services.agent_tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolResultHandle
 from tests.contract.tools.agent.test_policy_and_projections import package_payload

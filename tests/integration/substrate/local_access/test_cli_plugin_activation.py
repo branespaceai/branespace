@@ -7,8 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PLUGIN_MIGRATION_TABLE,
     PluginMigration,
     applied_plugin_migrations,
@@ -16,6 +15,7 @@ from branespace.data_layer.sqlite.plugins.migrations import (
     plugin_database_path,
     run_plugin_migrations,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from tests.support.substrate.cli import (
     LocalCliTestCase,

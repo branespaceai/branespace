@@ -29,7 +29,7 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,

@@ -63,8 +63,7 @@ from branespace.app.services.agent_sessions.projections import queries
 from branespace.app.services.agent_sessions.projections.queries import _limit
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -73,11 +72,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     inspect_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
 )

@@ -40,10 +40,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.runtime.store import read_jobs
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunBinding,
     AgentRunModelRequirementDescriptor,

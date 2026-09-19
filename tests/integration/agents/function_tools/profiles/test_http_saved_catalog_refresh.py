@@ -16,7 +16,9 @@ from branespace.app.services.agent_sessions.runtime.function_tool_preparation im
     FunctionToolRunRolesUnavailable,
     prepare_function_tool_web_roles,
 )
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+    SQLiteCatalogOperationStore,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles import test_http_presets as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool

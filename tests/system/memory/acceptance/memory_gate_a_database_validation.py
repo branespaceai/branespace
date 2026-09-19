@@ -8,7 +8,7 @@ from collections.abc import Callable
 from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PLUGIN_MIGRATION_TABLE,
 )
 

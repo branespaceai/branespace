@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.sqlite.plugins.migrations import load_plugin_migrations
+from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,
     CapabilityContractReference,

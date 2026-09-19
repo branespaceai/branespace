@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_inspection import (
+from branespace.data_layer.sqlite.agents.delegations.computer_operation_inspection import (
     SQLiteSequentialComputerOperationInspectionReader,
     SQLiteSequentialComputerOperationInspectionReadError,
     SQLiteSequentialComputerOperationInspectionRows,

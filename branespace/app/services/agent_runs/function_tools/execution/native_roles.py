@@ -30,10 +30,10 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .lifecycle import read_function_tool_lifecycle_records

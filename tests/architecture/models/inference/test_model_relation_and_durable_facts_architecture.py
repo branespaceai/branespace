@@ -189,9 +189,7 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         )
 
     def test_adr_080_adds_no_model_invocation_projection_or_migration(self) -> None:
-        sequential_read_adapter = (
-            Path("data_layer") / "sqlite" / "agent_run_delegations" / "inspection.py"
-        )
+        sequential_read_adapter = Path("data_layer/sqlite/agents/delegations/inspection.py")
         offenders = []
         for path in sorted((PACKAGE_ROOT / "data_layer" / "sqlite").rglob("*")):
             if "__pycache__" in path.parts or not path.is_file():

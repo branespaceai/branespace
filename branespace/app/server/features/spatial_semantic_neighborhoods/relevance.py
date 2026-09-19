@@ -28,11 +28,11 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_PLUGIN_ID,
     SQLiteMessageRelevanceSource,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (

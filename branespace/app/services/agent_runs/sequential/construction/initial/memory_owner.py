@@ -39,7 +39,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
     _MemoryProfileCoordinationPairCurrentnessSeal,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (

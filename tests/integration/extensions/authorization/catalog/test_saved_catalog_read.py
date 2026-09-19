@@ -13,10 +13,14 @@ from uuid import uuid4
 from branespace.app.services.authorizations.lifecycle import readiness as resource_authorization
 from branespace.app.services.connections import update_connection
 from branespace.app.services.connections.catalog import discovery
-from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+    SQLiteCatalogOperationStore,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 

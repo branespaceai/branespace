@@ -40,15 +40,15 @@ from branespace.app.services.computer_executions.custody.gates import (
 from branespace.app.services.memory.operation_coordination.profiles.failures import (
     _MemoryProfileCoordinationUnavailable,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
 )

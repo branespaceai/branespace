@@ -18,7 +18,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,

@@ -6,7 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BindingStoreError,
     LocalShellBrowserBindingRevocation,
     SQLiteLocalShellBrowserBindingStore,

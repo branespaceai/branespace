@@ -18,7 +18,7 @@ from branespace.app.services.models.inference.invocation_events import (
     record_terminal_event_best_effort,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )

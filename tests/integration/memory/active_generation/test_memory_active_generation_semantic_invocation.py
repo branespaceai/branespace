@@ -36,7 +36,7 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
 from branespace.app.services.models.inference import bound_invocations
 from branespace.app.services.plugin_management.settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )

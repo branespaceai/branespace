@@ -36,7 +36,7 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.live_canc
 from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
@@ -46,7 +46,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,

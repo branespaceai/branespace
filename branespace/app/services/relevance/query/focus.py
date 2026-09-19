@@ -17,7 +17,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
     SQLiteMessageRelevanceSource,
 )

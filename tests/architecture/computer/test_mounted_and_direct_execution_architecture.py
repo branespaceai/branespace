@@ -562,12 +562,12 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
             if reference.module_name.startswith("branespace.")
         }
         allowed_modules = {
-            "branespace.data_layer.sqlite.agent_run_challenges.records",
+            "branespace.data_layer.sqlite.agents.challenges.records",
             "branespace.data_layer.sqlite.computer_executions.evidence",
             "branespace.data_layer.sqlite.computer_executions.records",
             "branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence",
             "branespace.data_layer.sqlite.computer_executions.challenge_coordination",
-            "branespace.data_layer.sqlite.events.store",
+            "branespace.data_layer.sqlite.substrate.events.store",
             "branespace.data_layer.sqlite.serialization.json_codec",
             "branespace.data_layer.sqlite.transactions.unit_of_work",
             "branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions",

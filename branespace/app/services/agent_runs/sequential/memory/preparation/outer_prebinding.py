@@ -72,7 +72,7 @@ from branespace.app.services.plugin_runtime.facets.requirement_normalization imp
     AgentRunSequentialWorkerRuntimeFacet,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (

@@ -13,8 +13,10 @@ from urllib.parse import parse_qs
 from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
 from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
@@ -75,7 +77,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_recovery_publishes_only_the_saved_refresh_candidate_after_the_dispatch_deadline(self):
         from branespace.app.services.authorizations.lifecycle import reconciliation
-        from branespace.data_layer.sqlite.authorizations.ceremonies import (
+        from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
             SQLiteAuthorizationCeremonyStore,
         )
 
@@ -138,7 +140,9 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(self.sockets), 1)
 
     def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.sqlite.authorizations.refresh import refresh_no_effect_target
+        from branespace.data_layer.sqlite.governance.authorizations.refresh import (
+            refresh_no_effect_target,
+        )
 
         validation = SimpleNamespace(
             digest="candidate",

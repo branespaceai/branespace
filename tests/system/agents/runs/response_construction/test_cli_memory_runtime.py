@@ -20,12 +20,12 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_SUCCEEDED_REASON,

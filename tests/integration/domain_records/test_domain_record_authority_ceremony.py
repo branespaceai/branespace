@@ -21,15 +21,15 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-    read_scoped_permission_grants,
-)
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     SQLitePluginSettingsStore,
     read_plugin_settings,
 )
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+    read_scoped_permission_grants,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,

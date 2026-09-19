@@ -33,7 +33,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
     SQLiteDomainRecordProjectionStore,

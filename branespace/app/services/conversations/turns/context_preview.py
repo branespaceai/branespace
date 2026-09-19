@@ -5,12 +5,12 @@ from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.branes.store import BraneReadError, read_brane
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     database_path,
 )
-from branespace.data_layer.sqlite.relations.store import (
+from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_brane
+from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationAdjacencyEntry,
     RelationReadError,
     read_relation_adjacency_latest_window,

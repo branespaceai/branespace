@@ -1,7 +1,7 @@
 """Explicit recovery admission; operation owners retain every effect fence."""
 
 from branespace.app.services.permissions.decision_queries import decide_registered_permission
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
     PermissionRequest,

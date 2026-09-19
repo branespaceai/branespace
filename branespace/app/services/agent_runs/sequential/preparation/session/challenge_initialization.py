@@ -11,7 +11,7 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
-from branespace.data_layer.sqlite.agent_run_challenges import (
+from branespace.data_layer.sqlite.agents.challenges import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
@@ -22,12 +22,12 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_read_snapshot,
     sqlite_transaction_utc_timestamp,

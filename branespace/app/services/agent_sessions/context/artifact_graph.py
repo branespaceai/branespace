@@ -15,8 +15,8 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,

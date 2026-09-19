@@ -8,18 +8,18 @@ from typing import Any
 from uuid import UUID
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.memory_revectorizations import (
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,

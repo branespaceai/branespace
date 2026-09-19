@@ -25,9 +25,11 @@ from branespace.app.services.agent_tools.preparation.profile import (
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolAuthorityToolsChanged,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.surfaces.http.application.asgi import create_asgi_app

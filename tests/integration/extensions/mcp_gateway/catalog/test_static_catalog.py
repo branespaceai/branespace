@@ -19,7 +19,7 @@ from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.integration.extensions.mcp_gateway.commands import test_recipient_review as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
@@ -219,7 +219,7 @@ class StaticMcpCatalogTests(unittest.TestCase):
     def test_failed_reflection_transaction_releases_nothing_and_preserves_accepted_predecessor(
         self,
     ):
-        from branespace.data_layer.sqlite.connections.remote_catalog import (
+        from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
             SQLiteCatalogOperationStore,
         )
 

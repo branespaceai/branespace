@@ -4,14 +4,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PLUGIN_MIGRATION_TABLE,
     PluginMigration,
     connect_plugin_database,
     plugin_database_path,
     run_plugin_migrations,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseSessionOutcome,
     MemoryProviderDatabaseUnavailable,

@@ -24,16 +24,18 @@ from branespace.app.services.agent_sessions.context.turn_context import (
 )
 from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
     function_tool_turn_context_events,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope_v4,

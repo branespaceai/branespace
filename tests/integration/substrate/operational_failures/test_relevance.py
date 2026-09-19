@@ -33,16 +33,18 @@ from branespace.app.services.relevance.maintenance.runtime import (
 )
 from branespace.app.services.relevance.sources.canonical import canonical_source_corpus_revision
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
-from branespace.data_layer.sqlite.domain_records.store import SQLiteDomainRecordProjectionStore
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
+    SQLiteDomainRecordProjectionStore,
+)
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
     MESSAGE_SOURCE_CORPUS_ID,
     SQLiteMessageRelevanceSource,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
@@ -390,7 +392,7 @@ class RelevanceOperationalFailureTests(TestCase):
     def test_unreadable_job_coordination_withholds_normal_without_invented_evidence(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
         with patch(
-            "branespace.data_layer.sqlite.relevance_projections.store."
+            "branespace.data_layer.sqlite.relevance.projections.store."
             "SQLiteRelevanceHostProjectionCoordinationStore.list_recoverable",
             side_effect=RuntimeError("private-storage-error"),
         ):

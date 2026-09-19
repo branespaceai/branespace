@@ -6,7 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import NoReturn
 
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_exclusive_scope_fence,
 )

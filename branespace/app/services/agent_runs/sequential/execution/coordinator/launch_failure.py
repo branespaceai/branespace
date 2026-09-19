@@ -26,10 +26,10 @@ from branespace.app.services.agent_runs.sequential.preparation.session.initializ
     InitializedSequentialAgentSessionClaim,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
@@ -39,9 +39,9 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 

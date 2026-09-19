@@ -28,7 +28,7 @@ from branespace.app.services.memory.operation_databases.profile_database_facets 
 from branespace.app.services.memory.provider_databases import (
     commands as provider_database_commands,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )

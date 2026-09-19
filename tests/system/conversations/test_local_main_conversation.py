@@ -17,14 +17,14 @@ from branespace.app.services.conversations import (
 )
 from branespace.app.services.conversations.messages.commands import append_text_message
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.branes import (

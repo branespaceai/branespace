@@ -16,7 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,

@@ -42,12 +42,12 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_provider_fence,
     acquire_memory_active_generation_exclusive_scope_fence,
     acquire_memory_active_generation_shared_scope_fence,
 )
-from branespace.data_layer.sqlite.plugins.migrations import plugin_database_path
+from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.memory.operations.database_facets.memory_operation_database_facet_support import (

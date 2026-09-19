@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )

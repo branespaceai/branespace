@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
     SQLiteEventStore,
     read_event_result_by_id,

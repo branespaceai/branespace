@@ -5,13 +5,13 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_existing_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,

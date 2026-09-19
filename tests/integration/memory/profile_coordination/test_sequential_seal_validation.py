@@ -44,7 +44,7 @@ from branespace.app.services.memory.operation_invocations.observe_context import
 from branespace.app.services.memory.operation_invocations.recall_context import (
     _MemoryRecallContextController,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles.profile_fanout import _memory_events_at

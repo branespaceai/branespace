@@ -19,14 +19,14 @@ from branespace.app.services.authorizations.ceremony.metadata_admission import (
     OAuthMetadataEffectAdmission,
 )
 from branespace.app.services.authorizations.custody.metadata import OAuthMetadataCustody
-from branespace.data_layer.sqlite.authorizations.ceremonies import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.data_layer.sqlite.authorizations.metadata_effects import (
+from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
     SQLiteAuthorizationMetadataEffectStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import (

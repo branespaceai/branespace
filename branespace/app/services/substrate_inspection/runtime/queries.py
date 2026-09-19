@@ -4,7 +4,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.runtime.store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import (
     RuntimeReadError,
     read_jobs,
     read_moves_for_run,

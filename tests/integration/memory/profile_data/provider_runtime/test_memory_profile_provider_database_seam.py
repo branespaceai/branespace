@@ -21,7 +21,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _revalidate_prepared_memory_profile_provider_database,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )

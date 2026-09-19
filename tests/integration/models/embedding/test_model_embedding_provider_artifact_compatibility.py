@@ -32,11 +32,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
+from branespace.data_layer.sqlite.substrate.events.store import (
     SQLiteEventStore,
     read_distinct_plugin_runtime_fallback_events,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,

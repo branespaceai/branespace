@@ -15,18 +15,20 @@ from branespace.app.services.secrets.mcp_bearer_response import (
     McpBearerResponseCustody,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
-    SQLiteRecipientAcceptanceStore,
-)
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
-from branespace.data_layer.sqlite.connections.remote_client_selections import (
-    SQLiteRemoteClientSelectionStore,
-)
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
 )
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
+    SQLiteRecipientAcceptanceStore,
+)
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+    SQLiteCatalogOperationStore,
+)
+from branespace.data_layer.sqlite.governance.connections.remote_client_selections import (
+    SQLiteRemoteClientSelectionStore,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import connection_binding_digest

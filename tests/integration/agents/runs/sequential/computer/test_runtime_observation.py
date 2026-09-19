@@ -36,7 +36,7 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _MountedRuntimeNamespaceChanged,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,

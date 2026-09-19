@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant

@@ -9,7 +9,6 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.data_layer.sqlite.authorizations.ceremony_read_memo import _FACTS_READ
 from branespace.data_layer.sqlite.database.manager import (
     MigrationError,
     applied_migrations,
@@ -17,7 +16,8 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.authorizations.ceremony_read_memo import _FACTS_READ
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 
 _INDEX_NAMES = (
     "events_job_identity_idx",

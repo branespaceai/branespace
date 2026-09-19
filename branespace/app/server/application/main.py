@@ -99,7 +99,7 @@ from branespace.app.services.relevance.runtime.production import (
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     SQLiteLocalShellBrowserBindingStore,
 )
 

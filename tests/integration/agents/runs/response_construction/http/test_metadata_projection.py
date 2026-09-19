@@ -48,7 +48,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.contracts
 from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.data_layer.sqlite.agent_run_challenges.store import (
+from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

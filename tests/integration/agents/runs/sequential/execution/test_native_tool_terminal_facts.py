@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SequentialInspectionStructuralInvalid,
     _move_evidence,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
+from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialMoveFactRows,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (

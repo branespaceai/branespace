@@ -15,11 +15,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadResult,
     read_event_results_by_types_after,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,

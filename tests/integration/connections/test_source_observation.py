@@ -20,8 +20,8 @@ from branespace.app.services.runtime_connection_context import (
     ModelProviderOptionsContext,
     RuntimeConnectionResolutionError,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginDiscovery
 from tests.integration.connections.test_runtime_connection_context import (

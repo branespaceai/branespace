@@ -7,13 +7,13 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.authorizations.direct_invocations import (
-    SQLiteDirectResourceInvocationStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
     initialize_database,
+)
+from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
+    SQLiteDirectResourceInvocationStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (

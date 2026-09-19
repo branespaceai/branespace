@@ -31,7 +31,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.policy import POLICY_CHOICES

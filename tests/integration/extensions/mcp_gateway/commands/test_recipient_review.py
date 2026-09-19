@@ -26,12 +26,12 @@ from branespace.app.services.local_access.web_shell_presenter.recipient_proof im
     StaticMcpRecipientProof,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,

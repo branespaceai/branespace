@@ -23,7 +23,9 @@ from branespace.app.services.connections.catalog.authority import (
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import (
@@ -329,7 +331,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
     def test_grant_event_failure_rolls_back_the_projection_and_retry_is_still_an_explicit_action(
         self,
     ):
-        from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 
         inspection = self.inspect()
         before = last_event_sequence(self.home)

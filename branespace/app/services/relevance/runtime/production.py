@@ -49,10 +49,10 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,
 )
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grant_snapshot,
 )

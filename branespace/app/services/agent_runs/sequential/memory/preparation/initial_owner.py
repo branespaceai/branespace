@@ -58,7 +58,7 @@ from branespace.app.services.memory.operation_coordination.profiles.pair_current
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest

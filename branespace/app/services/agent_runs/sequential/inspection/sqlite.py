@@ -35,7 +35,7 @@ from branespace.app.services.agent_runs.sequential.memory.execution.observation 
     SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
+from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReader,
     SQLiteSequentialInspectionReadError,
     SQLiteSequentialInspectionRows,

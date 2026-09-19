@@ -31,10 +31,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_shared_scope_fence,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.runs.response_construction.preparation.test_memory_owner import (
     _arranged_bound,
     _run_custody,

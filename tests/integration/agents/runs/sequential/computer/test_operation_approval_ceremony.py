@@ -20,7 +20,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.approval.a
     render_sequential_computer_operation_approval,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
 )

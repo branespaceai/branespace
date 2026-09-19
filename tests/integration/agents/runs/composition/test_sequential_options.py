@@ -32,10 +32,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
 )

@@ -385,7 +385,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             dns.assert_not_called()
 
     def test_failed_approval_cas_never_restores_the_verified_nonce_or_dispatches(self):
-        from branespace.data_layer.sqlite.authorizations.ceremonies import (
+        from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
             SQLiteAuthorizationCeremonyStore,
         )
 

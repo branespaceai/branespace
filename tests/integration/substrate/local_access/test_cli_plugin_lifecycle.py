@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from tests.support.substrate.cli import (
     LocalCliTestCase,

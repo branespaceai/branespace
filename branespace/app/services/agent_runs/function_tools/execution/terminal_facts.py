@@ -8,17 +8,17 @@ from branespace.app.services.agent_runs.function_tools.execution.currentness imp
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections import (
+from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
     SQLiteToolProposalRejectionStore,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,

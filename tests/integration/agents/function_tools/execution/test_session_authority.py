@@ -18,11 +18,11 @@ from branespace.app.services.agent_runs.sequential.callbacks.model.contracts imp
 from branespace.app.services.agent_runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,

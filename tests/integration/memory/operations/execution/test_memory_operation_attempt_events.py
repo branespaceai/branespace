@@ -24,7 +24,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     SQLiteEventStore,
     read_events_by_type,
 )

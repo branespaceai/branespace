@@ -78,19 +78,19 @@ from branespace.app.services.sequential_agent_run_composition_presets.legacy_com
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.conversation_agent_turns.run_limits import (
+from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
     read_sequential_conversation_run_limits,
 )
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
-)
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,

@@ -19,8 +19,8 @@ from branespace.app.services.agent_runs.function_tools.inspection.receipts impor
 )
 from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, MoveState, RunState
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL

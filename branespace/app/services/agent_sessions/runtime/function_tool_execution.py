@@ -34,7 +34,7 @@ from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessi
 from branespace.app.services.agent_sessions.projections.activity import (
     _AgentSessionAnswerSnapshotPublisher,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
 from branespace.data_layer.sqlite.database.manager import (

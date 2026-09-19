@@ -28,7 +28,7 @@ class _MemoryOperationAppMediationArchitectureCases:
             "branespace.app.services.memory.provider_databases",
             "branespace.app.services.models.embedding.commands",
             "branespace.app.services.models.inference.commands",
-            "branespace.data_layer.sqlite.plugins",
+            "branespace.data_layer.sqlite.extensions.plugins",
             "branespace.kernel.services.secrets",
         )
         forbidden_calls = frozenset(
@@ -281,7 +281,7 @@ class _MemoryOperationAppMediationArchitectureCases:
             "branespace.app.services.memory.operation_authority.authority_commands",
             "branespace.app.services.models.embedding.commands",
             "branespace.app.services.models.inference.commands",
-            "branespace.data_layer.sqlite.plugins",
+            "branespace.data_layer.sqlite.extensions.plugins",
             "branespace.kernel.services.permissions",
         )
         forbidden_calls = frozenset(

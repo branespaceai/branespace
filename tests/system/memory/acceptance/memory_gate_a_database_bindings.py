@@ -17,13 +17,13 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.database.manager import (
     database_path as core_database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     AppliedPluginMigration,
     applied_plugin_migrations,
     plugin_database_path,
 )
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,

@@ -31,7 +31,7 @@ from branespace.app.services.relevance.sources.routes import (
 from branespace.app.services.runtime_connection_context import (
     RuntimeConnectionResolutionError,
 )
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseUnavailable,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (

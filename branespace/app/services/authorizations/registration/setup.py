@@ -20,14 +20,16 @@ from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.data_layer.sqlite.connections.oauth_client_setup import SQLiteOAuthClientSetupStore
-from branespace.data_layer.sqlite.connections.oauth_registrations import (
-    SQLiteAuthorizationRegistrationStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.connections.oauth_client_setup import (
+    SQLiteOAuthClientSetupStore,
+)
+from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
+    SQLiteAuthorizationRegistrationStore,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork

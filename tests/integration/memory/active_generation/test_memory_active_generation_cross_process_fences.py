@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     MemoryActiveGenerationFenceUnavailable,
     acquire_memory_active_generation_exclusive_provider_fence,
     acquire_memory_active_generation_exclusive_scope_fence,

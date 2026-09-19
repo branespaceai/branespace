@@ -16,15 +16,15 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     PluginSettingsReadError,
     PluginSettingsStorageError,
     SQLitePluginSettingsStore,
     list_plugin_settings,
     read_plugin_settings,
 )
-from branespace.data_layer.sqlite.settings.store import (
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.settings.store import (
     SQLiteSettingsStore,
     read_settings_for_scope,
 )

@@ -37,15 +37,12 @@ from branespace.app.services.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.conversation_agent_deletions.store import (
+from branespace.data_layer.sqlite.agents.conversation_deletions.store import (
     AgentSessionDeletionProjectionError,
     AgentSessionDeletionProjectionNotFound,
     SQLiteAgentSessionDeletionStore,
 )
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -53,7 +50,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
 )

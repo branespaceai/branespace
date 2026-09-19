@@ -8,17 +8,19 @@ from unittest.mock import patch
 
 from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
 from branespace.app.services.authorizations.lifecycle import refresh as refresh_attempt
-from branespace.data_layer.sqlite.authorizations import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations import (
     ceremony_read_memo,
     publications,
 )
-from branespace.data_layer.sqlite.authorizations import refresh as refresh_records
-from branespace.data_layer.sqlite.authorizations.metadata_effects import (
+from branespace.data_layer.sqlite.governance.authorizations import refresh as refresh_records
+from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
     SQLiteAuthorizationMetadataEffectStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (

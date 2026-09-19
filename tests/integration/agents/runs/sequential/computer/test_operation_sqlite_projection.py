@@ -11,7 +11,7 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunComputerExecutionStore,
     SQLiteSequentialRunDelegationStore,
 )
@@ -20,10 +20,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (

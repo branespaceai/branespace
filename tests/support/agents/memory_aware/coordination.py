@@ -12,7 +12,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from tests.support.agents.memory_aware.execution import (
     _grant_final_model_authority,
     _prepare,

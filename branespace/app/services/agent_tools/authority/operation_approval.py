@@ -44,7 +44,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_proof import (
     ToolOperationPresenterProof,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

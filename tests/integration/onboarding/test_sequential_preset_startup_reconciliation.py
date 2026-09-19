@@ -21,13 +21,13 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     list_sequential_agent_run_composition_presets,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.sequential_presets import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
-)
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,

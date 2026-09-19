@@ -33,13 +33,13 @@ from branespace.data_layer.sqlite.database.manager import (
     inspect_database,
     load_migrations,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PluginMigration,
     connect_plugin_database,
     plugin_database_path,
     run_plugin_migrations,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.support.substrate.cli import LocalCliTestCase
 
 _PLUGIN_ID = "ai.branespace.fixture.snapshot_memory"

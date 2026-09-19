@@ -36,18 +36,18 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadState,
     mount_plugin_runtime,
 )
-from branespace.data_layer.sqlite.plugins.migrations import plugin_database_path
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

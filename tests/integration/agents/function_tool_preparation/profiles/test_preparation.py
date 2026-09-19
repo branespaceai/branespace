@@ -42,11 +42,11 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
-from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

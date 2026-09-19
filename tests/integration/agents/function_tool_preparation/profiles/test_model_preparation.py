@@ -22,15 +22,15 @@ from branespace.app.services.models.inference.invocation_events import (
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,

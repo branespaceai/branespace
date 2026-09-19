@@ -7,7 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.agent_run_challenges.records import (
+from branespace.data_layer.sqlite.agents.challenges.records import (
     CHALLENGE_COLUMNS,
 )
 from branespace.data_layer.sqlite.database.manager import (

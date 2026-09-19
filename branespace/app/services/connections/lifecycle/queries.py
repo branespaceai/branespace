@@ -7,15 +7,15 @@ from types import MappingProxyType
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.connections.store import (
-    ConnectionReadError,
-    SQLiteConnectionStore,
-    read_connection_records,
-)
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_readonly_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.connections.store import (
+    ConnectionReadError,
+    SQLiteConnectionStore,
+    read_connection_records,
 )
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,

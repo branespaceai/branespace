@@ -27,8 +27,8 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.settings.store import SQLiteSettingsStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettingsStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError

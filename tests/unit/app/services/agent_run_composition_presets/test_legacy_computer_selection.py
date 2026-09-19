@@ -16,7 +16,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.legacy_com
 from branespace.app.services.sequential_agent_run_composition_presets.managed_standard_identity import (
     standard_sequential_preset_id,
 )
-from branespace.data_layer.sqlite.events.store import EventReadResult
+from branespace.data_layer.sqlite.substrate.events.store import EventReadResult
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,

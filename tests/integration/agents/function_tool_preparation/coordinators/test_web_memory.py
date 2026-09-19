@@ -27,7 +27,7 @@ from branespace.app.services.memory.operation_authority.caller_execution_identit
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
-from branespace.data_layer.sqlite.plugins import active_generation_fences as fences
+from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )

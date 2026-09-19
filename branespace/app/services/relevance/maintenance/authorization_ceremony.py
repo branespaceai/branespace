@@ -11,11 +11,11 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
     DatabaseSessionFactory,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,

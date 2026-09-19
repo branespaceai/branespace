@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.events.store import event_from_row
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.operational_failures import (
     OPERATIONAL_FAILURE_EVENT_TYPES,

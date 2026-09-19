@@ -34,14 +34,14 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.plugins.migrations import plugin_database_path
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,
 )
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService

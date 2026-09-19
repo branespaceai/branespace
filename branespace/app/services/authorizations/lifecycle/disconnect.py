@@ -11,23 +11,27 @@ from branespace.app.services.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
-from branespace.data_layer.sqlite.authorizations.ceremony_records import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.authorizations.ceremony_records import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.data_layer.sqlite.authorizations.custody import (
+from branespace.data_layer.sqlite.governance.authorizations.custody import (
     custody_intent_digest,
     observe_custody,
 )
-from branespace.data_layer.sqlite.authorizations.disconnect import (
+from branespace.data_layer.sqlite.governance.authorizations.disconnect import (
     request_disconnect,
     reserve_disconnect,
     settle_disconnect,
 )
-from branespace.data_layer.sqlite.authorizations.refresh import cancel_refresh
-from branespace.data_layer.sqlite.authorizations.resource_use import OAuthResourceUseUnavailable
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.refresh import cancel_refresh
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+    OAuthResourceUseUnavailable,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,

@@ -10,7 +10,7 @@ from branespace.app.services.connections.catalog.authority import (
     RemoteCatalogAuthorityConflict,
     RemoteCatalogAuthorityOutcomeUnknown,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
 )

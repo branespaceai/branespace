@@ -4,7 +4,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.model_embedding_target_presets import (
+from branespace.data_layer.sqlite.memory.embedding_target_presets import (
     ModelEmbeddingTargetPresetReadError,
     read_model_embedding_target_preset,
     read_model_embedding_target_preset_default,

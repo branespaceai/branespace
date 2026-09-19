@@ -4,12 +4,14 @@ from contextlib import closing
 
 from branespace.app.services.authorizations.ceremony.discovery import open_oauth_metadata_discovery
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
-from branespace.data_layer.sqlite.authorizations.refresh import (
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.authorizations.refresh import (
     AuthorizationCeremonyConflict,
     require_refresh_grant,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (

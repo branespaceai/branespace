@@ -4,12 +4,12 @@ import tempfile
 import unittest
 from contextlib import closing
 
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,

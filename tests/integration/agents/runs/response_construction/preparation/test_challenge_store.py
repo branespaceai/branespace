@@ -8,14 +8,14 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
-from branespace.data_layer.sqlite.agent_run_challenges.records import (
+from branespace.data_layer.sqlite.agents.challenges.records import (
     CHALLENGE_COLUMNS,
     CHALLENGE_COLUMNS_SQL,
     CHALLENGE_PAYLOAD_COLUMNS,
     challenge_from_row,
     placeholders,
 )
-from branespace.data_layer.sqlite.agent_run_challenges.store import (
+from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (

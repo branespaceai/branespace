@@ -42,8 +42,10 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+    SQLiteCatalogOperationStore,
+)
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,

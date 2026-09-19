@@ -16,7 +16,7 @@ from branespace.app.services.models.embedding.authority_commands import (
     grant_model_embedding_authority,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory import memory_operations as memory_contracts
 from branespace.kernel.domain.memory.memory_operation_invocations import (

@@ -16,7 +16,7 @@ from branespace.app.services.agent_tools.preparation.changes import (
     ProfilePreparationChangeTracker,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
+from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE as PROFILE_SOURCE,
 )

@@ -50,7 +50,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.legacy_com
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     AgentSessionTurnReadError,
     has_nonterminal_agent_turn_for_sequential_preset_revision,
 )

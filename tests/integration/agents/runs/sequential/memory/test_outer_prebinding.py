@@ -193,7 +193,9 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
         cls._temporary.cleanup()
 
     def test_outer_sources_share_mount_reader_with_independent_fresh_checks(self) -> None:
-        from branespace.data_layer.sqlite.events import profile_preparation_changes as changes
+        from branespace.data_layer.sqlite.substrate.events import (
+            profile_preparation_changes as changes,
+        )
         from tests.support.memory.operations.operation_plans import _total_calls
 
         mounted = self._mount(self.fixture.runtime)

@@ -21,7 +21,7 @@ from branespace.app.services.plugin_registry import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import DATABASE_OPERATION_ERRORS, database_path
-from branespace.data_layer.sqlite.plugin_registry_sources import (
+from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
     PluginRegistrySourceReadError,
     read_plugin_registry_source,
     read_plugin_registry_sources,

@@ -6,7 +6,7 @@ from typing import Protocol
 
 from branespace.app.services.secrets import SecretCommandError
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     ConnectionOrigin,

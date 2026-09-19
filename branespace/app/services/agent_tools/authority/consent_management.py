@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.remembered_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

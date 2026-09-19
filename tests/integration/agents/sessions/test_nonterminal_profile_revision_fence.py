@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     has_nonterminal_agent_turn_for_sequential_preset_revision,
 )
 

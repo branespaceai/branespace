@@ -34,12 +34,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (

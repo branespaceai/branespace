@@ -13,10 +13,10 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,
 )
-from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
+from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     MAX_RELEVANCE_DOMAIN_RECORD_CHANGES,
 )
-from branespace.data_layer.sqlite.relevance_projections.store import (
+from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.kernel.domain.extensions.runtime import JobState
@@ -348,7 +348,7 @@ class RelevanceHostProjectionMaintenanceService:
         self, *, after_job_id: str = ""
     ) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]:
         """Read the next bounded page for startup observation, without dispatch."""
-        from branespace.data_layer.sqlite.relevance_projections._records import (
+        from branespace.data_layer.sqlite.relevance.projections._records import (
             list_unresolved_operational_records,
         )
 

@@ -32,7 +32,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     inspect_database,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     parse_agent_run_memory_aware_job_metadata_payload,
 )

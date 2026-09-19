@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
+from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
     MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
     SpatialSemanticFocusPageStore,

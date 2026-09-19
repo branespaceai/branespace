@@ -12,8 +12,10 @@ from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyRecordState
 from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_discovery as fixture

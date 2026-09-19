@@ -23,7 +23,7 @@ from branespace.app.services.conversations.turns.context_model_turns import (
     CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,

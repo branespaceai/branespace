@@ -42,7 +42,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_CREDENTIAL_SCHEMA,
     SQLiteLocalShellBrowserBindingStore,
 )

@@ -14,11 +14,13 @@ from branespace.app.services.authorizations.custody.pending import (
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
-from branespace.data_layer.sqlite.connections.oauth_registration_selections import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
 

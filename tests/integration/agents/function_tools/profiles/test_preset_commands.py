@@ -20,11 +20,11 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import (
     FUNCTION_TOOLS_PROFILE,
@@ -270,7 +270,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.data_layer.sqlite.conversation_agent_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
+                "branespace.data_layer.sqlite.agents.conversation_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
                 in_use,
             ),
             self.assertRaises(FunctionToolPresetConflict),

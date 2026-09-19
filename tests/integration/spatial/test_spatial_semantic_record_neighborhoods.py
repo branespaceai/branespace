@@ -29,7 +29,7 @@ from branespace.app.services.spatial_semantic_record_neighborhoods import (
     SpatialSemanticRecordNeighborhoodService,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
+from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,
     SpatialSemanticCandidateSnapshot,
 )

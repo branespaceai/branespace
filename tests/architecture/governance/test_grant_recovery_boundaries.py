@@ -519,7 +519,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.capabilities.invocation_envelopes",
             "branespace.app.services.capabilities.invocation_traces",
             "branespace.app.services.plugin_management.lifecycle",
-            "branespace.data_layer.sqlite.plugins",
+            "branespace.data_layer.sqlite.extensions.plugins",
             "plugins",
             "sqlite3",
         )

@@ -26,12 +26,12 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     validate_sequential_inspection_move_chunk,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.http_metadata import (
+from branespace.data_layer.sqlite.agents.delegations.http_metadata import (
     SQLITE_SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT,
     SQLiteSequentialHttpMetadataReader,
     SQLiteSequentialHttpStartMetadataRows,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
+from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReadError,
     SQLiteSequentialInspectionRows,
     SQLiteSequentialInspectionStructuralError,

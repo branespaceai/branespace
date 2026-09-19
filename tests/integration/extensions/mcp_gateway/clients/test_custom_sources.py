@@ -26,15 +26,15 @@ from branespace.app.services.connections.catalog.sources import (
     update_custom_remote_source,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.connections.remote_sources import (
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.governance.connections.remote_sources import (
     RemoteSourceCompareAndSetError,
     RemoteSourcePersistenceError,
     SQLiteRemoteSourceStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -447,7 +447,7 @@ class CustomRemoteSourceTests(unittest.TestCase):
                     payload=payload,
                 )
                 with patch(
-                    "branespace.data_layer.sqlite.events.store.uuid.uuid4",
+                    "branespace.data_layer.sqlite.substrate.events.store.uuid.uuid4",
                     return_value=uuid.UUID(future_event_id),
                 ):
                     events.append(

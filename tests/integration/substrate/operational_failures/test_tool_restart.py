@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures import uncertainty
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database

@@ -23,7 +23,7 @@ from branespace.app.services.spatial_semantic_neighborhoods.queries import (
     SpatialSemanticNeighborhoodConflict,
     SpatialSemanticNeighborhoodUnavailable,
 )
-from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
+from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,
     SpatialSemanticFocusPage,
     SpatialSemanticFocusPageCursor,

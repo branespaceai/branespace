@@ -9,7 +9,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PLUGIN_DATABASE_FILENAME,
     PLUGIN_MIGRATION_TABLE,
     PluginMigration,

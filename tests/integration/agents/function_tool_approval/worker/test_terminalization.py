@@ -30,10 +30,10 @@ from branespace.app.services.agent_runs.sequential.execution.terminal.terminaliz
     SequentialAgentRunTerminalizer,
 )
 from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (

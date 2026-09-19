@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_composition_presets import (
+from branespace.data_layer.sqlite.agents.composition_presets import (
     SQLiteAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,

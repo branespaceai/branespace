@@ -17,7 +17,7 @@ from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )

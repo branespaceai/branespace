@@ -9,6 +9,9 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     MigrationError,
     applied_migrations,
@@ -16,9 +19,6 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     migration_compatibility_problem,
     run_migrations,
-)
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.system.substrate.persistence import test_database_migrations as fixtures

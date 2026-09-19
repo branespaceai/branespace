@@ -16,7 +16,7 @@ from branespace.app.services.models.inference import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_latest_event_sequence
+from branespace.data_layer.sqlite.substrate.events.store import read_latest_event_sequence
 from branespace.kernel.domain.models.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceResponse,

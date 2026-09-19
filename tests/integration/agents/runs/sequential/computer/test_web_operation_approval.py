@@ -39,7 +39,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProof,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
 )

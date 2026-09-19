@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from branespace.data_layer.sqlite.events.profile_preparation_changes import (
+from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     ProfilePreparationChangeCursor,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest

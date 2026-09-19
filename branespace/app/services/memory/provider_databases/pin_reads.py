@@ -5,16 +5,16 @@ from collections.abc import Callable
 from typing import Any
 
 from branespace.app.services.plugin_runtime import PluginRuntimeOperationScope
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     SQLiteMemoryProviderDatabaseController,
     seal_existing_memory_active_generation_pin_database,
 )

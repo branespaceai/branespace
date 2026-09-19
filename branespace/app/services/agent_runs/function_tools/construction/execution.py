@@ -44,7 +44,7 @@ from branespace.app.services.construction_flows.contracts import (
     _ConstructionSubjectSnapshot,
 )
 from branespace.app.services.construction_flows.coordinator import _prepare_construction_flow
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (
+from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
     read_function_tool_observation,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

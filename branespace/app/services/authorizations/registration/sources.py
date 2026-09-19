@@ -35,11 +35,13 @@ from branespace.app.services.plugin_runtime.facets.authorization_resources impor
     AuthorizationResourceRuntimeFacet,
     require_current_authorization_resource,
 )
-from branespace.data_layer.sqlite.connections.oauth_registrations import (
+from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
     SQLiteAuthorizationRegistrationStore,
 )
-from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.connections.remote_sources import (
+    SQLiteRemoteSourceStore,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,

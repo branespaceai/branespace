@@ -15,7 +15,7 @@ from branespace.app.services.models.embedding.invocation_events import (
     record_model_embedding_terminal_event,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     SQLiteEventStore,
     read_events_by_type,
 )

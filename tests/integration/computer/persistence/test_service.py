@@ -11,9 +11,6 @@ from unittest.mock import patch
 
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
@@ -22,7 +19,10 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,

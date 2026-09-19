@@ -9,12 +9,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.connections.catalog import credentials
-from branespace.data_layer.sqlite.authorizations.ceremonies import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
     SQLiteAuthorizationCeremonyStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (

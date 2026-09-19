@@ -22,14 +22,14 @@ from branespace.app.services.agent_runs.sequential.preparation.session.readback 
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 
 from .recovery import (
     _deposit_pre_live_session_recovery_record as _deposit_pre_live_session_recovery_record,

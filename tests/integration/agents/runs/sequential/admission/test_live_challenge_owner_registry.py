@@ -49,7 +49,7 @@ from branespace.app.services.computer_executions.persistence.operations import (
     apply_presenter_decision,
     read_durable_challenge,
 )
-from branespace.data_layer.sqlite.agent_run_challenges.store import (
+from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.computer_executions import (

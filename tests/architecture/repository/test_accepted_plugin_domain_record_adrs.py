@@ -37,7 +37,7 @@ class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
             / "branespace/plugin_api/contracts/spatial/semantic_record_neighborhood_rank_v1.py",
             REPOSITORY_ROOT / "branespace/app/services/domain_records",
             REPOSITORY_ROOT / "branespace/app/server/features/extensions/domain_records",
-            REPOSITORY_ROOT / "branespace/data_layer/sqlite/domain_records",
+            REPOSITORY_ROOT / "branespace/data_layer/sqlite/extensions/domain_records",
             REPOSITORY_ROOT / "branespace/surfaces/http/features/extensions/domain_records",
             REPOSITORY_ROOT / "branespace/app/services/spatial_semantic_record_neighborhoods",
             REPOSITORY_ROOT

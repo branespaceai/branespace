@@ -31,10 +31,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.memory_revectorizations import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
+from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,

@@ -13,7 +13,7 @@ from branespace.app.services.models.inference.invocation_event_queries import (
     inspect_model_invocation_delegated_model_inference_links,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,

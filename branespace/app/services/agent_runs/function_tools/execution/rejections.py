@@ -5,7 +5,7 @@ from __future__ import annotations
 from threading import get_ident
 
 from branespace.app.services.agent_tools.execution.model_moves import FunctionToolModelMoves
-from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections import (
+from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
     SQLiteToolProposalRejectionStore,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import (

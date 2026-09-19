@@ -14,7 +14,7 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.permissions.store import (
+from branespace.data_layer.sqlite.governance.permissions.store import (
     PermissionGrantReadError,
     read_permission_grants,
 )

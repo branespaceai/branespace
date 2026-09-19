@@ -111,19 +111,19 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_del
 from branespace.app.services.plugin_management.skills.provenance import skill_provenance_recorder
 from branespace.app.services.plugin_management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.agent_run_delegations.computer_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
     SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunNativeImageArtifactDrafts,

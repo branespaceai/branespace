@@ -12,7 +12,7 @@ from branespace.app.services.models.embedding.authority_commands import (
     revoke_model_embedding_authority,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grants,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN

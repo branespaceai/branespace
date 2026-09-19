@@ -17,8 +17,10 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.plugins import active_generation_fences as fences
+from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences as fences
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )

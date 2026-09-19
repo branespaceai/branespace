@@ -18,14 +18,14 @@ from branespace.app.services.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

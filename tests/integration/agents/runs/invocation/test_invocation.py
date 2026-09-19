@@ -26,16 +26,16 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.runtime.store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import (
     read_jobs,
     read_moves_for_run,
     read_runs_for_job,
 )
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,

@@ -9,7 +9,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     initialize_database,
 )
-from branespace.data_layer.sqlite.relevance_queries import (
+from branespace.data_layer.sqlite.relevance.queries import (
     RelevanceQueryOperationConflict,
     SQLiteRelevanceQueryOperationStore,
 )

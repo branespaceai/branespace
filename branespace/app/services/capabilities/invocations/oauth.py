@@ -16,14 +16,14 @@ from branespace.app.services.authorizations.lifecycle.readiness import (
 )
 from branespace.app.services.connections import resolve_global_default_connection
 from branespace.app.services.plugin_runtime.mounted.mount import mount_plugin_runtime
-from branespace.data_layer.sqlite.authorizations.direct_invocations import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
     SQLiteDirectResourceInvocationStore,
 )
-from branespace.data_layer.sqlite.authorizations.resource_use import (
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     prepare_resource_fences,
     require_resource_reservation,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     capability_invocation_trace_payload,

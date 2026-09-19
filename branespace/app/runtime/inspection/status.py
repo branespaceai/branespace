@@ -10,17 +10,17 @@ from branespace.app.runtime.plugins.sources import (
 from branespace.app.services.plugin_runtime.loading.dtos import PluginRuntimeInspectionResult
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
-from branespace.data_layer.sqlite.events.store import EventReadError, read_events_by_type
-from branespace.data_layer.sqlite.permissions.store import (
-    PERMISSION_GRANTS_TABLE,
-    PermissionGrantReadError,
-    read_permission_grants,
-)
-from branespace.data_layer.sqlite.plugins.store import (
+from branespace.data_layer.sqlite.extensions.plugins.store import (
     PLUGIN_LIFECYCLE_TABLE,
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
+from branespace.data_layer.sqlite.governance.permissions.store import (
+    PERMISSION_GRANTS_TABLE,
+    PermissionGrantReadError,
+    read_permission_grants,
+)
+from branespace.data_layer.sqlite.substrate.events.store import EventReadError, read_events_by_type
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,

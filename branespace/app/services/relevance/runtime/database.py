@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.data_layer.sqlite.plugins.migrations import load_plugin_migrations
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMigration,
     RelevanceProviderDatabaseMode,
     RelevanceProviderDatabaseOperationBinding,

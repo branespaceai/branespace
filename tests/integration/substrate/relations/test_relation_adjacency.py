@@ -8,14 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import (
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationReadError,
     SQLiteRelationStore,
     read_relation_adjacency_before_window,
@@ -310,7 +310,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 captured_connection = CapturingConnection(connection)
                 with patch(
-                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
                     return_value=captured_connection,
                 ):
                     read_relation_adjacency_window(
@@ -414,7 +414,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 latest_capture = CapturingConnection(connection)
                 with patch(
-                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
                     return_value=latest_capture,
                 ):
                     read_relation_adjacency_latest_window(
@@ -434,7 +434,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                 )
                 before_capture = CapturingConnection(connection)
                 with patch(
-                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    "branespace.data_layer.sqlite.substrate.relations.store.connect_readonly_database",
                     return_value=before_capture,
                 ):
                     read_relation_adjacency_before_window(

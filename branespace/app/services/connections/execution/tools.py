@@ -467,10 +467,10 @@ class RemoteFunctionToolExecutor:
                 or context._prepared.binding.payload["authentication_class"] != "oauth_bearer"
             ):
                 return
-            from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+            from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
                 SQLiteToolInvocationStore,
             )
-            from branespace.data_layer.sqlite.authorizations.resource_use import (
+            from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
                 close_tool_credential_custody,
             )
 

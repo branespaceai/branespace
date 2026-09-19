@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from tests.system.agents.runs.dynamic_callbacks.controller import (
     DynamicAgentProofContext,
 )

@@ -11,13 +11,15 @@ from uuid import uuid4
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,

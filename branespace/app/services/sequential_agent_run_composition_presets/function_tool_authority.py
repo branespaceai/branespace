@@ -30,14 +30,18 @@ from branespace.app.services.agent_tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
 )
-from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision

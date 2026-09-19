@@ -26,7 +26,7 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
     MESSAGE_SOURCE_PLUGIN_ID,
     SQLiteMessageRelevanceSource,

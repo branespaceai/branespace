@@ -10,18 +10,18 @@ from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
 
 from branespace.app.services.authorizations.custody.credentials import OAuthCredentialVault
-from branespace.data_layer.sqlite.authorizations import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database
+from branespace.data_layer.sqlite.governance.authorizations import (
     ceremony_graph,
     ceremony_read_memo,
     ceremony_records,
     ceremony_replay,
 )
-from branespace.data_layer.sqlite.authorizations.ceremony_graph import (
+from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph import (
     AuthorizationCeremonyGraph,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (

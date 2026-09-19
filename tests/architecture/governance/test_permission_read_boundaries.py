@@ -43,9 +43,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.permissions.commands",
             "branespace.app.services.plugin_runtime",
             "branespace.app.services.capabilities.invocations",
-            "branespace.data_layer.sqlite.permissions",
-            "branespace.data_layer.sqlite.plugins",
-            "branespace.data_layer.sqlite.command_idempotency",
+            "branespace.data_layer.sqlite.governance.permissions",
+            "branespace.data_layer.sqlite.extensions.plugins",
+            "branespace.data_layer.sqlite.governance.command_idempotency",
             "plugins",
         )
         forbidden_symbols = (
@@ -247,9 +247,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.capabilities.invocation_envelopes",
             "branespace.app.services.capabilities.invocation_traces",
             "branespace.kernel.services.permissions.grants",
-            "branespace.data_layer.sqlite.command_idempotency",
-            "branespace.data_layer.sqlite.events",
-            "branespace.data_layer.sqlite.plugins",
+            "branespace.data_layer.sqlite.governance.command_idempotency",
+            "branespace.data_layer.sqlite.substrate.events",
+            "branespace.data_layer.sqlite.extensions.plugins",
             "plugins",
         )
         forbidden_symbols = (

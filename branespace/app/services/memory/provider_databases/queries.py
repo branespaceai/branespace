@@ -29,7 +29,7 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.plugins.migrations import load_plugin_migrations
+from branespace.data_layer.sqlite.extensions.plugins.migrations import load_plugin_migrations
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,

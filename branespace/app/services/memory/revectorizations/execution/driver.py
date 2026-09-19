@@ -14,11 +14,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.memory_revectorizations.store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.memory.revectorizations.store import (
     MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,

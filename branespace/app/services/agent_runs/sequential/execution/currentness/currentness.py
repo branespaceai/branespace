@@ -552,7 +552,7 @@ class SequentialAgentExecutionCurrentnessCustody:
     def _current_delegation(self) -> SequentialRunDelegation | None:
         from contextlib import closing
 
-        from branespace.data_layer.sqlite.agent_run_delegations.store import (
+        from branespace.data_layer.sqlite.agents.delegations.store import (
             SQLiteSequentialRunDelegationStore,
         )
         from branespace.data_layer.sqlite.database.manager import (

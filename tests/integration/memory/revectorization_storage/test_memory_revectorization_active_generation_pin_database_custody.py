@@ -16,7 +16,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_revectorization_active_generation_pin_database,
 )
 from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MemoryProviderDatabaseUnavailable,
     SQLiteMemoryProviderDatabaseController,
 )

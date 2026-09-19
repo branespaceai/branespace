@@ -15,14 +15,14 @@ from branespace.app.services.domain_records.catalog import (
     list_activated_domain_record_types,
 )
 from branespace.data_layer.sqlite.database.manager import DatabaseConnection, DatabaseSessionFactory
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordLifecycleState,
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
+from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     SQLiteDomainRecordRelevanceChangeStore,
 )
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
     MESSAGE_SOURCE_CORPUS_ID,
     MESSAGE_SOURCE_PLUGIN_ID,

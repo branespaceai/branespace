@@ -236,7 +236,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         registry_paths = (
             PACKAGE_ROOT / "data_layer/sqlite/migrations/governance/0004_command_idempotency.sql",
-            PACKAGE_ROOT / "data_layer" / "sqlite" / "command_idempotency" / "store.py",
+            PACKAGE_ROOT / "data_layer/sqlite/governance/command_idempotency/store.py",
         )
         forbidden_symbols = (
             "payload_json",
@@ -306,7 +306,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.agent_sessions.lifecycle",
             "branespace.app.services.agent_sessions.runtime",
             "branespace.data_layer.sqlite.database",
-            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.substrate.events",
             "branespace.data_layer.sqlite.transactions",
         )
         self.assertFalse(

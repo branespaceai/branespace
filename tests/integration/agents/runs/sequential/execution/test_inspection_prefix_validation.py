@@ -4,7 +4,7 @@ import sqlite3
 import unittest
 from uuid import NAMESPACE_URL, uuid5
 
-from branespace.data_layer.sqlite.agent_run_delegations.inspection_prefix_validation import (
+from branespace.data_layer.sqlite.agents.delegations.inspection_prefix_validation import (
     validate_full_prefix_in_bounded_chunks,
 )
 

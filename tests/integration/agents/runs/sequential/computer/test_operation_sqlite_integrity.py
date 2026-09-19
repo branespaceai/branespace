@@ -12,11 +12,11 @@ from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.
 from branespace.app.services.agent_runs.sequential.callbacks.computer.execution.sqlite_inspection import (
     SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunComputerExecutionStore,
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,

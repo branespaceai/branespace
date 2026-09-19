@@ -28,11 +28,11 @@ from branespace.app.services.agent_sessions.runtime.sequential_runtime import (
 from branespace.app.services.sequential_agent_run_composition_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
-from branespace.data_layer.sqlite.conversation_agent_turns.run_limits import (
+from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
     read_sequential_conversation_run_limits,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest,
 )

@@ -397,7 +397,7 @@ class TraceArchitectureGuardTests(unittest.TestCase):
             query_path.write_text(
                 "\n".join(
                     (
-                        "import branespace.data_layer.sqlite.events.store as event_store",
+                        "import branespace.data_layer.sqlite.substrate.events.store as event_store",
                         "",
                         "event_store.read_events_by_type('db', event_type='x')",
                     )
@@ -413,7 +413,7 @@ class TraceArchitectureGuardTests(unittest.TestCase):
         self.assertEqual(
             offenders,
             [
-                "queries.py imports branespace.data_layer.sqlite.events.store on line 1",
+                "queries.py imports branespace.data_layer.sqlite.substrate.events.store on line 1",
             ],
         )
 
@@ -426,7 +426,7 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                     (
                         "from branespace.data_layer.sqlite.database.manager import database_path",
                         (
-                            "from branespace.data_layer.sqlite.events.store import "
+                            "from branespace.data_layer.sqlite.substrate.events.store import "
                             "EventReadError, EventReadResult, read_event_results_by_type_after"
                         ),
                     )
@@ -452,9 +452,9 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                             "from branespace.data_layer.sqlite.database.manager import "
                             "connect_existing_database, database_path, inspect_database"
                         ),
-                        "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                        "from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore",
                         (
-                            "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+                            "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations "
                             "import SQLiteDirectResourceInvocationStore"
                         ),
                         "from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork",
@@ -501,11 +501,11 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
         allowed_imports = "\n".join(
             (
                 (
-                    "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+                    "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations "
                     "import SQLiteDirectResourceInvocationStore"
                 ),
                 (
-                    "from branespace.data_layer.sqlite.authorizations.resource_use "
+                    "from branespace.data_layer.sqlite.governance.authorizations.resource_use "
                     "import prepare_resource_fences, require_resource_reservation"
                 ),
                 "from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path",
@@ -518,18 +518,18 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
             ("nested/oauth.py", allowed_imports, True),
             (
                 "oauth.py",
-                "import branespace.data_layer.sqlite.authorizations.direct_invocations as store",
+                "import branespace.data_layer.sqlite.governance.authorizations.direct_invocations as store",
                 True,
             ),
             ("oauth.py", "from branespace import data_layer", True),
             (
                 "oauth.py",
-                "from branespace.data_layer.sqlite.authorizations.direct_invocations import *",
+                "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import *",
                 True,
             ),
             (
                 "oauth.py",
-                "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                "from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore",
                 True,
             ),
             ("oauth.py", allowed_imports + "\nappend_event()", True),
@@ -557,7 +557,7 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
 
     def test_direct_settlement_trace_imports_do_not_escape_command_owner(self) -> None:
         store_import = (
-            "from branespace.data_layer.sqlite.authorizations.direct_invocations "
+            "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations "
             "import SQLiteDirectResourceInvocationStore"
         )
         cases = (
@@ -566,17 +566,17 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
             ("nested/commands.py", store_import, True),
             (
                 "commands.py",
-                "import branespace.data_layer.sqlite.authorizations.direct_invocations as store",
+                "import branespace.data_layer.sqlite.governance.authorizations.direct_invocations as store",
                 True,
             ),
             (
                 "commands.py",
-                "from branespace.data_layer.sqlite.authorizations.direct_invocations import *",
+                "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import *",
                 True,
             ),
             (
                 "commands.py",
-                "from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore",
+                "from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore",
                 True,
             ),
             ("commands.py", store_import + "\ngrant_permission()", True),

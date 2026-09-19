@@ -54,14 +54,14 @@ from branespace.app.services.connections.network.policy import RemoteNetworkPoli
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
@@ -693,7 +693,7 @@ class OAuthRemoteCustodyClosureTests(unittest.TestCase):
         )
 
     def require_held_without_closure(self):
-        from branespace.data_layer.sqlite.authorizations.resource_use import (
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
             OAuthResourceUseUnavailable,
         )
 
@@ -832,7 +832,7 @@ class OAuthRemoteCustodyClosureTests(unittest.TestCase):
         self.assertEqual(self.closures(), ())
 
     def test_reflection_without_durable_rejection_cannot_release_credential_use(self):
-        from branespace.data_layer.sqlite.authorizations import resource_use
+        from branespace.data_layer.sqlite.governance.authorizations import resource_use
         from tests.integration.agents.function_tools.execution.test_oauth_remote_execution import (
             TOKEN,
         )

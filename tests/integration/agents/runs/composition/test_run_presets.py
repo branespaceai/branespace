@@ -16,7 +16,7 @@ from branespace.app.services.agent_run_composition_presets import (
     set_default_agent_run_composition_preset,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agent_run_composition_presets import (
+from branespace.data_layer.sqlite.agents.composition_presets import (
     SQLiteAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -25,7 +25,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
     load_migrations,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,

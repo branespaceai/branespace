@@ -5,7 +5,7 @@ from uuid import uuid4
 from branespace.app.services.agent_runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_delegations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_delegations import (
     SQLiteToolDelegationStore,
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import (

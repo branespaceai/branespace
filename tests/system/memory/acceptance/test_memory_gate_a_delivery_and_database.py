@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.system.memory.acceptance.memory_gate_a_database_proof import (
     invoke_memory_gate_a_provider,
 )

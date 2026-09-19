@@ -12,7 +12,7 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
-from branespace.data_layer.sqlite.relevance_projections.message_source import (
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
     SQLiteMessageRelevanceSource,
 )
 

@@ -19,7 +19,7 @@ from branespace.app.services.memory.provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
     _prepare_memory_profile_active_generation_pin_database,
 )
-from branespace.data_layer.sqlite.plugins import provider_database
+from branespace.data_layer.sqlite.extensions.plugins import provider_database
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
 )

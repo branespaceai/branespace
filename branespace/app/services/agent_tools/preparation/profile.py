@@ -73,14 +73,14 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.plugin_settings.store import read_plugin_settings
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import read_plugin_settings
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
     validate_preset_id,
@@ -569,7 +569,7 @@ def _configuration_dependencies(
     from branespace.app.services.agent_tools.preparation.selection import (
         saved_tool_connection_ids,
     )
-    from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+    from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 
     document = record.document
     plugin_ids = {

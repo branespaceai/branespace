@@ -14,13 +14,13 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
     load_migrations,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugin_registry_sources import (
+from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
     PluginRegistrySourceReadError,
     SQLitePluginRegistrySourceStore,
     read_plugin_registry_source,
     read_plugin_registry_sources,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.registry_sources import (
     PLUGIN_REGISTRY_PROTOCOL_VERSION,

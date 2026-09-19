@@ -10,7 +10,7 @@ from branespace.app.services.authorizations.custody.resource import (
     TypedResourceOAuthUnavailable as TypedToolOAuthUnavailable,
 )
 from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
-from branespace.data_layer.sqlite.authorizations.resource_use import (
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     inspect_tool_recipient_rejection,
     invalidate_tool_recipient,
     require_resource_reservation,

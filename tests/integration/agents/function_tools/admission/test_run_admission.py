@@ -39,7 +39,9 @@ from branespace.app.services.plugin_runtime.loading.dtos import (
 )
 from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,

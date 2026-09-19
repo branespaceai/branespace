@@ -12,9 +12,11 @@ from branespace.app.services.connections.catalog import credentials as remote_ca
 from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
-from branespace.data_layer.sqlite.authorizations import resource_use
-from branespace.data_layer.sqlite.connections.remote_catalog import CatalogPersistenceUnavailable
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations import resource_use
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+    CatalogPersistenceUnavailable,
+)
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 
 from . import test_saved_catalog_read as saved_fixture

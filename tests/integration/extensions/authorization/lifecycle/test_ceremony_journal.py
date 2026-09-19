@@ -11,20 +11,20 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4, uuid5
 
-from branespace.data_layer.sqlite.authorizations.ceremonies import (
-    AuthorizationCeremonyConflict,
-    AuthorizationCeremonyUnavailable,
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.authorizations.writer import SQLiteAuthorizationWriter
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    AuthorizationCeremonyConflict,
+    AuthorizationCeremonyUnavailable,
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.authorizations.writer import SQLiteAuthorizationWriter
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -122,7 +122,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.fail_participant = None
         self.store = self.make_store(self.database, self.transactions)
         clock = patch(
-            "branespace.data_layer.sqlite.authorizations.ceremonies.time.time_ns",
+            "branespace.data_layer.sqlite.governance.authorizations.ceremonies.time.time_ns",
             return_value=EPOCH * 1_000_000,
         )
         self.clock = clock.start()

@@ -14,7 +14,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_REGISTERED_EVENT_TYPE,
     BINDING_REVOKED_EVENT_TYPE,
     BindingConflictError,

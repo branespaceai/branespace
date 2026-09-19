@@ -15,10 +15,10 @@ from branespace.app.services.domain_records.queries import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
+from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     DomainRecordRelevanceChange,
 )
-from branespace.data_layer.sqlite.relevance_projections.message_source import MessageRelevanceChange
+from branespace.data_layer.sqlite.relevance.projections.message_source import MessageRelevanceChange
 from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,
     semantic_facet_declaration_digest,

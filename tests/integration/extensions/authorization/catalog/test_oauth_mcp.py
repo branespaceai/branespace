@@ -18,12 +18,12 @@ from branespace.app.services.connections.catalog.discovery import (
     RemoteCatalogDiscoveryUnavailable,
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
-from branespace.data_layer.sqlite.authorizations.resource_use import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     OAuthResourceUseUnavailable,
     require_no_active_resource_uses,
     require_recipient_current,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from tests.integration.extensions.authorization.discovery import (

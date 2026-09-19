@@ -57,18 +57,18 @@ from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
+from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReader,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,

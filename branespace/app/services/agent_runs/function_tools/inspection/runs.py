@@ -22,7 +22,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     _move_evidence,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (
+from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
     FunctionToolRunReadError,
     SQLiteFunctionToolRunReader,
 )

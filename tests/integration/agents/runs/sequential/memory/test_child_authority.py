@@ -9,7 +9,7 @@ from branespace.app.services.agent_runs.sequential.memory.preparation.child_auth
     prepare_sequential_memory_child_authority,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grant_snapshot,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant

@@ -12,7 +12,7 @@ from branespace.app.services.plugin_runtime.facets.model_embedding_artifact_face
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     read_distinct_plugin_runtime_fallback_events,
 )
 from branespace.kernel.domain.extensions.plugins import (

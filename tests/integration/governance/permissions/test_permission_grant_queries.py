@@ -12,8 +12,8 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.grants import PermissionGrantService

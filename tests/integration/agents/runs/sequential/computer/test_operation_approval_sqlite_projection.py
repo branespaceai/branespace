@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
 )

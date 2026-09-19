@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from branespace.app.services.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
@@ -54,7 +54,7 @@ def require_tool_bearer_current(context):
     if current.dispatch is None or current.settlement is not None:
         raise ValueError("tool_bearer_unavailable")
     if current.reservation.approval.payload["authentication_class"] == "oauth_bearer":
-        from branespace.data_layer.sqlite.authorizations.resource_use import (
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
             require_resource_reservation,
         )
 
@@ -113,7 +113,7 @@ def _invalidate(context, expected):
             ):
                 raise ValueError("tool_bearer_unavailable")
             if expected is None:
-                from branespace.data_layer.sqlite.authorizations.resource_use import (
+                from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
                     inspect_tool_recipient_rejection,
                     invalidate_tool_recipient,
                 )

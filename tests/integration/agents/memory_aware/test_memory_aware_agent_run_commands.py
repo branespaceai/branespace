@@ -47,7 +47,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.runtime.store import read_jobs
+from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,

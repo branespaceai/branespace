@@ -12,8 +12,8 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.settings.store import (
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.settings.store import (
     SettingsReadError,
     SQLiteSettingsStore,
     read_settings_for_scope,

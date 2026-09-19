@@ -11,18 +11,18 @@ from branespace.app.services.sequential_agent_run_composition_presets import (
     list_sequential_agent_run_composition_presets,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,

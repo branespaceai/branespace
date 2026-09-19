@@ -9,11 +9,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,

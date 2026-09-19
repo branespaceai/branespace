@@ -4,9 +4,6 @@ import hmac
 from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
@@ -14,7 +11,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,

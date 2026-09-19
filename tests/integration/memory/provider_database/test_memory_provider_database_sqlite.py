@@ -6,14 +6,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PLUGIN_MIGRATION_TABLE,
     PluginMigration,
     connect_plugin_database,
     plugin_database_path,
     run_plugin_migrations,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import (
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_FAULT_AFTER_COMMIT,
     MEMORY_PROVIDER_DATABASE_FAULT_BEFORE_COMMIT,
     MEMORY_PROVIDER_DATABASE_FAULT_BEFORE_READBACK,
@@ -256,7 +256,7 @@ class MemoryProviderDatabaseSQLiteTests(unittest.TestCase):
         )
         clock = [10.0]
         with patch(
-            "branespace.data_layer.sqlite.plugins.provider_database.time.monotonic",
+            "branespace.data_layer.sqlite.extensions.plugins.provider_database.time.monotonic",
             side_effect=lambda: clock[0],
         ):
             controller = self._controller(MemoryProviderDatabaseMode.READ)
@@ -559,7 +559,7 @@ class MemoryProviderDatabaseSQLiteTests(unittest.TestCase):
 
         clock = [10.0]
         with patch(
-            "branespace.data_layer.sqlite.plugins.provider_database.time.monotonic",
+            "branespace.data_layer.sqlite.extensions.plugins.provider_database.time.monotonic",
             side_effect=lambda: clock[0],
         ):
             deadline = self._controller(

@@ -16,13 +16,15 @@ from branespace.app.services.authorizations.custody.credentials import (
 from branespace.app.services.authorizations.lifecycle.refresh import resume_refresh_attempt
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.authorizations.ceremonies import SQLiteAuthorizationCeremonyStore
-from branespace.data_layer.sqlite.authorizations.custody import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
+    SQLiteAuthorizationCeremonyStore,
+)
+from branespace.data_layer.sqlite.governance.authorizations.custody import (
     custody_intent_digest,
     observe_custody,
 )
-from branespace.data_layer.sqlite.authorizations.refresh import cancel_refresh
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.refresh import cancel_refresh
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
@@ -386,7 +388,7 @@ def reconcile_stopped_tool_credential_use(
     is inferred. This bounded legacy entry supports macOS process witnesses.
     """
     from branespace.app.runtime.oauth.writer_owner import _StoppedToolOwnerWitness
-    from branespace.data_layer.sqlite.authorizations.resource_use import (
+    from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
         close_tool_credential_custody,
         inspect_tool_custody_closure,
     )
@@ -464,14 +466,14 @@ def reconcile_stopped_tool_credential_use(
 
 
 def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
-    from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+    from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
         SQLiteToolInvocationStore,
     )
 
     record = SQLiteToolInvocationStore(database, transactions=transactions).get(invocation_id)
     if record is None or record.dispatch is None or record.settlement is not None:
         raise OAuthDiscoveryUnavailable
-    from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+    from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
         function_tool_turn_for_run,
     )
 
@@ -517,8 +519,8 @@ def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
 
 
 def _legacy_tool_job_binding(database, approval):
-    from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-    from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+    from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+    from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
     from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
         validate_recorded_sequential_agent_run_job_metadata,
     )

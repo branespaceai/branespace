@@ -38,7 +38,7 @@ from branespace.app.services.connections.execution.tools import RemoteFunctionTo
 from branespace.app.services.local_access.web_shell_presenter.tool_operation_delivery import (
     FunctionToolOperationPresenter,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

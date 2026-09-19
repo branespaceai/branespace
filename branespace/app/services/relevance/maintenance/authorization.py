@@ -6,7 +6,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grant_snapshot,
     read_scoped_permission_grants,

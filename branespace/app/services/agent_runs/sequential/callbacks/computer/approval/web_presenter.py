@@ -30,7 +30,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterValidationError,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

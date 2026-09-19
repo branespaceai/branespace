@@ -10,7 +10,7 @@ from branespace.app.cli.commands.agentic import agent_tool_setup
 from branespace.app.cli.main import main
 from branespace.app.services.connections.catalog import recipient_review as remote_recipient_review
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_authority as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 

@@ -81,7 +81,7 @@ class FunctionToolCliPresetTests(unittest.TestCase):
             return True
 
         with patch(
-            "branespace.data_layer.sqlite.conversation_agent_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
+            "branespace.data_layer.sqlite.agents.conversation_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
             in_use,
         ):
             code, output, error = self.cli(

@@ -71,10 +71,10 @@ from branespace.app.services.local_access.web_shell_presenter import (
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
-from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions import unit_of_work as transactions
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (

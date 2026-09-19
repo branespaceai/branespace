@@ -35,7 +35,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.fixture_i
     _initialize_sequential_agent_session_for_test_fixture,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

@@ -7,16 +7,16 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.connections.store import (
-    ConnectionReadError,
-    SQLiteConnectionStore,
-    read_connection_records,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
     load_migrations,
+)
+from branespace.data_layer.sqlite.governance.connections.store import (
+    ConnectionReadError,
+    SQLiteConnectionStore,
+    read_connection_records,
 )
 from branespace.kernel.domain.substrate.connections import (
     ConnectionStatus,

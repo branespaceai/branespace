@@ -9,10 +9,10 @@ from unittest.mock import patch
 from branespace.app.services.agent_runs.sequential.construction.initial import (
     challenge_persistence as persistence,
 )
-from branespace.data_layer.sqlite.agent_run_challenges import (
+from branespace.data_layer.sqlite.agents.challenges import (
     SQLiteSequentialRunChallengeStore,
 )
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

@@ -22,18 +22,18 @@ from branespace.app.services.plugin_runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.conversation_agent_turns.store import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
@@ -439,7 +439,7 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     return_value=ComputerSelectionId(value=COMPUTER_SELECTION_ID),
                 ),
                 patch(
-                    "branespace.data_layer.sqlite.conversation_agent_turns.store."
+                    "branespace.data_layer.sqlite.agents.conversation_turns.store."
                     "SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
                     return_value=True,
                 ),

@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime.loading.queries import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.spatial_semantic_neighborhoods import (
+from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,
     SpatialSemanticCandidateSnapshot,
     SpatialSemanticCandidateStoreError,

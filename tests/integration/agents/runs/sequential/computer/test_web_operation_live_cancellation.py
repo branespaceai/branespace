@@ -30,7 +30,7 @@ from branespace.app.services.agent_runs.sequential.http.owner.live_execution imp
 from branespace.app.services.agent_runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.data_layer.sqlite.agent_run_delegations import (
+from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
 )

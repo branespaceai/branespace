@@ -17,13 +17,13 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,
     database_path,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grants,
 )
-from branespace.data_layer.sqlite.relevance_projections.store import (
+from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
-from branespace.data_layer.sqlite.relevance_queries.store import (
+from branespace.data_layer.sqlite.relevance.queries.store import (
     RelevanceQueryOperationConflict,
     SQLiteRelevanceQueryOperationStore,
 )

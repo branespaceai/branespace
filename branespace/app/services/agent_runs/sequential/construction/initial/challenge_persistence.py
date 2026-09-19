@@ -13,7 +13,7 @@ from branespace.app.services.agent_runs.sequential.preparation.session.challenge
     _transaction_utc_timestamp,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_challenges import (
+from branespace.data_layer.sqlite.agents.challenges import (
     SQLiteSequentialRunChallengeStore,
 )
 from branespace.data_layer.sqlite.database.manager import (

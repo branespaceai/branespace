@@ -27,7 +27,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.data_layer.sqlite.authorizations.resource_use import (
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     TOOL_CUSTODY_CLOSED_EVENT,
     TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
     OAuthResourceUseUnavailable,
@@ -37,7 +37,7 @@ from branespace.data_layer.sqlite.authorizations.resource_use import (
     inspect_tool_recipient_rejection,
     require_no_active_resource_uses,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError

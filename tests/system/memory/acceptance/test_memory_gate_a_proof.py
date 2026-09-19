@@ -13,12 +13,12 @@ from unittest import mock
 
 import tests.system.memory.acceptance.memory_gate_a_graph_proof as memory_gate_a_graph_proof_module
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.system.memory.acceptance.memory_gate_a_graph_materialization import (
     MEMORY_GATE_A_MATERIALIZATION_EVENT_TYPE,
     MemoryGateAMaterializationSelection,

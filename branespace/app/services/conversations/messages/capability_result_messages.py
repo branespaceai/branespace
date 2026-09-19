@@ -7,7 +7,7 @@ from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
     read_event_result_by_id,
 )

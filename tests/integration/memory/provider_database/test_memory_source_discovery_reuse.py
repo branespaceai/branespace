@@ -29,14 +29,16 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
 from branespace.app.services.plugin_runtime.mounted import mounted_currentness
-from branespace.data_layer.sqlite.events.profile_preparation_changes import (
-    ProfilePreparationChangesUnavailable,
-)
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
 )
-from branespace.data_layer.sqlite.plugins.provider_database import MemoryProviderDatabaseUnavailable
+from branespace.data_layer.sqlite.extensions.plugins.provider_database import (
+    MemoryProviderDatabaseUnavailable,
+)
+from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import seal_memory_provider_database_binding
 from tests.support.memory.operations.operation_plan_dependencies import (

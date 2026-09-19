@@ -12,7 +12,9 @@ from branespace.app.services.agent_runs.function_tools.preparation.owner import 
     FunctionToolInitialOwnerUnavailable,
 )
 from branespace.app.services.agent_tools.preparation import profile as profile_module
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )

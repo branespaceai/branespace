@@ -22,12 +22,12 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.app.services.plugin_runtime.mounted.lifecycle import deliver_app_lifecycle_signal
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )

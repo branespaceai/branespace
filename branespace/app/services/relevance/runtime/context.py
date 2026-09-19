@@ -10,7 +10,7 @@ from branespace.app.services.runtime_connection_context import (
     RuntimeConnection,
     RuntimeConnectionResolutionError,
 )
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     SQLiteRelevanceProviderDatabaseController,
 )
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace

@@ -27,12 +27,12 @@ from branespace.app.services.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
     complete_command_idempotency,
 )
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandNamespace,

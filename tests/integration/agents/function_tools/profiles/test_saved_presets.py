@@ -22,18 +22,18 @@ from branespace.app.services.sequential_agent_run_composition_presets.queries im
     list_sequential_agent_run_composition_presets,
     preset_result,
 )
+from branespace.data_layer.sqlite.agents.sequential_presets import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets.function_tool_replay import (
+    rebuild_function_tool_preset,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     load_migrations,
     run_migrations,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.function_tool_replay import (
-    rebuild_function_tool_preset,
-)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,

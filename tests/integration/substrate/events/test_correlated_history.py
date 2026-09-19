@@ -13,8 +13,8 @@ from branespace.data_layer.sqlite.database.manager import (
     load_migrations,
     run_migrations,
 )
-from branespace.data_layer.sqlite.events import store as event_store
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events import store as event_store
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.secrets import SECRET_EVENT_SOURCE, SECRET_STORED_EVENT_TYPE

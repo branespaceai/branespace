@@ -32,7 +32,7 @@ from branespace.app.services.plugin_runtime.facets.relevance_provider_facets imp
     RelevanceProviderRuntimeFacet,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grants,
 )

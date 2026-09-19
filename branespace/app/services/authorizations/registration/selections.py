@@ -18,13 +18,13 @@ from branespace.app.services.authorizations.registration.sources import (
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.connections.oauth_registration_selections import (
-    SQLiteAuthorizationRegistrationSelectionStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
+    SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (

@@ -5,17 +5,17 @@ from typing import Any
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.branes.store import (
-    BraneReadError,
-    read_brane,
-    read_branes_by_type,
-)
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.relations.store import (
+from branespace.data_layer.sqlite.substrate.branes.store import (
+    BraneReadError,
+    read_brane,
+    read_branes_by_type,
+)
+from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationAdjacencyEntry,
     RelationReadError,
     RelationReadResult,

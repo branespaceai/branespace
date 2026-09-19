@@ -19,7 +19,7 @@ from branespace.app.services.local_access.http_secrets import (
     onboard_connection_from_local_http,
 )
 from branespace.app.services.secrets import SecretCommandResult
-from branespace.data_layer.sqlite.plugins.store import PluginLifecycleReadError
+from branespace.data_layer.sqlite.extensions.plugins.store import PluginLifecycleReadError
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DEFAULT_SET_EVENT_TYPE,

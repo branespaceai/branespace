@@ -52,7 +52,7 @@ from branespace.app.services.memory.operation_invocations.recall_context import 
     _MemoryRecallParticipantInvocationResult,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,

@@ -20,7 +20,7 @@ from branespace.app.services.agent_tools.execution.local import (
 from branespace.app.services.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (

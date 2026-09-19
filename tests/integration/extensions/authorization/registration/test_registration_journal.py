@@ -11,19 +11,19 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.connections.oauth_registrations import (
-    RegistrationPersistenceUnavailable,
-    RegistrationPublicationConflict,
-    SQLiteAuthorizationRegistrationStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
+    RegistrationPersistenceUnavailable,
+    RegistrationPublicationConflict,
+    SQLiteAuthorizationRegistrationStore,
+)
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.ports.substrate.transactions import (

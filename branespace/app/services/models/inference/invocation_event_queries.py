@@ -6,13 +6,13 @@ from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
     EventReadResult,
     read_event_result_by_id,
     read_event_results_by_types_after,
 )
-from branespace.data_layer.sqlite.relations.store import (
+from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationReadError,
     RelationReadResult,
     read_relation_results_for_target_by_types,

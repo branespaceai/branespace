@@ -28,12 +28,12 @@ from branespace.app.services.agent_runs.sequential.preparation.session.fixture_i
 from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     SequentialRunDelegationScopeSeed,
 )
-from branespace.data_layer.sqlite.agent_run_challenges.records import (
+from branespace.data_layer.sqlite.agents.challenges.records import (
     CHALLENGE_COLUMNS_SQL,
     payload_values,
     placeholders,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.store import (
+from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -175,7 +175,7 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             token = packet.challenge_token.to_transport_value()
 
             with patch(
-                "branespace.data_layer.sqlite.agent_run_delegations.http_metadata."
+                "branespace.data_layer.sqlite.agents.delegations.http_metadata."
                 "SQLiteSequentialHttpMetadataReader.read_challenge"
             ) as read_challenge:
                 with self.assertRaises(ValueError):
@@ -287,7 +287,7 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
             before = _sha256(database_path(fixture.app_home))
             with patch(
-                "branespace.data_layer.sqlite.agent_run_delegations.http_metadata."
+                "branespace.data_layer.sqlite.agents.delegations.http_metadata."
                 "connect_readonly_database",
                 side_effect=traced_connection,
             ):
@@ -530,7 +530,7 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=arranged.app_home)
             before = _sha256(database_path(arranged.app_home))
             with patch(
-                "branespace.data_layer.sqlite.agent_run_delegations.http_metadata."
+                "branespace.data_layer.sqlite.agents.delegations.http_metadata."
                 "connect_readonly_database",
                 side_effect=traced_connection,
             ):

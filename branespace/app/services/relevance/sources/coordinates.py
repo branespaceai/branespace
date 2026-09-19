@@ -15,10 +15,10 @@ from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
     DatabaseSessionFactory,
 )
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordProjectionConflict,
 )
-from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
+from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     DOMAIN_RECORD_EVENT_SOURCE,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes

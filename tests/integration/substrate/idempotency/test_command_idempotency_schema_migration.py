@@ -5,13 +5,13 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     load_migrations,
     run_migrations,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,

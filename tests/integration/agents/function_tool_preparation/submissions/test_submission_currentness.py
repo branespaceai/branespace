@@ -20,12 +20,14 @@ from branespace.app.services.agent_sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agent_sessions.runtime import function_tool_preparation as roles_module
 from branespace.app.services.agent_tools.preparation import profile as profile_module
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_turns import (
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_by_id,
 )
-from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
-from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyScope,

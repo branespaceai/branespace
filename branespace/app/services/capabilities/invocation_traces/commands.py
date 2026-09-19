@@ -20,7 +20,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     inspect_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
@@ -226,7 +226,7 @@ def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
     with closing(connect_existing_database(database_path(result.app_home))) as connection:
-        from branespace.data_layer.sqlite.authorizations.direct_invocations import (
+        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork

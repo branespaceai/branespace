@@ -23,18 +23,20 @@ from branespace.app.services.connections.lifecycle.contract_resolution import (
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
-from branespace.data_layer.sqlite.connections.remote_sources import (
-    RemoteSourceCompareAndSetError,
-    SQLiteRemoteSourceStore,
-)
-from branespace.data_layer.sqlite.connections.store import (
-    SQLiteConnectionStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
+)
+from branespace.data_layer.sqlite.governance.command_idempotency.store import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.governance.connections.remote_sources import (
+    RemoteSourceCompareAndSetError,
+    SQLiteRemoteSourceStore,
+)
+from branespace.data_layer.sqlite.governance.connections.store import (
+    SQLiteConnectionStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (

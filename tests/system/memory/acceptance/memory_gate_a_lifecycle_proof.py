@@ -17,7 +17,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     AppliedPluginMigration,
     PluginMigration,
     applied_plugin_migrations,

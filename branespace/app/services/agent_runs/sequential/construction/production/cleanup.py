@@ -38,7 +38,7 @@ from branespace.app.services.agent_runs.sequential.memory.execution.observation_
 from branespace.app.services.agent_runs.sequential.memory.preparation.currentness import (
     SequentialADR121MemoryPairCurrentness,
 )
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
 )
 

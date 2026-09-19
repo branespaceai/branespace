@@ -13,7 +13,7 @@ from branespace.app.services.local_access.browser_bindings.cryptography import (
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellBindingPresenterSession,
 )
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_CREDENTIAL_SCHEMA,
     LocalShellBrowserBinding,
 )

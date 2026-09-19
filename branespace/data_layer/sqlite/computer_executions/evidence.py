@@ -13,12 +13,12 @@ from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence
     _reservation_row_matches_run_operation,
     _run_intent_matches_operation,
 )
-from branespace.data_layer.sqlite.events.store import event_from_row
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
     SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,

@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.data_layer.sqlite.settings.agent_run_defaults import (
+from branespace.data_layer.sqlite.substrate.settings.agent_run_defaults import (
     AgentRunDefaultsRevisionConflict,
     SQLiteAgentRunDefaultsStore,
 )

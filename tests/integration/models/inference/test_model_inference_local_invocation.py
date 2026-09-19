@@ -13,7 +13,7 @@ from branespace.app.services.models.inference import (
     local_model_inference_request_payload_from_text_blocks,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,

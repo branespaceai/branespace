@@ -11,13 +11,13 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.runtime.store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import (
     RuntimeReadError,
     SQLiteRuntimeStore,
     read_jobs,
     read_moves_for_run,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     JobState,

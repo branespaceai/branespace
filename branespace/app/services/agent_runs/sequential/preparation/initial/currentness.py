@@ -63,7 +63,7 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     PluginSettingsReadError,
     read_plugin_settings,
 )

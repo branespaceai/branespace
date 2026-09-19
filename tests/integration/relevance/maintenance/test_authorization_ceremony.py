@@ -26,7 +26,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database_with_result,
 )
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grants,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind

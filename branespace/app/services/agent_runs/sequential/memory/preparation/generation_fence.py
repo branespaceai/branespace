@@ -23,7 +23,7 @@ from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
 )
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     SQLiteMemoryActiveGenerationFenceCustody,
     acquire_memory_active_generation_shared_scope_fence,
 )

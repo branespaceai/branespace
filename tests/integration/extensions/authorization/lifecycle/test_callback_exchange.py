@@ -10,11 +10,11 @@ from unittest.mock import patch
 
 from branespace.app.services.authorizations.ceremony import discovery
 from branespace.app.services.authorizations.custody.pending import OAuthPrivateVault
-from branespace.data_layer.sqlite.authorizations.ceremonies import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as fixture
 
@@ -55,7 +55,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(result.quarantines, ())
 
     def test_refresh_grant_uses_only_the_proven_generation_and_actual_granted_scope(self):
-        from branespace.data_layer.sqlite.permissions.scoped_store import (
+        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
             SQLiteScopedPermissionGrantStore,
         )
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -99,7 +99,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         self.assertEqual(self.inspect(), result)
 
     def test_refresh_consent_without_a_refresh_credential_mints_no_maintenance_grant(self):
-        from branespace.data_layer.sqlite.permissions.scoped_store import (
+        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
             SQLiteScopedPermissionGrantStore,
         )
 

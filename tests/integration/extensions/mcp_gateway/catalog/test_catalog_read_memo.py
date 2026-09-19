@@ -11,16 +11,18 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.connections import remote_catalog
-from branespace.data_layer.sqlite.connections.remote_catalog import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections import remote_catalog
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     CatalogPersistenceUnavailable,
     SQLiteCatalogOperationStore,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,

@@ -3,10 +3,10 @@ from __future__ import annotations
 import hmac
 from typing import Any
 
-from branespace.data_layer.sqlite.command_idempotency import (
+from branespace.data_layer.sqlite.governance.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
 )

@@ -9,14 +9,14 @@ from unittest.mock import patch
 import branespace.app.services.agent_runs.core.commands as agent_run_commands
 import branespace.app.services.agent_runs.core.terminal_facts as terminal_facts
 import branespace.app.services.agent_runs.core.terminalization as terminalization
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_failure_closure_payload,

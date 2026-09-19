@@ -4,14 +4,14 @@ from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.branes.store import BraneReadError, read_brane
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_brane
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
     EventReadResult,
     read_event_result_by_id,
 )
-from branespace.data_layer.sqlite.relations.store import (
+from branespace.data_layer.sqlite.substrate.relations.store import (
     RelationReadError,
     RelationReadResult,
     read_relation_results_for_target_by_types,

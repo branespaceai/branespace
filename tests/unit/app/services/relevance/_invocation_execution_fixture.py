@@ -6,13 +6,13 @@ from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
 )
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PluginMigration,
     connect_plugin_database,
     plugin_database_path,
     run_plugin_migrations,
 )
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMigration,
     RelevanceProviderDatabaseMode,
     RelevanceProviderDatabaseOperationBinding,

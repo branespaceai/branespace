@@ -10,15 +10,15 @@ from branespace.app.services.agent_sessions.contracts.errors import (
     AgentSessionUnavailable,
 )
 from branespace.app.services.agent_sessions.lifecycle.command_support import _SESSION_READ_ERRORS
-from branespace.data_layer.sqlite.agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
-)
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,

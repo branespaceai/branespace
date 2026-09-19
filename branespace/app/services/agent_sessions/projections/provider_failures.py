@@ -22,7 +22,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     sequential_inspection_snapshot_from_sqlite_rows,
 )
 from branespace.app.services.agent_sessions.contracts.dtos import AgentSessionTurnView
-from branespace.data_layer.sqlite.agent_run_delegations.inspection import (
+from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

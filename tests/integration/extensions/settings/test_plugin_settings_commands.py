@@ -34,7 +34,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PluginSettingsSchemaArtifact,

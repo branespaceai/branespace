@@ -25,11 +25,11 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from tests.integration.agents.function_tools.profiles import test_preset_commands as preset_fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import (
     FUNCTION_TOOLS_PROFILE,

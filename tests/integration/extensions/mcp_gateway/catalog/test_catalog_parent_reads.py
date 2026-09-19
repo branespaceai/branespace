@@ -4,12 +4,12 @@ import unittest
 from contextlib import closing, contextmanager
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.connections.remote_catalog import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     CatalogPersistenceUnavailable,
     SQLiteCatalogOperationStore,
 )
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
 from tests.support.connections.fixtures import last_event_sequence

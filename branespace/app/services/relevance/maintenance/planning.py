@@ -37,7 +37,7 @@ from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionFactory,
 )
-from branespace.data_layer.sqlite.relevance_projections.store import (
+from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (

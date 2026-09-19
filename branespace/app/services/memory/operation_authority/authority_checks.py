@@ -29,7 +29,7 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan as _PreparedMemoryRecallPlan,
 )
 from branespace.data_layer.sqlite.database.manager import database_path as _database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grant_snapshot as _read_scoped_permission_grant_snapshot,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass as _RiskClass

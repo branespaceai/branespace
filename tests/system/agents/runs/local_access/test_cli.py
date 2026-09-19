@@ -25,10 +25,10 @@ from branespace.app.services.agent_runs.sequential.inspection.inspection import 
     SequentialAgentRunInspection,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
-from branespace.data_layer.sqlite.runtime.store import read_jobs
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AUTHORITY_GRANT_COMMAND,
     AGENT_RUN_AUTHORITY_REVOKE_COMMAND,

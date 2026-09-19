@@ -26,7 +26,7 @@ from branespace.app.services.plugin_management.lifecycle.queries import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.profile_preparation_changes import (
+from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     ProfilePreparationChangesUnavailable,
     read_profile_preparation_changes,
 )

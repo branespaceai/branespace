@@ -12,7 +12,7 @@ from branespace.app.services.agent_tools.authority.consent_management import (
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.remembered_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
     SQLiteRememberedToolApprovalStore,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.feedback import (
     FEEDBACK_BRANE_TYPE,

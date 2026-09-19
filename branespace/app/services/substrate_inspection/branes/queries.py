@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.branes.store import BraneReadError, read_branes
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_branes
 from branespace.kernel.domain.substrate.branes import Brane
 
 from .dtos import BraneListResult, BraneResult

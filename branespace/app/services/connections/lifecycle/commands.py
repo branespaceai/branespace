@@ -12,19 +12,19 @@ from branespace.app.services.authorizations.lifecycle.disconnect import (
 )
 from branespace.app.services.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.authorizations.ceremony_records import (
-    AuthorizationCeremonyConflict,
-)
-from branespace.data_layer.sqlite.authorizations.disconnect import (
-    require_connection_custody_removed,
-)
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.governance.authorizations.ceremony_records import (
+    AuthorizationCeremonyConflict,
+)
+from branespace.data_layer.sqlite.governance.authorizations.disconnect import (
+    require_connection_custody_removed,
+)
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,

@@ -10,10 +10,10 @@ from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections import (
+from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
     SQLiteToolProposalRejectionStore,
     ToolProposalRejectionPersistenceError,
 )

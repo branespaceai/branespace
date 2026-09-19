@@ -11,23 +11,25 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.connections import create_connection, update_connection
-from branespace.data_layer.sqlite.connections.recipient_acceptance import (
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     RecipientAcceptanceConflict,
     RecipientAcceptancePersistenceError,
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.data_layer.sqlite.connections.remote_catalog import (
+from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
     CatalogPersistenceUnavailable,
     SQLiteCatalogOperationStore,
 )
-from branespace.data_layer.sqlite.connections.remote_client_selections import (
+from branespace.data_layer.sqlite.governance.connections.remote_client_selections import (
     SQLiteRemoteClientSelectionStore,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,

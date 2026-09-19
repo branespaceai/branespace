@@ -18,7 +18,7 @@ from branespace.app.services.plugin_runtime.facets.authorization_metadata import
 from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
 )
-from branespace.data_layer.sqlite.connections.oauth_registration_selections import (
+from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (

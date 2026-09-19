@@ -13,7 +13,7 @@ from branespace.app.server.features.governance.permissions.composition import (
 )
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,

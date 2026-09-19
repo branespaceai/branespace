@@ -44,7 +44,13 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
-        ("branespace", "data_layer", "sqlite", "conversation_agent_turns"),
+        (
+            "branespace",
+            "data_layer",
+            "sqlite",
+            "agents",
+            "conversation_turns",
+        ),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
@@ -78,7 +84,13 @@ _GOVERNED_MODEL_INFERENCE_SCAN_BOUNDARIES = (
         _SPATIAL_PROVIDER_AND_MESSAGE_TERMS,
     ),
     (
-        ("branespace", "data_layer", "sqlite", "spatial_semantic_neighborhoods"),
+        (
+            "branespace",
+            "data_layer",
+            "sqlite",
+            "relevance",
+            "spatial_neighborhoods",
+        ),
         _CONVERSATION_IDENTITY_TERMS,
     ),
     (
@@ -110,10 +122,10 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     Path("branespace/app/services/agent_tools/authority/consent_management.py"): {
         "conversation_id"
     },
-    Path("branespace/data_layer/sqlite/agent_run_delegations/function_tool_inspection.py"): {
+    Path("branespace/data_layer/sqlite/agents/delegations/function_tool_inspection.py"): {
         "conversation_id"
     },
-    Path("branespace/data_layer/sqlite/agent_run_delegations/remembered_approvals.py"): {
+    Path("branespace/data_layer/sqlite/agents/delegations/remembered_approvals.py"): {
         "conversation_id"
     },
     Path("branespace/kernel/domain/tools/agent/authority/initial_consent.py"): {"conversation_id"},
@@ -129,7 +141,7 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
         "branespace/kernel/domain/agents/sessions/session_run_limits.py"
     ): _CONVERSATION_IDENTITY_TERMS,
     # ADR-143: canonical conversation deletion and shared-content custody.
-    Path("branespace/data_layer/sqlite/conversation_agent_deletions/store.py"): (
+    Path("branespace/data_layer/sqlite/agents/conversation_deletions/store.py"): (
         _CONVERSATION_IDENTITY_TERMS
     ),
     # ADR-156/161/166: canonical message relevance, source validation, and feedback.
@@ -140,7 +152,7 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     Path("branespace/app/services/relevance/sources/canonical.py"): {"conversation_id"},
     Path("branespace/app/services/relevance/query/focus.py"): {"conversation_id"},
     Path("branespace/app/services/relevance/sources/query_access.py"): {"message_id"},
-    Path("branespace/data_layer/sqlite/relevance_projections/message_source.py"): (
+    Path("branespace/data_layer/sqlite/relevance/projections/message_source.py"): (
         _CONVERSATION_IDENTITY_TERMS
     ),
     # ADR-151/155: bounded record ranking against exact conversation messages.

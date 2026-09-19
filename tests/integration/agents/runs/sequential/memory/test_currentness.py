@@ -20,7 +20,7 @@ from branespace.app.services.memory.operation_authority.caller_execution_identit
 from branespace.app.services.memory.operation_coordination.plans.models import (
     MemoryOperationPlanError,
 )
-from branespace.data_layer.sqlite.plugins import active_generation_fences
+from branespace.data_layer.sqlite.extensions.plugins import active_generation_fences
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 

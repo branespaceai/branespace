@@ -23,10 +23,10 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_by_type
-from branespace.data_layer.sqlite.permissions.scoped_store import (
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
+from branespace.data_layer.sqlite.substrate.events import store as event_store
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_intent_payload,
@@ -243,7 +243,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assert_content_free(events)
             self.assert_exact_strict_diagnostics(attempt, state="succeeded")
             self.assertEqual(
-                read_events_by_type(
+                event_store.read_events_by_type(
                     database_path(fixture.app_home),
                     event_types=(MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE,),
                 ),
@@ -850,7 +850,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
         child_invocation_id: str,
     ) -> None:
         parent_invocation_id = f"agent-{child_invocation_id}"
-        closure_events = read_events_by_type(
+        closure_events = event_store.read_events_by_type(
             database_path(fixture.app_home),
             event_types=(AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,),
         )
@@ -860,7 +860,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                 for event in closure_events
             )
         )
-        trace_events = read_events_by_type(
+        trace_events = event_store.read_events_by_type(
             database_path(fixture.app_home),
             event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
         )
@@ -914,7 +914,7 @@ def mutate_model_grant(app_home: Path, *, operation: str) -> None:
     with closing(connect_database(database_path(app_home))) as connection:
         service = ScopedPermissionGrantService(
             grants=SQLiteScopedPermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
+            events=event_store.SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
         )
         if operation == "grant":
@@ -988,7 +988,7 @@ def child_events(
     fixture: StrictLeafFixture,
     child_invocation_id: str,
 ) -> tuple[Event, ...]:
-    events = read_events_by_type(
+    events = event_store.read_events_by_type(
         database_path(fixture.app_home),
         event_types=STRICT_CHILD_EVENT_TYPES,
     )

@@ -28,7 +28,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 )
 from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,

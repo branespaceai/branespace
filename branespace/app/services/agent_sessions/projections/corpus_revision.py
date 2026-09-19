@@ -4,7 +4,7 @@ from pathlib import Path
 
 from branespace.app.services.agent_sessions.contracts.errors import AgentSessionUnavailable
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import (
+from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
     read_latest_event_sequence_by_types,
     read_latest_job_event_sequence_by_type,

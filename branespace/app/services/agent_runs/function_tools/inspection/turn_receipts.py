@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (
+from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
     SQLiteFunctionToolRunReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

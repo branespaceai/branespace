@@ -13,7 +13,7 @@ from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
 )
 from branespace.app.services.connections.catalog.bindings import remote_tool_invocation_scope
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_delegations.tool_receipts import (
+from branespace.data_layer.sqlite.agents.delegations.tool_receipts import (
     SQLiteFunctionToolReceiptReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path

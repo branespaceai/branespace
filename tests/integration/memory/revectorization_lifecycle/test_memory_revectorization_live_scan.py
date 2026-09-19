@@ -12,15 +12,15 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.memory_revectorizations.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.memory.revectorizations.store import (
     MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
     MemoryRevectorizeLiveJobAuthorizationRecord,
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,

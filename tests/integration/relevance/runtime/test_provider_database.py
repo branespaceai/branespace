@@ -10,13 +10,13 @@ from branespace.app.services.relevance.runtime.database import (
     RelevanceProviderDatabasePreparationUnavailable,
     prepare_relevance_provider_database_binding,
 )
-from branespace.data_layer.sqlite.plugins.migrations import (
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     PluginMigration,
     connect_plugin_database,
     plugin_database_path,
     run_plugin_migrations,
 )
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RELEVANCE_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     RelevanceProviderDatabaseMigration,
     RelevanceProviderDatabaseMode,
@@ -249,7 +249,7 @@ class RelevanceProviderDatabaseTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.data_layer.sqlite.relevance_projections.provider_database."
+                "branespace.data_layer.sqlite.relevance.projections.provider_database."
                 "time.monotonic",
                 side_effect=lambda: clock[0],
             ),

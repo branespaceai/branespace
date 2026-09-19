@@ -49,7 +49,7 @@ from branespace.app.services.memory.provider_databases.queries import (
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
 )
-from branespace.data_layer.sqlite.plugins.active_generation_fences import (
+from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
 from branespace.kernel.domain.memory.memory_operations import (

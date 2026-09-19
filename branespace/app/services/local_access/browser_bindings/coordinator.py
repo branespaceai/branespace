@@ -22,7 +22,7 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterUnavailableError,
 )
-from branespace.data_layer.sqlite.local_shell_browser_bindings import (
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_ACTOR_ID,
     BindingConflictError,
     BindingNotFoundError,

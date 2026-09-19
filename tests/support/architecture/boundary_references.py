@@ -432,18 +432,18 @@ def trace_storage_and_mutation_import_offenders(
     allowed_data_layer_members_by_trace_path = {
         Path("commands.py"): {
             # ADR-160 reuses the canonical direct-resource settlement trace.
-            "branespace.data_layer.sqlite.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
+            "branespace.data_layer.sqlite.governance.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
             "branespace.data_layer.sqlite.database.manager.connect_existing_database",
             "branespace.data_layer.sqlite.database.manager.database_path",
             "branespace.data_layer.sqlite.database.manager.inspect_database",
-            "branespace.data_layer.sqlite.events.store.SQLiteEventStore",
+            "branespace.data_layer.sqlite.substrate.events.store.SQLiteEventStore",
             "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",
         },
         Path("queries.py"): {
             "branespace.data_layer.sqlite.database.manager.database_path",
-            "branespace.data_layer.sqlite.events.store.EventReadError",
-            "branespace.data_layer.sqlite.events.store.EventReadResult",
-            "branespace.data_layer.sqlite.events.store.read_event_results_by_type_after",
+            "branespace.data_layer.sqlite.substrate.events.store.EventReadError",
+            "branespace.data_layer.sqlite.substrate.events.store.EventReadResult",
+            "branespace.data_layer.sqlite.substrate.events.store.read_event_results_by_type_after",
         },
     }
     forbidden_import_roots = (
@@ -550,9 +550,9 @@ def invocation_storage_and_mutation_import_offenders(
     invocation_paths: tuple[Path, ...], *, invocation_root: Path
 ) -> list[str]:
     oauth_data_layer_members = {
-        "branespace.data_layer.sqlite.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
-        "branespace.data_layer.sqlite.authorizations.resource_use.prepare_resource_fences",
-        "branespace.data_layer.sqlite.authorizations.resource_use.require_resource_reservation",
+        "branespace.data_layer.sqlite.governance.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
+        "branespace.data_layer.sqlite.governance.authorizations.resource_use.prepare_resource_fences",
+        "branespace.data_layer.sqlite.governance.authorizations.resource_use.require_resource_reservation",
         "branespace.data_layer.sqlite.database.manager.connect_existing_database",
         "branespace.data_layer.sqlite.database.manager.database_path",
         "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",

@@ -5,11 +5,11 @@ import sqlite3
 import unittest
 import uuid
 
-from branespace.data_layer.sqlite.domain_records.store import (
+from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordProjectionConflict,
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.relevance_projections.domain_record_changes import (
+from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     DOMAIN_RECORD_EVENT_SOURCE,
     DomainRecordRelevanceChangeFeedUnavailable,
     SQLiteDomainRecordRelevanceChangeStore,

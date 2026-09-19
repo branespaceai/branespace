@@ -361,7 +361,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assert_reflection_blocked(normalized=True)
 
     def test_direct_missing_raw_admission_preserves_unknown_and_credential_use(self):
-        from branespace.data_layer.sqlite.authorizations.resource_use import (
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
             require_no_active_resource_uses,
         )
 
@@ -381,7 +381,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
                     )
 
     def test_direct_lost_dispatch_acknowledgement_releases_no_credential_or_request(self):
-        from branespace.data_layer.sqlite.authorizations.direct_invocations import (
+        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
             SQLiteDirectResourceInvocationStore,
         )
 

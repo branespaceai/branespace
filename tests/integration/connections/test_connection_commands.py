@@ -20,8 +20,8 @@ from branespace.app.services.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     validate_connection_settings_against_schema,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,

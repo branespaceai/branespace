@@ -62,11 +62,11 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     PluginSettingsReadError,
     SQLitePluginSettingsStore,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,

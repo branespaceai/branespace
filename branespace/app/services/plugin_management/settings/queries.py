@@ -4,11 +4,11 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     PluginSettingsReadError,
     read_plugin_settings,
 )
-from branespace.data_layer.sqlite.plugin_settings.store import (
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     list_plugin_settings as read_plugin_settings_list,
 )
 from branespace.kernel.domain.extensions.plugin_settings import (

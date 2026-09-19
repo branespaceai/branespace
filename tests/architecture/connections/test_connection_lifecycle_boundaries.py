@@ -163,7 +163,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
 
     def test_connection_lifecycle_guard_includes_sqlite_connection_store(self) -> None:
         self.assertIn(
-            PACKAGE_ROOT / "data_layer" / "sqlite" / "connections" / "store.py",
+            PACKAGE_ROOT / "data_layer/sqlite/governance/connections/store.py",
             self._connection_lifecycle_and_cli_paths(),
         )
 
@@ -323,7 +323,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             and path.relative_to(connection_root).as_posix() not in REMOTE_EFFECT_COMPOSITION
         )
         data_layer_paths = tuple(
-            sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
+            sorted((PACKAGE_ROOT / "data_layer/sqlite/governance/connections").glob("*.py"))
         )
         return (*kernel_paths, *app_service_paths, *data_layer_paths, *ADMIN_CLI_PATHS)
 

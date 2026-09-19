@@ -15,7 +15,7 @@ from branespace.app.services.models.embedding.bound_invocations import (
 from branespace.app.services.plugin_runtime.facets.relevance_provider_facets import (
     RelevanceProviderRuntimeFacetValidationError,
 )
-from branespace.data_layer.sqlite.relevance_projections.provider_database import (
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import (

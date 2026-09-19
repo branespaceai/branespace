@@ -15,7 +15,7 @@ from branespace.app.services.agent_runs.function_tools.inspection.runs import (
 )
 from branespace.app.services.connections.network.policy import RemoteNetworkPolicyUnavailable
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
@@ -55,7 +55,7 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
         from branespace.app.services.agent_runs.sequential.inspection.sqlite import (
             SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
         )
-        from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection import (
+        from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
             SQLiteFunctionToolRunReader,
         )
         from branespace.data_layer.sqlite.database.manager import database_path

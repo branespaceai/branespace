@@ -12,7 +12,7 @@ from branespace.app.services.authorizations.custody.credentials import (
 )
 from branespace.app.services.authorizations.custody.token import OAuthTokenCustody
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthCodeExchangeResponse,

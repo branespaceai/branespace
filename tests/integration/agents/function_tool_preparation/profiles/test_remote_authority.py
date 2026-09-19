@@ -45,8 +45,8 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from branespace.app.services.sequential_agent_run_composition_presets.function_tool_grant_reviews import (
     FunctionToolGrantReviews,
 )
-from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
-from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.governance.connections import remote_catalog as catalog
+from branespace.data_layer.sqlite.governance.permissions import scoped_store as scoped
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope,
     sequential_function_tool_context_egress_scope_v4,
@@ -108,7 +108,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
 
     def states(self, inspection):
         return tuple(
-            SQLiteScopedPermissionGrantStore(
+            scoped.SQLiteScopedPermissionGrantStore(
                 self.harness.connection
             ).get_current_with_event_revision(**asdict(item.grant))
             for item in inspection.requirements
@@ -130,7 +130,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
 
     def kernel_revoke(self, requirement):
         return ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(self.harness.connection),
+            grants=scoped.SQLiteScopedPermissionGrantStore(self.harness.connection),
             events=self.harness.events,
             transactions=self.harness.transactions,
         ).revoke(**asdict(requirement.grant), actor_id="local.node.operator")
@@ -274,7 +274,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             authority_scope_schema_id=historical_scope.schema_id,
             authority_scope_digest=historical_scope.digest,
         )
-        store = SQLiteScopedPermissionGrantStore(self.harness.connection)
+        store = scoped.SQLiteScopedPermissionGrantStore(self.harness.connection)
         service = ScopedPermissionGrantService(
             grants=store, events=self.harness.events, transactions=self.harness.transactions
         )
@@ -517,7 +517,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             before = self.harness.events.list_events()
             with (
                 patch.object(
-                    SQLiteCatalogOperationStore,
+                    catalog.SQLiteCatalogOperationStore,
                     "_require_recipient",
                     side_effect=ValueError("Recipient acceptance invalidated"),
                 ) as recipient,
@@ -635,7 +635,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.kernel_revoke(leaf)
         exact = self.grants._snapshots[current.grant_requirements_snapshot_id].requirements[3]
         ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(self.harness.connection),
+            grants=scoped.SQLiteScopedPermissionGrantStore(self.harness.connection),
             events=self.harness.events,
             transactions=self.harness.transactions,
         ).grant(
@@ -902,7 +902,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             3
         ]
         with self.harness.transactions.transaction():
-            SQLiteScopedPermissionGrantStore(self.harness.connection).grant(
+            scoped.SQLiteScopedPermissionGrantStore(self.harness.connection).grant(
                 **asdict(requirement.request.grant),
                 authority_scope=requirement.request.authority_scope,
                 granted_by=None,
@@ -915,7 +915,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
         self.assertEqual(self.harness.events.list_events(), before)
         for item in inspected.requirements[:3] + inspected.requirements[4:]:
             self.assertEqual(
-                SQLiteScopedPermissionGrantStore(
+                scoped.SQLiteScopedPermissionGrantStore(
                     self.harness.connection
                 ).get_current_with_event_revision(**asdict(item.grant)),
                 (None, None),

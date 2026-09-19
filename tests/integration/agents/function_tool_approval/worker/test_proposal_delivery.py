@@ -17,7 +17,7 @@ from branespace.app.services.agent_runs.function_tools.execution.callbacks impor
 from branespace.app.services.agent_runs.sequential.execution.host.session_contracts import (
     SequentialAgentWorkerHostSessionUnavailable,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState

@@ -295,7 +295,7 @@ def _replace_sequential_challenge(
 def _sequential_challenge_from_row_or_none(
     row: sqlite3.Row,
 ) -> SequentialRunDurableSupervisedChallenge | None:
-    from branespace.data_layer.sqlite.agent_run_challenges.records import (
+    from branespace.data_layer.sqlite.agents.challenges.records import (
         _challenge_from_row_or_none as parse_challenge_row,
     )
 
@@ -305,7 +305,7 @@ def _sequential_challenge_from_row_or_none(
 def _sequential_challenge_columns_sql() -> str:
     # Local import avoids an import-time cycle through the package facade while
     # preserving the one canonical durable column inventory.
-    from branespace.data_layer.sqlite.agent_run_challenges.records import (
+    from branespace.data_layer.sqlite.agents.challenges.records import (
         CHALLENGE_COLUMNS_SQL,
     )
 

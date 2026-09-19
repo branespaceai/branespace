@@ -7,11 +7,11 @@ from branespace.app.services.operational_failures.recovery import OperationalRec
 from branespace.app.services.operational_failures.uncertainty import (
     reconcile_existing_tool_failures,
 )
+from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.operational_failures import (
     OperationalFailureConflict,
@@ -75,7 +75,7 @@ def _binding_unavailable(action, connection, runtime):
             )
             available = current == (binding,)
         elif action.action_id in ("retry_indexing", "check_indexing_outcome"):
-            from branespace.data_layer.sqlite.relevance_projections.store import (
+            from branespace.data_layer.sqlite.relevance.projections.store import (
                 SQLiteRelevanceHostProjectionCoordinationStore,
             )
 

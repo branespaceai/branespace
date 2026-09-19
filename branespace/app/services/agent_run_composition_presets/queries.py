@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agent_run_composition_presets import (
+from branespace.data_layer.sqlite.agents.composition_presets import (
     AgentRunCompositionPresetReadError,
     read_agent_run_composition_preset,
     read_agent_run_composition_preset_default,

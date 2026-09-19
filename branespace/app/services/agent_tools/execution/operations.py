@@ -14,15 +14,15 @@ from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
     ToolInvocationRecord,
 )
-from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
+from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -327,7 +327,7 @@ class FunctionToolInvocationJournal:
                     "nonce": str(uuid4()),
                 }
                 if value["authentication_class"] == "oauth_bearer":
-                    from branespace.data_layer.sqlite.authorizations.resource_use import (
+                    from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
                         prepare_resource_fences,
                     )
 

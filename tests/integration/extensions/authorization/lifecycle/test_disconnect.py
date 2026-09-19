@@ -24,11 +24,11 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
             ConnectionCommandError,
             delete_connection,
         )
-        from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
         from branespace.data_layer.sqlite.database.manager import (
             connect_existing_database,
             database_path,
         )
+        from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 
         _, vault = self._exchange_case(
             {
@@ -293,19 +293,19 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
             ToolInvocationOutcomeUnknown,
         )
         from branespace.app.services.authorizations.lifecycle import reconciliation
-        from branespace.data_layer.sqlite.agent_run_delegations import function_tool_turns
-        from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+        from branespace.data_layer.sqlite.agents.delegations import function_tool_turns
+        from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
             SQLiteToolInvocationStore,
-        )
-        from branespace.data_layer.sqlite.authorizations.resource_use import (
-            TOOL_CUSTODY_CLOSED_EVENT,
-            inspect_tool_custody_closure,
         )
         from branespace.data_layer.sqlite.database.manager import (
             connect_existing_database,
             database_path,
         )
-        from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            TOOL_CUSTODY_CLOSED_EVENT,
+            inspect_tool_custody_closure,
+        )
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
         from tests.integration.agents.function_tools.execution.test_oauth_remote_execution import (
             OAuthRemoteToolExecutionTests,
@@ -384,7 +384,7 @@ server.shutdown();server.server_close();connection.close()
         invocation_id = original.reservation.payload["invocation_id"]
         from dataclasses import replace
 
-        from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+        from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 
         runtime = SQLiteRuntimeStore(self.h.connection)
         job = runtime.get_job(self.h.job.id)

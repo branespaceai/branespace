@@ -4,7 +4,7 @@ The invocation journal remains the owner of execution truth. An inspection
 neither calls the provider nor changes its Job, Run, Move, or credential custody.
 """
 
-from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import (
+from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
