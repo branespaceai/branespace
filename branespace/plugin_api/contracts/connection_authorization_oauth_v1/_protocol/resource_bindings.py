@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.substrate.connections import validate_dotted_identifier
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
-from branespace.kernel.domain.substrate.connections import validate_dotted_identifier
 
 from .effects import OAUTH_AUTHORIZATION_PROFILE_ID
 from .endpoints import (

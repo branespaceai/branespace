@@ -6,25 +6,25 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     ModelToolsAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.declarations import definitions as definition_module
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations import definitions as definition_module
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 
 from .test_binding_authority import (
     remote_binding_payload,

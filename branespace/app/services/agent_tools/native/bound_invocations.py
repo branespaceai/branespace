@@ -68,10 +68,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_REQUEST_SCHEMA_ID,
     IMAGE_GENERATE_RESPONSE_SCHEMA_ID,
@@ -79,7 +79,7 @@ from branespace.kernel.domain.tools.image_generation_v2 import (
     ImageGenerationResponse,
     validate_image_generate_response_for_request,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_MAX_SOURCES,
     WEB_SEARCH_REQUEST_SCHEMA_ID,
@@ -88,7 +88,7 @@ from branespace.kernel.domain.tools.web_search import (
     WebSearchResponse,
     validate_web_search_response_for_request,
 )
-from branespace.kernel.domain.tools.web_search_authority import (
+from branespace.kernel.domain.tools.capabilities.web_search_authority import (
     WebSearchAuthorityScope,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault

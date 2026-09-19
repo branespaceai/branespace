@@ -15,14 +15,14 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
     SequentialNativeToolBinding,
 )
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
-from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
+from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.domain.tools.capabilities.web_search_authority import WebSearchAuthorityScope
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )

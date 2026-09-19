@@ -16,10 +16,10 @@ from branespace.app.server.features.agent_runs.function_tool_inspection import (
 )
 from branespace.app.server.features.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.services.artifacts import import_artifact
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.features.agent_sessions import function_tool_routes as routes
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (

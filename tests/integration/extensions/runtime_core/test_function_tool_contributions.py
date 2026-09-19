@@ -32,10 +32,10 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
-from branespace.kernel.domain.agent_tools.declarations.policy import POLICY_CHOICES
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState, PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.declarations.policy import POLICY_CHOICES
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,

@@ -2,29 +2,29 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agent_tools.authority.approvals import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import (
     ToolDelegationAllowance,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.authority.run_admission import (
+from branespace.kernel.domain.tools.agent.authority.run_admission import (
     ToolLeafConsumerRequirement,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.declarations.policy import (
+from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolContractPolicy,
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 
 from .test_binding_authority import (
     DIGEST,

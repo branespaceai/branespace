@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_TOOL_CALLS,
     AgentToolContractValidationError,
     require_correlation_id,

@@ -40,8 +40,6 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.scopes import ToolUseAuthorityScope
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -59,6 +57,8 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.tools.agent.authority.scopes import ToolUseAuthorityScope
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (

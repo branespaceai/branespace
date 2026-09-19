@@ -31,7 +31,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
     _DetachedFunctionToolGrantReview,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
 _UNAVAILABLE = "function_tool_grant_review_unavailable"
 _MAX_REVIEWS = 16

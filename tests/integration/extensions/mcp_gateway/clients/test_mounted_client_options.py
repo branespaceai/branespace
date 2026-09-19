@@ -21,7 +21,7 @@ from branespace.app.services.plugin_runtime import (
     mount_plugin_runtime,
 )
 from branespace.app.services.plugin_runtime.mounted import mounted_currentness
-from branespace.kernel.domain.remote_tools.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
+from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from tests.integration.extensions.mcp_gateway.catalog.test_catalog_caller_runtime import (
     _legacy_loading_result,
 )

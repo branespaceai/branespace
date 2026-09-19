@@ -8,7 +8,6 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
     validate_preset_id,
@@ -24,6 +23,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
     SequentialAgentRunFunctionToolPresetDocument,
     replay_function_tool_preset_transition,
 )
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 

@@ -4,20 +4,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     parse_bounded_json,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_RESULT_BYTES,
     AgentToolContractValidationError,
     require_digest,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 MCP_TOOL_INVOKE_CAPABILITY_NAME = "mcp.tool.invoke"
 MCP_TOOL_INVOKE_CONTRACT_ID = "mcp.tool.invoke.v1"

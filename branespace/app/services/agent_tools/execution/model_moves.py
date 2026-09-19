@@ -58,9 +58,6 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.execution.worker_values import ToolTranscriptHandle
-from branespace.kernel.domain.agent_tools.values.primitives import MAX_MODEL_ROUNDS, tool_timestamp
 from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_model_inference_relation_participants,
 )
@@ -89,6 +86,9 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_MODEL_ROUNDS, tool_timestamp
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService

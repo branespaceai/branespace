@@ -10,11 +10,6 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetValidationError,
     validate_preset_id,
@@ -52,6 +47,11 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 )
 from branespace.kernel.domain.substrate.events import validate_payload
 from branespace.kernel.domain.substrate.objects import ObjectId, ObjectIdValidationError
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
 
 AGENT_SESSION_EXECUTION_PROFILE = AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE
 AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE = AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE

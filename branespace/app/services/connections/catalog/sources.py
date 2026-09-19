@@ -37,9 +37,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_text
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -53,12 +50,15 @@ from branespace.kernel.domain.governance.commands import (
     CommandDescriptor,
     CommandRequest,
 )
-from branespace.kernel.domain.remote_tools.sources import (
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.declarations.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     CustomRemoteSource,
     CustomRemoteSourceContent,
 )
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 

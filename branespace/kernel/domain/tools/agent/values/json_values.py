@@ -5,7 +5,9 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_ARRAY_ITEMS,
     MAX_VALUE_DEPTH,
@@ -14,8 +16,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     SIGNED_64_MIN,
     AgentToolContractValidationError,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
 
 
 def bounded_text(value: object, maximum: int, *, minimum: int = 0) -> str:

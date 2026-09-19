@@ -3,10 +3,6 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_CONTENT_BYTES,
 )
@@ -29,6 +25,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnSelection,
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
 )
 
 WEB_PRESENTER_SESSION_ID = "00000000-0000-4000-8000-000000000148"

@@ -47,14 +47,14 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 )
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
-from branespace.kernel.domain.agent_tools.authority.scopes import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_function_tool_context_egress_scope,
     sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.scopes import CONTEXTUAL_FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,

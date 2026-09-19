@@ -36,16 +36,16 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.remote_tools.sources import (
+from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+)
+from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_EVENT_SOURCE,
     REMOTE_SOURCE_EVENTS,
     CustomRemoteSource,
     remote_source_event_payload,
-)
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import load_gateway

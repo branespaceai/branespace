@@ -86,29 +86,6 @@ def _schema():
     from branespace.app.services.plugin_runtime.mounted.mount import (
         MountedPluginRuntime,
     )
-    from branespace.kernel.domain.agent_tools.authority.scopes import (
-        ModelToolsAuthorityScope,
-    )
-    from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-    from branespace.kernel.domain.agent_tools.declarations.bindings import (
-        SavedToolBinding,
-        SavedToolBindingSet,
-    )
-    from branespace.kernel.domain.agent_tools.declarations.facets import (
-        AgentToolContractFamily,
-        AgentToolProjection,
-        AgentToolRemoteClient,
-        AgentToolRemoteSource,
-        ModelToolContractCompatibility,
-    )
-    from branespace.kernel.domain.agent_tools.declarations.policy import (
-        AgentToolContractPolicy,
-        AgentToolProviderPolicy,
-    )
-    from branespace.kernel.domain.agent_tools.declarations.projections import (
-        AgentToolRequestProjection,
-        AgentToolResponseProjection,
-    )
     from branespace.kernel.domain.agents.presets.composition_presets import (
         AgentRunCompositionPresetStatus,
     )
@@ -178,10 +155,33 @@ def _schema():
     from branespace.kernel.domain.governance.permissions import (
         RiskClass,
     )
-    from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+    from branespace.kernel.domain.tools.agent.authority.scopes import (
+        ModelToolsAuthorityScope,
+    )
+    from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+    from branespace.kernel.domain.tools.agent.declarations.bindings import (
+        SavedToolBinding,
+        SavedToolBindingSet,
+    )
+    from branespace.kernel.domain.tools.agent.declarations.facets import (
+        AgentToolContractFamily,
+        AgentToolProjection,
+        AgentToolRemoteClient,
+        AgentToolRemoteSource,
+        ModelToolContractCompatibility,
+    )
+    from branespace.kernel.domain.tools.agent.declarations.policy import (
+        AgentToolContractPolicy,
+        AgentToolProviderPolicy,
+    )
+    from branespace.kernel.domain.tools.agent.declarations.projections import (
+        AgentToolRequestProjection,
+        AgentToolResponseProjection,
+    )
+    from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
         ImageGenerationAuthorityScope,
     )
-    from branespace.kernel.domain.tools.web_search_authority import (
+    from branespace.kernel.domain.tools.capabilities.web_search_authority import (
         WebSearchAuthorityScope,
     )
     from branespace.kernel.services.capabilities.registry import (

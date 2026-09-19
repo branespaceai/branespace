@@ -14,7 +14,7 @@ from branespace.kernel.domain.capabilities.contract_instances import (
 from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractInstanceValidationError,
 )
-from branespace.kernel.domain.tools.image_generation import (
+from branespace.kernel.domain.tools.capabilities.image_generation import (
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
@@ -26,41 +26,41 @@ from branespace.kernel.domain.tools.image_generation import (
     ImageGenerationResponse,
     validate_image_generate_response_for_request,
 )
-from branespace.kernel.domain.tools.image_generation_authority import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority import (
     ImageGenerationAuthorityScope,
     ImageGenerationAuthorityValidationError,
 )
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope as ImageGenerationAuthorityScopeV2,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST as IMAGE_GENERATE_V2_CONTRACT_DIGEST,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_ID as IMAGE_GENERATE_V2_CONTRACT_ID,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_BYTES as IMAGE_GENERATE_V2_MAX_CONTENT_BYTES,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_CHUNK_BYTES,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_REQUEST_SCHEMA_ID as IMAGE_GENERATE_V2_REQUEST_SCHEMA_ID,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_RESPONSE_SCHEMA_ID as IMAGE_GENERATE_V2_RESPONSE_SCHEMA_ID,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     ImageGenerationContractValidationError as ImageGenerationV2ContractValidationError,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     ImageGenerationRequest as ImageGenerationRequestV2,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     ImageGenerationResponse as ImageGenerationResponseV2,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
@@ -73,7 +73,7 @@ from branespace.kernel.domain.tools.web_search import (
     normalize_web_search_source_url,
     validate_web_search_response_for_request,
 )
-from branespace.kernel.domain.tools.web_search_authority import (
+from branespace.kernel.domain.tools.capabilities.web_search_authority import (
     WebSearchAuthorityScope,
     WebSearchAuthorityValidationError,
 )

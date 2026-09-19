@@ -24,7 +24,7 @@ from branespace.app.services.plugin_runtime.loading.dtos import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.secrets import SecretRef
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,

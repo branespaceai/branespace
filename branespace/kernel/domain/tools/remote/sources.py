@@ -7,21 +7,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteSourceBinding,
     remote_endpoint_field_projection_digest,
     validate_remote_source_content,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 
 CUSTOM_REMOTE_SOURCE_SCHEMA_ID = "agent.tool.remote_source.custom.v1"
 REMOTE_SOURCE_CONNECTION_RELATION = "agent.tool.remote_source.connection.v1"

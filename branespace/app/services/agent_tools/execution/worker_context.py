@@ -13,13 +13,18 @@ from branespace.app.runtime.agent_worker.context import (
     _freeze_request,
     _freeze_settings,
 )
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
     ToolInvocationResult,
@@ -30,19 +35,14 @@ from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolTranscriptHandle,
     ValidatedToolProposal,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     parse_bounded_json,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
-)
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 
 
 def _build_function_tool_worker_context(

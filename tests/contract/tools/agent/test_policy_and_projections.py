@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agent_tools.declarations.policy import remote_tool_policy_floor
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
@@ -12,9 +10,11 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
-from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
-from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.declarations.policy import remote_tool_policy_floor
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.remote.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
+from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolContractPolicy,
     AgentToolContractValidationError,

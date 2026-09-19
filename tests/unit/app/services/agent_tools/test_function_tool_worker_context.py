@@ -22,19 +22,19 @@ from branespace.app.services.agent_tools.execution.protocol import FunctionToolP
 from branespace.app.services.agent_tools.execution.worker_context import (
     _build_function_tool_worker_context,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
+from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
     ToolHandle,
     ToolObservation,
     ToolResultHandle,
     ToolTranscriptHandle,
     ValidatedToolProposal,
 )
-from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 from tests.contract.tools.agent.test_binding_authority import DIGEST, typed_binding_payload
 from tests.unit.app.runtime.test_agent_run_worker_context import (
     _computer_plan,

@@ -4,13 +4,26 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    CapabilityContractInstanceValidationBudget,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.capabilities.contract_instances import (
+    validate_capability_contract_instance,
+)
+from branespace.kernel.domain.capabilities.contract_primitives import (
+    CapabilityContractDeclarationValidationError,
+    CapabilityContractInstanceBudgetExceeded,
+    CapabilityContractInstanceValidationError,
+)
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     parse_bounded_json,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     ARGUMENTS_SCHEMA_ID,
     MAX_ARGUMENT_BYTES,
     MAX_ARRAY_ITEMS,
@@ -27,19 +40,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     SIGNED_64_MIN,
     AgentToolContractValidationError,
 )
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractDeclarationValidationError,
-    CapabilityContractInstanceBudgetExceeded,
-    CapabilityContractInstanceValidationError,
-)
-from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 
 def normalize_agent_tool_arguments_schema(value: Any) -> Mapping[str, Any]:

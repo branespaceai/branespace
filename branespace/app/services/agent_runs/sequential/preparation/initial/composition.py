@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    is_function_tool_variant,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
     parse_sequential_run_prepare_result,
@@ -21,6 +18,9 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    is_function_tool_variant,
 )
 
 

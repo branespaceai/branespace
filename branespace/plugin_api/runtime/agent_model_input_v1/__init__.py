@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
     ToolModelCallbackResult,
     ToolTranscriptHandle,
 )

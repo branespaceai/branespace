@@ -51,12 +51,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
-from branespace.kernel.domain.agent_tools.declarations.policy import combine_agent_tool_policy
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_text
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -72,9 +66,15 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-from branespace.kernel.domain.remote_tools.client_selections import SavedRemoteClientSelection
-from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.tools.agent.declarations.facets import REMOTE_PACKAGE_COORDINATES
+from branespace.kernel.domain.tools.agent.declarations.policy import combine_agent_tool_policy
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.client_selections import SavedRemoteClientSelection
+from branespace.kernel.domain.tools.remote.operations import CATALOG_CALLER_PLUGIN_ID
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest

@@ -6,24 +6,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
+from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 
 LEAF_CONSUMER_REQUIREMENT_SCHEMA_ID = "agent.run.tool_leaf_consumer_requirement.v1"
 _FIELDS = frozenset(

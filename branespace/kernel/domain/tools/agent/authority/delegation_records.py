@@ -3,15 +3,15 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolDelegationAllowance
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
+    _HMAC_PATTERN,
+)
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolDelegationAllowance
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
-    _HMAC_PATTERN,
 )
 
 TOOL_DELEGATION_PUBLISHED_EVENT = "kernel.agent_tool.delegation.published"

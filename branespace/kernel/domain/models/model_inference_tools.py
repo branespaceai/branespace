@@ -4,26 +4,26 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.definitions import validate_tool_definitions
-from branespace.kernel.domain.agent_tools.execution.exchange import (
-    MALFORMED_PROPOSAL_CODES,
-    validate_tool_exchange,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    bounded_text,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    MAX_ARGUMENT_BYTES,
-    MAX_RESULT_BYTES,
-    AgentToolContractValidationError,
-    require_digest,
-)
 from branespace.kernel.domain.models.model_inference import validate_model_infer_request_payload
 from branespace.kernel.domain.models.model_inference_contextual import (
     _validate_contextual_model_infer_request_payload,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.tools.agent.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.tools.agent.execution.exchange import (
+    MALFORMED_PROPOSAL_CODES,
+    validate_tool_exchange,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    bounded_text,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_ARGUMENT_BYTES,
+    MAX_RESULT_BYTES,
+    AgentToolContractValidationError,
+    require_digest,
+)
 
 MODEL_INFER_TOOLS_CONTRACT_ID = "model.infer.tools.v1"
 MODEL_INFER_TOOLS_CONTRACT_DIGEST = (

@@ -10,18 +10,6 @@ from branespace.app.services.plugin_runtime.facets.requirement_normalization imp
     rematerialize_declaration,
 )
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    FunctionToolContextEgressAuthorityScope,
-    ModelToolsAuthorityScope,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
@@ -48,6 +36,18 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    FunctionToolContextEgressAuthorityScope,
+    ModelToolsAuthorityScope,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_BYTES,
     IMAGE_GENERATE_MEDIA_TYPES,
     ImageGenerationContractValidationError,

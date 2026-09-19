@@ -7,7 +7,12 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.models.model_inference_authority import (
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+    MODEL_INFER_PROVIDER_CLASSES,
+)
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
     AgentToolRemoteClient,
@@ -16,33 +21,28 @@ from branespace.kernel.domain.agent_tools.declarations.facets import (
     validate_agent_tool_projection_declaration,
     validate_remote_client_declaration,
 )
-from branespace.kernel.domain.agent_tools.declarations.policy import (
+from branespace.kernel.domain.tools.agent.declarations.policy import (
     RISK_ORDER,
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_digest,
 )
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.models.model_inference_authority import (
-    MODEL_INFER_DATA_EGRESS_CLASSES,
-    MODEL_INFER_PROVIDER_CLASSES,
-)
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
 )
-from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
+from branespace.kernel.domain.tools.capabilities.web_search_authority import WebSearchAuthorityScope
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     CapabilityRegistrationError,

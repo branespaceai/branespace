@@ -12,11 +12,11 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     AgentRunSequentialWorkerSemanticInput,
 )
 from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker
-from branespace.kernel.domain.agent_tools.authority.scopes import FUNCTION_TOOLS_PROFILE
-from branespace.kernel.domain.agent_tools.declarations.definitions import tool_definition_set_digest
-from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
+from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
+from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol import (
     RecordingHostCallbacks,
     _semantic_input,

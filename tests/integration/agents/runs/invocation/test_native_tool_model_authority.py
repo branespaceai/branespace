@@ -76,22 +76,22 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.kernel.domain.tools.image_generation_authority_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
     IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
     WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
+from branespace.kernel.domain.tools.capabilities.web_search_authority import WebSearchAuthorityScope
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import StaticStatusService

@@ -17,21 +17,6 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_receipts import (
     SQLiteFunctionToolReceiptReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    ModelToolsAuthorityScope,
-    ToolUseAuthorityScope,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    CONNECTION_COMMITMENT_FIELDS,
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    MAX_PROPOSALS,
-    SIGNED_64_MAX,
-    require_correlation_id,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -40,6 +25,21 @@ from branespace.kernel.domain.extensions.runtime import (
     RUN_CREATED_EVENT_TYPE,
     RUNTIME_EVENT_SOURCE,
     MoveState,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    ModelToolsAuthorityScope,
+    ToolUseAuthorityScope,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    CONNECTION_COMMITMENT_FIELDS,
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_PROPOSALS,
+    SIGNED_64_MAX,
+    require_correlation_id,
 )
 
 

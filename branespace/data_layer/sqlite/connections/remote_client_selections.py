@@ -9,16 +9,6 @@ from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
-from branespace.kernel.domain.remote_tools.client_selections import (
-    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-    REMOTE_CLIENT_SELECTION_EVENTS,
-    REMOTE_CLIENT_SELECTION_RELATION,
-    REMOTE_CLIENT_SELECTION_SCHEMA_ID,
-    remote_client_selection_event,
-    replay_remote_client_selection,
-)
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
@@ -26,6 +16,16 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.client_selections import (
+    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
+    REMOTE_CLIENT_SELECTION_EVENTS,
+    REMOTE_CLIENT_SELECTION_RELATION,
+    REMOTE_CLIENT_SELECTION_SCHEMA_ID,
+    remote_client_selection_event,
+    replay_remote_client_selection,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 

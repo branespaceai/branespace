@@ -45,10 +45,8 @@ from branespace.kernel.domain.relevance.query_v1 import (
     validate_relevance_query_response_for_request,
     validate_relevance_query_response_payload,
 )
-from branespace.kernel.ports.relevance.relevance_sources import RelevanceQuerySourceReader
 
 __all__ = (
-    "RelevanceQuerySourceReader",
     "MAX_RELEVANCE_QUERY_JSON_SAFE_INTEGER",
     "MAX_RELEVANCE_QUERY_LINEAGE_ITEMS",
     "MAX_RELEVANCE_QUERY_REQUEST_BYTES",

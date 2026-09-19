@@ -6,20 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    CONNECTION_COMMITMENT_FIELDS,
-    TOOL_COORDINATE_FIELDS,
-    SavedToolBindingSet,
-    _definition_payload,
-    validate_connection_commitments,
-)
-from branespace.kernel.domain.agent_tools.declarations.definitions import tool_definition_set_digest
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value, bounded_text
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    AgentToolContractValidationError,
-    require_digest,
-    require_identifier,
-)
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
@@ -31,8 +17,22 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
-from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
-from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    CONNECTION_COMMITMENT_FIELDS,
+    TOOL_COORDINATE_FIELDS,
+    SavedToolBindingSet,
+    _definition_payload,
+    validate_connection_commitments,
+)
+from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value, bounded_text
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    AgentToolContractValidationError,
+    require_digest,
+    require_identifier,
+)
+from branespace.kernel.domain.tools.remote.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
+from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 
 FUNCTION_TOOLS_PROFILE = "agent.run.sequential.conversation_function_tools_trusted_host.v1"
 CONTEXTUAL_FUNCTION_TOOLS_PROFILE = (

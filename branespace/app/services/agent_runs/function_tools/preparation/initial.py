@@ -43,14 +43,6 @@ from branespace.app.services.agent_tools.authority.execution_facts import (
 from branespace.app.services.agent_tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_WARNING_ID,
-    function_tool_initial_schemas,
-    function_tool_request_schema_id,
-)
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    function_tool_profile_accepts_artifacts,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
@@ -78,6 +70,14 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
     AgentRunSequentialComputerPlan,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_WARNING_ID,
+    function_tool_initial_schemas,
+    function_tool_request_schema_id,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
+)
 
 _UNAVAILABLE = "function_tool_initial_consent_unavailable"
 

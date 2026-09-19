@@ -6,8 +6,8 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from branespace.kernel.domain.agent_tools.declarations.facets import AgentToolRemoteSourceBinding
 from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.declarations.facets import AgentToolRemoteSourceBinding
 
 from .effects import OAUTH_AUTHORIZATION_PROFILE_ID
 from .registration import _identifier

@@ -20,8 +20,8 @@ from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalo
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )

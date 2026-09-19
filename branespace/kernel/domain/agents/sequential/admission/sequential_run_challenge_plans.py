@@ -8,14 +8,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
-    function_tool_challenge_schema,
-    is_function_tool_variant,
-    validate_function_tool_displayed_plan_payload,
-    validate_function_tool_packet_plan_correlation,
-    validate_function_tool_prepare_request_payload,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
@@ -103,6 +95,14 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceDescriptor,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
+    function_tool_challenge_schema,
+    is_function_tool_variant,
+    validate_function_tool_displayed_plan_payload,
+    validate_function_tool_packet_plan_correlation,
+    validate_function_tool_prepare_request_payload,
 )
 
 __all__ = (

@@ -1,6 +1,6 @@
 """Closed MCP values and validation; no transport or invocation authority."""
 
-from branespace.kernel.domain.remote_tools.invocation import (
+from branespace.kernel.domain.tools.remote.invocation import (
     MCP_TOOL_INVOKE_CAPABILITY_NAME,
     MCP_TOOL_INVOKE_CONTRACT_DIGEST,
     MCP_TOOL_INVOKE_CONTRACT_ID,

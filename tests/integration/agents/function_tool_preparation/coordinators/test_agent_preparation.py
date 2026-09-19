@@ -18,15 +18,15 @@ from branespace.app.services.agent_tools.preparation.agent import (
     require_function_tool_model_consumer,
 )
 from branespace.app.services.plugin_runtime import mount_plugin_runtime
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
     agent_run_sequential_contract_digest,
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from tests.integration.agents.function_tools.execution import test_model_moves as fixture
 from tests.support.extensions.contract_sidecars import base_manifest_data
 

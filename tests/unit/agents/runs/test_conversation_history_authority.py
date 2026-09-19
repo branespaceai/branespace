@@ -41,14 +41,14 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID,
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
     WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from branespace.kernel.domain.tools.web_search_authority import WebSearchAuthorityScope
+from branespace.kernel.domain.tools.capabilities.web_search_authority import WebSearchAuthorityScope
 
 AGENT_PROVIDER_ID = "ai.example.agent.default"
 AGENT_PLUGIN_ID = "ai.example.agent"

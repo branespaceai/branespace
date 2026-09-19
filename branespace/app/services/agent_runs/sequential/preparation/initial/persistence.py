@@ -20,9 +20,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    function_tool_challenge_schema,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecision,
@@ -37,6 +34,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     invalidate_sequential_run_challenge,
     revalidate_sequential_run_supervised_challenge,
     validate_sequential_run_challenge_prepare_result,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    function_tool_challenge_schema,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationResult,

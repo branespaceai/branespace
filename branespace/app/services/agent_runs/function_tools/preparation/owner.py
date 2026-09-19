@@ -62,10 +62,6 @@ from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterValidationError,
 )
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeTokenCustody,
@@ -77,6 +73,10 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
 )
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )

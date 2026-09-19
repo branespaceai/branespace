@@ -20,10 +20,10 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.plugin_runtime.facets.agent_tool_facets import (
     materialize_function_tool_contributions,
 )
-from branespace.kernel.domain.agent_tools.declarations.facets import AgentToolRemoteSource
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.tools.agent.declarations.facets import AgentToolRemoteSource
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )

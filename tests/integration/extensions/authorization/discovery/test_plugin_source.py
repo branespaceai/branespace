@@ -24,8 +24,8 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.facets import REMOTE_PACKAGE_COORDINATES
 from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.tools.agent.declarations.facets import REMOTE_PACKAGE_COORDINATES
 from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     connection_type_digest,
 )

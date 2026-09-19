@@ -96,8 +96,10 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
-from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
+    IMAGE_GENERATE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 
 from .computer_scope_integrity import (
     computer_intent_matches_immutable_delegation_scope,

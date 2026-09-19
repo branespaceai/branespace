@@ -43,7 +43,6 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
 from branespace.app.services.agent_runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
 )
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
@@ -83,6 +82,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 from branespace.kernel.domain.memory.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_invocations import MODEL_INVOCATION_STARTED_EVENT_TYPE
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
     SequentialComputerOperationApprovalStore,
 )

@@ -5,27 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.delegation_requests import (
-    require_tool_delegation_deadline,
-    validate_tool_delegation_requests,
-)
-from branespace.kernel.domain.agent_tools.authority.response_construction import (
-    construction_selection,
-    validate_construction_display,
-)
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    SIGNED_64_MAX,
-    require_correlation_id,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -52,6 +31,27 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     strict_json_snapshot,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
+from branespace.kernel.domain.tools.agent.authority.delegation_requests import (
+    require_tool_delegation_deadline,
+    validate_tool_delegation_requests,
+)
+from branespace.kernel.domain.tools.agent.authority.response_construction import (
+    construction_selection,
+    validate_construction_display,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    SIGNED_64_MAX,
+    require_correlation_id,
+)
 
 FUNCTION_TOOL_CHALLENGE_SCHEMAS = {
     name: f"agent.run.{name}.sequential_function_tools_trusted_host.v1"

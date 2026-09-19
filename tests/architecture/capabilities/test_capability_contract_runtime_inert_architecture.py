@@ -102,9 +102,14 @@ class CapabilityContractRuntimeInertArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "domain" / "relevance" / "_query_v1_request.py",
             PACKAGE_ROOT / "kernel" / "domain" / "relevance" / "_query_v1_response.py",
             PACKAGE_ROOT / "kernel" / "domain" / "relevance" / "query_v1.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "image_generation_v2.py",
-            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "web_search.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "capabilities" / "image_generation.py",
+            PACKAGE_ROOT
+            / "kernel"
+            / "domain"
+            / "tools"
+            / "capabilities"
+            / "image_generation_v2.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "tools" / "capabilities" / "web_search.py",
             PACKAGE_ROOT
             / "kernel"
             / "services"

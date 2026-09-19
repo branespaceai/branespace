@@ -12,25 +12,11 @@ from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
-)
-from branespace.kernel.domain.remote_tools.operations import CATALOG_CALLER_PLUGIN_ID
-from branespace.kernel.domain.remote_tools.recipient_acceptance import (
-    RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
-    RECIPIENT_ACCEPTANCE_EVENTS,
-    RECIPIENT_ACCEPTANCE_RELATION,
-    STATIC_MCP_RECIPIENT_SCHEMA_ID,
-    StaticMcpRecipientAcceptance,
-    recipient_accepted_event,
-    recipient_invalidated_event,
-    replay_recipient_acceptance,
 )
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -39,6 +25,20 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.operations import CATALOG_CALLER_PLUGIN_ID
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
+    RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
+    RECIPIENT_ACCEPTANCE_EVENTS,
+    RECIPIENT_ACCEPTANCE_RELATION,
+    STATIC_MCP_RECIPIENT_SCHEMA_ID,
+    StaticMcpRecipientAcceptance,
+    recipient_accepted_event,
+    recipient_invalidated_event,
+    replay_recipient_acceptance,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 

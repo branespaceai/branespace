@@ -4,13 +4,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 
 _FIELDS = CONNECTION_COMMITMENT_FIELDS | {
     "capability_name",

@@ -31,13 +31,13 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
     MODEL_TOOLS_SCOPE_ID,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )

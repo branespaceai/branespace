@@ -15,9 +15,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -36,6 +33,9 @@ from branespace.kernel.domain.extensions.runtime import (
     JobState,
     Run,
     RunState,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
 
 

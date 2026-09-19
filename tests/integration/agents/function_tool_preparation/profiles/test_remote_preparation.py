@@ -44,16 +44,16 @@ from branespace.app.services.plugin_runtime import (
 )
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY

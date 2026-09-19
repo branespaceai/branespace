@@ -32,21 +32,21 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    tool_value_digest,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 MAX_OPTIONS = 256

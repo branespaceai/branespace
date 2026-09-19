@@ -4,14 +4,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.definitions import validate_tool_definitions
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.definitions import validate_tool_definitions
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     parse_bounded_json,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_EXCHANGE_BYTES,
     MAX_EXCHANGE_ENTRIES,
     MAX_RESULT_BYTES,
@@ -19,7 +20,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_correlation_id,
     require_tool_alias,
 )
-from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 TOOL_DIAGNOSTIC_CODES = frozenset(
     {

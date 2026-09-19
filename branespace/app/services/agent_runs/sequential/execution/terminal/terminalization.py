@@ -22,7 +22,6 @@ from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle
     SequentialMoveLifecycleSnapshot,
     SequentialMoveRole,
 )
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
@@ -60,6 +59,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
     SequentialRunDelegationStore,

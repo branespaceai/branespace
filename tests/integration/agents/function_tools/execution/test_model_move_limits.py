@@ -28,9 +28,6 @@ from branespace.app.services.agent_tools.execution.custody import ToolCustodyErr
 from branespace.app.services.agent_tools.execution.model import (
     _BoundFunctionToolModel,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
 )
@@ -39,6 +36,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_c
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+)
 from tests.integration.agents.function_tools.execution import test_model_moves as fixture
 from tests.integration.agents.function_tools.execution import (
     test_session_authority as session_fixture,

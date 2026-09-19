@@ -474,7 +474,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 ),
                 (
                     (
-                        "branespace.kernel.domain.tools.image_generation",
+                        "branespace.kernel.domain.tools.capabilities.image_generation",
                         (
                             "IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID",
                             "IMAGE_GENERATE_CAPABILITY_NAME",
@@ -524,7 +524,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 ),
                 (
                     (
-                        "branespace.kernel.domain.tools.image_generation_v2",
+                        "branespace.kernel.domain.tools.capabilities.image_generation_v2",
                         (
                             "IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID",
                             "IMAGE_GENERATE_CAPABILITY_NAME",
@@ -578,7 +578,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                 ),
                 (
                     (
-                        "branespace.kernel.domain.tools.web_search",
+                        "branespace.kernel.domain.tools.capabilities.web_search",
                         (
                             "WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID",
                             "WEB_SEARCH_CAPABILITY_NAME",

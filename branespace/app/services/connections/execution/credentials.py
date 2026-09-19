@@ -8,9 +8,9 @@ from branespace.data_layer.sqlite.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
-from branespace.kernel.domain.agent_tools.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
 
 MCP_NORMALIZED_TOOL_RESPONSE_LIMIT = 6 * MAX_RESULT_BYTES + 4096
 

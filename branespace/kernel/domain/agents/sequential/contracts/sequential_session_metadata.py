@@ -9,18 +9,6 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import RFC_4122, UUID
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
-    MODEL_TOOLS_SCOPE_ID,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
-    FunctionToolContextEgressAuthorityScope,
-    ModelToolsAuthorityScope,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     validate_agent_run_initiator_payload,
@@ -63,6 +51,18 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+    FunctionToolContextEgressAuthorityScope,
+    ModelToolsAuthorityScope,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
 )
 
 SEQUENTIAL_AGENT_RUN_BINDING_SCHEMA_ID = "agent.run.sequential.binding.v1"

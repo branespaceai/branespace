@@ -30,13 +30,6 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore, move_from_row
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.values.primitives import MAX_MODEL_ROUNDS
 from branespace.kernel.domain.extensions.runtime import (
     JOB_STATE_CHANGED_EVENT_TYPE,
     MOVE_CREATED_EVENT_TYPE,
@@ -48,6 +41,13 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_MODEL_ROUNDS
 
 
 class FunctionToolRunReadError(RuntimeError):

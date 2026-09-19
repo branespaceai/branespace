@@ -18,8 +18,8 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
-from branespace.kernel.domain.remote_tools.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,

@@ -7,14 +7,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
-    FUNCTION_TOOLS_PROFILE,
-    MODEL_TOOLS_SCOPE_ID,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AGENT_RUN_SEQUENTIAL_IMAGE_GENERATION_MOVE_TYPE,
     AGENT_RUN_SEQUENTIAL_MAX_PROVIDER_RESULT_BYTES,
@@ -58,6 +50,14 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    FUNCTION_TOOLS_PROFILE,
+    MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
 )
 
 AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = 16

@@ -17,18 +17,18 @@ from branespace.app.services.plugin_runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.declarations.policy import combine_agent_tool_policy
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.policy import combine_agent_tool_policy
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.remote.catalog import MAX_CATALOG_BYTES
 
 
 @dataclass(frozen=True, slots=True)

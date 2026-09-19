@@ -10,13 +10,13 @@ from branespace.app.runtime.computer.execution_terminal import (
 from branespace.app.services.computer_executions.approvals.rendering import (
     render_trusted_presenter_field,
 )
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    is_function_tool_variant,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
     parse_sequential_run_prepare_result,
     sequential_run_cli_approval_phrase,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    is_function_tool_variant,
 )
 
 TRUSTED_FUNCTION_TOOL_WARNING = (

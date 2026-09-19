@@ -26,14 +26,14 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
 )
-from branespace.kernel.domain.remote_tools.catalog import McpCatalogReadResponse
-from branespace.kernel.domain.remote_tools.operations import CatalogOperationRecord
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_DISABLED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     ConnectionOrigin,
     connection_disabled_payload,
 )
+from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
+from branespace.kernel.domain.tools.remote.operations import CatalogOperationRecord
 from tests.support.connections.fixtures import last_event_sequence
 
 from . import test_catalog_operations as fixture
@@ -521,7 +521,7 @@ class CatalogReadMemoTests(unittest.TestCase):
             self.assertEqual(participants.call_count, 2)
 
     def test_batch_rejects_oversized_lineage_before_it_can_hide_later_identity(self):
-        from branespace.kernel.domain.remote_tools.operations import (
+        from branespace.kernel.domain.tools.remote.operations import (
             CATALOG_EVENT_SOURCE,
             CATALOG_EVENTS,
             catalog_reservation_fact,

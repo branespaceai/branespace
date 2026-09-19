@@ -22,8 +22,10 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
-from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
+    IMAGE_GENERATE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 
 SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE = "kernel.agent.runtime"
 SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE = "kernel.agent.run.sequential.native_tool.intent_recorded"

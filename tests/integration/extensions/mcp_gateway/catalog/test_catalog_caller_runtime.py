@@ -22,10 +22,10 @@ from branespace.app.services.plugin_runtime.loading import runtime_loading
 from branespace.app.services.plugin_runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
-from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate

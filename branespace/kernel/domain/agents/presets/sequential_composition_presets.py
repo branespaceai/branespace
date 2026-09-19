@@ -6,10 +6,6 @@ from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetStatus,
@@ -31,6 +27,10 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     revalidate_computer_selection_id,
 )
 from branespace.kernel.domain.substrate.events import validate_payload
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 
 SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY = (
     "agent.run.composition_preset.sequential_trusted_host.v1"

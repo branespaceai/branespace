@@ -47,11 +47,6 @@ from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSetti
 from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunMemoryMode,
 )
@@ -64,11 +59,16 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 )
 from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
 )

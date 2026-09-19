@@ -3,10 +3,6 @@ from __future__ import annotations
 import copy
 import unittest
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
@@ -21,6 +17,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_TEXT_CHARACTER_LIMIT,
     AgentSessionTurnValidationError,
     context_selection_event_payload,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
 )
 
 

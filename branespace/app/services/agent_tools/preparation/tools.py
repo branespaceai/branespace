@@ -20,9 +20,15 @@ from branespace.app.services.plugin_runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
 from branespace.app.services.plugin_runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionRecord,
+    ConnectionStatus,
+    connection_binding_digest,
+    validate_secret_ref_map,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolContractFamily,
     AgentToolProjection,
     AgentToolRemoteClient,
@@ -32,20 +38,14 @@ from branespace.kernel.domain.agent_tools.declarations.facets import (
     AgentToolRemoteSourceBinding,
     ModelToolContractCompatibility,
 )
-from branespace.kernel.domain.agent_tools.declarations.policy import (
+from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.remote_tools.sources import (
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.tools.remote.sources import (
     CustomRemoteSource,
     CustomRemoteSourceContent,
-)
-from branespace.kernel.domain.substrate.connections import (
-    ConnectionRecord,
-    ConnectionStatus,
-    connection_binding_digest,
-    validate_secret_ref_map,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 

@@ -39,7 +39,6 @@ from branespace.data_layer.sqlite.agent_run_delegations.store import (
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
     SQLiteSequentialRunComputerExecutionStore,
 )
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
@@ -48,6 +47,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture

@@ -4,10 +4,19 @@ import hashlib
 import json
 import unittest
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
+    SequentialRunChallengeValidationError,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
+)
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
+from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     function_tool_request_schema_id,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
@@ -20,29 +29,20 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     ToolUseAuthorityScope,
     function_tool_profile_accepts_artifacts,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.declarations.policy import (
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
     remote_tool_policy_floor,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
-    SequentialRunChallengeValidationError,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
-)
-from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
-from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
-from branespace.kernel.domain.remote_tools.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
-from branespace.kernel.domain.remote_tools.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.tools.remote.catalog import MCP_CATALOG_READ_CONTRACT_DIGEST
+from branespace.kernel.domain.tools.remote.invocation import MCP_TOOL_INVOKE_CONTRACT_DIGEST
 from tests.contract.agents.runs.test_sequential_agent_capability_contract_package import (
     _independent_digest_vector,
 )

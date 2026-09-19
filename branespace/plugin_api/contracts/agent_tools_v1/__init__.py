@@ -1,31 +1,31 @@
 """Pure Agent-tool values and validation. Importing this leaf grants no authority."""
 
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolDelegationAllowance
-from branespace.kernel.domain.agent_tools.declarations.arguments import (
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolDelegationAllowance
+from branespace.kernel.domain.tools.agent.declarations.arguments import (
     AgentToolArgumentsSchema,
     normalize_agent_tool_arguments_schema,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteClient,
     AgentToolRemoteEndpointProjection,
     AgentToolRemoteSource,
     validate_remote_client_declaration,
 )
-from branespace.kernel.domain.agent_tools.declarations.policy import (
+from branespace.kernel.domain.tools.agent.declarations.policy import (
     AgentToolContractPolicy,
     AgentToolProviderPolicy,
     combine_agent_tool_policy,
 )
-from branespace.kernel.domain.agent_tools.declarations.projections import (
+from branespace.kernel.domain.tools.agent.declarations.projections import (
     AgentToolRequestProjection,
     AgentToolResponseProjection,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     ARGUMENTS_SCHEMA_ID,
     MAX_ARGUMENT_BYTES,
     MAX_CATALOG_TOOLS,

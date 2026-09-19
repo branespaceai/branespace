@@ -21,22 +21,22 @@ from branespace.app.services.agent_tools.execution.operations import (
 from branespace.app.services.agent_tools.preparation.tools import (
     ResolvedTypedToolProjection,
 )
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.execution.exchange import ModelToolResultFrame
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
-    ToolHandle,
-    ToolInvocationResult,
-    ToolObservation,
-    ToolProposalHandle,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.tools.agent.execution.exchange import ModelToolResultFrame
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
+    ToolHandle,
+    ToolInvocationResult,
+    ToolObservation,
+    ToolProposalHandle,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
 
 
 class LocalToolExecutionError(RuntimeError):

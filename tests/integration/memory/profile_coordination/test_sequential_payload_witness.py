@@ -14,17 +14,17 @@ from branespace.app.services.agent_runs.function_tools.preparation.initial impor
 )
 from branespace.app.services.memory.operation_authority import caller_execution_identity as owner
 from branespace.app.services.memory.operation_authority import prepared_pair_snapshot as snapshot
-from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import ModelToolsAuthorityScope
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as remote_fixture,
 )

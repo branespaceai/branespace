@@ -169,7 +169,7 @@ class McpGatewayTests(unittest.TestCase):
         from branespace.kernel.domain.capabilities.capability_invocations import (
             CapabilityInvocationRequestEnvelope,
         )
-        from branespace.kernel.domain.remote_tools.catalog import McpCatalogReadResponse
+        from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
         from tests.support.extensions.mcp_gateway import PLUGIN
 
         def envelope(capability, payload):

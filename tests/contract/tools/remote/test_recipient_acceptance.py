@@ -4,7 +4,7 @@ import unittest
 from uuid import UUID
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENTS,
     STATIC_MCP_RECIPIENT_SCHEMA_ID,
     StaticMcpRecipientAcceptance,

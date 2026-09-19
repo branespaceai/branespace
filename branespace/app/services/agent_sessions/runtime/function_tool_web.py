@@ -74,8 +74,6 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -98,6 +96,8 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
 _UNAVAILABLE = "function_tool_web_turn_unavailable"
 _MAX_WAIT_MS = 30_000
@@ -260,7 +260,7 @@ class FunctionToolWebTurn:
                 [] if type(read_requests) is tuple and not read_requests else read_requests,
                 maximum_bytes=131_072,
             )
-            from branespace.kernel.domain.agent_tools.authority.response_construction import (
+            from branespace.kernel.domain.tools.agent.authority.response_construction import (
                 construction_selection,
             )
 

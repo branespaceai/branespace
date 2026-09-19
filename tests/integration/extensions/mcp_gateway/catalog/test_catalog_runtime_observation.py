@@ -42,7 +42,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyRecordState
-from branespace.kernel.domain.remote_tools.operations import CATALOG_EVENTS
+from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate

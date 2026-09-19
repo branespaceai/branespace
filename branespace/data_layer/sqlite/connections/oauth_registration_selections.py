@@ -17,11 +17,6 @@ from branespace.kernel.domain.external_authorizations.registrations import (
     ExternalRegistrationConflict,
     ExternalRegistrationSlot,
 )
-from branespace.kernel.domain.remote_tools.sources import (
-    REMOTE_SOURCE_EVENT_SOURCE,
-    REMOTE_SOURCE_EVENTS,
-    replay_remote_source_event,
-)
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -32,6 +27,11 @@ from branespace.kernel.domain.substrate.connections import (
     connection_binding_digest,
     parse_connection_created_payload,
     parse_connection_updated_payload,
+)
+from branespace.kernel.domain.tools.remote.sources import (
+    REMOTE_SOURCE_EVENT_SOURCE,
+    REMOTE_SOURCE_EVENTS,
+    replay_remote_source_event,
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,

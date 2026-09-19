@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
     FUNCTION_TOOLS_PROFILE,
@@ -18,18 +19,18 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.execution.exchange import (
+from branespace.kernel.domain.tools.agent.execution.exchange import (
     MALFORMED_PROPOSAL_CODES,
     ModelToolObservationFrame,
     ModelToolResultFrame,
     validate_tool_exchange,
 )
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
     BoundToolDefinition,
     ToolHandle,
     ToolObservation,
@@ -38,11 +39,11 @@ from branespace.kernel.domain.agent_tools.execution.worker_values import (
     ToolTranscriptHandle,
     ValidatedToolProposal,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_MODEL_ROUNDS,
     MAX_PROPOSALS,
     AgentToolContractValidationError,
@@ -50,7 +51,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_digest,
     tool_timestamp,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
 class ToolCustodyError(RuntimeError):

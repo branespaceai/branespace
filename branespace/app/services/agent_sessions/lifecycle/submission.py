@@ -60,9 +60,6 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    function_tool_profile_accepts_artifacts,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
@@ -100,6 +97,9 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 

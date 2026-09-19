@@ -47,31 +47,31 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
 from branespace.data_layer.sqlite.agent_run_delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
-from branespace.kernel.domain.agent_tools.authority.approvals import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
     TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.authority.delegation_records import (
+from branespace.kernel.domain.tools.agent.authority.delegation_records import (
     ToolDelegationPublication,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import RESULT_DISCLOSURE_CLASS
-from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.kernel.domain.agent_tools.execution.worker_values import (
+from branespace.kernel.domain.tools.agent.authority.scopes import RESULT_DISCLOSURE_CLASS
+from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.tools.agent.execution.worker_values import (
     TOOL_OBSERVATION_SCHEMA_ID,
     ToolInvocationResult,
     ToolObservation,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_OPERATION_APPROVAL_SECONDS,
     MAX_RESULT_BYTES,
     AgentToolContractValidationError,
     require_correlation_id,
     tool_timestamp,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 MAX_TRUSTED_ARGUMENT_RENDERING_BYTES = 393_216
 _CLI_GUARD = object()

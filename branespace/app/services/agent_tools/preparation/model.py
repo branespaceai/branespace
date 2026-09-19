@@ -31,8 +31,6 @@ from branespace.app.services.plugin_runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
 )
@@ -45,6 +43,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_COMPOSITE_MODEL,
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.tools.agent.authority.scopes import ModelToolsAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityProviderDescriptor
 
 __all__: tuple[str, ...] = ()

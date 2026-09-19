@@ -42,11 +42,11 @@ from branespace.kernel.domain.capabilities.provider_failures import (
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
     ImageGenerationResponse,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WebSearchResponse,
 )

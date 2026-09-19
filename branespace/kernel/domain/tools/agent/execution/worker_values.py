@@ -6,25 +6,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, NoReturn, final
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
+from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agent_tools.execution.exchange import (
+from branespace.kernel.domain.tools.agent.execution.exchange import (
     TOOL_DIAGNOSTIC_CODES,
     ModelToolObservationFrame,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     parse_bounded_json,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_tool_alias,
 )
-from branespace.kernel.domain.models.model_inference_tools import ModelAssistantOutput
 
 TOOL_OBSERVATION_SCHEMA_ID = "agent.run.sequential.tool_observation.v1"
 _OBSERVATION_FIELDS = frozenset(

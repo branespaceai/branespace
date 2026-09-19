@@ -41,16 +41,16 @@ from branespace.data_layer.sqlite.connections.oauth_registrations import (
 from branespace.data_layer.sqlite.connections.remote_sources import SQLiteRemoteSourceStore
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.facets import (
-    AgentToolRemoteEndpointProjection,
-)
-from branespace.kernel.domain.remote_tools.sources import CustomRemoteSource
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
     connection_binding_digest,
     validate_connection_id,
 )
+from branespace.kernel.domain.tools.agent.declarations.facets import (
+    AgentToolRemoteEndpointProjection,
+)
+from branespace.kernel.domain.tools.remote.sources import CustomRemoteSource
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,

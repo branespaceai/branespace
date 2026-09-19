@@ -4,11 +4,6 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
-    MODEL_TOOLS_SCOPE_ID,
-    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
-)
 from branespace.kernel.domain.capabilities.provider_failures import (
     normalize_legacy_model_provider_failure_code,
     provider_failure_code_or_none,
@@ -36,6 +31,11 @@ from branespace.kernel.domain.substrate.events import (
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.secrets import is_raw_secret_shaped_scalar
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
+    MODEL_TOOLS_SCOPE_ID,
+    OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+)
 
 MODEL_INVOCATION_EVENT_SOURCE = "kernel.model.invocation"
 MODEL_INVOCATION_SCHEMA_VERSION = 1

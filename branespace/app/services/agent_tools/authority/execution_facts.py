@@ -9,13 +9,13 @@ from __future__ import annotations
 import json
 from typing import NamedTuple
 
-from branespace.kernel.domain.agent_tools.authority.scopes import ModelToolsAuthorityScope
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     SequentialAgentRunBinding,
     sequential_function_tool_context_egress_scope_v4,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.scopes import ModelToolsAuthorityScope
 
 
 class FunctionToolGrantFacts(NamedTuple):

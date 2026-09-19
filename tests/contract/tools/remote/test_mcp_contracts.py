@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
     AgentToolContractValidationError,

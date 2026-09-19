@@ -19,10 +19,6 @@ from branespace.app.runtime.agent_worker.protocol import (
     _require_exact_fields,
     _send_frame,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
-    tool_definition_set_digest,
-    validate_tool_definitions,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
     AgentRunRequest,
@@ -44,6 +40,10 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
+)
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
+    tool_definition_set_digest,
+    validate_tool_definitions,
 )
 
 _START_KIND = "semantic_start"

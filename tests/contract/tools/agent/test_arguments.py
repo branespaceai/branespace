@@ -5,18 +5,18 @@ import re
 import unittest
 from unittest.mock import patch
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.definitions import (
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     parse_bounded_json,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -191,7 +191,7 @@ class AgentToolArgumentsTests(unittest.TestCase):
             '{"items":[' + ",".join("{}" for _ in range(257)) + "]}",
         ):
             with patch(
-                "branespace.kernel.domain.agent_tools.values.json_values.json.loads"
+                "branespace.kernel.domain.tools.agent.values.json_values.json.loads"
             ) as loads:
                 with self.assertRaises(AgentToolContractValidationError):
                     parse_bounded_json(text)

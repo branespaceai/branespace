@@ -6,10 +6,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.run_admission import (
+from branespace.kernel.domain.models.model_inference_authority import (
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+)
+from branespace.kernel.domain.tools.agent.authority.run_admission import (
     ToolLeafConsumerRequirement,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -18,18 +21,18 @@ from branespace.kernel.domain.agent_tools.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBindingSet,
     validate_connection_commitments,
 )
-from branespace.kernel.domain.agent_tools.declarations.policy import EFFECT_ORDER
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.declarations.policy import EFFECT_ORDER
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_OPERATION_APPROVAL_SECONDS,
     MAX_TOOL_CALLS,
     AgentToolContractValidationError,
@@ -37,9 +40,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_digest,
     require_identifier,
     tool_timestamp,
-)
-from branespace.kernel.domain.models.model_inference_authority import (
-    MODEL_INFER_DATA_EGRESS_CLASSES,
 )
 
 TOOL_OPERATION_APPROVAL_SCHEMA_ID = "agent.run.tool_operation_approval.v1"

@@ -40,7 +40,6 @@ from branespace.data_layer.sqlite.sequential_agent_run_composition_presets.store
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.presets.composition_presets import (
     new_preset_id,
     validate_preset_revision,
@@ -57,6 +56,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.composition_presets.sequential_agent_run import (

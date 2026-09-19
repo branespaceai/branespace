@@ -38,7 +38,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_MAX_CONTENT_CHUNK_BYTES,
     IMAGE_GENERATE_REQUEST_SCHEMA_ID,

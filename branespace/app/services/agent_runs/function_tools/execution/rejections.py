@@ -8,7 +8,7 @@ from branespace.app.services.agent_tools.execution.model_moves import FunctionTo
 from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections import (
     SQLiteToolProposalRejectionStore,
 )
-from branespace.kernel.domain.agent_tools.execution.operations import (
+from branespace.kernel.domain.tools.agent.execution.operations import (
     validate_tool_proposal_rejection_fact,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError

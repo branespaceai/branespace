@@ -19,17 +19,17 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.values.primitives import tool_timestamp
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
-from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+from branespace.kernel.domain.substrate.connections import connection_binding_digest
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     STATIC_MCP_RECIPIENT_SCHEMA_ID,
     StaticMcpRecipientAcceptance,
     static_mcp_recipient_acceptance_id,
 )
-from branespace.kernel.domain.substrate.connections import connection_binding_digest
 
 STATIC_MCP_RECIPIENT_REVIEW_SCHEMA_ID = "agent.tool.static_mcp_recipient_review.v1"
 STATIC_MCP_RECIPIENT_RENDERING_PROTOCOL = "agent.tool.static_mcp_recipient_rendering.v1"

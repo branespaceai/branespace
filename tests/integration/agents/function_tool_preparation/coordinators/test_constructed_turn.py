@@ -15,10 +15,10 @@ from branespace.app.services.agent_sessions.runtime.function_tool_execution impo
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.agent_tools.authority.response_construction import (
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.tools.agent.authority.response_construction import (
     CONSTRUCTION_EVENT,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as coordinator,
 )

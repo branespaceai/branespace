@@ -50,18 +50,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.facets import (
-    REMOTE_PACKAGE_COORDINATES,
-    AgentToolRemoteClientBinding,
-    AgentToolRemoteEndpointProjection,
-    AgentToolRemoteSourceBinding,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    bounded_text,
-    tool_value_digest,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
@@ -76,12 +64,24 @@ from branespace.kernel.domain.governance.commands import (
     CommandDescriptor,
     CommandRequest,
 )
-from branespace.kernel.domain.remote_tools.client_selections import (
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.declarations.facets import (
+    REMOTE_PACKAGE_COORDINATES,
+    AgentToolRemoteClientBinding,
+    AgentToolRemoteEndpointProjection,
+    AgentToolRemoteSourceBinding,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    bounded_text,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_SCHEMA_ID,
     SavedRemoteClientSelection,
     remote_client_selection_id,
 )
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.extensions.plugins.activated_contracts import (

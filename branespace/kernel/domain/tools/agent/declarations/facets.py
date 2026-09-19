@@ -8,25 +8,6 @@ from types import MappingProxyType
 from typing import Any
 from urllib.parse import urlsplit
 
-from branespace.kernel.domain.agent_tools.declarations.policy import (
-    POLICY_CHOICES,
-    AgentToolContractPolicy,
-)
-from branespace.kernel.domain.agent_tools.declarations.projections import (
-    AgentToolRequestProjection,
-    AgentToolResponseProjection,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    bounded_text,
-    tool_value_digest,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    AgentToolContractValidationError,
-    require_correlation_id,
-    require_digest,
-    require_identifier,
-)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
@@ -41,11 +22,30 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.tools.agent.declarations.policy import (
+    POLICY_CHOICES,
+    AgentToolContractPolicy,
+)
+from branespace.kernel.domain.tools.agent.declarations.projections import (
+    AgentToolRequestProjection,
+    AgentToolResponseProjection,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    bounded_text,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    AgentToolContractValidationError,
+    require_correlation_id,
+    require_digest,
+    require_identifier,
+)
+from branespace.kernel.domain.tools.remote.catalog import (
     MCP_CATALOG_READ_CONTRACT_DIGEST,
     MCP_CATALOG_READ_CONTRACT_ID,
 )
-from branespace.kernel.domain.remote_tools.invocation import (
+from branespace.kernel.domain.tools.remote.invocation import (
     MCP_TOOL_INVOKE_CONTRACT_DIGEST,
     MCP_TOOL_INVOKE_CONTRACT_ID,
 )

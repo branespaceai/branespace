@@ -6,11 +6,6 @@ from collections.abc import (
 )
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionValidationError,
     scoped_authority_scope_digest,
@@ -26,6 +21,11 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 
 AGENT_RUN_CAPABILITY_NAME = "agent.run"

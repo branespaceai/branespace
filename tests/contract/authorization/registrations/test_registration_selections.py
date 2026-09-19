@@ -8,8 +8,8 @@ from dataclasses import replace
 from uuid import uuid4
 
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
-from branespace.kernel.domain.remote_tools.sources import CustomRemoteSourceContent
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.remote.sources import CustomRemoteSourceContent
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_CLIENT_REGISTRATION_SELECTION_SCHEMA_ID,

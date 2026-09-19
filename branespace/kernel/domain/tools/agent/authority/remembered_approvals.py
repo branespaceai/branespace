@@ -3,22 +3,22 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from branespace.kernel.domain.agent_tools.authority.approvals import (
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
+from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
     tool_timestamp,
 )
-from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 
 REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.remembered_approval.v1"
 REMEMBERED_TOOL_APPROVAL_EVENT = "kernel.agent_tool.remembered_approval.transitioned"

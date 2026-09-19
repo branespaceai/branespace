@@ -6,11 +6,6 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 from branespace.kernel.domain.models.model_inference_tools import (
@@ -25,6 +20,11 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 
 AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE = "agent.run.sequential.trusted_host.v1"

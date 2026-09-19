@@ -25,7 +25,7 @@ from branespace.data_layer.sqlite.connections.remote_client_selections import (
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.remote_tools.client_selections import (
+from branespace.kernel.domain.tools.remote.client_selections import (
     SavedRemoteClientSelection,
     remote_client_selection_event,
 )

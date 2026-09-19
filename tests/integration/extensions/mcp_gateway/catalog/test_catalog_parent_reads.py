@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.connections.remote_catalog import (
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.remote_tools.catalog import McpCatalogReadResponse
+from branespace.kernel.domain.tools.remote.catalog import McpCatalogReadResponse
 from tests.support.connections.fixtures import last_event_sequence
 
 from . import test_catalog_operations as fixture

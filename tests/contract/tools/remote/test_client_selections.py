@@ -3,12 +3,12 @@ from __future__ import annotations
 import unittest
 from uuid import UUID
 
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteClientBinding,
     AgentToolRemoteSourceBinding,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.remote_tools.client_selections import (
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_SCHEMA_ID,
     SavedRemoteClientSelection,
     remote_client_selection_event,

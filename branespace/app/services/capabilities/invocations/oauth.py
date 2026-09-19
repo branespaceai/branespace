@@ -25,8 +25,6 @@ from branespace.data_layer.sqlite.authorizations.resource_use import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.projections import _validate_instance
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
@@ -34,6 +32,8 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.declarations.projections import _validate_instance
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 
 from .oauth_admission import DirectOAuthAdmission
 from .results import result_from_provider_return

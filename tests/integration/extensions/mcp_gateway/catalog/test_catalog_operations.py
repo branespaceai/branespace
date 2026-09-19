@@ -24,11 +24,11 @@ from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPe
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.tools.remote.catalog import (
     McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
-from branespace.kernel.domain.remote_tools.operations import CatalogOperationRecord
+from branespace.kernel.domain.tools.remote.operations import CatalogOperationRecord
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import (
     catalog_grant_command,

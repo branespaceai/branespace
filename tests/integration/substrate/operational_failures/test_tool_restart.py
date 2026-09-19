@@ -11,8 +11,8 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_invocations import 
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_SETTLED_EVENT
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_SETTLED_EVENT
 from tests.contract.tools.agent.test_binding_authority import remote_binding_payload
 from tests.integration.agents.function_tools.admission import (
     test_invocation_journal as journal_fixture,

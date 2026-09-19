@@ -4,20 +4,6 @@ import unittest
 from copy import deepcopy
 from datetime import datetime, timedelta
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    function_tool_initial_schemas,
-)
-from branespace.kernel.domain.agent_tools.authority.response_construction import (
-    construction_display,
-)
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_SELECTION_SCHEMA_ID,
 )
@@ -36,6 +22,20 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    function_tool_initial_schemas,
+)
+from branespace.kernel.domain.tools.agent.authority.response_construction import (
+    construction_display,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as tools
 from tests.unit.kernel.domain.agents import test_sequential_run_challenges as ordinary

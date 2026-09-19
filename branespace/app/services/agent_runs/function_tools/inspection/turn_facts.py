@@ -4,10 +4,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
-    validate_function_tool_turn_run_bound,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
 )
@@ -35,6 +31,10 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
     relation_participants_payload,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+    validate_function_tool_turn_run_bound,
 )
 
 

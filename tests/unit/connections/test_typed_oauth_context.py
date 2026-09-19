@@ -15,18 +15,18 @@ from branespace.app.services.agent_tools.execution.operations import (
 )
 from branespace.app.services.authorizations.custody import resource as protected_resource_context
 from branespace.app.services.authorizations.lifecycle.readiness import OAuthResourceAuthorization
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    CONNECTION_COMMITMENT_FIELDS,
-    SavedToolBinding,
-)
-from branespace.kernel.domain.agent_tools.execution.operations import (
-    ToolInvocationReservation,
-    tool_invocation_dispatch_fact,
-)
 from branespace.kernel.domain.governance.credential_response_policy import (
     CredentialReflectionBlocked,
 )
 from branespace.kernel.domain.substrate.secrets import SecretValue
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    CONNECTION_COMMITMENT_FIELDS,
+    SavedToolBinding,
+)
+from branespace.kernel.domain.tools.agent.execution.operations import (
+    ToolInvocationReservation,
+    tool_invocation_dispatch_fact,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthEndpointProjection,
     protected_resource_request_commitment,

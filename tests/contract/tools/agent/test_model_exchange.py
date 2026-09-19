@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.kernel.domain.agent_tools.declarations.facets import ModelToolContractCompatibility
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.models.model_inference import ModelInferenceRequest
+from branespace.kernel.domain.tools.agent.declarations.facets import ModelToolContractCompatibility
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
     AgentToolContractValidationError,

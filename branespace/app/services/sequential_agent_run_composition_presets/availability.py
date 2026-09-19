@@ -26,8 +26,10 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
-from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
+    IMAGE_GENERATE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import (

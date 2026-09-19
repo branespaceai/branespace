@@ -17,11 +17,11 @@ from branespace.data_layer.sqlite.database.manager import (
     run_migrations,
 )
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from tests.system.substrate.persistence import test_database_migrations as fixtures
 from tests.system.substrate.persistence.test_function_tool_session_migration import schema
 from tests.system.substrate.persistence.test_function_tool_session_migration import (

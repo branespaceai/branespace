@@ -15,23 +15,23 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
-from branespace.kernel.domain.tools.image_generation import (
+from branespace.kernel.domain.tools.capabilities.image_generation import (
     IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID as IMAGE_GENERATE_V1_AUTHORITY_SCOPE_SCHEMA_ID,
 )
-from branespace.kernel.domain.tools.image_generation import (
+from branespace.kernel.domain.tools.capabilities.image_generation import (
     IMAGE_GENERATE_CONTRACT_DIGEST as IMAGE_GENERATE_V1_CONTRACT_DIGEST,
 )
-from branespace.kernel.domain.tools.image_generation import (
+from branespace.kernel.domain.tools.capabilities.image_generation import (
     IMAGE_GENERATE_CONTRACT_ID as IMAGE_GENERATE_V1_CONTRACT_ID,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID,
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
     IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_AUTHORITY_SCOPE_SCHEMA_ID,
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,

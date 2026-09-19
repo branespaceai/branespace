@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     CONNECTION_COMMITMENT_FIELDS,
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.execution.operations import (
+from branespace.kernel.domain.tools.agent.execution.operations import (
     RunToolLimits,
     ToolInvocationReservation,
     tool_invocation_dispatch_fact,
@@ -17,9 +18,8 @@ from branespace.kernel.domain.agent_tools.execution.operations import (
     validate_tool_invocation_settlement_fact,
     validate_tool_proposal_rejection_fact,
 )
-from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 
 from .test_binding_authority import (
     IDENTITY,

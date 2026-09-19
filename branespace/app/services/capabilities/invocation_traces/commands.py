@@ -59,8 +59,10 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.image_generation_v2 import IMAGE_GENERATE_CAPABILITY_NAME
-from branespace.kernel.domain.tools.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
+    IMAGE_GENERATE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import (

@@ -7,12 +7,12 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
 from tests.integration.agents.function_tools.profiles import test_saved_presets as fixture
 from tests.integration.agents.runs.composition.test_cli_sequential_presets import run_cli
 from tests.integration.agents.runs.composition.test_sequential_preset_v5_store import (

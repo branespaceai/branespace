@@ -5,11 +5,6 @@ from __future__ import annotations
 import sqlite3
 from functools import wraps
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetRecord,
@@ -17,6 +12,11 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
     SequentialAgentRunFunctionToolPresetDocument,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
 
 def atomic_preset_write(method):

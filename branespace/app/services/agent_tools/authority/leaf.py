@@ -3,10 +3,10 @@
 from branespace.app.services.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
 )
-from branespace.kernel.domain.agent_tools.authority.read_authority import (
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
-from branespace.kernel.domain.governance.permissions import RiskClass
 
 
 def typed_read_leaf_scope(binding, resolved):

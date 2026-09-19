@@ -13,8 +13,8 @@ from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from uuid import uuid4
 
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 
 from .dtos import (
     WEB_SHELL_PRESENTER_HANDOFF_BYTES,

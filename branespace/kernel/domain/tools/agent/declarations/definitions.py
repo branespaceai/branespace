@@ -4,13 +4,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     BOUND_TOOL_DEFINITION_SCHEMA_ID,
     MAX_DEFINITION_SET_BYTES,
     MAX_SELECTED_TOOLS,
@@ -18,7 +19,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_digest,
     require_tool_alias,
 )
-from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 DEFINITION_FIELDS = frozenset(
     {

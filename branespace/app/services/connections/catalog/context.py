@@ -9,8 +9,8 @@ from branespace.app.services.connections.catalog.credentials import (
     create_catalog_bearer_custody,
 )
 from branespace.app.services.secrets.mcp_bearer_response import MCP_NORMALIZED_RESPONSE_LIMIT
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 
 
 class RemoteCatalogContextUnavailable(RuntimeError):

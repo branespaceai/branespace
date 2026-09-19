@@ -7,10 +7,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, final
 
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_PLAN_SCHEMA_ID,
-    is_function_tool_variant,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_CONTEXTUAL_REQUEST_SCHEMA_ID,
@@ -81,6 +77,10 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
     AGENT_RUN_SEQUENTIAL_MAX_PREDICATES,
+)
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_PLAN_SCHEMA_ID,
+    is_function_tool_variant,
 )
 
 __all__ = (

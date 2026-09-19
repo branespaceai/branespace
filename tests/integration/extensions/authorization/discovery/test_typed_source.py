@@ -31,7 +31,7 @@ from branespace.app.services.plugin_management.lifecycle.commands import (
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST,

@@ -24,11 +24,6 @@ from branespace.app.services.agent_tools.authority.execution_facts import (
     admit_function_tool_execution_facts,
     require_function_tool_execution_facts,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-    ModelToolsAuthorityScope,
-)
 from branespace.kernel.domain.agents.sequential.contracts import (
     sequential_session_metadata as metadata_module,
 )
@@ -39,6 +34,11 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+    ModelToolsAuthorityScope,
+)
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools.admission import test_run_admission as fixture
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (

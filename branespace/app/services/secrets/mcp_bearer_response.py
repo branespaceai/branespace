@@ -11,19 +11,19 @@ import hashlib
 from collections.abc import Callable
 from threading import current_thread
 
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    require_correlation_id,
-    require_digest,
-)
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
     CredentialReflectionBlocked,
     CredentialResponseUnavailable,
     require_unreflected_credential_response,
 )
-from branespace.kernel.domain.remote_tools.catalog import MAX_CATALOG_BYTES
 from branespace.kernel.domain.substrate.secrets import SecretValue
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    require_correlation_id,
+    require_digest,
+)
+from branespace.kernel.domain.tools.remote.catalog import MAX_CATALOG_BYTES
 from branespace.plugin_api.runtime.remote_connection_context_v1 import is_http_bearer_credential
 
 MCP_RAW_RESPONSE_LIMIT = 1_048_576

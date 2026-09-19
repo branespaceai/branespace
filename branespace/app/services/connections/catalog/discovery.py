@@ -50,8 +50,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_text
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
@@ -70,16 +68,18 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.catalog import (
     McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
-from branespace.kernel.domain.remote_tools.client_selections import remote_client_selection_id
-from branespace.kernel.domain.remote_tools.operations import (
+from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
+from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
     CatalogOperationRecord,
 )
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 from branespace.kernel.services.commands import CommandPolicy
 
 _COMMAND = "kernel.agent_tools.catalog.discover"

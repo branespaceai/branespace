@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from branespace.app.services.agent_tools.authority.admission import FunctionToolAdmissionError
-from branespace.kernel.domain.agent_tools.authority.remembered_approvals import (
+from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
     remembered_tool_identity,

@@ -26,11 +26,11 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     validate_computer_execution_response_payload,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_MAX_CONTENT_BYTES,
     IMAGE_GENERATE_MEDIA_TYPES,
 )
-from branespace.kernel.domain.tools.web_search import (
+from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_MAX_ANSWER_CHARACTERS,
     WEB_SEARCH_MAX_ANSWER_UTF8_BYTES,
     WEB_SEARCH_MAX_SOURCE_TITLE_CHARACTERS,

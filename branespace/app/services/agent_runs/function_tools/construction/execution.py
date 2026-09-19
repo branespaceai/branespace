@@ -48,9 +48,6 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection
     read_function_tool_observation,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.authority.response_construction import (
-    CONSTRUCTION_DISCLOSURE,
-)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     agent_run_sequential_response_construction_authority_binding,
 )
@@ -68,6 +65,9 @@ from branespace.kernel.domain.construction_flows.primitives import (
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.tools.agent.authority.response_construction import (
+    CONSTRUCTION_DISCLOSURE,
 )
 
 _GUARD = object()

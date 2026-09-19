@@ -36,10 +36,6 @@ from branespace.app.services.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
@@ -49,6 +45,10 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     new_sequential_run_challenge_packet,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
 from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
 

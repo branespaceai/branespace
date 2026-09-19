@@ -41,15 +41,6 @@ from branespace.app.services.plugin_runtime.loading.queries import PluginRuntime
 from branespace.app.services.plugin_runtime.loading.registration import RuntimeRegistrationContext
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.declarations.definitions import AgentToolDefinition
-from branespace.kernel.domain.agent_tools.declarations.facets import ModelToolContractCompatibility
-from branespace.kernel.domain.agent_tools.execution.operations import RunToolLimits
-from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
@@ -60,6 +51,15 @@ from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.domain.tools.agent.declarations.facets import ModelToolContractCompatibility
+from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
+from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
@@ -339,7 +339,7 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
     def setUp(self):
         store_fixture.ToolOperationApprovalStoreTests.setUp(self)
         self.outer, self.bindings, self.evidence = registered_evidence()
-        from branespace.kernel.domain.agent_tools.authority.read_authority import (
+        from branespace.kernel.domain.tools.agent.authority.read_authority import (
             TypedToolReadAuthorityScope,
         )
 

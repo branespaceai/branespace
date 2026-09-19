@@ -33,7 +33,6 @@ from branespace.app.services.local_access.web_shell_presenter.tool_operation_pro
     ToolOperationPresenterProof,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
     parse_sequential_run_challenge_packet,
@@ -41,6 +40,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.surfaces.http.features.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,

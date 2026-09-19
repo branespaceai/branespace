@@ -29,9 +29,9 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.remote_tools.client_selections import remote_client_selection_id
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
+from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
 
 
 def create_catalog_bearer_custody(context):

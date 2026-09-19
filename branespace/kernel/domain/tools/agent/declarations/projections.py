@@ -6,18 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Never
 
-from branespace.kernel.domain.agent_tools.declarations.arguments import AgentToolArgumentsSchema
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    bounded_text,
-    tool_value_digest,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    MAX_ARGUMENT_BYTES,
-    MAX_PROPERTY_NAME_BYTES,
-    MAX_SCHEMA_PROPERTIES,
-    AgentToolContractValidationError,
-)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
     CapabilityContractPackage,
@@ -35,6 +23,18 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractInstanceValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    bounded_text,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_ARGUMENT_BYTES,
+    MAX_PROPERTY_NAME_BYTES,
+    MAX_SCHEMA_PROPERTIES,
+    AgentToolContractValidationError,
+)
 
 REQUEST_PROJECTION_SCHEMA_ID = "agent.tool.request_projection.v1"
 RESPONSE_PROJECTION_SCHEMA_ID = "agent.tool.response_projection.v1"

@@ -20,14 +20,24 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_fr
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore, relation_from_rows
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.domain.remote_tools.operations import (
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+    CONNECTION_UPDATED_EVENT_TYPE,
+    connection_binding_digest,
+    parse_connection_created_payload,
+    parse_connection_updated_payload,
+    validate_connection_id,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENT_SOURCE,
     CATALOG_EVENTS,
     CATALOG_OPERATION_RELATION,
@@ -40,18 +50,8 @@ from branespace.kernel.domain.remote_tools.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
-from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
-)
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
-    connection_binding_digest,
-    parse_connection_created_payload,
-    parse_connection_updated_payload,
-    validate_connection_id,
 )
 
 

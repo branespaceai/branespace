@@ -1,11 +1,11 @@
 """Closed direct OAuth stages in the existing capability invocation trace family."""
 
-from branespace.kernel.domain.agent_tools.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
-from branespace.kernel.domain.agent_tools.execution.operations import _protected_resource_dispatch
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS,
     parse_capability_invocation_trace_payload,
 )
+from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
+from branespace.kernel.domain.tools.agent.execution.operations import _protected_resource_dispatch
 
 from .._protocol.registration import _identifier
 from .._protocol.selections import _TYPED_PARENT

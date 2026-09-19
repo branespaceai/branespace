@@ -7,18 +7,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 
 STATIC_MCP_RECIPIENT_SCHEMA_ID = "agent.tool.recipient_acceptance.static_mcp.v1"
 RECIPIENT_ACCEPTANCE_RELATION = "agent.tool.recipient_acceptance.connection.v1"

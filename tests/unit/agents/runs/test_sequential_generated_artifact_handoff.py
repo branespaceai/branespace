@@ -31,7 +31,7 @@ from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
     AgentRunNativeImageArtifactDrafts,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import ImageGenerationResponse
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import ImageGenerationResponse
 
 
 def _id(ordinal: int) -> str:

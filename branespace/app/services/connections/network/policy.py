@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Thread
 from urllib.parse import urlsplit
 
 from branespace.app.services.connections.network.public_addresses import require_public_address
-from branespace.kernel.domain.agent_tools.declarations.facets import (
+from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
 

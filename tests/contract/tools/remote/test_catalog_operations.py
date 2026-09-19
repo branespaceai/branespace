@@ -3,12 +3,13 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from branespace.kernel.domain.agent_tools.values.primitives import AgentToolContractValidationError
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
+from branespace.kernel.domain.tools.remote.catalog import (
     McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
-from branespace.kernel.domain.remote_tools.operations import (
+from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENTS,
     CatalogOperationRecord,
     catalog_dispatch_fact,
@@ -17,7 +18,6 @@ from branespace.kernel.domain.remote_tools.operations import (
     catalog_reservation_fact,
     replay_catalog_event,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.contract.tools.agent.test_binding_authority import (
     mcp_scope_payload,
     remote_binding_payload,

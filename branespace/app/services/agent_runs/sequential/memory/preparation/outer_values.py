@@ -177,10 +177,10 @@ def _require_sequential_outer_execution_values(
 def _sequential_outer_model_scope_for_binding(model, payload):
     model_scope = _sequential_outer_model_scope(model)
     if payload["schema_id"] == "agent.run.sequential.binding.v2":
-        from branespace.kernel.domain.agent_tools.authority.scopes import (
+        from branespace.kernel.domain.tools.agent.authority.scopes import (
             ModelToolsAuthorityScope,
         )
-        from branespace.kernel.domain.agent_tools.declarations.bindings import (
+        from branespace.kernel.domain.tools.agent.declarations.bindings import (
             SavedToolBinding,
             SavedToolBindingSet,
         )

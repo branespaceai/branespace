@@ -15,7 +15,7 @@ from branespace.app.services.connections.catalog.discovery import (
 from branespace.data_layer.sqlite.command_idempotency.store import SQLiteCommandIdempotencyRegistry
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyRecordState
-from branespace.kernel.domain.remote_tools.operations import CATALOG_EVENTS
+from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_discovery as fixture
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool

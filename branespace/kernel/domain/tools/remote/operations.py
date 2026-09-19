@@ -10,24 +10,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.scopes import McpAuthorityScope
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.domain.tools.agent.authority.scopes import McpAuthorityScope
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_correlation_id,
     require_digest,
 )
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.tools.remote.catalog import (
     MCP_CATALOG_FAILURE_CODES,
     McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
-from branespace.kernel.domain.substrate.connections import validate_connection_id
 
 CATALOG_OPERATION_SCHEMA_ID = "agent.tool.catalog_operation.v1"
 CATALOG_OPERATION_RELATION = "agent.tool.catalog_operation.causal.v1"

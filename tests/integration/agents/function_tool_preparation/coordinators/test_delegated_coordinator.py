@@ -8,10 +8,10 @@ from unittest.mock import patch
 from branespace.app.services.agent_runs.function_tools.preparation.delegation import (
     materialize_function_tool_read_requests,
 )
-from branespace.kernel.domain.agent_tools.authority.approvals import (
+from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
 )
-from branespace.kernel.domain.agent_tools.authority.delegation_records import (
+from branespace.kernel.domain.tools.agent.authority.delegation_records import (
     TOOL_DELEGATION_PUBLISHED_EVENT,
 )
 from branespace.surfaces.http.features.sequential_agent_run_composition_presets.function_tool_grant_schemas import (

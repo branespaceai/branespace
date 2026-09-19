@@ -96,8 +96,8 @@ _GOVERNED_MODEL_INFERENCE_SCAN_FILES = {
     Path("branespace/data_layer/sqlite/agent_run_delegations/remembered_approvals.py"): {
         "conversation_id"
     },
-    Path("branespace/kernel/domain/agent_tools/authority/initial_consent.py"): {"conversation_id"},
-    Path("branespace/kernel/domain/agent_tools/authority/remembered_approvals.py"): {
+    Path("branespace/kernel/domain/tools/agent/authority/initial_consent.py"): {"conversation_id"},
+    Path("branespace/kernel/domain/tools/agent/authority/remembered_approvals.py"): {
         "conversation_id"
     },
     Path("plugins/core.agent_runtime/plugin.json"): {"conversation_id"},

@@ -10,9 +10,6 @@ from branespace.data_layer.sqlite.conversation_agent_turns.store import SQLiteAg
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
 )
@@ -38,6 +35,9 @@ from branespace.kernel.domain.substrate.branes import (
     Relation,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
+)
 
 TURN_LIFECYCLE_EVENTS = (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,

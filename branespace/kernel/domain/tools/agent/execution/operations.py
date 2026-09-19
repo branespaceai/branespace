@@ -6,15 +6,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBindingSet
-from branespace.kernel.domain.agent_tools.execution.exchange import MALFORMED_PROPOSAL_CODES
-from branespace.kernel.domain.agent_tools.execution.worker_values import ToolObservation
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
+from branespace.kernel.domain.tools.agent.execution.exchange import MALFORMED_PROPOSAL_CODES
+from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_EXCHANGE_BYTES,
     MAX_PROPOSALS,
@@ -26,8 +28,6 @@ from branespace.kernel.domain.agent_tools.values.primitives import (
     require_digest,
     tool_timestamp,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 TOOL_INVOCATION_EVENT_SOURCE = "kernel.agent_tools"
 TOOL_INVOCATION_RESERVED_EVENT = "kernel.agent_tool.invocation.reserved"

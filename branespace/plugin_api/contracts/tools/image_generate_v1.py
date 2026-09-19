@@ -1,4 +1,4 @@
-from branespace.kernel.domain.tools.image_generation import (
+from branespace.kernel.domain.tools.capabilities.image_generation import (
     IMAGE_GENERATE_AUTHORITY_SCOPE_SCHEMA_ID,
     IMAGE_GENERATE_CAPABILITY_NAME,
     IMAGE_GENERATE_CONTRACT_DIGEST,

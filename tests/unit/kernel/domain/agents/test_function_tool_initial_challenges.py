@@ -11,18 +11,6 @@ from uuid import uuid4
 from branespace.app.services.agent_runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
 )
-from branespace.kernel.domain.agent_tools.authority.initial_consent import (
-    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
-    validate_function_tool_turn_run_bound,
-)
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-    FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecision,
     SequentialRunApprovalDecisionValue,
@@ -41,6 +29,18 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.tools.agent.authority.initial_consent import (
+    FUNCTION_TOOL_DELEGATED_CHALLENGE_SCHEMAS,
+    validate_function_tool_turn_run_bound,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
 from tests.contract.tools.agent.test_binding_authority import (
     remote_binding_payload,
     typed_binding_payload,

@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.authorizations.resource_use import (
     invalidate_tool_recipient,
     require_resource_reservation,
 )
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 
 from .operations import FunctionToolInvocationJournal
 

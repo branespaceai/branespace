@@ -12,18 +12,6 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
-from branespace.kernel.domain.agent_tools.declarations.bindings import SavedToolBinding
-from branespace.kernel.domain.agent_tools.execution.operations import (
-    TOOL_INVOCATION_EVENT_SOURCE,
-    TOOL_INVOCATION_RESERVED_EVENT,
-    TOOL_PROPOSAL_REJECTED_EVENT,
-    validate_tool_proposal_rejection_fact,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    MAX_PROPOSALS,
-    require_correlation_id,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -35,6 +23,18 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.tools.agent.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
+from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
+from branespace.kernel.domain.tools.agent.execution.operations import (
+    TOOL_INVOCATION_EVENT_SOURCE,
+    TOOL_INVOCATION_RESERVED_EVENT,
+    TOOL_PROPOSAL_REJECTED_EVENT,
+    validate_tool_proposal_rejection_fact,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    MAX_PROPOSALS,
+    require_correlation_id,
+)
 
 
 class ToolProposalRejectionPersistenceError(RuntimeError):

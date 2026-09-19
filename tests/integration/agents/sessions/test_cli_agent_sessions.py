@@ -23,7 +23,7 @@ from branespace.app.services.agent_sessions.context.operation_workspace import (
 )
 from branespace.app.services.agent_sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.artifacts import import_artifact
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
 )
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as tool_worker

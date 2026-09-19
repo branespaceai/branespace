@@ -10,10 +10,16 @@ from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import parse_bounded_json
-from branespace.kernel.domain.agent_tools.values.primitives import require_correlation_id
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.remote_tools.sources import (
+from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_EVENT_SOURCE,
+    parse_connection_created_payload,
+    validate_connection_id,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
     REMOTE_SOURCE_CONNECTION_RELATION,
     REMOTE_SOURCE_EVENT_SOURCE,
@@ -21,12 +27,6 @@ from branespace.kernel.domain.remote_tools.sources import (
     CustomRemoteSource,
     remote_source_event_payload,
     replay_remote_source_event,
-)
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    parse_connection_created_payload,
-    validate_connection_id,
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,

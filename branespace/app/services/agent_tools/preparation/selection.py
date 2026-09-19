@@ -12,7 +12,7 @@ from typing import Any
 from branespace.data_layer.sqlite.connections.remote_catalog import SQLiteCatalogOperationStore
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.values.json_values import tool_value_digest
+from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 
 _IDENTITY_FIELDS = (
     "source_class",

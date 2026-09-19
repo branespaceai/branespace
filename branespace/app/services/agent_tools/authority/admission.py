@@ -39,27 +39,6 @@ from branespace.app.services.plugin_runtime.loading.queries import PluginRuntime
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agent_tools.authority.approvals import ToolOperationApproval
-from branespace.kernel.domain.agent_tools.authority.run_admission import (
-    ToolLeafConsumerRequirement,
-)
-from branespace.kernel.domain.agent_tools.authority.scopes import (
-    FunctionToolContextEgressAuthorityScope,
-    ModelToolsAuthorityScope,
-    ToolUseAuthorityScope,
-)
-from branespace.kernel.domain.agent_tools.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.agent_tools.values.json_values import (
-    bounded_json_value,
-    tool_value_digest,
-)
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    require_correlation_id,
-    require_identifier,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
@@ -73,6 +52,27 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
+)
+from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.authority.run_admission import (
+    ToolLeafConsumerRequirement,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    FunctionToolContextEgressAuthorityScope,
+    ModelToolsAuthorityScope,
+    ToolUseAuthorityScope,
+)
+from branespace.kernel.domain.tools.agent.declarations.bindings import (
+    SavedToolBinding,
+    SavedToolBindingSet,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
+    bounded_json_value,
+    tool_value_digest,
+)
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    require_correlation_id,
+    require_identifier,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.plugins.activated_contracts import (

@@ -27,11 +27,6 @@ from branespace.data_layer.sqlite.agent_run_delegations.function_tool_inspection
     SQLiteFunctionToolRunReader,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agent_tools.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.domain.agent_tools.values.primitives import (
-    SIGNED_64_MAX,
-    require_correlation_id,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
@@ -48,6 +43,11 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
+from branespace.kernel.domain.tools.agent.values.primitives import (
+    SIGNED_64_MAX,
+    require_correlation_id,
+)
 
 
 def inspect_function_tool_run(*, home, job_id, after_sequence=0, page_limit=256):

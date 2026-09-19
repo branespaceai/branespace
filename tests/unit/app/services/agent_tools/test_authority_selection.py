@@ -17,7 +17,7 @@ from branespace.app.services.plugin_runtime import (
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.tools.image_generation_v2 import (
+from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
 from tests.unit.app.services.agent_tools.test_bound_invocations import _prepared

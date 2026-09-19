@@ -7,23 +7,23 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Never
 
-from branespace.kernel.domain.agent_tools.values.json_values import (
+from branespace.kernel.domain.models.model_inference_authority import (
+    MODEL_INFER_DATA_EGRESS_CLASSES,
+)
+from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
     tool_value_digest,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import (
+from branespace.kernel.domain.tools.agent.values.primitives import (
     AgentToolContractValidationError,
     require_digest,
     require_identifier,
 )
-from branespace.kernel.domain.models.model_inference_authority import (
-    MODEL_INFER_DATA_EGRESS_CLASSES,
-)
-from branespace.kernel.domain.remote_tools.catalog import (
+from branespace.kernel.domain.tools.remote.catalog import (
     MCP_CATALOG_READ_CONTRACT_DIGEST,
 )
-from branespace.kernel.domain.remote_tools.invocation import (
+from branespace.kernel.domain.tools.remote.invocation import (
     MCP_TOOL_INVOKE_CONTRACT_DIGEST,
 )
 

@@ -5,11 +5,11 @@ from collections.abc import Mapping, Sequence
 from branespace.app.services.agent_runs.function_tools.execution.typed_tools import (
     typed_tool_review,
 )
-from branespace.kernel.domain.agent_tools.authority.delegation_requests import (
+from branespace.kernel.domain.tools.agent.authority.delegation_requests import (
     delegated_request_arguments,
     validate_tool_delegation_requests,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 
 
 def materialize_function_tool_read_requests(profile, entries):

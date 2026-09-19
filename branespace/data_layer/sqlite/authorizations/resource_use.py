@@ -16,14 +16,14 @@ from branespace.data_layer.sqlite.connections.oauth_registration_selections impo
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, event_from_row
-from branespace.kernel.domain.agent_tools.execution.operations import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_RESERVED_EVENT,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import tool_timestamp
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.remote_tools.operations import CATALOG_EVENTS
-from branespace.kernel.domain.remote_tools.recipient_acceptance import (
+from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
+from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
+from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
     RECIPIENT_ACCEPTANCE_EVENTS,
 )

@@ -19,22 +19,22 @@ from branespace.data_layer.sqlite.agent_run_delegations.tool_proposal_rejections
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agent_tools.authority.read_authority import (
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.tools.agent.authority.read_authority import (
     TypedToolReadAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.authority.run_admission import (
+from branespace.kernel.domain.tools.agent.authority.run_admission import (
     ToolLeafConsumerRequirement,
 )
-from branespace.kernel.domain.agent_tools.authority.scopes import (
+from branespace.kernel.domain.tools.agent.authority.scopes import (
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
-from branespace.kernel.domain.agent_tools.execution.operations import (
+from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_MOVE_TYPE,
     RunToolLimits,
 )
-from branespace.kernel.domain.agent_tools.values.primitives import MAX_PROPOSALS
-from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_PROPOSALS
 
 
 class FunctionToolTerminalFacts:

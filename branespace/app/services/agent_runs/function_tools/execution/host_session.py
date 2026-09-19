@@ -47,11 +47,11 @@ from branespace.app.services.agent_runs.sequential.execution.host.session_values
 from branespace.app.services.agent_runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.kernel.domain.agent_tools.values.json_values import bounded_json_value
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialMemoryRecallSizeShadow,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 
 _OPERATIONS = frozenset(
     {
