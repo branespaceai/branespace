@@ -164,7 +164,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         migration_text = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
         for term in (
             "model_capability_request",

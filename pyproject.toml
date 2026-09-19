@@ -48,7 +48,7 @@ version = {attr = "branespace.release_identity.__version__"}
 include = ["branespace*"]
 
 [tool.setuptools.package-data]
-"branespace.data_layer.sqlite.migrations" = ["*.sql"]
+"branespace.data_layer.sqlite.migrations" = ["**/*.sql"]
 
 [tool.ruff]
 line-length = 100

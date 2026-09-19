@@ -411,7 +411,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/data_layer/sqlite/migrations/0032_conversation_sequential_contract_profiles.sql"
+path = "branespace/data_layer/sqlite/migrations/conversation_profiles/0032_conversation_sequential_contract_profiles.sql"
 ceiling = 1495
 owner = "ADR-147"
 reason = "Keep the exact forward-only profile-v1 to contract-profile migration, legacy-row transformation, integrity triggers, indexes, and postcondition checks as one atomic SQLite migration."
@@ -419,7 +419,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/data_layer/sqlite/migrations/0034_conversation_native_tool_sequential_profiles.sql"
+path = "branespace/data_layer/sqlite/migrations/conversation_profiles/0034_conversation_native_tool_sequential_profiles.sql"
 ceiling = 1514
 owner = "ADR-148"
 reason = "Keep the first native image-generation and Web-search sequential-profile schema, row transformation, constraints, triggers, indexes, and postconditions as one atomic SQLite migration."
@@ -427,7 +427,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/data_layer/sqlite/migrations/0035_conversation_native_tool_sequential_profiles_v3.sql"
+path = "branespace/data_layer/sqlite/migrations/conversation_profiles/0035_conversation_native_tool_sequential_profiles_v3.sql"
 ceiling = 1532
 owner = "ADR-148"
 reason = "Keep the native-tool profile-v3 forward transformation, exact contract identities, constraints, triggers, indexes, and postcondition checks as one atomic SQLite migration."
@@ -435,7 +435,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/data_layer/sqlite/migrations/0037_conversation_native_tool_sequential_profiles_v4.sql"
+path = "branespace/data_layer/sqlite/migrations/conversation_profiles/0037_conversation_native_tool_sequential_profiles_v4.sql"
 ceiling = 1867
 owner = "ADR-148"
 reason = "Keep the native-tool profile-v4 forward transformation, provider and model bindings, authority digests, constraints, triggers, indexes, and postcondition checks as one atomic SQLite migration."
@@ -443,7 +443,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "branespace/data_layer/sqlite/migrations/0038_conversation_contextual_artifact_custody_profile_v5.sql"
+path = "branespace/data_layer/sqlite/migrations/conversation_profiles/0038_conversation_contextual_artifact_custody_profile_v5.sql"
 ceiling = 1878
 owner = "ADR-145/ADR-148"
 reason = "Keep the contextual artifact-custody profile-v5 transformation, native-tool bindings, context limits, constraints, triggers, indexes, and postcondition checks as one atomic SQLite migration."

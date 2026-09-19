@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass
 from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Protocol
 
@@ -250,9 +251,7 @@ def inspect_database(path: Path) -> DatabaseInspection:
 def load_migrations() -> tuple[Migration, ...]:
     migration_root = resources.files(MIGRATIONS_PACKAGE)
     migrations = []
-    for resource in sorted(migration_root.iterdir(), key=lambda item: item.name):
-        if not resource.name.endswith(".sql"):
-            continue
+    for resource in sorted(_migration_resources(migration_root), key=lambda item: item.name):
         version, name = parse_migration_filename(resource.name)
         migrations.append(
             Migration(
@@ -262,6 +261,14 @@ def load_migrations() -> tuple[Migration, ...]:
             )
         )
     return tuple(migrations)
+
+
+def _migration_resources(root: Traversable) -> Iterator[Traversable]:
+    for resource in root.iterdir():
+        if resource.is_dir():
+            yield from _migration_resources(resource)
+        elif resource.is_file() and resource.name.endswith(".sql"):
+            yield resource
 
 
 def parse_migration_filename(filename: str) -> tuple[str, str]:

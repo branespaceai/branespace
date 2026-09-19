@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -13,13 +14,18 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_BUSY_TIMEOUT_MS,
     DEFAULT_DB_FILENAME,
+    MIGRATION_TABLE,
     DatabaseSessionError,
+    MigrationError,
     SQLiteDatabaseSessionFactory,
+    applied_migrations,
     configure_writable_database_connection,
     connect_database,
     connect_existing_database,
     connect_readonly_database,
     initialize_database,
+    load_migrations,
+    run_migrations,
 )
 
 
@@ -208,6 +214,68 @@ class DatabaseInitializationTests(unittest.TestCase):
             "required journal mode DELETE.*reported 'WAL'",
         ):
             configure_writable_database_connection(connection)
+
+
+class MigrationResourceTests(unittest.TestCase):
+    def test_grouped_zip_resources_keep_global_order_and_restart_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with zipfile.ZipFile(root / "resources.zip", "w") as archive:
+                archive.writestr(
+                    "last_group/0001_create.sql", "CREATE TABLE order_log (value TEXT NOT NULL);"
+                )
+                archive.writestr("0002_middle.sql", "INSERT INTO order_log VALUES ('middle');")
+                archive.writestr(
+                    "first_group/nested/0003_last.sql", "INSERT INTO order_log VALUES ('last');"
+                )
+                archive.writestr("__init__.py", "raise RuntimeError('must remain inert')")
+                archive.writestr("notes.sql/readme.txt", "not migration SQL")
+                with patch(
+                    "branespace.data_layer.sqlite.database.manager.resources.files",
+                    return_value=zipfile.Path(archive),
+                ):
+                    migrations = load_migrations()
+
+            self.assertEqual(
+                [(migration.version, migration.name) for migration in migrations],
+                [("0001", "create"), ("0002", "middle"), ("0003", "last")],
+            )
+            path = root / "database.sqlite3"
+            with closing(connect_database(path)) as connection:
+                self.assertEqual(run_migrations(connection, migrations), 3)
+                history = applied_migrations(connection)
+            with closing(connect_database(path)) as connection:
+                self.assertEqual(run_migrations(connection, migrations), 0)
+                self.assertEqual(applied_migrations(connection), history)
+                self.assertEqual(
+                    [row[0] for row in connection.execute("SELECT value FROM order_log")],
+                    ["middle", "last"],
+                )
+
+    def test_duplicate_versions_across_groups_fail_before_application(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for group in ("first", "second"):
+                target = root / group / f"0001_{group}.sql"
+                target.parent.mkdir()
+                target.write_text(f"CREATE TABLE {group}_table (id INTEGER PRIMARY KEY);")
+            with patch(
+                "branespace.data_layer.sqlite.database.manager.resources.files", return_value=root
+            ):
+                migrations = load_migrations()
+            with closing(connect_database(root / "database.sqlite3")) as connection:
+                with self.assertRaisesRegex(MigrationError, "Duplicate migration version: 0001"):
+                    run_migrations(connection, migrations)
+                self.assertEqual(applied_migrations(connection), ())
+                self.assertEqual(
+                    {
+                        row[0]
+                        for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table'"
+                        )
+                    },
+                    {MIGRATION_TABLE},
+                )
 
 
 if __name__ == "__main__":

@@ -641,7 +641,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
 
     def test_migration_allocates_only_the_three_accepted_scalar_tables(self) -> None:
         migration_path = (
-            PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations" / "0011_computer_execution.sql"
+            PACKAGE_ROOT / "data_layer/sqlite/migrations/computer/0011_computer_execution.sql"
         )
         source = migration_path.read_text(encoding="utf-8")
         table_names = {

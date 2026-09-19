@@ -169,7 +169,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         migration_text = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
         for term in (
             "capability_result_messages",
@@ -567,7 +567,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         migration_text = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
 
         forbidden_terms = (
@@ -589,7 +589,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         migration_text = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
         table_names = tuple(
             match.group("name").casefold()
@@ -641,7 +641,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         migration_text = "\n".join(
             path.read_text(encoding="utf-8")
-            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
 
         self.assertIn("relation_adjacency", migration_text)

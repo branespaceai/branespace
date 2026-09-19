@@ -439,7 +439,7 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             "credential_value",
         )
         migration_paths = tuple(
-            sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql"))
+            sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql"))
         )
         offenders = []
 

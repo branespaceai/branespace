@@ -235,7 +235,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         registry_paths = (
-            PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations" / "0004_command_idempotency.sql",
+            PACKAGE_ROOT / "data_layer/sqlite/migrations/governance/0004_command_idempotency.sql",
             PACKAGE_ROOT / "data_layer" / "sqlite" / "command_idempotency" / "store.py",
         )
         forbidden_symbols = (

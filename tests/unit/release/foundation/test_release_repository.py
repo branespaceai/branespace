@@ -21,6 +21,24 @@ _GIT = "/usr/bin/git"
 
 
 class ExactReleaseRepositoryTests(unittest.TestCase):
+    def test_grouped_core_migrations_are_staged_without_admitting_unrelated_sql(self) -> None:
+        accepted = "branespace/data_layer/sqlite/migrations/substrate/0001_fixture.sql"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            destination = root / "accepted"
+            archives.stage_release_source(destination, source_payloads={accepted: b"SELECT 1;"})
+            self.assertEqual((destination / accepted).read_bytes(), b"SELECT 1;")
+            for relative in (
+                "branespace/app/migrations/substrate/0001_fixture.sql",
+                "branespace/data_layer/sqlite/other/substrate/0001_fixture.sql",
+                "branespace/data_layer/sqlite/migrations/substrate/private.txt",
+            ):
+                with self.subTest(path=relative), self.assertRaises(ReleaseValidationError):
+                    archives.stage_release_source(
+                        root / "rejected", source_payloads={relative: b"unclassified"}
+                    )
+            self.assertFalse((root / "rejected").exists())
+
     def test_release_source_staging_is_a_package_only_whitelist(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             destination = Path(temporary) / "source"
@@ -30,7 +48,7 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             migrations = tuple(
                 sorted(
                     path.name
-                    for path in (destination / "branespace/data_layer/sqlite/migrations").glob(
+                    for path in (destination / "branespace/data_layer/sqlite/migrations").rglob(
                         "*.sql"
                     )
                 )

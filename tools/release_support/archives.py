@@ -566,7 +566,10 @@ def _validate_release_source_name(relative: str) -> None:
         return
     if not relative.startswith("branespace/"):
         raise ReleaseValidationError(f"source is outside the release whitelist: {relative}")
-    is_migration = path.parent.name == "migrations" and path.suffix == ".sql"
+    is_migration = path.suffix == ".sql" and (
+        path.parent.name == "migrations"
+        or path.is_relative_to("branespace/data_layer/sqlite/migrations")
+    )
     if path.suffix != ".py" and not is_migration:
         raise ReleaseValidationError(f"unclassified package data in release source: {relative}")
 

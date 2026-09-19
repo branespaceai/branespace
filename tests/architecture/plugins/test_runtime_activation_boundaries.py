@@ -455,7 +455,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
-        for path in sorted(migration_root.glob("*.sql")):
+        for path in sorted(migration_root.rglob("*.sql")):
             text = path.read_text(encoding="utf-8")
             for forbidden_symbol in forbidden_symbols:
                 if forbidden_symbol in text:
