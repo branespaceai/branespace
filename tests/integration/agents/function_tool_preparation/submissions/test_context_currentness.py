@@ -19,7 +19,7 @@ from branespace.app.services.sequential_agent_run_composition_presets.function_t
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as fixture,
 )
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 
 class FunctionToolContextCurrentnessTests(unittest.TestCase):

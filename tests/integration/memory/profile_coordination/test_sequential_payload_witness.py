@@ -28,7 +28,7 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as remote_fixture,
 )
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
 _PREFIX = "_MemoryProfileCallerExecutionIdentity"
 

@@ -130,7 +130,7 @@ review_by = 2026-10-31
 
 [[exceptions]]
 rule = "source_file_lines"
-path = "tests/unit/release_gate_runner/test_direct_gate_runner.py"
+path = "tests/unit/release/gates/test_direct_gate_runner.py"
 ceiling = 1180
 owner = "ADR-125"
 reason = "Keep direct-gate coordinate, installed-Core custody, repository-verifier environment suppression, process supervision, and transactional publication adversarial proofs together while the 48-gate release registry stabilizes."
@@ -334,14 +334,6 @@ path = "shell/web/src/styles/system/system-profiles.css"
 ceiling = 1206
 owner = "ADR-135"
 reason = "Keep the model, embedding, and sequential preset inventory, builder, editor, capability, default, delete, and responsive rules together until the stabilized cascade can be split without changing precedence."
-review_by = 2026-10-31
-
-[[exceptions]]
-rule = "package_direct_children"
-path = "tests/unit"
-ceiling = 18
-owner = "ADR-154/ADR-156/ADR-161"
-reason = "Keep authority-selection and remote-record proofs in their domain-record namespace and provider-neutral relevance Job and source-change proofs in a dedicated relevance namespace rather than mixing either boundary into generic capability or spatial tests."
 review_by = 2026-10-31
 
 [[exceptions]]

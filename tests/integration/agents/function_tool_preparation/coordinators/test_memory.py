@@ -70,7 +70,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.memory.operations import operation_plan_dependencies as dependencies
 from tests.support.memory.operations import operation_plans as memory
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 WORKER = """

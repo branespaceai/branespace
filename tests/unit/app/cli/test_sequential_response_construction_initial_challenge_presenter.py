@@ -18,13 +18,13 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_TEXT,
     sequential_run_response_construction_cli_approval_phrase,
 )
-from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
+from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_plans import (
     _TOKEN as _V2_TOKEN,
 )
-from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
+from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_plans import (
     _fixture as _v2_fixture,
 )
-from tests.unit.kernel.domain.agents.test_sequential_run_challenges import (
+from tests.unit.agents.run_contracts.test_sequential_run_challenges import (
     _fixture as _v1_fixture,
 )
 

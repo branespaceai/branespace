@@ -514,7 +514,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
             FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
             validate_function_tool_turn_run_bound,
         )
-        from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+        from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
         value = validate_function_tool_turn_run_bound(consent.turn_run_binding_payload())
         self.assertEqual(
@@ -534,7 +534,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
         from branespace.kernel.domain.tools.agent.authority.initial_consent import (
             FUNCTION_TOOL_PLAN_COMMITMENT_PROTOCOL,
         )
-        from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent
+        from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 
         result = consent.prepared()
         decision = SequentialRunApprovalDecision(

@@ -87,12 +87,12 @@ from tests.support.agents.sequential.runtime import (
     sequential_runtime_fixture,
 )
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
-from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_plans import (
+from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_plans import (
     _TOKEN,
     _plan_payload,
     _prepare_payload,
 )
-from tests.unit.kernel.domain.agents.test_sequential_run_challenges import (
+from tests.unit.agents.run_contracts.test_sequential_run_challenges import (
     _fixture as _v1_challenge_fixture,
 )
 

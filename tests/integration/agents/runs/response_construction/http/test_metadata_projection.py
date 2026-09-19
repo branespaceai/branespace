@@ -105,7 +105,7 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
     _prepared_fixture,
 )
 from tests.support.substrate.home import initialized_home
-from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_states import (
+from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _display,
     _fixture,
     _id,

@@ -42,7 +42,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_review import (
 from tools.web_shell_acceptance_phases import accessibility as accessibility_phase
 
 _SSH_KEYGEN = Path("/usr/bin/ssh-keygen")
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 _NOW = datetime(2026, 8, 25, 7, 0, tzinfo=UTC)
 _ATTESTATION = (
     "I independently reviewed the fixed Web Shell accessibility checklist and "

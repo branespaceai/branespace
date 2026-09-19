@@ -45,7 +45,7 @@ from tests.contract.tools.agent.test_binding_authority import (
     remote_binding_payload,
     typed_binding_payload,
 )
-from tests.unit.kernel.domain.agents import test_sequential_run_challenges as fixture
+from tests.unit.agents.run_contracts import test_sequential_run_challenges as fixture
 
 SUFFIX = "sequential_function_tools_trusted_host.v1"
 WARNING_ID = "agent.run.warning.function_tools_trusted_host.v1"

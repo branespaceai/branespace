@@ -13,7 +13,7 @@ import unittest
 from contextlib import suppress
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[3] / "tools/development/stop-dev-services.sh"
+SCRIPT = Path(__file__).resolve().parents[4] / "tools/development/stop-dev-services.sh"
 CORE_FIXTURE = """
 import json, signal, socket, subprocess, sys, time
 listener = socket.socket()
@@ -36,7 +36,7 @@ class StopDevServicesTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-stop-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve() / "branespace"
-        (self.root / "tools").mkdir(parents=True)
+        (self.root / "tools/development").mkdir(parents=True)
         (self.root / ".venv/bin").mkdir(parents=True)
         (self.root / ".venv/bin/python").symlink_to(sys.executable)
         self.script = self.root / "tools/development/stop-dev-services.sh"

@@ -54,7 +54,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as submission_fixture,
 )
 from tests.integration.agents.runs.sequential.admission import test_http_preparation as web_fixture
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 _PRESENTER = (
     "branespace.app.services.agent_runs.function_tools.preparation.owner."

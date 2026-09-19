@@ -40,7 +40,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as submission_fixture,
 )
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 _IMPLICIT_CAS = "apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt"
 _INITIALIZE = "_consume_approved_challenge_and_initialize_sequential_agent_session"

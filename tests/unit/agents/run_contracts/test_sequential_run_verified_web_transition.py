@@ -22,7 +22,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
-from tests.unit.kernel.domain.agents.test_sequential_run_challenges import (
+from tests.unit.agents.run_contracts.test_sequential_run_challenges import (
     _DIGEST_2,
     _fixture,
     _id,

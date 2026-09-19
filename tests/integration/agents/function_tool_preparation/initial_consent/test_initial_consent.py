@@ -50,7 +50,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as fixture
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as consent_fixture
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 
 class FunctionToolInitialConsentTests(unittest.TestCase):

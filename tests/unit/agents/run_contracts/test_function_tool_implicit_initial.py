@@ -37,8 +37,8 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBindingSet,
 )
 from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
-from tests.unit.kernel.domain.agents import test_function_tool_initial_challenges as tools
-from tests.unit.kernel.domain.agents import test_sequential_run_challenges as ordinary
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as tools
+from tests.unit.agents.run_contracts import test_sequential_run_challenges as ordinary
 
 
 def _prepared(

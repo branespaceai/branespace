@@ -31,7 +31,7 @@ from tests.integration.agents.runs.sequential.http.test_routes import (
     _prepare_result,
     _Verifier,
 )
-from tests.unit.kernel.domain.agents.test_sequential_response_construction_challenge_states import (
+from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _fixture,
     _id,
 )

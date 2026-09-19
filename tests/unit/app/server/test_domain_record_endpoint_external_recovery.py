@@ -241,8 +241,7 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
                 return_value=_local_authority(),
             ),
             patch(
-                "branespace.app.server.features.domain_records.composition."
-                "read_domain_record",
+                "branespace.app.server.features.domain_records.composition.read_domain_record",
                 return_value=canonical,
             ),
         ):

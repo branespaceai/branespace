@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from tests.unit.web_shell_acceptance.test_accessibility_review import (
+from tests.unit.release.web_shell_acceptance.test_accessibility_review import (
     _coordinates,
     _probe,
 )
